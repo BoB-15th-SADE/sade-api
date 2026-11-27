@@ -1,0 +1,19 @@
+[project]
+name = "sade-analysis-worker"
+version = "0.0.0"
+description = "SADE analysis worker: log analysis and mapping"
+requires-python = ">=3.12"
+dependencies = [
+    "sade-common",
+    "openapi-spec-validator>=0.7",
+]
+
+[project.scripts]
+sade-analysis-worker = "sade_analysis_worker.main:main"
+
+[tool.uv.sources]
+sade-common = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"

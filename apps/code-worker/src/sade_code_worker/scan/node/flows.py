@@ -1,0 +1,628 @@
+"""6-6 / 6-7 for Node.js: from each API handler, follow the calls the evaluator resolves and record HTTP and
+database edges, plus the calls between source functions (call_graph).
+
+A call is followed when the evaluator names its target: a function or method in source (Nest constructor
+injection, `this.helper()`, an imported function, a callback passed to then / map — every call written in the
+handler's body is read, nested callbacks included). It is a sink when its receiver comes from a client library:
+  HTTP  fetch, axios (and axios.create instances with baseURL), node-fetch, got, undici, superagent, Nest HttpService
+  DB    Prisma, TypeORM (Repository, DataSource), Mongoose, Sequelize, Knex, pg, mysql2
+Otherwise, when the code clearly calls something of its own (`this.x.y()`, an imported local function) and the
+target is not known: CALL_TARGET_UNRESOLVED. Calls into JavaScript built-ins and unknown libraries are left alone.
+"""
+
+import re
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
+
+from sade_code_worker.scan.node.engine.node_eval import (
+    BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, activate,
+)
+from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, string_value, text
+
+CALL_LIMIT = 100
+TOOLING = re.compile(r"/(?:scripts?|seeds?|seeders?|migrations?|fixtures|__fixtures__|tools)/|/seed[^/]*\.[cm]?[jt]s$")
+HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options"}
+HTTP_LIBRARIES = {"global": "fetch", "node-fetch": "node-fetch", "undici": "undici", "axios": "axios", "got": "got",
+                  "superagent": "superagent", "@nestjs/axios": "@nestjs/axios HttpService", "request": "request",
+                  "request-promise": "request-promise", "cross-fetch": "cross-fetch", "isomorphic-fetch": "isomorphic-fetch"}
+DB_LIBRARIES = {"@prisma/client": "prisma", "typeorm": "typeorm", "mongoose": "mongoose", "@nestjs/mongoose": "mongoose",
+                "sequelize": "sequelize", "sequelize-typescript": "sequelize", "knex": "knex", "pg": "pg",
+                "mysql2": "mysql2", "mysql2/promise": "mysql2", "mysql": "mysql2", "postgres": "postgres",
+                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle"}
+REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "sismember", "lrange", "zrange",
+              "zrangebyscore", "zscore", "keys", "scan", "ttl", "pttl", "llen", "scard", "zcard", "getex", "strlen"}
+REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
+                 "ping", "status", "subscribe", "psubscribe", "unsubscribe", "select"}
+DRIZZLE_WRITE = {"insert", "update", "delete"}
+READ = re.compile(r"^(?:find|get|count|aggregate|exists|query|select|where|first|pluck|distinct|search|load|read|"
+                  r"groupBy|sum|avg|min|max|paginate|lean|populate|exec)", re.I)
+WRITE = re.compile(r"^(?:create|insert|save|update|upsert|delete|remove|destroy|increment|decrement|bulk|restore|"
+                   r"replace|truncate|drop|softDelete|softRemove|merge|set|push|pull)", re.I)
+BUILTIN_METHODS = {"toString", "valueOf", "toISOString", "toJSON", "toFixed", "toLowerCase", "toUpperCase",
+                   "trim", "split", "join", "map", "filter", "reduce", "forEach", "find", "some", "every", "includes",
+                   "push", "slice", "concat", "keys", "values", "entries", "getTime", "localeCompare", "padStart",
+                   "replace", "startsWith", "endsWith", "indexOf", "flat", "flatMap", "sort", "then", "catch", "finally"}
+BUILTIN_ROOTS = {"JSON", "Math", "Object", "Array", "Promise", "console", "Number", "String", "Boolean", "Date",
+                 "Reflect", "Buffer", "process", "Symbol", "Error", "RegExp", "Map", "Set", "parseInt", "parseFloat",
+                 "setTimeout", "setInterval", "clearTimeout", "require", "super", "res", "req", "next"}
+
+
+@dataclass
+class Sink:
+    kind: str                         # "http" | "db"
+    library: str
+    method: str | None = None
+    url: str | None = None
+    url_known: bool = False
+    path_known: bool = False
+    operation: str | None = None
+    table: str | None = None
+    entity: str | None = None
+    receiver: str = ""
+    call: str = ""
+    query: str | None = None
+    unresolved: str | None = None
+
+
+@dataclass
+class FlowResult:
+    edges: list = field(default_factory=list)            # (entry api | None, sink, call site, via)
+    issues: list = field(default_factory=list)
+    functions: list = field(default_factory=list)
+    graph_edges: set = field(default_factory=set)
+    sites: set = field(default_factory=set)
+
+
+class FlowTracer:
+    def __init__(self, adapter):
+        self.a = adapter
+        self.ev = adapter.ev
+        self.ix = adapter.ix
+        self.ids: dict = {}
+        self.result = FlowResult()
+        from sade_code_worker.scan.node.providers import Providers
+        from sade_code_worker.scan.node.ts_types import TypeIndex
+        self.providers = Providers(adapter)
+        self.types = TypeIndex(adapter.ix)
+
+    # ---------- values ----------
+    def _ctx(self, fv: FuncV) -> Ctx:
+        return Ctx(fv.file, activate(fv.env, fv.file, fv.node), fv.this, 1)
+
+    def _truth(self, node, ctx):
+        try:
+            return self.ev.truthy(self.ev.ev(node, ctx))
+        except Exception:                            # the evaluator never fails a scan
+            return None
+
+    def _same(self, left, right, ctx):
+        """switch (subject) { case value: } -> True / False when both are literals, None otherwise."""
+        a, b = self._value(left, ctx), self._value(right, ctx)
+        if isinstance(a, Const) and isinstance(b, Const):
+            return a.value == b.value and type(a.value) is type(b.value)
+        return None
+
+    def _value(self, node, ctx):
+        try:
+            return self.ev.ev(node, ctx)
+        except (BudgetExceeded, RecursionError):
+            return None
+        except Exception:                            # the evaluator never fails a scan
+            return None
+
+    def _heritage(self, cls: ClassV):
+        heritage = next((child for child in cls.node.children if child.type == "class_heritage"), None)
+        if heritage is None:
+            return None
+        clause = heritage.named_children[0] if heritage.named_children else None
+        target = clause.named_children[0] if clause is not None and clause.named_children else clause
+        return self.ev.deref(self._value(target, Ctx(cls.file, {}))) if target is not None else None
+
+    def library_root(self, value, depth: int = 0):
+        """(module, path, creating call value) of a value coming from a package, or None. The path keeps the
+        member names and marks calls "()" and instances "#": axios.create(cfg).post -> ("axios", (create, (), post))."""
+        if value is None or depth > 12:
+            return None
+        value = self.ev.deref(value) if not isinstance(value, (MemberV, CallV)) else value
+        if isinstance(value, ExtV):
+            return value.module, tuple(value.path), None
+        if isinstance(value, MemberV):
+            root = self.library_root(value.base, depth + 1)
+            return (root[0], (*root[1], value.prop), root[2]) if root else None
+        if isinstance(value, CallV):
+            root = self.library_root(value.callee, depth + 1)
+            return (root[0], (*root[1], "()"), value) if root else None
+        if isinstance(value, InstV):
+            cls = value.cls
+            if isinstance(cls, ExtV):
+                return cls.module, (*cls.path, "#"), value
+            if isinstance(cls, ClassV):
+                parent = self._heritage(cls)
+                if isinstance(parent, ExtV):
+                    return parent.module, (*parent.path, "#"), value
+        if isinstance(value, ClassV):
+            parent = self._heritage(value)
+            if isinstance(parent, ExtV):
+                return parent.module, (*parent.path, "static"), value
+        return None
+
+    # ---------- sinks ----------
+    def _string(self, node, ctx) -> tuple[str | None, bool]:
+        if node is None:
+            return None, False
+        value = string_value(node, ctx.file.src)
+        if value is not None:
+            return value, True
+        result = self.ev.deref(self._value(node, ctx))
+        if isinstance(result, Const) and isinstance(result.value, str):
+            return result.value, True
+        if node.type == "template_string":
+            return self._template_path(node, ctx)
+        return None, False
+
+    def _template_path(self, node, ctx) -> tuple[str | None, bool]:
+        """`${base}/orders/${id}`: known parts are kept, an unknown value inside the path becomes a {name} template
+        variable (like a Spring URI template); an unknown value before the path (scheme, host) stays unresolved."""
+        out = []
+        for child in node.named_children:
+            if child.type == "string_fragment":
+                out.append(text(child, ctx.file.src))
+            elif child.type == "template_substitution":
+                expr = child.named_children[0] if child.named_children else None
+                value = self.ev.deref(self._value(expr, ctx)) if expr is not None else None
+                if isinstance(value, Const) and isinstance(value.value, (str, int)) and not isinstance(value.value, bool):
+                    out.append(str(value.value))
+                    continue
+                so_far = "".join(out)
+                if not (so_far.startswith("/") or re.match(r"^[a-z]+://[^/]+/", so_far)):
+                    return None, False
+                name = re.sub(r"[^A-Za-z0-9_]", "", text(expr, ctx.file.src).rsplit(".", 1)[-1]) or "param"
+                out.append("{" + name + "}")
+            elif child.type == "escape_sequence":
+                out.append(text(child, ctx.file.src))
+        return "".join(out), True
+
+    def _option(self, node, ctx, key):
+        value = self.ev.deref(self._value(node, ctx)) if node is not None else None
+        if isinstance(value, ObjV) and key in value.props:
+            got = self.ev.deref(self.ev.obj_get(value, key))
+            if isinstance(got, Const) and isinstance(got.value, str):
+                return got.value
+        return None
+
+    def sink(self, call, value, ctx) -> Sink | None:
+        root = self.library_root(value)
+        if root is None:
+            # the value is not known (built through dynamic imports, reassigned lets …): the TypeScript annotation of
+            # the receiver says which library it is (deps: Deps -> db: Db -> PgDatabase from drizzle-orm/pg-core)
+            fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
+            typed = self.types.library_of(ctx.file, fn) if fn is not None else None
+            if typed is None:
+                return None
+            root = (typed[0], tuple(typed[1]), None)
+        module, path, creator = root
+        args = self.ev.args_of(call)
+        names = [name for name in path if name not in ("()", "#", "static")]
+        last = names[-1] if names else ""
+        if module in HTTP_LIBRARIES and not (module == "global" and path != ("fetch",)):
+            return self._http_sink(module, path, last, args, ctx, creator)
+        family = DB_LIBRARIES.get(module) or ("drizzle" if module.startswith("drizzle-orm") else None)
+        if family == "drizzle":
+            return self._drizzle_sink(call, names, ctx)
+        if family == "redis":
+            if last in REDIS_IGNORED or not last:
+                return None
+            return Sink("db", "redis", call=last, receiver="redis",
+                        operation="read" if last.lower() in REDIS_READ else "write")
+        if family == "postgres":                    # postgres.js: sql`…` and sql.unsafe('…')
+            if last not in ("", "unsafe", "begin") or (last == "" and not args):
+                return None
+            statement = _template(args[0], ctx) if args else None
+            sink = Sink("db", "postgres", call=last or "sql", receiver="postgres", query=statement)
+            if statement:
+                sink.operation = "read" if re.match(r"\s*(select|with|show)\b", statement, re.I) else "write"
+                tables = re.findall(r"\b(?:from|into|update|join)\s+([A-Za-z_][\w.]*)", statement, re.I)
+                sink.table = tables[0] if tables else None
+            return sink
+        if family:
+            return self._db_sink(family, path, names, last, args, ctx, value)
+        return None
+
+    def _drizzle_sink(self, call, names, ctx) -> Sink | None:
+        """db.select().from(news) / db.insert(t).values(…) / db.query.users.findMany(): one edge for the whole chain
+        (only its outermost call is a sink), operation from the verb, table from pgTable('name') / mysqlTable(…)."""
+        parent = call.parent
+        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
+                and parent.parent.type == "call_expression":
+            return None
+        verbs = [name for name in names if name in ("select", "selectDistinct", "insert", "update", "delete", "query",
+                                                    "execute")]
+        if not verbs:
+            return None
+        sink = Sink("db", "drizzle", call=verbs[0], receiver="drizzle")
+        sink.operation = "write" if verbs[0] in DRIZZLE_WRITE else "read"
+        if verbs[0] == "query":
+            index = names.index("query")
+            sink.table = sink.entity = names[index + 1] if index + 1 < len(names) else None
+            return sink
+        node = call
+        while node is not None and node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            method = text(fn.child_by_field_name("property"), ctx.file.src) if fn is not None and fn.type == "member_expression" else ""
+            if method in ("from", "insert", "update", "delete", "into") and self.ev.args_of(node):
+                table = self._drizzle_table(self.ev.args_of(node)[0], ctx)
+                if table:
+                    sink.table = table
+                    break
+            node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
+        return sink
+
+    def _drizzle_table(self, node, ctx) -> str | None:
+        value = self._value(node, ctx)
+        value = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
+        if isinstance(value, CallV) and value.args:
+            name, _ = self._string(value.args[0], value.ctx or Ctx(value.file, {}))
+            return name
+        return None
+
+    def _http_sink(self, module, path, last, args, ctx, creator) -> Sink:
+        library = HTTP_LIBRARIES[module]
+        sink = Sink("http", library)
+        verb = last.lower() if last.lower() in HTTP_VERBS else None
+        url_node, options = (args[0] if args else None), (args[1] if len(args) > 1 else None)
+        if module in ("global", "node-fetch", "undici", "cross-fetch", "isomorphic-fetch") or (module == "got" and not verb):
+            sink.method = (self._option(options, ctx, "method") or "GET").upper()
+        elif verb:
+            sink.method = verb.upper()
+        elif last in ("request", "") or path[-1:] == ("()",):
+            config = args[0] if args else None
+            sink.method = (self._option(config, ctx, "method") or "GET").upper()
+            url_node = None
+            url = self._option(config, ctx, "url")
+            sink.url, sink.url_known = url, url is not None
+        if url_node is not None:
+            sink.url, sink.url_known = self._string(url_node, ctx)
+        base = None
+        if isinstance(creator, CallV) and creator.args:          # axios.create({ baseURL }) / got.extend({ prefixUrl })
+            config_ctx = creator.ctx or Ctx(creator.file, {})
+            base = self._option(creator.args[0], config_ctx, "baseURL") or self._option(creator.args[0], config_ctx, "prefixUrl")
+        if sink.url is not None and base and not re.match(r"^[a-z]+://", sink.url):
+            sink.url = base.rstrip("/") + "/" + sink.url.lstrip("/")
+        if sink.url is None and url_node is not None:
+            sink.unresolved = f"URL {text(url_node, ctx.file.src)[:80]} is not statically known"
+        sink.path_known = sink.url is not None
+        sink.call = "/".join(name for name in path if name not in ("()", "#"))
+        return sink
+
+    def _db_sink(self, system, path, names, last, args, ctx, value) -> Sink | None:
+        sink = Sink("db", system, call=last)
+        if system == "prisma":
+            if last.startswith("$"):
+                if last.startswith(("$query", "$execute")):
+                    sink.operation = "read" if last.startswith("$query") else "write"
+                    sink.query = _template(args[0], ctx) if args else None
+                    return sink
+                return None
+            if len(names) >= 2:
+                sink.table, sink.entity = names[-2], names[-2]
+                sink.receiver = "prisma." + names[-2]
+        elif system == "typeorm":
+            entity = self._typeorm_entity(value)
+            if entity:
+                sink.entity, sink.table = entity
+            sink.receiver = "Repository"
+        elif system == "mongoose":
+            model = self._mongoose_model(value)
+            if model:
+                sink.entity = sink.table = model
+            sink.receiver = "Model"
+        elif system == "sequelize":
+            cls = _class_of(value)
+            if cls is not None:
+                sink.entity, sink.table = cls.name, _decorated_table(cls) or cls.name
+            sink.receiver = sink.entity or "Model"
+        elif system == "knex":
+            table = self._knex_table(value)
+            if table:
+                sink.table = table
+            if last in ("raw",) and args:
+                sink.query = _template(args[0], ctx)
+            sink.receiver = "knex"
+        elif system in ("pg", "mysql2"):
+            if last not in ("query", "execute"):
+                return None
+            sink.query = _template(args[0], ctx) if args else None
+            sink.receiver = system
+            if sink.query:
+                sink.operation = "read" if re.match(r"\s*(select|with|show)\b", sink.query, re.I) else "write"
+                tables = re.findall(r"\b(?:from|into|update|join)\s+([A-Za-z_][\w.]*)", sink.query, re.I)
+                sink.table = tables[0] if tables else None
+            return sink
+        if sink.operation is None:
+            sink.operation = "read" if READ.match(last) else "write" if WRITE.match(last) else None
+        return sink
+
+    def _typeorm_entity(self, value):
+        base = value.base if isinstance(value, MemberV) else None
+        while isinstance(base, MemberV):
+            base = base.base
+        if isinstance(base, InstV) and "__type_node__" in base.fields:
+            node, file = base.fields["__type_node__"], base.fields["__type_file__"]
+            arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
+            if arguments is not None and arguments.named_children:
+                name = text(arguments.named_children[0], file.src)
+                cls = self.ev.deref(self._value_of_name(name, file))
+                table = _decorated_table(cls) if isinstance(cls, ClassV) else None
+                return name, table or name
+        if isinstance(base, CallV) and base.args:            # dataSource.getRepository(User) / getRepository(User)
+            cls = self.ev.deref(self._value(base.args[0], base.ctx or Ctx(base.file, {})))
+            if isinstance(cls, ClassV):
+                return cls.name, _decorated_table(cls) or cls.name
+        return None
+
+    def _value_of_name(self, name, file):
+        binding = self.ix.lookup(file, file.root, name) or self.ix.top_decl(file, name)
+        return self.ev.binding_value(binding, name, Ctx(file, {})) if binding is not None else None
+
+    def _mongoose_model(self, value):
+        base = value.base if isinstance(value, MemberV) else value
+        while isinstance(base, MemberV):
+            base = base.base
+        if isinstance(base, CallV) and base.args:
+            name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
+            return name
+        if isinstance(base, InstV) and "__type_node__" in base.fields:
+            node, file = base.fields["__type_node__"], base.fields["__type_file__"]
+            arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
+            if arguments is not None and arguments.named_children:
+                return re.sub(r"Document$", "", text(arguments.named_children[0], file.src))
+        return None
+
+    def _knex_table(self, value):
+        node = value
+        while isinstance(node, (MemberV, CallV)):
+            if isinstance(node, CallV) and isinstance(self.ev.deref(node.callee), ExtV) and node.args:
+                table, _ = self._string(node.args[0], node.ctx or Ctx(node.file, {}))
+                return table
+            node = node.base if isinstance(node, MemberV) else node.callee
+        return None
+
+    # ---------- traversal ----------
+    def function_id(self, fv: FuncV, service: str) -> int:
+        key = (fv.file.rel, fv.node.start_byte)
+        if key not in self.ids:
+            owner = fv.cls.name if isinstance(fv.cls, ClassV) else (
+                fv.this.cls.name if isinstance(fv.this, InstV) and isinstance(fv.this.cls, ClassV) else "")
+            self.ids[key] = len(self.result.functions)
+            self.result.functions.append({
+                "id": len(self.result.functions), "function": (owner + "." if owner else "") + (fv.name or "(anonymous)"),
+                "file": fv.file.rel, "line": line_of(fv.node), "end_line": fv.node.end_point.row + 1,
+                "service": service, "entry_apis": []})
+        return self.ids[key]
+
+    def trace(self, entry: dict | None, start: FuncV, service: str, wrapper: FuncV | None = None,
+              hooks=()) -> None:
+        """wrapper: the route wrapper's own handler (route('name', h) registering `async (req) => { … h(…) }`); its
+        branches that the endpoint's values decide (`if (e.level === 'x')`) are followed only when they hold.
+        hooks: functions the route runs before its handler (Fastify onRequest / preHandler …), part of the same API."""
+        start_id = self.function_id(start, service)
+        if entry and entry not in self.result.functions[start_id]["entry_apis"]:
+            self.result.functions[start_id]["entry_apis"].append(entry)
+        queue = [(start, [_ref(start)])]
+        if wrapper is not None and wrapper.node is not None and wrapper.node is not start.node:
+            queue.append((wrapper, [_ref(wrapper)]))
+        for hook in hooks or ():
+            if hook.node is not None and hook.node is not start.node:
+                queue.append((hook, [_ref(hook)]))
+        seen: set = set()
+        while queue:
+            fv, via = queue.pop(0)
+            key = (fv.file.rel, fv.node.start_byte)
+            if key in seen:
+                continue
+            seen.add(key)
+            if len(seen) > CALL_LIMIT:
+                self.result.issues.append({"code": "CALL_LIMIT", "at": "/edges",
+                                           "detail": f"Call graph limit at {start.file.rel}:{line_of(start.node)}"})
+                break
+            body = fv.node.child_by_field_name("body")
+            if body is None:
+                continue
+            self.ev.begin_unit()
+            ctx = self._ctx(fv)
+            calls = _calls(body) if fv is not wrapper else _decided_calls(body, lambda node: self._truth(node, ctx),
+                                                                         lambda a, b: self._same(a, b, ctx))
+            for call in calls:
+                fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
+                if fn is None:
+                    continue
+                value = self._value(fn, ctx)
+                site = (fv.file.rel, call.start_byte)
+                sink = self.sink(call, value, ctx)
+                if sink is not None:
+                    self.result.sites.add(site)
+                    self.result.edges.append((entry, sink, {"file": fv.file.rel, "line": line_of(call)}, via, service))
+                    continue
+                target = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
+                if isinstance(target, FuncV) and target.node is not None and target.node.type in FUNCTION_TYPES:
+                    if target.file.rel.startswith("node_modules/"):
+                        continue
+                    self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
+                                                 line_of(call)))
+                    queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}]))
+                elif isinstance(target, ClassV) or call.type == "new_expression" and isinstance(target, (ClassV, FuncV)):
+                    continue                       # a constructor of a class in source (an error type, a value object)
+                elif self.library_root(value) is not None:
+                    continue                       # a library object (ConfigService, JwtService …) that is not a sink
+                elif (implementations := self.providers.implementations(value)) is not None:
+                    if len(implementations) == 1:
+                        target = implementations[0]
+                        self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
+                                                     line_of(call)))
+                        queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}]))
+                    else:
+                        self.result.issues.append({
+                            "code": "CALL_TARGET_AMBIGUOUS" if implementations else "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                            "detail": f"{'Several providers implement' if implementations else 'No provider implements'} "
+                                      f"{text(fn, fv.file.src)[:80]} at {fv.file.rel}:{line_of(call)}"})
+                elif self._own_call(fn, fv):
+                    self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                                               "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
+                                                         f"({text(fn, fv.file.src)[:80]})"})
+
+    def _own_call(self, fn, fv: FuncV) -> bool:
+        """The code calls something of its own: this.x.y() / this.y() or an identifier imported from a local file."""
+        src = fv.file.src
+        raw = text(fn, src)
+        if raw.startswith("this.") and raw.count(".") >= 1:
+            return isinstance(fv.this, InstV) and not raw.split(".")[1] in ("constructor",)
+        root = raw.split(".", 1)[0].split("(", 1)[0]
+        if raw.rsplit(".", 1)[-1] in BUILTIN_METHODS:
+            return False                           # StatusEnum.active.toString(), date.toISOString()
+        if root in BUILTIN_ROOTS or not re.fullmatch(r"[A-Za-z_$][\w$]*", root):
+            return False
+        binding = fv.file.imports.get(root)
+        return binding is not None and bool(binding.spec) and binding.spec.startswith((".", "/", "@/", "~/", "src/"))
+
+    def orphan_sites(self, files: dict, service_of) -> None:
+        """6-7: HTTP / database calls no API reaches (schedulers, consumers). Tooling folders the service does not run
+        (scripts/, seeds, migrations, fixtures, tools/) are left out: a package.json script runs them by hand."""
+        for rel in sorted(self.ix.files):
+            if TOOLING.search("/" + rel):
+                continue
+            f = self.ix.files[rel]
+            stack = [f.root]
+            while stack:
+                node = stack.pop()
+                stack.extend(node.named_children)
+                if node.type not in FUNCTION_TYPES:
+                    continue
+                fv = self._function_value(node, f)
+                if fv is None:
+                    continue
+                self.ev.begin_unit()
+                ctx = self._ctx(fv)
+                body = node.child_by_field_name("body")
+                if body is None:
+                    continue
+                for call in _calls(body, nested=False):
+                    site = (rel, call.start_byte)
+                    if site in self.result.sites:
+                        continue
+                    fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
+                    sink = self.sink(call, self._value(fn, ctx), ctx) if fn is not None else None
+                    if sink is not None:
+                        self.result.sites.add(site)
+                        self.result.edges.append((None, sink, {"file": rel, "line": line_of(call)},
+                                                  [_ref(fv)], service_of(rel)))
+
+    def _function_value(self, node, f):
+        owner = node.parent
+        while owner is not None and owner.type not in ("class_declaration", "class", "abstract_class_declaration"):
+            owner = owner.parent
+        this = None
+        if owner is not None:
+            name = owner.child_by_field_name("name")
+            this = InstV(ClassV(owner, f, {}, text(name, f.src) if name is not None else ""), owner, typed=True)
+        name = node.child_by_field_name("name")
+        return FuncV(node, f, {}, this, text(name, f.src) if name is not None else "", this.cls if this else None)
+
+
+def _calls(body, nested: bool = True):
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node.type in ("call_expression", "new_expression"):
+            yield node
+        if not nested and node is not body and node.type in FUNCTION_TYPES:
+            continue
+        stack.extend(reversed(node.named_children))
+
+
+def _decided_calls(body, truth, same):
+    """_calls, skipping the branch of an if / ternary / && / || that a known condition rules out, and the cases of a
+    switch on a known value that do not match. An unknown condition keeps every branch."""
+    stack = [body]
+    while stack:
+        node = stack.pop()
+        if node.type in ("call_expression", "new_expression"):
+            yield node
+        children = list(node.named_children)
+        if node.type in ("if_statement", "ternary_expression"):
+            condition = node.child_by_field_name("condition")
+            known = truth(condition) if condition is not None else None
+            skip = node.child_by_field_name("alternative" if known else "consequence") if known is not None else None
+            if skip is not None:            # tree-sitter hands out a new node object per access: compare spans
+                children = [child for child in children if (child.start_byte, child.end_byte, child.type)
+                            != (skip.start_byte, skip.end_byte, skip.type)]
+        elif node.type == "binary_expression" and node.child_by_field_name("operator") is not None                 and node.child_by_field_name("operator").type in ("&&", "||"):
+            known = truth(node.child_by_field_name("left"))
+            if known is not None and known == (node.child_by_field_name("operator").type == "||"):
+                children = [node.child_by_field_name("left")]
+        elif node.type == "switch_statement":
+            subject = node.child_by_field_name("value")
+            cases = node.child_by_field_name("body")
+            if subject is not None and cases is not None:
+                kept = []
+                for case in cases.named_children:
+                    value = case.child_by_field_name("value")
+                    if value is None or case.type != "switch_case":
+                        kept.append(case)
+                        continue
+                    if same(subject, value) is not False:
+                        kept.append(case)
+                children = [subject, *kept]
+        stack.extend(reversed(children))
+
+
+def _ref(fv: FuncV) -> dict:
+    return {"file": fv.file.rel, "line": line_of(fv.node)}
+
+
+def _class_of(value):
+    node = value
+    while isinstance(node, MemberV):
+        node = node.base
+    if isinstance(node, ClassV):
+        return node
+    if isinstance(node, InstV) and isinstance(node.cls, ClassV):
+        return node.cls
+    return None
+
+
+def _decorated_table(cls: ClassV) -> str | None:
+    """@Entity('orders') / @Entity({ name: 'orders' }) / @Table({ tableName: 'orders' }) on the class."""
+    source = cls.file.src[max(0, cls.node.start_byte - 400):cls.node.start_byte].decode("utf-8", "replace")
+    match = re.search(r"@(?:Entity|Table)\(\s*(?:['\"]([\w.]+)['\"]|\{[^}]*?(?:name|tableName)\s*:\s*['\"]([\w.]+)['\"])", source)
+    return (match.group(1) or match.group(2)) if match else None
+
+
+def _template(node, ctx) -> str | None:
+    if node is None:
+        return None
+    raw = text(node, ctx.file.src)
+    if node.type == "string":
+        return raw[1:-1]
+    if node.type == "template_string" and "${" not in raw:
+        return raw[1:-1]
+    if node.type == "template_string":
+        return re.sub(r"\$\{[^}]*\}", "?", raw[1:-1])           # Prisma.sql / tagged values become placeholders
+    if node.type == "call_expression" or node.type == "template_literal_type":
+        return None
+    return None
+
+
+def http_target(url: str | None):
+    """(scheme, host, port, path) of an absolute http(s) URL; path alone for a relative one."""
+    if not url:
+        return None, None, None, None
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return None, None, None, None
+    if parsed.scheme in ("http", "https") and parsed.hostname:
+        return parsed.scheme, parsed.hostname, port, parsed.path or "/"
+    if url.startswith("/"):
+        return None, None, None, url.split("?", 1)[0]
+    return None, None, None, None

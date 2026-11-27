@@ -1,0 +1,166 @@
+"""Read bounded evidence files for the selected GitHub Actions commit."""
+
+import hashlib
+import io
+import re
+from dataclasses import replace
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
+from urllib.parse import urlparse
+from zipfile import BadZipFile, ZipFile
+
+import httpx
+
+from sade_code_worker.github_source_reader import BUILD_EVIDENCE_FILE, CI_INPUT_FILE, SourceSnapshot
+
+if TYPE_CHECKING:
+    from sade_code_worker.github_source_reader import GitHubSourceReader
+
+
+ARTIFACT_NAME = "sade-code-evidence"
+# uploaded by a deployment run: the deployed build's evidence with that environment's registered-API snapshot
+DEPLOY_ARTIFACT_NAME = "sade-deploy-evidence"
+MAX_DEPLOY_ARTIFACTS = 10
+EVIDENCE_NAMES = {BUILD_EVIDENCE_FILE, CI_INPUT_FILE}
+MAX_FILE_BYTES = 4 * 1024**2
+MAX_ARTIFACT_BYTES = 20 * 1024**2
+MAX_FILES = 35
+INDEX_PAGE_SIZE = 100
+MAX_INDEX_PAGES = 5
+_PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+_STORAGE = re.compile(r"(?:[a-z0-9-]+\.)*actions\.githubusercontent\.com|"
+                      r"productionresultssa[0-9]+\.blob\.core\.windows\.net|objects\.githubusercontent\.com")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _candidate(row: object, commit: str, name: str = ARTIFACT_NAME) -> bool:
+    if not isinstance(row, dict) or row.get("name") != name or row.get("expired") is not False:
+        return False
+    size, identifier, digest = (row.get(key) for key in ("size_in_bytes", "id", "digest"))
+    run = row.get("workflow_run")
+    return (type(size) is int and 0 < size <= MAX_ARTIFACT_BYTES
+            and type(identifier) is int and identifier > 0
+            and isinstance(digest, str) and _DIGEST.fullmatch(digest) is not None
+            and isinstance(run, dict) and run.get("head_sha") == commit
+            and type(run.get("repository_id")) is int and run["repository_id"] == run.get("head_repository_id"))
+
+
+def _read_zip(payload: bytes, scan_root: str | None, prefix: str = ".sade-ci/",
+              names: set[str] = EVIDENCE_NAMES) -> dict[str, str]:
+    files = {}
+    total = 0
+    with ZipFile(io.BytesIO(payload)) as archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_FILES * 3:
+            raise ValueError("Too many entries in the code evidence archive")
+        wanted = []
+        for entry in entries:
+            name = entry.filename
+            if entry.is_dir() or PurePosixPath(name).name not in names:
+                continue
+            if (len(name) > 350 or not _PATH.fullmatch(name) or set(name.split("/")) & {".", ".."}
+                    or name != entry.orig_filename or entry.file_size > MAX_FILE_BYTES):
+                raise ValueError("Unsupported code evidence archive entry")
+            wanted.append(entry)
+        if scan_root:
+            # upload-artifact drops the common parent folder, so the archive may not repeat scan_root:
+            # files under it win; otherwise the archive is read whole and reports are matched by service later
+            inside = [entry for entry in wanted if entry.filename.startswith(scan_root.rstrip("/") + "/")]
+            wanted = inside or wanted
+        for entry in wanted:
+            name = entry.filename
+            key = f"{prefix}{name}"
+            if key in files or len(files) >= MAX_FILES or total + entry.file_size > MAX_ARTIFACT_BYTES:
+                raise ValueError("Ambiguous or oversized code evidence archive")
+            with archive.open(entry) as stream:
+                raw = stream.read(MAX_FILE_BYTES + 1)
+            if len(raw) != entry.file_size:
+                raise ValueError("Unexpected code evidence entry size")
+            total += len(raw)
+            files[key] = raw.decode("utf-8")
+    return files
+
+
+def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str, name: str, limit: int) -> list[dict]:
+    """The newest matching artifacts first."""
+    found = []
+    for page in range(1, MAX_INDEX_PAGES + 1):
+        index = reader._get(f"{prefix}?name={name}&per_page={INDEX_PAGE_SIZE}&page={page}")
+        rows = index.get("artifacts", [])
+        found.extend(row for row in rows if _candidate(row, commit, name))
+        if len(found) >= limit or len(rows) < INDEX_PAGE_SIZE:
+            break
+    # shortcut: only the newest MAX_INDEX_PAGES pages are searched; an older commit's artifacts may be missed
+    return sorted(found, key=lambda row: row["id"], reverse=True)[:limit]
+
+
+def _download(reader: "GitHubSourceReader", prefix: str, item: dict) -> bytes:
+    response = reader.client.get(f"{reader.base}{prefix}/{item['id']}/zip",
+                                 headers={"Authorization": f"Bearer {reader.token}"}, follow_redirects=False)
+    url = response.headers.get("location", "")
+    parsed = urlparse(url)
+    if (response.status_code != 302 or parsed.scheme != "https" or not parsed.hostname
+            or not _STORAGE.fullmatch(parsed.hostname) or parsed.port not in (None, 443)
+            or parsed.username or parsed.password):
+        raise ValueError("Unsupported code evidence download location")
+    payload = bytearray()
+    request = reader.client.build_request("GET", url)
+    request.headers.pop("authorization", None)
+    request.headers.pop("cookie", None)
+    download = reader.client.send(request, stream=True, auth=None, follow_redirects=False)
+    try:
+        download.raise_for_status()
+        for chunk in download.iter_bytes():
+            payload.extend(chunk)
+            if len(payload) > MAX_ARTIFACT_BYTES:
+                raise ValueError("Code evidence artifact exceeds the size limit")
+    finally:
+        download.close()
+    if "sha256:" + hashlib.sha256(payload).hexdigest() != item["digest"]:
+        raise ValueError("Code evidence artifact digest differs")
+    return bytes(payload)
+
+
+_READ_ERRORS = (httpx.HTTPError, ValueError, AttributeError, TypeError, BadZipFile, RuntimeError)
+
+
+def _read(reader, prefix, snapshot, name, limit, place) -> tuple[dict[str, str], bool]:
+    """-> (files, failed). Missing access or no artifact is not a failure; one unreadable artifact drops only itself."""
+    try:
+        items = _find_artifacts(reader, prefix, snapshot.commit, name, limit)
+    except httpx.HTTPStatusError as exc:
+        return {}, exc.response.status_code not in {401, 403, 404}
+    except _READ_ERRORS:
+        return {}, True
+    files, failed = {}, False
+    for item in items:
+        try:
+            read = _read_zip(_download(reader, prefix, item), snapshot.scan_root, *place(item))
+            # A committed file cannot impersonate a workflow artifact's virtual path.
+            if snapshot.files.keys() & read.keys() or files.keys() & read.keys():
+                raise ValueError("Code evidence artifact overlaps another path")
+        except httpx.HTTPStatusError as exc:
+            failed = failed or exc.response.status_code not in {401, 403, 404}
+            continue
+        except _READ_ERRORS:
+            failed = True
+            continue
+        files.update(read)
+    return files, failed
+
+
+def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot) -> SourceSnapshot:
+    if not reader.token or reader.base != "https://api.github.com":
+        return snapshot
+    prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
+    build, build_failed = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",))
+    deploy, deploy_failed = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, MAX_DEPLOY_ARTIFACTS,
+                                  lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}))
+    issues = []
+    if build_failed:
+        issues.append({"code": "BUILD_ARTIFACT_UNAVAILABLE", "at": "/repo",
+                       "detail": "The GitHub Actions code evidence artifact could not be verified or read."})
+    if deploy_failed:
+        issues.append({"code": "DEPLOY_ARTIFACT_UNAVAILABLE", "at": "/repo",
+                       "detail": "A GitHub Actions deployment evidence artifact could not be verified or read."})
+    return replace(snapshot, files={**snapshot.files, **build, **deploy}, issues=[*snapshot.issues, *issues])

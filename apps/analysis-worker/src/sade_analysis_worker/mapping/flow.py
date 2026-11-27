@@ -1,0 +1,508 @@
+"""result_flow.json (mapping_rules.md chapter 9)."""
+
+import base64
+import ipaddress
+
+from .exposure import DEFAULT_INTERNAL, is_exposed
+from .links import ApiIndex
+from .model import Json, MappingInputs, OriginAddress, OriginAddressSink
+from .names import ServiceNames
+from .paths import GatewayRoute
+
+CODE_EDGE_KINDS = {"http_call": "http", "route": "route", "database_access": "database"}
+OBSERVE_FALLBACK = ("http", "route", "database")  # order for a log call on a code edge of another kind
+IP_PREVIEW = 100
+ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
+
+
+class FlowBuilder:
+    def __init__(self, inputs: MappingInputs, names: ServiceNames, *, origin_address_sink: OriginAddressSink | None = None):
+        self.inputs = inputs
+        self.origin_address_sink = origin_address_sink
+        self.legacy_reconciled = True
+        self.names = names
+        self.code_flow = inputs.code_flow or {}
+        self.code_nodes = self.code_flow.get("nodes") or {}
+        self.scan_id = (self.code_flow.get("scan") or {}).get("id")
+        self.address_services = {a["address"]: a["service"] for a in inputs.settings.get("address_services") or []}
+        self.nodes: dict[str, Json] = {}
+        self.edges: dict[tuple, Json] = {}
+        self.code_edges: dict[tuple, list[Json]] = {}  # code_flow edges behind each result edge
+        self.unresolved: dict[tuple, int] = {}
+        self._outside_apis: dict[str, list[Json]] = {}  # outside target label -> its Inventory APIs (#154)
+
+    # ---- node ids -----------------------------------------------------------------------------
+
+    def db_node_id(self, node_id: str, flow=None) -> str:
+        flow = self.code_flow if flow is None else flow
+        node = (flow.get("nodes") or {}).get(node_id) or {}
+        values = [node.get("system"), node.get("host"), node.get("port"), node.get("name")]
+        if all(v is not None for v in values):
+            system, host, port, name = values
+            return f"db:{system}/{host}:{port}/{name}"
+        return f"db:{(flow.get('scan') or {}).get('id')}/{node_id}"
+
+    def _service(self, name: str) -> str:
+        display = self.names.display(name)
+        node_id = f"svc:{display}"
+        if node_id not in self.nodes:
+            self.nodes[node_id] = {"type": "service", "label": display, "group": self.names.group(name), "hosts": set(), "ips": set(), "system": None, "sources": set()}
+        return node_id
+
+    def _other(self, node_id: str, node_type: str, label: str, source: str, system: str | None = None) -> str:
+        node = self.nodes.setdefault(node_id, {"type": node_type, "label": label, "hosts": set(), "ips": set(), "system": system, "sources": set()})
+        node["sources"].add(source)
+        if node["system"] is None:
+            node["system"] = system
+        return node_id
+
+    def _code_node(self, node_id: str) -> str | None:
+        node = self.code_nodes.get(node_id)
+        if not node:
+            return None
+        kind = node.get("kind")
+        if kind == "service":
+            return self._service(node["name"])
+        if kind == "database":
+            return self._other(self.db_node_id(node_id), "database", node.get("name") or node.get("host") or node_id, "code", node.get("system"))
+        if kind == "http_endpoint":
+            host = node.get("host") or ""
+            address = f"{host}:{node['port']}" if node.get("port") else host
+            service = self.address_services.get(address) or self.address_services.get(host)
+            if service:
+                return self._service(service)
+            if self.names.known(host):
+                return self._service(host)
+            return self._other(f"ext:{address}", "external", address, "code")
+        return None
+
+    # ---- edges --------------------------------------------------------------------------------
+
+    def _add_code_edges(self) -> list[tuple[str, str, str]]:
+        found = []
+        for code in self.inputs.codes():
+            self.code_flow = code.code_flow or {}
+            self.code_nodes = self.code_flow.get("nodes") or {}
+            found.extend(self._add_code_context())
+        return found
+
+    def _add_code_context(self) -> list[tuple[str, str, str]]:
+        """Returns (service group, db node id, system) for every resolved database access, for log DB matching."""
+        for node_id in sorted(self.code_nodes):
+            self._code_node(node_id)
+        db_access = []
+        for edge in self.code_flow.get("edges") or []:
+            kind = CODE_EDGE_KINDS.get(edge.get("kind"))
+            source_node = self.code_nodes.get(edge.get("from")) or {}
+            if kind is None or source_node.get("kind") != "service":
+                continue
+            source = self._service(source_node["name"])
+            if edge.get("resolution") == "unresolved" or edge.get("to") is None:
+                self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
+                continue
+            target = self._code_node(edge["to"])
+            if target is None:
+                continue
+            line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})
+            if line["code"] != "resolved":
+                line["code"] = edge.get("resolution")
+            self.code_edges.setdefault((source, target, kind), []).append(edge)
+            if kind == "database":
+                db = self.code_nodes[edge["to"]]
+                db_access.append((self.names.group(source_node["name"]), target, db))
+        return db_access
+
+    def _log_db(self, caller: str, target: str, system: str | None, db_access, log_dbs: dict[tuple[str, str], set[str]]) -> str:
+        """The DB node of a log database call (chapter 9). First the address or name rule; else (#153) one code DB and
+        one log address of the same kind for the caller are the same DB. `log_dbs`: the caller's log DB addresses by
+        (service group, kind), counted before any is matched."""
+        group = self.names.group(caller)
+        same_kind = {node_id for g, node_id, db in db_access
+                     if g == group and (db.get("system") or "").lower() == (system or "").lower()}
+        matches = {node_id for g, node_id, db in db_access
+                   if node_id in same_kind and g == group and target in (db.get("host"), db.get("name"))}
+        if len(matches) == 1:
+            node_id = next(iter(matches))
+            self.nodes[node_id]["sources"].add("log")
+            return node_id
+        if system and len(same_kind) == 1 and log_dbs.get((group, system.lower())) == {target}:
+            node_id = next(iter(same_kind))
+            self.nodes[node_id]["sources"].add("log")
+            self.nodes[node_id]["hosts"].add(target)  # the address the logs use (`customer-postgresql`)
+            return node_id
+        return self._other(f"db:log/{self.names.display(caller)}/{system}/{target}", "database", target, "log", system)
+
+    def _origin(self, scope, *, ips=(), partner=None, cidrs=(), complete=True, reasons=(), unknown_total=False,
+                unattributed_count=0):
+        """Merge only an origin's metadata; calls remain on each exact target's edge."""
+        suffix = "clients" if scope == "legacy" else scope
+        if scope == "partner":
+            suffix += ":" + base64.urlsafe_b64encode(partner.encode("utf-8")).decode("ascii").rstrip("=")
+        label = "clients" if scope == "legacy" else partner if partner is not None else scope
+        node_id = self._other(f"client:{suffix}", "clients", label, "log")
+        node = self.nodes[node_id]
+        node["ips"].update(ips)
+        origin = node.setdefault("client_origin", {
+            "scope": scope, "partner_name": partner, "partner_cidrs": set(),
+            "settings_version": self.inputs.settings_version, "complete": True, "reasons": set(),
+        })
+        origin["partner_cidrs"].update(cidrs)
+        origin["complete"] &= complete
+        origin["reasons"].update(reasons)
+        node["unknown_ip_total"] = node.get("unknown_ip_total", False) or unknown_total
+        node["unattributed_count"] = node.get("unattributed_count", 0) + unattributed_count
+        return node_id
+
+    def _origin_networks(self):
+        """Reject invalid attribution settings rather than silently classifying them as Public."""
+        version = self.inputs.settings_version
+        if version is None:
+            return None
+        if type(version) is not int or version < 1:
+            raise ValueError("Client origins require a positive settings snapshot version")
+        settings = self.inputs.settings
+        internal = settings.get("internal_networks", [])
+        partners = settings.get("partner_ips", [])
+        if not isinstance(internal, list) or not isinstance(partners, list):
+            raise ValueError("Invalid client origin settings")
+        try:
+            if any(not isinstance(cidr, str) for cidr in internal):
+                raise ValueError("Invalid internal networks")
+            internal_networks = [ipaddress.ip_network(cidr, strict=False) for cidr in internal or DEFAULT_INTERNAL]
+            partner_networks = []
+            for item in partners:
+                name, cidr = item["name"], item["cidr"]
+                if not isinstance(name, str) or not name or name != name.strip() or not isinstance(cidr, str):
+                    raise ValueError("Invalid partner settings")
+                partner_networks.append((name, cidr, ipaddress.ip_network(cidr, strict=False)))
+        except (ValueError, TypeError, KeyError) as error:
+            raise ValueError("Invalid client origin settings") from error
+        return internal_networks, partner_networks
+
+    @staticmethod
+    def _client_extension(client):
+        """Validate the atomic extension before any aggregate root call is replaced."""
+        def count(value, *, positive=False):
+            if type(value) is not int or value < (1 if positive else 0):
+                raise ValueError("Invalid client origin count")
+            return value
+
+        if not ORIGIN_FIELDS <= client.keys():
+            raise ValueError("Incomplete client origin extension")
+        total = count(client.get("count"))
+        complete = client["ip_counts_complete"]
+        remainder = count(client["unattributed_count"])
+        rows = client["ip_counts"]
+        if type(complete) is not bool or not isinstance(rows, list):
+            raise ValueError("Invalid client origin IP counts")
+        if not complete and remainder == 0:
+            raise ValueError("Incomplete client origins require an unattributed remainder")
+        ips = {}
+        for row in rows:
+            if (not isinstance(row, dict) or set(row) != {"ip", "count"}
+                    or not isinstance(row["ip"], str) or "%" in row["ip"]):
+                raise ValueError("Invalid client origin IP entry")
+            try:
+                canonical = str(ipaddress.ip_address(row["ip"]))
+            except ValueError as error:
+                raise ValueError("Invalid client origin IP") from error
+            if canonical != row["ip"] or canonical in ips:
+                raise ValueError("Client origin IPs must be unique and canonical")
+            ips[canonical] = count(row["count"], positive=True)
+        if sum(ips.values()) + remainder != total:
+            raise ValueError("Client origin counts disagree with the root total")
+        return ips, complete, remainder
+
+    def _add_client_origins(self, clients, calls):
+        extended = {}
+        legacy_counts = {}
+        for client in clients:
+            if ORIGIN_FIELDS & client.keys():
+                target = client.get("to")
+                if not isinstance(target, str) or not target:
+                    raise ValueError("Client origins require a target service")
+                if sum(c.get("to") == target for c in clients) != 1:
+                    raise ValueError("Duplicate client origin target")
+                ips, complete, remainder = self._client_extension(client)
+                root_calls = [c for c in calls if c.get("from") == "clients" and c.get("to") == target
+                              and c.get("to_type") == "service"]
+                if (len(root_calls) != 1 or type(root_calls[0].get("count")) is not int
+                        or root_calls[0]["count"] != client["count"]):
+                    raise ValueError("Client origins need one matching root call")
+                extended[target] = (ips, complete, remainder)
+            else:
+                self._origin("legacy", ips=[ip for ip in client.get("ips") or [] if isinstance(ip, str)],
+                             complete=False, reasons=["legacy_input"], unknown_total=True)
+                target, n = client.get("to"), client.get("count")
+                if not isinstance(target, str) or not target or type(n) is not int or n < 0:
+                    self.legacy_reconciled = False
+                else:
+                    group = self.names.group(target)
+                    legacy_counts[group] = legacy_counts.get(group, 0) + n
+
+        for group, total in legacy_counts.items():
+            root = [c.get("count") for c in calls if c.get("from") == "clients"
+                    and c.get("to_type") not in {"external", "database"}
+                    and self.names.group(c.get("to")) == group]
+            if any(type(n) is not int or n < 0 for n in root) or sum(root) != total:
+                self.legacy_reconciled = False
+
+        networks = self._origin_networks() if extended else None
+        for target, (ips, complete, remainder) in sorted(extended.items()):
+            reasons = [] if complete else ["incomplete_ip_counts"]
+            target_node = self._service(target)
+            if networks is None:
+                source = self._origin("unknown", ips=ips, complete=complete,
+                    reasons=[*reasons, "settings_unavailable"], unknown_total=not complete,
+                    unattributed_count=remainder)
+                if self.origin_address_sink is not None:
+                    for ip, n in sorted(ips.items()):
+                        self.origin_address_sink(OriginAddress(source, ip, n))
+                self._observe(source, target_node, "http", sum(ips.values()) + remainder)
+                continue
+            internal, partners = networks
+            for ip, n in sorted(ips.items()):
+                address = ipaddress.ip_address(ip)
+                matches = {}
+                for name, cidr, network in partners:
+                    if address.version == network.version and address in network:
+                        matches.setdefault(name, set()).add(cidr)
+                if len(matches) > 1:
+                    source = self._origin("unknown", ips=[ip], complete=complete,
+                        reasons=[*reasons, "ambiguous_partner"])
+                elif matches:
+                    name, cidrs = next(iter(matches.items()))
+                    source = self._origin("partner", ips=[ip], partner=name, cidrs=cidrs,
+                                          complete=complete, reasons=reasons)
+                else:
+                    scope = "internal" if any(address.version == net.version and address in net for net in internal) else "public"
+                    source = self._origin(scope, ips=[ip], complete=complete, reasons=reasons)
+                self._observe(source, target_node, "http", n)
+                if self.origin_address_sink is not None:
+                    self.origin_address_sink(OriginAddress(source, ip, n))
+            if remainder or not ips:
+                remainder_reasons = [*reasons, "missing_or_invalid_ip"] if complete and remainder else reasons
+                source = self._origin("unknown", complete=complete, reasons=remainder_reasons,
+                                      unknown_total=not complete, unattributed_count=remainder)
+                self._observe(source, target_node, "http", remainder)
+        return extended
+
+    def _ip_snapshot(self, node_id, node):
+        origin = node["client_origin"]
+        if origin["scope"] == "legacy":
+            return {"status": "legacy", "total": None, "unattributed_count": (sum(
+                line["count"] for (source, _, _), line in self.edges.items() if source == node_id)
+                if self.legacy_reconciled else None),
+                "reanalysis_required": True}
+        if self.origin_address_sink is None:
+            return {"status": "not_available", "total": None, "unattributed_count": None,
+                    "reanalysis_required": None}
+        return {"status": "complete" if origin["complete"] else "capped", "total": len(node["ips"]),
+                "unattributed_count": node["unattributed_count"], "reanalysis_required": not origin["complete"]}
+
+    def _add_log_edges(self, db_access) -> None:
+        log_flow = self.inputs.log_flow or {}
+        for service in log_flow.get("sade.services") or []:
+            self.nodes[self._service(service["sade.service"])]["hosts"].update(service.get("hosts") or [])
+        calls = sorted(log_flow.get("sade.calls") or [], key=lambda c: (c.get("from") or "", c.get("to") or "", c.get("to_type") or "", c.get("db_system") or ""))
+        extended = self._add_client_origins(log_flow.get("sade.clients") or [], calls)
+        log_dbs: dict[tuple[str, str], set[str]] = {}
+        for call in calls:
+            if call.get("to_type") == "database" and call.get("db_system") and call["from"] != "clients":
+                log_dbs.setdefault((self.names.group(call["from"]), call["db_system"].lower()), set()).add(call["to"])
+        for call in calls:
+            if call["from"] == "clients" and call.get("to_type") == "service" and call["to"] in extended:
+                continue  # already reconciled and replaced by exact origin counts
+            source = (self._origin("legacy", complete=False, reasons=["legacy_input"], unknown_total=True)
+                      if call["from"] == "clients" else self._service(call["from"]))
+            to_type = call.get("to_type")
+            if to_type == "database":
+                target, kind = self._log_db(call["from"], call["to"], call.get("db_system"), db_access, log_dbs), "database"
+            elif to_type == "external" and call["to"] in self.address_services:
+                # people named this address a service (#154): e.g. an internal service whose logs are not collected
+                target, kind = self._service(self.address_services[call["to"]]), "http"
+            elif to_type == "external":
+                target, kind = self._other(f"ext:{call['to']}", "external", call["to"], "log"), "http"
+            else:
+                target, kind = self._service(call["to"]), "http"
+            self._observe(source, target, kind, int(call.get("count") or 0))
+
+    def _observe(self, source: str, target: str, kind: str, count: int) -> None:
+        """A log call goes to ONE edge between the two nodes: the code edge of the same kind, else a code
+        edge of another kind (http > route > database), else a log-only edge."""
+        code_kinds = {k[2] for k in self.edges if k[0] == source and k[1] == target and self.edges[k]["code"] is not None}
+        if kind not in code_kinds:
+            kind = next((k for k in OBSERVE_FALLBACK if k in code_kinds), kind)
+        line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})
+        line["observed"] = True
+        line["count"] += count
+
+    # ---- APIs on edges (chapter 9, 11-06 v1.2) ------------------------------------------------
+
+    @staticmethod
+    def _api_item(index: ApiIndex, from_api: str | None, to_api: str | None, external: bool) -> Json:
+        if external:
+            # no field definitions on the far side: what the calling API received may go out
+            return {"from_api": from_api, "to_api": None, "request_labels": sorted(index.labels(from_api, "request")), "response_labels": [], "estimated": True}
+        return {
+            "from_api": from_api,
+            "to_api": to_api,
+            "request_labels": sorted(index.labels(to_api, "request")),
+            "response_labels": sorted(index.labels(to_api, "response")),
+            "estimated": False,
+        }
+
+    def _edge_apis(self, index: ApiIndex, source: str, target: str, kind: str) -> list[Json]:
+        source_group = self.nodes[source].get("group")
+        target_node = self.nodes[target]
+        items = []
+        for edge in self.code_edges.get((source, target, kind), []):
+            if kind == "route":
+                if target_node["type"] != "service":
+                    continue
+                route = GatewayRoute(source_group, target_node["group"], edge)
+                for key, method, path_key in index.keys_of(target_node["group"]):
+                    if route.reaches(method, path_key) is True:
+                        items.append(self._api_item(index, None, key, False))
+            elif kind == "http":
+                from_api = index.find(source_group, edge.get("entry_api"))
+                to_api = None
+                if target_node["type"] == "service":
+                    # Prefer the explicit Inventory reference; the call-site path
+                    # is a fallback. Equal values are valid and do not add an edge.
+                    to_api = index.find(target_node["group"], edge.get("target_api") or edge.get("http_call"))
+                if from_api is None and to_api is None:
+                    continue
+                items.append(self._api_item(index, from_api, to_api, target_node["type"] == "external"))
+        if kind == "http" and target_node["type"] == "external":
+            # APIs of an outside target, seen in callers' outbound logs (#154). Rows do not say which caller sent
+            # them, so every caller's edge lists all of them. Log labels have no direction: given as request labels.
+            for api in self._outside_apis.get(target_node["label"], []):
+                items.append({"from_api": None, "to_api": api["sade.api_key"], "request_labels": list(api["sade.sensitive_labels"]),
+                              "response_labels": [], "estimated": True})
+        unique = {(i["from_api"] or "", i["to_api"] or ""): i for i in items}
+        return [unique[k] for k in sorted(unique)]
+
+    def _db_tables(self, inventory: Json, source: str, target: str) -> tuple[list[Json], list[str]]:
+        """Tables and estimated labels of a database edge, from the APIs' code db_access (chapter 10)."""
+        group = self.nodes[source].get("group")
+        tables: dict[tuple, set[str]] = {}
+        labels: set[str] = set()
+        for api in inventory["sade.apis"]:
+            if self.names.group(api["sade.service"]) != group or not api["sade.code"]:
+                continue
+            for access in api["sade.code"]["db_access"]:
+                if access["database"] != target:
+                    continue
+                operation = access["operation"]
+                for table in access["tables"] or []:
+                    tables.setdefault((table["name"], table.get("schema") or "", operation or ""), set()).add(api["sade.api_key"])
+                # write sends request fields, read returns response fields, unknown counts both
+                directions = {"read": {"response"}, "write": {"request"}}.get(operation, {"request", "response"})
+                labels |= {label for f in api["sade.fields"] if f["direction"] in directions for label in f["sensitive"]["labels"]}
+        rows = [
+            {"name": name, "schema": schema or None, "operation": operation or None, "by_api": sorted(by_api)}
+            for (name, schema, operation), by_api in sorted(tables.items())
+        ]
+        return rows, sorted(labels)
+
+    # ---- result -------------------------------------------------------------------------------
+
+    def build(self, inventory: Json, index: ApiIndex) -> Json:
+        self._outside_apis = {}
+        for api in inventory["sade.apis"]:
+            if api.get("sade.external_target"):
+                self._outside_apis.setdefault(api["sade.service"], []).append(api)
+        for name in self.names.all_display():
+            self._service(name)
+        db_access = self._add_code_edges()
+        self._add_log_edges(db_access)
+
+        sensitive_groups, exposed_groups, bypass_groups = set(), set(), set()
+        for api in inventory["sade.apis"]:
+            group = self.names.group(api["sade.service"])
+            if api["sade.sensitive_labels"]:
+                sensitive_groups.add(group)
+            if is_exposed(api):
+                exposed_groups.add(group)
+            if api["sade.gateway_bypass"] is True:
+                bypass_groups.add(group)
+        # a node Clients send a line to is an entrance, even a gateway with no APIs of its own
+        called_by_clients = {target for (source, target, _) in self.edges if self.nodes[source]["type"] == "clients"}
+
+        nodes = []
+        for node_id in sorted(self.nodes):
+            node = self.nodes[node_id]
+            if node["type"] == "service":
+                sources = self.names.sources(node["label"])
+                group = node["group"]
+                sensitive, bypass = group in sensitive_groups, group in bypass_groups
+                exposed = group in exposed_groups or node_id in called_by_clients
+            else:
+                sources = {s: s in node["sources"] for s in ("code", "spec", "log")}
+                sensitive = exposed = bypass = False
+            nodes.append(
+                {
+                    "id": node_id,
+                    "type": node["type"],
+                    "label": node["label"],
+                    "sources": sources,
+                    "hosts": sorted(node["hosts"]),
+                    "ips": sorted(node["ips"])[:IP_PREVIEW],
+                    "system": node["system"],
+                    "sensitive": sensitive,
+                    "exposed": exposed,
+                    "bypass": bypass,
+                    **({"client_origin": {
+                        **node["client_origin"],
+                        "partner_cidrs": sorted(node["client_origin"]["partner_cidrs"]),
+                        "reasons": sorted(node["client_origin"]["reasons"]),
+                        "ip_count": None if node["unknown_ip_total"] else len(node["ips"]),
+                        "ips_truncated": (None if node["client_origin"]["scope"] == "legacy" else
+                            node["unknown_ip_total"] or len(node["ips"]) > IP_PREVIEW),
+                        "ip_snapshot": self._ip_snapshot(node_id, node),
+                    }} if "client_origin" in node else {}),
+                }
+            )
+
+        edges = []
+        for (source, target, kind) in sorted(self.edges):
+            line = self.edges[(source, target, kind)]
+            tables, labels = self._db_tables(inventory, source, target) if kind == "database" else ([], [])
+            edges.append(
+                {
+                    "id": f"{source}->{target}#{kind}",
+                    "source": source,
+                    "target": target,
+                    "kind": kind,
+                    **line,
+                    "apis": [] if kind == "database" else self._edge_apis(index, source, target, kind),
+                    "tables": tables,
+                    "labels": labels,
+                    "labels_estimated": kind == "database",
+                }
+            )
+
+        return {
+            "sade.run_id": self.inputs.run_id,
+            "nodes": nodes,
+            "edges": edges,
+            "unresolved": [{"from": s, "kind": k, "count": c} for (s, k), c in sorted(self.unresolved.items())],
+            "layers": self._layers(nodes, edges),
+        }
+
+    @staticmethod
+    def _layers(nodes: list[Json], edges: list[Json]) -> Json:
+        def layer(edge_filter, source: str) -> Json:
+            chosen = [e for e in edges if edge_filter(e)]
+            node_ids = {n["id"] for n in nodes if n["sources"][source]}
+            node_ids |= {e["source"] for e in chosen} | {e["target"] for e in chosen}
+            return {"nodes": sorted(node_ids), "edges": [e["id"] for e in chosen]}
+
+        return {
+            "code": layer(lambda e: e["code"] is not None, "code"),
+            "spec": {"nodes": sorted(n["id"] for n in nodes if n["type"] == "service" and n["sources"]["spec"]), "edges": []},
+            "log": layer(lambda e: e["observed"], "log"),
+        }
+
+

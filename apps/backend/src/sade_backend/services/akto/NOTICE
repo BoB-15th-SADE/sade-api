@@ -1,0 +1,15 @@
+Akto tests-library templates
+
+Source:    https://github.com/akto-api-security/tests-library
+Commit:    dae6f9e363a25bb7d1bc52526d6e90ff3ce9069b
+Fetched:   2026-11-09
+License:   MIT (see LICENSE in this folder, copied unchanged)
+
+Every *.yaml / *.yml file and every remediation/*.md file in this folder is copied unchanged from that
+commit, under its original path. SADE reads them as data (PyYAML safe_load) and never runs them;
+services/akto_adapter.py judges them against what SADE observes.
+
+Chosen: templates whose execute step sends the original request unchanged (no modify/add/delete steps),
+and templates whose only change is the URL path (modify_url, optionally follow_redirect). The latter are
+judged as "an observed request to that path got the response code the template expects".
+Templates that change the method, headers, body or parameters are not included.

@@ -1,0 +1,464 @@
+"""Read source blobs from one immutable GitHub commit."""
+
+import base64
+import fnmatch
+import hashlib
+import io
+import posixpath
+import re
+import tarfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from urllib.parse import quote, urlparse
+
+import httpx
+import yaml
+
+from sade_common import routing_declaration
+
+from sade_code_worker import node_sources
+
+BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
+CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
+
+
+def _read_order(path: str) -> tuple[int, str]:
+    """Settings and build files first, then Java, then the rest (specs, gateway files): a size limit cuts the least needed."""
+    name = PurePosixPath(path).name
+    if name in {"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} or (
+            name.startswith(("application", "bootstrap")) and name.endswith((".yml", ".yaml", ".properties"))):
+        return 0, path
+    return (1 if name.endswith(".java") else 2), path
+
+
+def _skipped_issue(skipped: list[str]) -> list[dict[str, str]]:
+    if not skipped:
+        return []
+    return [{"code": "SOURCE_LIMIT", "at": "/repo",
+             "detail": f"{len(skipped)} file(s) over the remaining size limit were skipped, first {skipped[0]}"}]
+
+
+@dataclass(frozen=True)
+class SourceSnapshot:
+    repo: str
+    url: str
+    commit: str
+    scan_root: str | None
+    files: dict[str, str]
+    issues: list[dict[str, str]] = field(default_factory=list)
+    blob_shas: dict[str, str] = field(default_factory=dict)
+    # files only the Node.js phase read (node_sources.plan) and that phase's own read issues: a scan without a
+    # Node.js backend leaves both out, so its input is exactly what the Spring file selection reads
+    node_paths: frozenset[str] = frozenset()
+    node_issues: list[dict[str, str]] = field(default_factory=list)
+
+
+class GitHubSourceReader:
+    def __init__(
+        self,
+        api_base_url: str,
+        token: str,
+        *,
+        client: httpx.Client | None = None,
+        max_files: int = 2000,
+        max_bytes: int = 20_000_000,
+        max_tree_requests: int = 1000,
+    ) -> None:
+        parsed = urlparse(api_base_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("GitHub API base URL must be HTTPS with a host")
+        self.base = api_base_url.rstrip("/")
+        self.token = token
+        self._owns_client = client is None
+        self.client = client or httpx.Client(timeout=20, follow_redirects=False)
+        self.max_files = max_files
+        self.max_bytes = max_bytes
+        self.max_tree_requests = max_tree_requests
+
+    def close(self) -> None:
+        if self._owns_client:
+            self.client.close()
+
+    def _get(self, path: str) -> dict:
+        response = self.client.get(
+            self.base + path,
+            headers={**({"Authorization": f"Bearer {self.token}"} if self.token else {}),
+                     "Accept": "application/vnd.github+json"},
+        )
+        response.raise_for_status()
+        if response.is_redirect:
+            raise ValueError("GitHub API redirect refused")
+        return response.json()
+
+    @staticmethod
+    def _repo_path(repo: str) -> str:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            raise ValueError("repository must be owner/name")
+        owner, name = repo.split("/")
+        return f"/repos/{quote(owner)}/{quote(name)}"
+
+    def resolve_branch(self, repo: str, branch: str) -> str:
+        if not branch or branch.startswith("/") or ".." in branch:
+            raise ValueError("invalid branch")
+        result = self._get(f"{self._repo_path(repo)}/commits/{quote(branch, safe='')}")
+        sha = result.get("sha", "")
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", sha):
+            raise ValueError("GitHub returned an invalid commit SHA")
+        return sha.lower()
+
+    def list_file_commits(self, repo: str, commit: str, path: str) -> tuple[list[dict], bool]:
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            raise ValueError("invalid commit SHA")
+        if path.startswith("/") or ".." in PurePosixPath(path).parts:
+            raise ValueError("invalid source path")
+        result = self._get(f"{self._repo_path(repo)}/commits?sha={commit}&path={quote(path, safe='')}&per_page=100")
+        if not isinstance(result, list):
+            raise ValueError("GitHub returned invalid commit history")
+        return result, len(result) < 100
+
+    def read_file_at_commit(self, repo: str, path: str, commit: str) -> str | None:
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            raise ValueError("invalid commit SHA")
+        if path.startswith("/") or ".." in PurePosixPath(path).parts:
+            raise ValueError("invalid source path")
+        try:
+            result = self._get(f"{self._repo_path(repo)}/contents/{quote(path, safe='/')}?ref={commit}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        if not isinstance(result, dict) or result.get("encoding") != "base64":
+            return None
+        try:
+            raw = base64.b64decode(result["content"], validate=False)
+            return raw.decode("utf-8") if len(raw) <= self.max_bytes else None
+        except (KeyError, ValueError, UnicodeDecodeError):
+            return None
+
+    def file_status_at_commit(self, repo: str, path: str, commit: str) -> str | None:
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            raise ValueError("invalid commit SHA")
+        result = self._get(f"{self._repo_path(repo)}/commits/{commit}")
+        return next((item.get("status") for item in result.get("files", [])
+                     if item.get("filename") == path), None)
+
+    @staticmethod
+    def _wanted(path: str, scan_root: str | None) -> bool:
+        if path in {".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", *routing_declaration.NAMES}:
+            return True
+        name = PurePosixPath(path).name
+        components = PurePosixPath(path).parts
+        if any(part in {"target", "build", ".gradle", ".git", "node_modules", "src/test"} for part in components):
+            return False
+        if "/src/test/" in f"/{path}/":
+            return False
+        within_root = not scan_root or path == scan_root or path.startswith(scan_root.rstrip("/") + "/")
+        if name in {"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml",
+                    "compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml",
+                    "docker-compose.override.yml", ".env"}:
+            return True
+        if name == "Dockerfile" or name.endswith(".Dockerfile"):
+            return True
+        if not within_root:
+            return False
+        if name in {BUILD_EVIDENCE_FILE, CI_INPUT_FILE}:
+            return True
+        if path.endswith(".java") and "/src/main/java/" in f"/{path}":
+            return True
+        if name.endswith(".json") and re.search(r"openapi|swagger|api", name, re.IGNORECASE):
+            return True      # OpenAPI specs a code generator turns into controller interfaces at build time
+        if name in {"pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}:
+            return True
+        if name.startswith("application") and name.endswith((".yml", ".yaml", ".properties")):
+            return True
+        if "/META-INF/" in f"/{path}" and (name == "spring.factories" or name.endswith(".imports")):
+            return True      # auto-configurations that turn on controllers outside the component scan
+        if name.endswith((".conf", ".conf.template", ".nginx")):
+            return True      # nginx gateway routes (location + proxy_pass)
+        return name.endswith((".env", ".properties", ".yml", ".yaml"))
+
+    @staticmethod
+    def _declared_patterns(files: dict[str, str], declaration: str | None) -> list[str]:
+        """Gateway file globs of the scan request's declaration, else of the repository's sade-routing.yml: read
+        whatever their names, since the declaration exists for files the usual name search misses."""
+        if declaration is None:
+            declaration = next((files[name] for name in routing_declaration.NAMES if name in files), None)
+        if declaration is None:
+            return []
+        doc, _ = routing_declaration.parse(declaration)
+        return routing_declaration.patterns(routing_declaration.validate(doc)[1]) if doc is not None else []
+
+    @staticmethod
+    def _referenced_files(files: dict[str, str]) -> set[str]:
+        referenced: set[str] = set()
+        for path, content in files.items():
+            if PurePosixPath(path).name not in {
+                "compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml",
+                "compose.override.yml", "compose.override.yaml",
+                "docker-compose.override.yml", "docker-compose.override.yaml",
+            }:
+                continue
+            try:
+                spec = yaml.safe_load(content) or {}
+            except yaml.YAMLError:
+                continue
+            if not isinstance(spec, dict) or not isinstance(spec.get("services"), dict):
+                continue
+            for service in spec["services"].values():
+                if not isinstance(service, dict):
+                    continue
+                env_files = service.get("env_file") or []
+                if not isinstance(env_files, list):
+                    env_files = [env_files]
+                build = service.get("build")
+                refs = [ref.get("path") if isinstance(ref, dict) else ref for ref in env_files]
+                if isinstance(build, dict) and build.get("dockerfile"):
+                    refs.append(posixpath.join(str(build.get("context") or "."), str(build["dockerfile"])))
+                for ref in refs:
+                    if isinstance(ref, str) and not ref.startswith("/"):
+                        candidate = posixpath.normpath(posixpath.join(posixpath.dirname(path), ref))
+                        if not candidate.startswith("../"):
+                            referenced.add(candidate)
+        return referenced
+
+    @staticmethod
+    def _node_phase(paths: list[str], scan_root: str | None, files: dict[str, str],
+                    fetch: Callable[[str, list, list], bool]) -> tuple[frozenset[str], list[dict[str, str]]]:
+        """Node.js files after the Spring selection (node_sources): their limit and read issues are kept apart."""
+        added: set[str] = set()
+        issues: list[dict[str, str]] = []
+        skipped: list[str] = []
+
+        def read(path: str) -> str | bool | None:
+            if path in files:
+                return files[path]
+            if not fetch(path, issues, skipped):
+                return None
+            if path not in files:
+                return False
+            added.add(path)
+            return files[path]
+
+        node_sources.plan(paths, scan_root, read)
+        return frozenset(added), [*issues, *_skipped_issue(skipped)]
+
+    def _public_archive(self, repo: str, commit: str, scan_root: str | None,
+                        on_progress: Callable[[float], None] | None = None,
+                        declaration: str | None = None) -> SourceSnapshot | None:
+        response = self.client.get(self.base + f"{self._repo_path(repo)}/tarball/{commit}")
+        if response.status_code != 302:
+            response.raise_for_status()
+            return None
+        location = response.headers.get("location", "")
+        parsed = urlparse(location)
+        if (parsed.scheme != "https" or parsed.hostname != "codeload.github.com"
+                or parsed.username or parsed.password or not parsed.path.startswith("/" + repo + "/")):
+            return None
+        limit = self.max_bytes * 4
+        with self.client.stream("GET", location) as download:
+            download.raise_for_status()
+            archive_bytes = bytearray()
+            length_header = download.headers.get("content-length", "")
+            expected_bytes = int(length_header) if length_header.isdigit() else 0
+            for chunk in download.iter_bytes():
+                archive_bytes.extend(chunk)
+                if len(archive_bytes) > limit:
+                    return None
+                if on_progress and expected_bytes:
+                    on_progress(min(0.2, 0.2 * len(archive_bytes) / expected_bytes))
+        if on_progress:
+            on_progress(0.2)
+        files: dict[str, str] = {}
+        blob_shas: dict[str, str] = {}
+        issues: list[dict[str, str]] = []
+        total = 0
+        try:
+            with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+                members = {}
+                for member in archive:
+                    _, _, path = member.name.partition("/")
+                    if (not path or path.startswith("/") or ".." in PurePosixPath(path).parts
+                            or not member.isfile()):
+                        continue
+                    members[path] = member
+                    if len(members) > self.max_files * 20:
+                        return None
+
+                def fetch(path: str, issues: list = issues, skipped: list | None = None) -> bool:
+                    nonlocal total
+                    skipped = legacy_skipped if skipped is None else skipped
+                    member = members[path]
+                    if len(files) >= self.max_files:
+                        issues.append({"code": "SOURCE_LIMIT", "at": "/repo", "detail": f"Source limit reached at {path}"})
+                        return False
+                    if member.size > self.max_bytes - total:
+                        skipped.append(path)
+                        return True
+                    source = archive.extractfile(member)
+                    if source is None:
+                        return True
+                    raw = source.read(self.max_bytes - total + 1)
+                    if len(raw) > self.max_bytes - total:
+                        skipped.append(path)
+                        return True
+                    if raw.startswith(b"version https://git-lfs.github.com/spec/v1"):
+                        issues.append({"code": "GIT_LFS_POINTER", "at": "/repo",
+                                       "detail": f"Git LFS object is unavailable: {path}"})
+                        return True
+                    try:
+                        files[path] = raw.decode("utf-8")
+                    except UnicodeDecodeError:
+                        issues.append({"code": "SOURCE_ENCODING", "at": "/repo",
+                                       "detail": f"Cannot decode UTF-8: {path}"})
+                        return True
+                    total += len(raw)
+                    blob_shas[path] = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                    return True
+
+                skipped: list[str] = []
+                legacy_skipped = skipped
+                wanted = sorted((path for path in members if self._wanted(path, scan_root)), key=_read_order)
+                for index, path in enumerate(wanted, 1):
+                    if not fetch(path):
+                        break
+                    if on_progress:
+                        on_progress(0.2 + 0.75 * index / len(wanted))
+                for path in sorted(self._referenced_files(files)):
+                    if path in members and path not in files and not fetch(path):
+                        break
+                patterns = self._declared_patterns(files, declaration)
+                for path in sorted(members):
+                    if (path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+                            and not fetch(path)):
+                        break
+                issues.extend(_skipped_issue(skipped))
+                node_paths, node_issues = self._node_phase(sorted(members), scan_root, files, fetch)
+                if on_progress:
+                    on_progress(1.0)
+                return SourceSnapshot(repo, f"https://github.com/{repo}", commit.lower(), scan_root,
+                                      files, issues, blob_shas, node_paths, node_issues)
+        except tarfile.TarError:
+            return None
+
+    def read(self, repo: str, commit: str, scan_root: str | None = None,
+             *, on_progress: Callable[[float], None] | None = None,
+             declaration: str | None = None) -> SourceSnapshot:
+        """declaration: routing YAML entered with the scan; the files it names are read too."""
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            raise ValueError("invalid commit SHA")
+        if scan_root in {"", ".", "./"}:
+            scan_root = None
+        if scan_root and (scan_root.startswith("/") or ".." in PurePosixPath(scan_root).parts):
+            raise ValueError("scan_root must be a repository-relative path")
+        if not self.token and self.base == "https://api.github.com":
+            archived = self._public_archive(repo, commit, scan_root, on_progress, declaration)
+            if archived is not None:
+                return archived
+        prefix = self._repo_path(repo)
+        tree_sha = self._get(f"{prefix}/git/commits/{commit}")["tree"]["sha"]
+        tree = self._get(f"{prefix}/git/trees/{tree_sha}?recursive=1")
+        issues: list[dict[str, str]] = []
+        tree_entries = tree.get("tree", [])
+        if tree.get("truncated"):
+            # GitHub can truncate a recursive response. Walk each subtree to avoid
+            # silently treating that partial response as the whole repository.
+            tree_entries = []
+            pending = [("", tree_sha)]
+            requests = 0
+            while pending and requests < self.max_tree_requests:
+                parent, sha = pending.pop()
+                subtree = self._get(f"{prefix}/git/trees/{sha}")
+                requests += 1
+                if subtree.get("truncated"):
+                    issues.append({"code": "GITHUB_TREE_TRUNCATED", "at": "/repo",
+                                   "detail": f"GitHub tree response was truncated at {parent or '/'}"})
+                    continue
+                for entry in subtree.get("tree", []):
+                    path = posixpath.join(parent, entry["path"])
+                    if entry.get("type") == "tree":
+                        pending.append((path, entry["sha"]))
+                    else:
+                        tree_entries.append({**entry, "path": path})
+            if pending:
+                issues.append({"code": "GITHUB_TREE_LIMIT", "at": "/repo",
+                               "detail": "GitHub tree traversal request limit reached"})
+        if on_progress:
+            on_progress(0.1)
+        files: dict[str, str] = {}
+        blob_shas: dict[str, str] = {}
+        total = 0
+        entries = {entry.get("path", ""): entry for entry in tree_entries if entry.get("type") == "blob"}
+        for entry in tree_entries:
+            path = str(entry.get("path", ""))
+            if entry.get("type") == "commit" and (not scan_root or path == scan_root or
+                                                    path.startswith(scan_root.rstrip("/") + "/")):
+                issues.append({"code": "SUBMODULE_UNREADABLE", "at": "/repo",
+                               "detail": f"Git submodule is not scanned: {path}"})
+
+        def fetch(entry: dict, issues: list = issues, skipped: list | None = None) -> bool:
+            nonlocal total
+            skipped = legacy_skipped if skipped is None else skipped
+            path = entry.get("path", "")
+            if entry.get("mode") in {"120000", "160000"}:
+                issues.append({"code": "UNREADABLE_SOURCE", "at": "/repo", "detail": f"Unsupported Git entry: {path}"})
+                return True
+            size = entry.get("size") or 0
+            if len(files) >= self.max_files:
+                issues.append({"code": "SOURCE_LIMIT", "at": "/repo", "detail": f"Source limit reached at {path}"})
+                return False
+            if total + size > self.max_bytes:
+                skipped.append(path)
+                return True
+            blob = self._get(f"{prefix}/git/blobs/{entry['sha']}")
+            if blob.get("encoding") != "base64":
+                issues.append({"code": "UNREADABLE_SOURCE", "at": "/repo", "detail": f"Unsupported blob encoding: {path}"})
+                return True
+            raw = base64.b64decode(blob["content"], validate=False)
+            if raw.startswith(b"version https://git-lfs.github.com/spec/v1"):
+                issues.append({"code": "GIT_LFS_POINTER", "at": "/repo",
+                               "detail": f"Git LFS object is unavailable: {path}"})
+                return True
+            if total + len(raw) > self.max_bytes:
+                skipped.append(path)
+                return True
+            try:
+                files[path] = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                issues.append({"code": "SOURCE_ENCODING", "at": "/repo", "detail": f"Cannot decode UTF-8: {path}"})
+                return True
+            total += len(raw)
+            blob_shas[path] = entry["sha"]
+            return True
+
+        skipped: list[str] = []
+        legacy_skipped = skipped
+        wanted = sorted((entry for entry in entries.values() if self._wanted(entry["path"], scan_root)),
+                        key=lambda entry: _read_order(entry["path"]))
+        for index, entry in enumerate(wanted, 1):
+            if not fetch(entry):
+                break
+            if on_progress:
+                on_progress(0.1 + 0.85 * index / len(wanted))
+        for path in sorted(self._referenced_files(files)):
+            if path in entries and path not in files and not fetch(entries[path]):
+                break
+        patterns = self._declared_patterns(files, declaration)
+        for path in sorted(entries):
+            if path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns) and not fetch(entries[path]):
+                break
+        issues.extend(_skipped_issue(skipped))
+        node_paths, node_issues = self._node_phase(
+            sorted(entries), scan_root, files,
+            lambda path, issues, skipped: fetch(entries[path], issues, skipped))
+        if on_progress:
+            on_progress(1.0)
+        parsed = urlparse(self.base)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        repo_url = f"{origin}/{repo}"
+        if parsed.hostname == "api.github.com":
+            repo_url = f"https://github.com/{repo}"
+        elif parsed.hostname and parsed.hostname.startswith("api.") and parsed.hostname.endswith(".ghe.com"):
+            repo_url = f"https://{parsed.hostname[4:]}/{repo}"
+        return SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
+                              node_paths, node_issues)

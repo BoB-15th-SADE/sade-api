@@ -1,0 +1,232 @@
+# SADE v2: docker compose up --build
+#   https://localhost/  dashboard (frontend proxies /api to backend)
+# Host ports: frontend (dashboard) and vector (syslog 6514 TLS; plain syslog 1514). The dashboard and plain syslog are
+# published on this server only unless .env says otherwise. Copy .env.example to .env, set SADE_SYSLOG_HOST first and
+# change the passwords outside development.
+name: sade
+
+x-python-app: &python-app
+  environment: &python-env
+    SADE_DATABASE_URL: postgresql://${POSTGRES_USER:-sade}:${POSTGRES_PASSWORD:-sade-dev}@postgres:5432/${POSTGRES_DB:-sade}
+    SADE_CLICKHOUSE_URL: http://clickhouse:8123
+    CLICKHOUSE_DB: ${CLICKHOUSE_DB:-sade}
+    CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sade}
+    CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sade-dev}
+    # Days ClickHouse keeps sade.logs rows; backend applies it at start.
+    SADE_LOG_RETENTION_DAYS: ${SADE_LOG_RETENTION_DAYS:-30}
+    SADE_LOG_DAILY_RETENTION_DAYS: ${SADE_LOG_DAILY_RETENTION_DAYS:-400}
+    SADE_SECRET_KEY: ${SADE_SECRET_KEY:?Set SADE_SECRET_KEY in .env}
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    command: ["python", "-m", "sade_common.migrate", "/workspace/db/postgres/migrations"]
+    environment:
+      SADE_DATABASE_URL: postgresql://${POSTGRES_USER:-sade}:${POSTGRES_PASSWORD:-sade-dev}@postgres:5432/${POSTGRES_DB:-sade}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    ports:
+      # This server only by default; set SADE_HTTPS_BIND=0.0.0.0 in .env when other PCs open the dashboard.
+      - "${SADE_HTTPS_BIND:-127.0.0.1}:${SADE_HTTPS_PORT:-8443}:443"
+    volumes:
+      - nginx-certs:/etc/nginx/certs
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    <<: *python-app
+    environment:
+      <<: *python-env
+      # Shown on the syslog connection screen: the name the certificate is issued for and the published port.
+      SADE_SYSLOG_HOST: ${SADE_SYSLOG_HOST:-localhost}
+      SADE_SYSLOG_PORT: ${SADE_SYSLOG_PORT:-6514}
+      # Plain syslog (no TLS) for internal networks, off unless turned on in the dashboard: where it is published.
+      SADE_SYSLOG_PLAIN_BIND: ${SADE_SYSLOG_PLAIN_BIND:-127.0.0.1}
+      SADE_SYSLOG_PLAIN_PORT: ${SADE_SYSLOG_PLAIN_PORT:-1514}
+      # name=IP pairs added to /etc/hosts (deploy/scripts/extra-hosts.sh): the Kafka check connects from here.
+      SADE_EXTRA_HOSTS: ${SADE_EXTRA_HOSTS:-}
+      # Exact internal OpenAPI JSON URLs the Specifications screen may import. Empty disables URL imports.
+      SADE_SPEC_FETCH_ALLOWED_URLS: ${SADE_SPEC_FETCH_ALLOWED_URLS:-}
+      # Exact HTML directory URLs for batch import. The public list requires HTTPS and public DNS addresses.
+      SADE_SPEC_FETCH_ALLOWED_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_DIRECTORIES:-}
+      SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES:-}
+      # Zone of log times without one for a Kafka or syslog source that sets none (same value vector reads).
+      SADE_LOG_TIMEZONE: ${SADE_LOG_TIMEZONE:-Asia/Seoul}
+      # AI execution is opt-in from the dashboard. No key is required to browse stored results.
+      SADE_AI_FREE_ONLY: ${SADE_AI_FREE_ONLY:-1}
+      SADE_AI_GEMINI_KEY: ${SADE_AI_GEMINI_KEY:-}
+      SADE_EVIDENCE_REVIEWERS: ${SADE_EVIDENCE_REVIEWERS:-}
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    entrypoint: ["sh", "/opt/sade-scripts/extra-hosts.sh"]
+    # The image's CMD again: an entrypoint set here drops it.
+    command: ["uvicorn", "sade_backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+    expose:
+      - "8000"
+    volumes:
+      - ./deploy/scripts:/opt/sade-scripts:ro
+      # backend writes the generated vector files (mappings, syslog/kafka sources) from what is saved in the dashboard.
+      - vector-mapping:/var/lib/sade/vector-mapping
+      # Public certificate only, offered for download to syslog senders.
+      - syslog-certs:/var/lib/sade/syslog-certs:ro
+      # Kafka TLS/SASL secrets entered in the dashboard (password, PEM files). Never in PostgreSQL or the generated
+      # vector files; only backend and vector mount this volume (services/kafka_security.py).
+      - kafka-secrets:/var/lib/sade/kafka-secrets
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      syslog-certs:
+        condition: service_completed_successfully
+
+  code-worker:
+    <<: *python-app
+    build:
+      context: .
+      dockerfile: apps/code-worker/Dockerfile
+
+  analysis-worker:
+    <<: *python-app
+    environment:
+      <<: *python-env
+      # A path segment with more different values than this under the same service, method and leading path is an
+      # ID ({id}) even when it does not look like one (cus_NffrFeUfNV2Hib). log_analysis/aggregate.py.
+      SADE_LOG_ID_MIN_VALUES: ${SADE_LOG_ID_MIN_VALUES:-20}
+      # Services whose API paths the Mapper compares without case (comma separated, * = all). Empty: case counts.
+      SADE_PATH_CASE_INSENSITIVE_SERVICES: ${SADE_PATH_CASE_INSENSITIVE_SERVICES:-}
+      # true: a declared `{param}` in the last position also takes longer log paths. mapping/paths.py.
+      SADE_PATH_LAST_PARAM_MATCHES_REST: ${SADE_PATH_LAST_PARAM_MATCHES_REST:-false}
+    build:
+      context: .
+      dockerfile: apps/analysis-worker/Dockerfile
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sade}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sade-dev}
+      POSTGRES_DB: ${POSTGRES_DB:-sade}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-sade}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sade}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sade-dev}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      # Runs only when the data volume is empty (first start).
+      - ./db/clickhouse/migrations:/docker-entrypoint-initdb.d:ro
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Self-signed certificate for syslog over TLS, made for SADE_SYSLOG_HOST (deploy/scripts/syslog-cert.sh): made on
+  # first start and again whenever SADE_SYSLOG_HOST changes. An IP address goes in as IP: and DNS:. To use your own,
+  # put server.crt/server.key in the syslog-certs volume: a certificate SADE did not make is left alone.
+  # Runs on the backend image, which already has openssl: nothing is downloaded at start, so an install without
+  # internet access starts too (the image is built or pulled beforehand, like the others).
+  syslog-certs:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    entrypoint: []
+    restart: "no"
+    command: ["sh", "/opt/sade-scripts/syslog-cert.sh"]
+    environment:
+      SADE_SYSLOG_HOST: ${SADE_SYSLOG_HOST:-localhost}
+    volumes:
+      - syslog-certs:/certs
+      - ./deploy/scripts:/opt/sade-scripts:ro
+
+  # CSV rows from backend, syslog (6514 TLS; 1514 plain when turned on) and Kafka → mapping → normalize → mask → ClickHouse. Config: deploy/vector/
+  # (one file per component) plus the files backend generates. --watch-config reloads when they change.
+  vector:
+    image: timberio/vector:0.43.1-alpine
+    # deploy/scripts/extra-hosts.sh adds SADE_EXTRA_HOSTS to /etc/hosts, then runs vector.
+    entrypoint: ["sh", "/opt/sade-scripts/extra-hosts.sh", "/usr/local/bin/vector"]
+    command: ["--config-dir", "/etc/vector", "--config-dir", "/etc/vector-mapping", "--watch-config"]
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-sade}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sade}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sade-dev}
+      # Zone of log times written without one (deploy/vector/vector.yaml). Stored times are UTC either way.
+      SADE_LOG_TIMEZONE: ${SADE_LOG_TIMEZONE:-Asia/Seoul}
+      # Same retention as backend: rows older than this are not stored (transforms/normalize.yaml).
+      SADE_LOG_RETENTION_DAYS: ${SADE_LOG_RETENTION_DAYS:-30}
+      SADE_EXTRA_HOSTS: ${SADE_EXTRA_HOSTS:-}
+    ports:
+      - "${SADE_SYSLOG_PORT:-6514}:6514"
+      # Plain syslog (TCP and UDP, no TLS), listened to only when turned on in the dashboard. Published on this
+      # server only by default; to receive from other servers set SADE_SYSLOG_PLAIN_BIND=0.0.0.0 and
+      # SADE_SYSLOG_PLAIN_PORT=514 in .env, on an internal network only.
+      - "${SADE_SYSLOG_PLAIN_BIND:-127.0.0.1}:${SADE_SYSLOG_PLAIN_PORT:-1514}:1514/tcp"
+      - "${SADE_SYSLOG_PLAIN_BIND:-127.0.0.1}:${SADE_SYSLOG_PLAIN_PORT:-1514}:1514/udp"
+    volumes:
+      - ./deploy/scripts:/opt/sade-scripts:ro
+      - ./deploy/vector:/etc/vector:ro
+      - vector-mapping:/etc/vector-mapping:ro
+      - vector-data:/var/lib/vector
+      - syslog-certs:/etc/vector-certs:ro
+      - kafka-secrets:/etc/vector-kafka-secrets:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8686/health || exit 1"]
+      interval: 5s
+      retries: 12
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      syslog-certs:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  clickhouse-data:
+  nginx-certs:
+  vector-mapping:
+  vector-data:
+  syslog-certs:
+  kafka-secrets:

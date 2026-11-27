@@ -1,0 +1,116 @@
+[
+ {
+  "name": "@timestamp",
+  "description": "Time of the request",
+  "group": "required",
+  "needs": "first_seen, last_seen and the window use the upload time"
+ },
+ {
+  "name": "service.name",
+  "description": "Service that handled the request",
+  "group": "required",
+  "needs": "APIs and flows have no service"
+ },
+ {
+  "name": "http.request.method",
+  "description": "HTTP method (e.g. GET, POST)",
+  "group": "required",
+  "needs": "the API list can be empty"
+ },
+ {
+  "name": "url.path",
+  "description": "Request path without host or query string",
+  "group": "required",
+  "needs": "the API list can be empty"
+ },
+ {
+  "name": "host.name",
+  "description": "Server or container that wrote the log",
+  "group": "host",
+  "needs": "services have no host"
+ },
+ {
+  "name": "client.ip",
+  "description": "IP address of the caller",
+  "group": "flow",
+  "needs": "client IPs are missing from Flows"
+ },
+ {
+  "name": "network.forwarded_ip",
+  "description": "Original client IP passed on by a proxy (X-Forwarded-For)",
+  "group": "flow",
+  "needs": "forwarded client IPs are missing from Flows"
+ },
+ {
+  "name": "network.direction",
+  "description": "Request direction (inbound: received, outbound: sent by the service)",
+  "group": "flow",
+  "needs": "calls between services need trace IDs instead"
+ },
+ {
+  "name": "destination.address",
+  "description": "Destination of an outbound call (host or service)",
+  "group": "flow",
+  "needs": "calls to other services, databases and external hosts are missing"
+ },
+ {
+  "name": "trace.id",
+  "description": "ID shared by every step of one request",
+  "group": "flow",
+  "needs": "calls can be found only from direction and destination"
+ },
+ {
+  "name": "span.id",
+  "description": "ID of this step within the trace",
+  "group": "flow",
+  "needs": "calls can be found only from direction and destination"
+ },
+ {
+  "name": "parent.id",
+  "description": "Span ID of the step that called this one",
+  "group": "flow",
+  "needs": "calls can be found only from direction and destination"
+ },
+ {
+  "name": "event.category",
+  "description": "Log category (e.g. web, database)",
+  "group": "class",
+  "needs": ""
+ },
+ {
+  "name": "service.type",
+  "description": "Role of the service (e.g. gateway)",
+  "group": "class",
+  "needs": "gateway logs are recognized only by having a destination"
+ },
+ {
+  "name": "http.response.status_code",
+  "description": "HTTP response code (e.g. 200, 404)",
+  "group": "detail",
+  "needs": "status counts are empty"
+ },
+ {
+  "name": "http.request.id",
+  "description": "Request ID set by the app or proxy",
+  "group": "detail",
+  "needs": "the same request in two logs is matched by trace IDs only"
+ },
+ {
+  "name": "destination.port",
+  "description": "Destination port (identifies database calls)",
+  "group": "detail",
+  "needs": "database calls are recognized by name only"
+ },
+ {
+  "name": "http.request.body.content",
+  "description": "Request body (masked before storage)",
+  "group": "body",
+  "needs": ""
+ },
+ {
+  "name": "http.response.body.content",
+  "description": "Response body (masked before storage)",
+  "group": "body",
+  "needs": ""
+ }
+]

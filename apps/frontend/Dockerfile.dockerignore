@@ -1,0 +1,8 @@
+# Used instead of the root .dockerignore when building apps/frontend/Dockerfile (BuildKit).
+**
+!apps/frontend/
+!apps/frontend/**
+apps/frontend/node_modules/
+apps/frontend/dist/
+!deploy/nginx/
+!deploy/nginx/**

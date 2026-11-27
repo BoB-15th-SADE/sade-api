@@ -1,0 +1,117 @@
+# kafka → 19필드 스키마 변환 (대시보드 매핑 구조).
+# 고정: JSON 파싱, 기간 필터, 본문 파싱 (JSON / nginx / apache).
+# 생성: aliases 테이블 — 대시보드에서 규칙 저장 → backend가 이 파일을 생성.
+# 기간 필터: SADE_KAFKA_FROM / SADE_KAFKA_UNTIL 환경변수. 기간 밖 메시지는 버림 (offset은 커밋됨).
+type: remap
+inputs:
+  - kafka
+drop_on_abort: true
+source: |
+  _d = {"@timestamp": .timestamp}
+
+  b = null
+  msg = strip_whitespace(to_string(.message) ?? "")
+  j, jerr = parse_json(msg)
+  if jerr == null && is_object(j) {
+    b = j
+  } else {
+    n, nerr = parse_nginx_log(msg, "combined")
+    if nerr == null {
+      b = {"@timestamp": n.timestamp, "request": n.request,
+           "http.response.status_code": n.status, "client.ip": n.client}
+    } else {
+      a, aerr = parse_apache_log(msg, "common")
+      if aerr == null {
+        b = {"@timestamp": a.timestamp, "http.request.method": a.method,
+             "url.path": a.path, "http.response.status_code": a.status, "client.ip": a.host}
+      }
+    }
+  }
+  if !is_object(b) { abort }
+  b = object!(b)
+
+  from = get_env_var("SADE_KAFKA_FROM") ?? ""
+  until = get_env_var("SADE_KAFKA_UNTIL") ?? ""
+  if from != "" || until != "" {
+    t = .timestamp
+    raw = b."@timestamp"
+    if raw == null { raw = b.timestamp }
+    if raw == null { raw = b.time }
+    p = parse_timestamp(to_string(raw) ?? "", "%+") ?? null
+    if p != null { t = p }
+    ms = to_unix_timestamp(timestamp(t) ?? now(), unit: "milliseconds")
+    if from != "" && ms < to_unix_timestamp(parse_timestamp!(from, "%+"), unit: "milliseconds") { abort }
+    if until != "" && ms >= to_unix_timestamp(parse_timestamp!(until, "%+"), unit: "milliseconds") { abort }
+  }
+
+  req = b."http.request.body.content"
+  if req == null { req = get(b, ["http", "request", "body", "content"]) ?? null }
+  if req == null { req = b.request_body }
+  if req == null { req = b.req_body }
+  res = b."http.response.body.content"
+  if res == null { res = get(b, ["http", "response", "body", "content"]) ?? null }
+  if res == null { res = b.response_body }
+  if res == null { res = b.resp_body }
+
+  f = flatten(b)
+  aliases = {
+    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime"],
+    "event.category": ["event.category", "category"],
+    "service.name": ["service.name", "service", "service_name", "app", "application"],
+    "service.type": ["service.type", "service_type"],
+    "network.direction": ["network.direction", "direction"],
+    "trace.id": ["trace.id", "trace_id", "traceId", "traceid"],
+    "span.id": ["span.id", "span_id", "spanId"],
+    "parent.id": ["parent.id", "parent_id", "parentSpanId", "parent_span_id"],
+    "http.request.id": ["http.request.id", "request_id", "requestId", "req_id"],
+    "destination.address": ["destination.address", "destination", "upstream", "upstream_addr", "dest"],
+    "destination.port": ["destination.port", "destination_port", "upstream_port", "dest_port"],
+    "http.request.method": ["http.request.method", "method", "request_method", "http_method"],
+    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url"],
+    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status"],
+    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip"],
+    "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for"],
+    "host.name": ["host.name", "hostname", "host"]
+  }
+  out = {}
+  for_each(aliases) -> |field, keys| {
+    vals = []
+    for_each(keys) -> |_i, k| {
+      vals = push(vals, get(f, [k]) ?? null)
+    }
+    vals = compact(vals)
+    if length(vals) > 0 {
+      out = set!(out, [field], vals[0])
+    }
+  }
+
+  if out."url.path" == null && is_string(f.request) {
+    parts = split(string!(f.request), " ")
+    if length(parts) >= 2 {
+      out."http.request.method" = parts[0]
+      out."url.path" = parts[1]
+    }
+  }
+  if is_string(out."network.forwarded_ip") {
+    parts = split(string!(out."network.forwarded_ip"), ",")
+    out."network.forwarded_ip" = strip_whitespace(to_string(parts[0]))
+  }
+  if is_string(out."destination.address") && out."destination.port" == null {
+    m = parse_regex(string!(out."destination.address"), r'^(?P<h>[^:\[\]/]+):(?P<p>\d+)$') ?? null
+    if is_object(m) {
+      out."destination.address" = m.h
+      out."destination.port" = m.p
+    }
+  }
+  if req != null {
+    if is_object(req) || is_array(req) { req = encode_json(req) }
+    out."http.request.body.content" = req
+  }
+  if res != null {
+    if is_object(res) || is_array(res) { res = encode_json(res) }
+    out."http.response.body.content" = res
+  }
+
+  if out."http.request.method" == null && out."url.path" == null { abort }
+
+  . = merge(compact(_d), out)

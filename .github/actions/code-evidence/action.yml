@@ -1,0 +1,56 @@
+name: Collect SADE build evidence
+description: Summarize a packaged Spring Boot JAR and a mapping export from a test context.
+inputs:
+  jar:
+    description: Path to the Spring Boot JAR produced by this build
+    required: true
+  service:
+    description: Exact service name used by SADE and the logs
+    required: true
+  mappings:
+    description: Optional Actuator mappings JSON from this test build
+    required: false
+  profile:
+    description: Optional label for the active Spring profiles
+    required: false
+  deployment-version:
+    description: Optional version emitted as service.version
+    required: false
+  environment:
+    description: Optional environment emitted as deployment.environment.name
+    required: false
+  context-path:
+    description: Optional application prefix included in the server's http.route
+    required: false
+  revision:
+    description: Optional full source commit SHA (defaults to the workflow checkout commit)
+    required: false
+  output:
+    description: Destination ending in sade-build-evidence.json within the evidence directory
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - shell: bash
+      env:
+        SADE_JAR: ${{ inputs.jar }}
+        SADE_SERVICE: ${{ inputs.service }}
+        SADE_MAPPINGS: ${{ inputs.mappings }}
+        SADE_PROFILE: ${{ inputs.profile }}
+        SADE_VERSION: ${{ inputs.deployment-version }}
+        SADE_ENVIRONMENT: ${{ inputs.environment }}
+        SADE_CONTEXT_PATH: ${{ inputs.context-path }}
+        SADE_REVISION: ${{ inputs.revision }}
+        SADE_OUTPUT: ${{ inputs.output }}
+      run: |
+        set -euo pipefail
+        test "$(basename "$SADE_OUTPUT")" = 'sade-build-evidence.json'
+        mkdir -p "$(dirname "$SADE_OUTPUT")"
+        options=(--jar "$SADE_JAR" --service "$SADE_SERVICE" --revision "${SADE_REVISION:-$(git rev-parse HEAD)}" --out "$SADE_OUTPUT")
+        if [[ -n "$SADE_MAPPINGS" ]]; then options+=(--mappings "$SADE_MAPPINGS"); fi
+        if [[ -n "$SADE_PROFILE" ]]; then options+=(--profile "$SADE_PROFILE"); fi
+        if [[ -n "$SADE_VERSION" ]]; then options+=(--deployment-version "$SADE_VERSION"); fi
+        if [[ -n "$SADE_ENVIRONMENT" ]]; then options+=(--environment "$SADE_ENVIRONMENT"); fi
+        if [[ -n "$SADE_CONTEXT_PATH" ]]; then options+=(--context-path "$SADE_CONTEXT_PATH"); fi
+        uv run --frozen --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python -m sade_code_worker.scan.build_evidence "${options[@]}"

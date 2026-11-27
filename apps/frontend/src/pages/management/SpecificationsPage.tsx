@@ -1,0 +1,262 @@
+import { useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { useManagement, useManagementWrite, type Json, type Specification, type Specifications } from '../../api/management';
+import { useJob } from '../../api/hooks';
+import { Icon } from '../../components/Icon';
+import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
+import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { PageHead } from '../../layout/Shell';
+import { Section } from '../../components/section';
+import { Empty, ErrorState, Loading } from '../../components/states';
+import { Time } from '../../components/values';
+import { useLang, useT } from '../../i18n/i18n';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
+import { Editor, Field, Note, JsonView, Download } from './shared';
+import { SpecComparison, specPairs } from './SpecDiffView';
+
+// Motion marks state changes only (rows arriving, the conversion bar, the job panel); reduced motion skips it.
+const spring = { type: 'spring', stiffness: 260, damping: 32 } as const;
+const rowClass = 'border-b border-line transition-colors hover:bg-hover';
+const STATUS_DOT: Record<string, string> = { converted: 'bg-ok', pending: 'bg-amber', failed: 'bg-danger', running: 'bg-primary', queued: 'bg-primary', done: 'bg-ok' };
+const koUploadHeaders: Record<string, string> = {
+  Service: '서비스', Version: '버전', Source: '출처', Operations: 'API 수', Status: '상태', Updated: '업데이트',
+};
+
+function Status({ item }: { item: Specification }) {
+  const t = useT(), status = item.conversion_status ?? (item.source === 'generated' ? 'From code' : 'Active');
+  // Settled states stay quiet; only a failed or unfinished conversion draws the eye.
+  return <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-[14px]', status === 'failed' ? 'font-medium text-danger' : ['converted', 'Active', 'From code'].includes(status) && 'text-muted-foreground')}><span aria-hidden className={cn('size-1.5 rounded-full', STATUS_DOT[status] ?? (item.source === 'generated' ? 'bg-primary' : 'bg-ok'))} />{t(status)}</span>;
+}
+
+function Origin({ item }: { item: Specification }) {
+  const t = useT(), repoUrl = typeof item.repo?.url === 'string' ? item.repo.url : null, commit = item.repo?.commit;
+  if (item.source !== 'generated') {
+    const source = t(item.import_method === 'url' ? 'Fetched from URL' : 'File upload');
+    const label = item.original_filename ? `${source} · ${item.original_filename}` : source;
+    return <span className="block max-w-full truncate text-[14px]" title={label}>{label}</span>;
+  }
+  return <div className="grid"><span className="text-[14px]">{item.repo?.name ?? t('GitHub code scan')}</span>{commit && (repoUrl ? <a className="w-fit font-mono text-[12px] text-muted-foreground hover:underline" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noreferrer">{commit.slice(0, 7)}</a> : <span className="font-mono text-[12px] text-muted-foreground">{commit.slice(0, 7)}</span>)}</div>;
+}
+
+function Commit({ item }: { item: Specification }) {
+  const repoUrl = typeof item.repo?.url === 'string' ? item.repo.url : null, commit = item.repo?.commit;
+  if (!commit) return <span className="text-faint">—</span>;
+  return repoUrl ? <a className="font-mono text-xs text-muted-foreground hover:underline" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{commit.slice(0, 7)}</a> : <span className="font-mono text-xs text-muted-foreground">{commit.slice(0, 7)}</span>;
+}
+
+function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; onClose: () => void; onRenamed: (service: string) => void }) {
+  const t = useT(), converted = item.conversion_status === 'converted';
+  const doc = useManagement<Json>(`/specs/${item.spec_id}${converted ? '/converted' : ''}`);
+  const rename = useManagementWrite<{ service: string }>('PATCH', `/specs/${item.spec_id}/service`);
+  const [editing, setEditing] = useState(false), [service, setService] = useState(item.service);
+  const [renamed, setRenamed] = useState(false);
+  async function saveService(e: FormEvent) {
+    e.preventDefault();
+    try {
+      const saved = await rename.mutateAsync({ service: service.trim() });
+      setEditing(false);
+      setRenamed(true);
+      onRenamed(saved.service);
+    } catch { /* shown below */ }
+  }
+  return <Editor title="Specification details" onClose={onClose}>
+    <div className="mb-4 grid gap-4">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm">
+        <dt className="text-muted-foreground">{t('Service')}</dt><dd className="font-medium">{editing ?
+          <form className="flex flex-wrap items-center gap-2" onSubmit={saveService}>
+            <Input className="w-auto min-w-40 flex-1" aria-label={t('Service name')} value={service} maxLength={128} onChange={e => setService(e.target.value)} required />
+            <div className="flex gap-2"><Button type="submit" size="sm" disabled={!service.trim() || service.trim() === item.service || rename.isPending}>{t('Save service name')}</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setService(item.service); setEditing(false); }}>{t('Cancel')}</Button></div>
+            {rename.error && <div className="w-full"><ErrorState error={rename.error} what="Service name" flush /></div>}
+          </form> : <div className="flex flex-wrap items-center gap-2"><span>{item.service}</span>{item.source === 'upload' &&
+            <Button type="button" size="icon-sm" variant="ghost" aria-label={t('Edit service name')} title={t('Edit service name')} onClick={() => setEditing(true)}><Pencil className="size-4" /></Button>}</div>}</dd>
+        <dt className="text-muted-foreground">{t('Version')}</dt><dd>{item.info.version} <span className="text-xs text-muted-foreground">OpenAPI {item.openapi}</span></dd>
+        <dt className="text-muted-foreground">{t('Source')}</dt><dd><Origin item={item} /></dd>
+        <dt className="text-muted-foreground">{t('Status')}</dt><dd><Status item={item} /></dd>
+        {item.original_sha256 && <><dt className="text-muted-foreground">SHA-256</dt><dd className="font-mono text-xs break-all">{item.original_sha256}</dd></>}
+      </dl>
+      <div className="flex flex-wrap gap-x-4 gap-y-2"><Download href={`/api/v1/specs/${item.spec_id}`} name={`${item.service}-${item.original_sha256 ? 'original' : 'openapi'}.json`} />{converted && <Download href={`/api/v1/specs/${item.spec_id}/converted`} name={`${item.service}-sade.json`} />}</div>
+      {renamed && <Note>{t('Service name saved. API results are being updated.')}</Note>}
+    </div>
+    {doc.isLoading && <Loading />}{doc.error && <ErrorState error={doc.error} what="specification" flush />}{doc.data && <JsonView value={doc.data} />}
+  </Editor>;
+}
+
+type DirectoryItem = { filename: string; service: string; selected: boolean };
+type DirectoryResult = { filename: string; service: string; status: 'queued' | 'skipped' | 'failed'; job_id?: string; error?: string };
+
+function DirectoryResultRow({ item }: { item: DirectoryResult }) {
+  const t = useT(), job = useJob(item.job_id ?? null);
+  const status = item.status === 'queued' ? job.data?.status ?? 'queued' : item.status;
+  return <div className="grid gap-1 border-b border-line py-2 text-sm last:border-0">
+    <div className="flex justify-between gap-3"><span>{item.filename} → <strong>{item.service}</strong></span><span>{t(status)}</span></div>
+    {item.error && <span className="text-danger">{item.error}</span>}
+    {job.data?.error && <span className="text-danger">{job.data.error}</span>}
+    {job.error && <ErrorState error={job.error} what="conversion job" flush />}
+  </div>;
+}
+
+function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, onUploaded }: { serviceName?: string; logicalSpecId?: string; existingServices: string[]; onClose: () => void; onUploaded: (job: string) => void }) {
+  const t = useT(), upload = useManagementWrite<{ job_id: string }>('POST', '/specs/files');
+  const fromUrl = useManagementWrite<{ job_id: string }>('POST', '/specs/from-url');
+  const preview = useManagementWrite<{ items: { filename: string; service: string }[] }>('POST', '/specs/directories/preview');
+  const importDirectory = useManagementWrite<{ items: DirectoryResult[] }>('POST', '/specs/directories');
+  const [service, setService] = useState(serviceName), [file, setFile] = useState<File | null>(null), [fileError, setFileError] = useState('');
+  const [method, setMethod] = useState<'file' | 'url' | 'directory'>('file'), [url, setUrl] = useState('');
+  const methods: { id: 'file' | 'url' | 'directory'; label: string }[] = [
+    { id: 'file', label: 'File upload' }, { id: 'url', label: 'From URL' },
+    ...(!serviceName ? [{ id: 'directory' as const, label: 'From directory' }] : []),
+  ];
+  const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([]);
+  const [directoryResults, setDirectoryResults] = useState<DirectoryResult[] | null>(null);
+  const selected = directoryItems.filter(item => item.selected);
+  const invalidNames = selected.some(item => !item.service.trim()) ||
+    new Set(selected.map(item => item.service.trim())).size !== selected.length;
+  function updateDirectoryItem(index: number, change: Partial<DirectoryItem>) {
+    setDirectoryItems(items => items.map((item, i) => i === index ? { ...item, ...change } : item));
+  }
+  async function findDirectory() {
+    try {
+      const found = await preview.mutateAsync({ url: url.trim() });
+      setDirectoryItems(found.items.map(item => ({ ...item, selected: true })));
+    } catch { /* shown below */ }
+  }
+  function choose(file: File | undefined) {
+    setFile(null); setFileError('');
+    if (!file) return;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw Error(t('OpenAPI file must be 2 MiB or smaller.'));
+      setFile(file);
+    } catch (e) { setFileError(e instanceof Error ? e.message : String(e)); }
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    try {
+      if (method === 'directory') {
+        const saved = await importDirectory.mutateAsync({ url: url.trim(), items: selected.map(item => ({
+          filename: item.filename, service: item.service.trim(),
+        })) });
+        setDirectoryResults(saved.items);
+        return;
+      }
+      let saved: { job_id: string };
+      if (method === 'file') {
+        if (!file) return;
+        const form = new FormData();
+        form.set('service', service.trim());
+        form.set('file', file);
+        if (logicalSpecId) form.set('logical_spec_id', logicalSpecId);
+        saved = await upload.mutateAsync(form);
+      } else {
+        if (!url.trim()) return;
+        saved = await fromUrl.mutateAsync({ service: service.trim(), url: url.trim(),
+          ...(logicalSpecId ? { logical_spec_id: logicalSpecId } : {}) });
+      }
+      onUploaded(saved.job_id); onClose();
+    } catch { /* shown below */ }
+  }
+  if (directoryResults) return <Editor title="Directory import results" onClose={onClose}>
+    <div role="status" className="grid gap-3"><div>{directoryResults.map(item => <DirectoryResultRow key={item.filename} item={item} />)}</div>
+      <Button onClick={onClose}>{t('Close')}</Button></div>
+  </Editor>;
+  return <Editor title={serviceName ? 'Update Spec' : 'Add specification'} onClose={onClose}><form className="flex flex-col gap-4" onSubmit={submit}>
+    {method !== 'directory' && <Field label="Service name"><Input value={service} maxLength={128} onChange={e => setService(e.target.value)} readOnly={Boolean(logicalSpecId)} required /></Field>}
+    {logicalSpecId && <Note>{t('Change the service name in specification details.')}</Note>}
+    <div role="group" aria-label={t('Import method')} className="inline-flex max-w-full flex-wrap gap-0.5 self-start rounded-lg border border-input bg-sunk p-0.5">
+      {methods.map(({ id, label }) => <button key={id} type="button" aria-pressed={method === id}
+        onClick={() => { if (method === id) return; setMethod(id); setFile(null); setFileError(''); setUrl(''); setDirectoryItems([]); }}
+        className={cn('flex h-8 items-center justify-center gap-1 rounded-md border px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', method === id ? 'border-[#263a4c] bg-[#263a4c] text-white dark:border-[#355770] dark:bg-[#355770]' : 'border-transparent text-muted-foreground hover:bg-hover hover:text-foreground')}>
+        {method === id && <Icon name="check" className="size-3.5" />}{t(label)}
+      </button>)}
+    </div>
+    {method === 'file' ? <Field key="file" label="OpenAPI JSON file"><span className="flex h-10 items-center rounded-md border border-input px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"><Input type="file" className="h-auto border-0 p-0 focus-visible:border-0 focus-visible:ring-0 file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-input file:bg-sunk file:px-3 file:hover:bg-hover" accept=".json,application/json" onChange={e => choose(e.target.files?.[0])} required /></span></Field> :
+      <Field key={method} label={method === 'directory' ? 'Specification directory URL' : 'OpenAPI JSON URL'}><Input type="url" value={url} maxLength={2048} onChange={e => { setUrl(e.target.value); setDirectoryItems([]); }} required /></Field>}
+    {method === 'directory' && <>
+      <Button type="button" variant="outline" disabled={!url.trim() || preview.isPending} onClick={findDirectory}>{t('Find specifications')}</Button>
+      {preview.error && <ErrorState error={preview.error} what="Specification directory" flush />}
+      {directoryItems.length > 0 && <div className="grid gap-2 rounded-lg border border-line p-3">
+        {directoryItems.map((item, i) => <div key={item.filename} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)]">
+          <input type="checkbox" className="size-4 accent-primary" aria-label={t('Import {filename}', { filename: item.filename })} checked={item.selected} onChange={e => updateDirectoryItem(i, { selected: e.target.checked })} />
+          <span className="truncate text-sm" title={item.filename}>{item.filename}</span>
+          <Input aria-label={t('Service name for {filename}', { filename: item.filename })} value={item.service} maxLength={128} onChange={e => updateDirectoryItem(i, { service: e.target.value })} />
+          {existingServices.includes(item.service.trim()) && <span className="col-start-2 text-xs text-muted-foreground sm:col-start-3">{t('Updates registered specification')}</span>}
+        </div>)}
+      </div>}
+      {selected.length > 0 && invalidNames && <Note error>{t('Choose unique, non-empty service names.')}</Note>}
+      {importDirectory.error && <ErrorState error={importDirectory.error} what="Specification directory" flush />}
+    </>}
+    {method === 'file' && <p className="-mt-2 text-xs text-muted-foreground">{t('Supported formats')}: OpenAPI JSON 3.0 / 3.1, 2 MiB</p>}
+    {method === 'file' && fileError && <Note error>{fileError}</Note>}{method === 'file' && upload.error && <ErrorState error={upload.error} what="specification" flush />}{method === 'url' && fromUrl.error && <ErrorState error={fromUrl.error} what="specification" flush />}
+    <Button type="submit" disabled={method === 'directory' ? !selected.length || invalidNames || importDirectory.isPending : !(method === 'file' ? file : url.trim()) || !service.trim() || upload.isPending || fromUrl.isPending}>{t(method === 'directory' ? 'Import selected specifications' : upload.isPending || fromUrl.isPending ? 'Uploading…' : serviceName ? 'Update Spec' : method === 'file' ? 'Upload' : 'Import')}</Button>
+  </form></Editor>;
+}
+
+// The upload's conversion job, shown until it finishes or is dismissed.
+function ConversionJob({ jobId, onDismiss }: { jobId: string; onDismiss: () => void }) {
+  const t = useT(), job = useJob(jobId), status = job.data?.status, progress = status === 'done' ? 100 : job.data?.progress ?? 0;
+  return <motion.div className="overflow-hidden" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.18 }}>
+    <div role="status" className="grid gap-2 rounded-lg border bg-card px-4 py-3 shadow-card">
+      <div className="flex items-center justify-between gap-3 text-sm"><span className="flex items-center gap-2 font-medium"><span aria-hidden className={cn('size-1.5 rounded-full', STATUS_DOT[status ?? ''] ?? 'bg-faint')} />{t('Conversion job')}: {status ? t(status) : t('Loading…')}</span><span className="flex items-center gap-3"><span className="tabular-nums text-muted-foreground">{progress}%</span><Button variant="ghost" size="icon" aria-label={t('Close')} onClick={onDismiss}><Icon name="close" /></Button></span></div>
+      <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-sunk"><motion.span className={cn('block h-full rounded-full', status === 'failed' ? 'bg-danger' : status === 'done' ? 'bg-ok' : 'bg-primary')} initial={false} animate={{ width: `${progress}%` }} transition={spring} /></span>
+      {job.data?.error && <p className="text-[14px] text-danger">{job.data.error}</p>}
+      {job.error && <ErrorState error={job.error} what="conversion job" flush />}
+    </div>
+  </motion.div>;
+}
+
+export function SpecificationsPage() {
+  const t = useT(), specs = useManagement<Specifications>('/specs', undefined, true, true);
+  const { lang } = useLang();
+  const [uploadTarget, setUploadTarget] = useState<{ service: string; logicalSpecId?: string } | null>(null), [selected, setSelected] = useState<Specification | null>(null), [jobId, setJobId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Specification | null>(null);
+  const removeSpec = useManagementWrite<{ deleted: number }>('DELETE', `/specs/${deleteTarget?.spec_id ?? ''}`);
+  const [params, setParams] = useSearchParams(), [query, setQuery] = useState('');
+  const tab = params.get('tab'), source = tab === 'generated' || tab === 'compare' ? tab : 'upload';
+  const setSource = (value: string) => setParams(value === 'upload' ? {} : { tab: value }, { replace: true });
+  const all = specs.data?.items ?? [];
+  const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
+  const rows = all.filter(item => item.source === source && matches([item.service, item.info.title, item.base_url ?? '', item.repo?.name ?? ''].join(' ')));
+  const pairs = specPairs(all), shownPairs = pairs.filter(p => matches(p.service));
+  return <MotionConfig reducedMotion="user"><PageHead title={t('Specifications')} actions={<Button onClick={() => setUploadTarget({ service: '' })}><Icon name="plus" />{t('Add specification')}</Button>} />
+    <AnimatePresence initial={false}>{jobId && <ConversionJob key={jobId} jobId={jobId} onDismiss={() => setJobId(null)} />}</AnimatePresence>
+    <Section>
+      <Tabs value={source} onValueChange={setSource} className="gap-0">
+        <PageTabsList aria-label={t('Specification sources')} className="overflow-x-auto overflow-y-hidden">
+          <PageTabsTrigger value="upload">{t('Registered Spec')}<TabCount>{specs.data ? all.filter(item => item.source === 'upload').length : '—'}</TabCount></PageTabsTrigger>
+          <PageTabsTrigger value="generated">{t('Generated from Code')}<TabCount>{specs.data ? all.filter(item => item.source === 'generated').length : '—'}</TabCount></PageTabsTrigger>
+          <PageTabsTrigger value="compare">{t('Spec vs code')}<TabCount>{specs.data ? pairs.length : '—'}</TabCount></PageTabsTrigger>
+        </PageTabsList>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <div className="relative w-full max-w-sm"><Icon name="search" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" /><Input type="search" className="pl-8" aria-label={t('Search specifications')} placeholder={t('Search specifications')} value={query} onChange={e => setQuery(e.target.value)} /></div>
+        </div>
+        <TabsContent value={source} className="mt-0">
+      {specs.isLoading ? <Loading /> : specs.error ? <ErrorState error={specs.error} what="specifications" onRetry={() => void specs.refetch()} /> : source === 'compare' ? <SpecComparison pairs={shownPairs} /> : !rows.length ? <Empty title={query ? 'No matching specifications' : source === 'upload' ? 'No registered specifications' : 'No generated specifications'} text={query ? 'Try a different search or filter.' : source === 'upload' ? 'Upload an OpenAPI document or import one from an approved URL.' : 'Run a code scan to generate OpenAPI documents.'} /> :
+        <Table className="min-w-[900px] table-fixed"><TableHeader><TableRow>{(source === 'upload' ? [['Service'], ['Version', 'w-36 text-center'], ['Source', 'w-48 text-center'], ['Operations', 'w-24 text-center'], ['Status', 'w-32 text-center'], ['Updated', 'w-44 text-center'], ['Actions', 'w-24 text-right']] : [['Service'], ['Repository', 'w-56'], ['Commit', 'w-28'], ['Operations', 'w-28 text-center'], ['Scan time', 'w-44 text-center']]).map(([name, className]) => <TableHead key={name} className={className}>{name === 'Actions' ? <span className="sr-only">{t(name)}</span> : lang === 'ko' && source === 'upload' ? koUploadHeaders[name!] ?? t(name!) : t(name!)}</TableHead>)}</TableRow></TableHeader>
+          <TableBody key={source}>{rows.map((s, i) => <motion.tr key={s.spec_id} className={cn(rowClass, 'cursor-pointer')} onClick={() => setSelected(s)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i, 12) * 0.02 }}>
+            <TableCell><button type="button" className="block max-w-full truncate text-left font-medium hover:underline" title={s.service}>{s.service}</button></TableCell>
+            {source === 'upload' ? <>
+              <TableCell className="text-center"><span className="block truncate text-[14px]" title={s.info.version}>{s.info.version}</span></TableCell>
+              <TableCell className="text-center"><Origin item={s} /></TableCell>
+              <TableCell className="text-center tabular-nums">{s.operation_count}</TableCell>
+              <TableCell className="text-center"><Status item={s} /></TableCell>
+              <TableCell className="text-center"><Time value={s.created_at} why="Not available" /></TableCell>
+              <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="icon-sm" aria-label={t('Update Spec for {service}', { service: s.service })} title={t('Update Spec')} onClick={e => { e.stopPropagation(); setUploadTarget({ service: s.service, logicalSpecId: s.logical_spec_id ?? undefined }); }}><RefreshCw className="size-4" /></Button><Button variant="ghost" size="icon-sm" aria-label={t('Delete specification {service}', { service: s.service })} title={t('Delete specification')} onClick={e => { e.stopPropagation(); removeSpec.reset(); setDeleteTarget(s); }}><Trash2 className="size-4" /></Button></div></TableCell>
+            </> : <>
+              <TableCell><span className="block truncate text-[14px]" title={s.repo?.name}>{s.repo?.name ?? '—'}</span></TableCell>
+              <TableCell><Commit item={s} /></TableCell>
+              <TableCell className="text-center tabular-nums">{s.operation_count}</TableCell>
+              <TableCell className="text-center"><Time value={s.created_at} why="Not available" /></TableCell>
+            </>}
+          </motion.tr>)}</TableBody></Table>}
+        </TabsContent>
+      </Tabs>
+    </Section>
+    {uploadTarget && <Upload serviceName={uploadTarget.service} logicalSpecId={uploadTarget.logicalSpecId} existingServices={all.filter(item => item.source === 'upload').map(item => item.service)} onClose={() => setUploadTarget(null)} onUploaded={setJobId} />}{selected && <SpecificationBody item={selected} onClose={() => setSelected(null)} onRenamed={service => setSelected({ ...selected, service })} />}
+    {deleteTarget && <Editor title="Delete specification?" onClose={() => setDeleteTarget(null)}><div className="grid gap-4"><Note>{t('Delete the registered specification for {service} and all its uploaded versions? Related analysis results will also be removed.', { service: deleteTarget.service })}</Note>{removeSpec.error && <ErrorState error={removeSpec.error} what="specification" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setDeleteTarget(null)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeSpec.isPending} onClick={() => removeSpec.mutate(undefined, { onSuccess: () => setDeleteTarget(null) })}>{t('Delete specification')}</Button></div></div></Editor>}
+  </MotionConfig>;
+}

@@ -1,0 +1,30 @@
+# 로컬 데모 전용: deploy/ingest-test 의 Kafka(kafka:9092)를 고객 브로커 역할로 쓴다.
+# vector(실제 수신)와 backend(연결 테스트)를 그 네트워크에 붙인다. 저장은 SADE 자체 ClickHouse.
+# 두 네트워크 모두에 "clickhouse"가 있어서 이름이 모호해지므로 SADE ClickHouse는 컨테이너 이름으로 가리킨다.
+#   SADE_SYSLOG_PORT=16514 docker compose -f compose.yaml -f compose.ingest-override.yaml up -d
+#   (other project name: SADE_PROJECT=<name> docker compose -p <name> ...)
+x-own-clickhouse: &own-clickhouse
+  # <project>-clickhouse-1: set SADE_PROJECT when the compose project is not "sade".
+  SADE_CLICKHOUSE_URL: http://${SADE_PROJECT:-sade}-clickhouse-1:8123
+
+services:
+  backend:
+    environment:
+      <<: *own-clickhouse
+      # Samples from vector come back here. Every stack on the ingest network has a "backend", so name this one.
+      SADE_BACKEND_INTERNAL_URL: http://${SADE_PROJECT:-sade}-backend-1:8000
+    networks:
+      - default
+      - ingest
+  analysis-worker:
+    environment: *own-clickhouse
+  vector:
+    environment: *own-clickhouse
+    networks:
+      - default
+      - ingest
+
+networks:
+  ingest:
+    external: true
+    name: sade-ingest-test_default

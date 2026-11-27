@@ -1,0 +1,70 @@
+name: Collect SADE deployment evidence
+description: After a deployment, read the running application's registered APIs and summarize them with the deployed JAR.
+inputs:
+  jar:
+    description: The deployed Spring Boot JAR (the same file the build produced)
+    required: true
+  service:
+    description: Exact service name used by SADE and the logs
+    required: true
+  mappings-url:
+    description: Actuator mappings URL of the deployed application. Put a token in SADE_MAPPINGS_AUTHORIZATION, never in the URL
+    required: true
+  environment:
+    description: Environment emitted as deployment.environment.name (dev, prod, ...)
+    required: true
+  deployment-version:
+    description: Version emitted as service.version by this deployment
+    required: true
+  profile:
+    description: Optional label for the active Spring profiles
+    required: false
+  context-path:
+    description: Optional application prefix included in the server's http.route
+    required: false
+  target-host:
+    description: Optional address gateways forward to for this deployment (Service or host name)
+    required: false
+  target-port:
+    description: Optional port gateways forward to for this deployment
+    required: false
+  namespace:
+    description: Optional Kubernetes namespace of this deployment
+    required: false
+  revision:
+    description: Optional full source commit SHA (defaults to the workflow checkout commit)
+    required: false
+  output:
+    description: Destination ending in sade-build-evidence.json. Upload its folder as the sade-deploy-evidence artifact
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    - shell: bash
+      env:
+        SADE_JAR: ${{ inputs.jar }}
+        SADE_SERVICE: ${{ inputs.service }}
+        SADE_MAPPINGS_URL: ${{ inputs.mappings-url }}
+        SADE_ENVIRONMENT: ${{ inputs.environment }}
+        SADE_VERSION: ${{ inputs.deployment-version }}
+        SADE_PROFILE: ${{ inputs.profile }}
+        SADE_CONTEXT_PATH: ${{ inputs.context-path }}
+        SADE_REVISION: ${{ inputs.revision }}
+        SADE_TARGET_HOST: ${{ inputs.target-host }}
+        SADE_TARGET_PORT: ${{ inputs.target-port }}
+        SADE_NAMESPACE: ${{ inputs.namespace }}
+        SADE_OUTPUT: ${{ inputs.output }}
+      run: |
+        set -euo pipefail
+        test "$(basename "$SADE_OUTPUT")" = 'sade-build-evidence.json'
+        mkdir -p "$(dirname "$SADE_OUTPUT")"
+        options=(--jar "$SADE_JAR" --service "$SADE_SERVICE" --mappings-url "$SADE_MAPPINGS_URL"
+                 --environment "$SADE_ENVIRONMENT" --deployment-version "$SADE_VERSION"
+                 --revision "${SADE_REVISION:-$(git rev-parse HEAD)}" --out "$SADE_OUTPUT")
+        if [[ -n "$SADE_PROFILE" ]]; then options+=(--profile "$SADE_PROFILE"); fi
+        if [[ -n "$SADE_CONTEXT_PATH" ]]; then options+=(--context-path "$SADE_CONTEXT_PATH"); fi
+        if [[ -n "$SADE_TARGET_HOST" ]]; then options+=(--target-host "$SADE_TARGET_HOST"); fi
+        if [[ -n "$SADE_TARGET_PORT" ]]; then options+=(--target-port "$SADE_TARGET_PORT"); fi
+        if [[ -n "$SADE_NAMESPACE" ]]; then options+=(--namespace "$SADE_NAMESPACE"); fi
+        uv run --frozen --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python -m sade_code_worker.scan.build_evidence "${options[@]}"

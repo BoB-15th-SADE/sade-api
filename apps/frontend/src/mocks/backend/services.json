@@ -1,0 +1,84 @@
+{
+  "items": [
+    {
+      "service": "admin-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [],
+      "counts": {
+        "apis": 2,
+        "sensitive_apis": 0,
+        "shadow": 0
+      }
+    },
+    {
+      "service": "gateway",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "gw1"
+      ],
+      "counts": {
+        "apis": 0,
+        "sensitive_apis": 0,
+        "shadow": 0
+      }
+    },
+    {
+      "service": "order-service",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "counts": {
+        "apis": 6,
+        "sensitive_apis": 2,
+        "shadow": 1
+      }
+    },
+    {
+      "service": "payment-service",
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc2"
+      ],
+      "counts": {
+        "apis": 5,
+        "sensitive_apis": 2,
+        "shadow": 1
+      }
+    },
+    {
+      "service": "user-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc4"
+      ],
+      "counts": {
+        "apis": 4,
+        "sensitive_apis": 1,
+        "shadow": 0
+      }
+    }
+  ],
+  "next_cursor": null
+}

@@ -1,0 +1,369 @@
+"""Translate one analysis into the three CodeScan output contracts."""
+
+from copy import deepcopy
+import re
+from typing import Any
+
+from openapi_spec_validator import validate as validate_openapi
+from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
+
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.spring_boot.analyzer import Analysis
+
+
+def _repo(snapshot: SourceSnapshot) -> dict:
+    result = {"name": snapshot.repo, "commit": snapshot.commit, "url": snapshot.url}
+    if snapshot.scan_root:
+        result["scan_root"] = snapshot.scan_root
+    return result
+
+
+def _scan(scan_id: str, issues: list[dict]) -> dict:
+    return {"id": scan_id, "status": "partial" if issues else "completed", "issues": issues}
+
+
+def _unresolved_issues(value, at: str = "", source: dict | None = None) -> list[dict[str, str]]:
+    if isinstance(value, dict):
+        if value.get("state") == "unresolved":
+            return [{"code": "TYPE_UNRESOLVED", "at": at,
+                     "detail": "Source type could not be resolved" +
+                               (f" at {source['file']}:{source['line']}" if source and source.get("file") else "")}]
+        result = []
+        for key, child in value.items():
+            escaped = str(key).replace("~", "~0").replace("/", "~1")
+            result.extend(_unresolved_issues(child, at + "/" + escaped, source))
+        return result
+    if isinstance(value, list):
+        return [issue for index, child in enumerate(value)
+                for issue in _unresolved_issues(child, at + "/" + str(index), source)]
+    return []
+
+
+def _openapi_schema(node: dict) -> dict:
+    if "$ref" in node:
+        return {"$ref": node["$ref"].replace("#/$defs/", "#/components/schemas/")}
+    if node.get("state") == "unresolved":
+        result = {"x-sade-unknown": "unresolved"}
+        if node.get("type"):
+            result["type"] = node["type"]
+        return result
+    result = {}
+    for key, value in node.items():
+        if key == "properties":
+            result[key] = {name: _openapi_schema(child) for name, child in value.items()}
+        elif key in {"items", "additionalProperties"} and isinstance(value, dict):
+            result[key] = _openapi_schema(value)
+        elif key in {"allOf", "anyOf", "oneOf"}:
+            result[key] = [_openapi_schema(child) for child in value]
+        else:
+            result[key] = value
+    return result
+
+
+def _openapi_content(body: dict, infer_json: bool) -> dict:
+    entries = body.get("content", [])
+    content = {item["media_type"]: {"schema": _openapi_schema(item["schema"])}
+               for item in entries if item["media_type"]}
+    if content or not infer_json or len(entries) != 1:
+        return content
+
+    schema = entries[0]["schema"]
+    element = schema
+    while element.get("type") == "array":
+        element = element.get("items", {})
+    # Only infer for a statically resolved object DTO or an array of DTOs.
+    if "$ref" in element:
+        content["application/json"] = {"schema": _openapi_schema(schema), "x-sade-inferred-media-type": True}
+    return content
+
+
+_PATH_VAR = re.compile(r"\{([A-Za-z0-9_.-]+)([:}])")
+
+
+def _regex_end(path: str, start: int) -> int | None:
+    """Find the end of a Spring regex constraint without interpreting it."""
+    braces = classes = 0
+    index = start
+    while index < len(path):
+        char = path[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "[":
+            classes += 1
+        elif char == "]" and classes:
+            classes -= 1
+        elif not classes:
+            if char == "{":
+                braces += 1
+            elif char == "}":
+                if not braces:
+                    return index
+                braces -= 1
+        index += 1
+    return None
+
+
+def _openapi_path(path: str) -> str | None:
+    """Project Spring's named variables onto representable OpenAPI templates."""
+    parts = []
+    start = 0
+    while True:
+        opening = path.find("{", start)
+        literal = path[start:] if opening == -1 else path[start:opening]
+        if any(c in "}?#\\" or c.isspace() for c in literal):
+            return None
+        parts.append(literal)
+        if opening == -1:
+            return "".join(parts)
+        match = _PATH_VAR.match(path, opening)
+        if match is None:
+            return None
+        if match[2] == ":":
+            end = _regex_end(path, match.end())
+            if end is None or end == match.end():
+                return None
+            start = end + 1
+        else:
+            start = match.end()
+        parts.append("{" + match[1] + "}")
+
+
+def _openapi_operation(api: dict, meta: dict | None = None,
+                       issues: list[dict] | None = None) -> dict:
+    meta = meta or {}
+    operation: dict[str, Any] = {"responses": {}}
+    parameters = []
+    for index, item in enumerate(api["fields"]["request"]["parameters"] or []):
+        param = {"in": item["in"], "name": item["name"], "schema": _openapi_schema(item["schema"])}
+        required_flags = meta.get("parameters_required", [])
+        if item["in"] == "path" or index < len(required_flags):
+            param["required"] = item["in"] == "path" or required_flags[index]
+        parameters.append(param)
+    template_names = [match[1] for match in _PATH_VAR.finditer(_openapi_path(api["path"] or "") or "")]
+    # A path parameter the route template does not declare (e.g. {stationId} vs @PathVariable stationName) makes
+    # the OpenAPI document invalid. It stays in the inventory fields; only the OpenAPI operation leaves it out.
+    for param in [p for p in parameters if p["in"] == "path" and p["name"] not in template_names]:
+        parameters.remove(param)
+        if issues is not None:
+            issues.append({"code": "PATH_PARAMETER_UNMATCHED", "at": "/paths",
+                           "detail": f"{api['method']} {api['path']} declares path parameter {param['name']} "
+                                     f"that is not in the route at {api['code']['file']}:{api['code']['line']}"})
+    declared_path_names = {param["name"] for param in parameters if param["in"] == "path"}
+    for name in template_names:
+        if name not in declared_path_names:
+            parameters.append({"in": "path", "name": name, "required": True,
+                               "schema": {"type": "string", "x-sade-unknown": "unresolved"}})
+            declared_path_names.add(name)
+    if parameters:
+        operation["parameters"] = parameters
+    body = api["fields"]["request"]["body"]
+    if content := _openapi_content(body, meta.get("infer_request_json", False)):
+        operation["requestBody"] = {"content": content}
+        if meta.get("body_required") is not None:
+            operation["requestBody"]["required"] = meta["body_required"]
+    responses = api["fields"]["responses"] or []
+    for index, response in enumerate(responses):
+        code = response["status_code"] or "default"
+        value: dict[str, Any] = {"description": ""}
+        if response["headers"]:
+            value["headers"] = {item["name"]: {"schema": _openapi_schema(item["schema"])}
+                                for item in response["headers"]}
+        headers = response["headers"]
+        infer_json = (index < meta.get("infer_response_json_count", 0)
+                      and headers is not None
+                      and not any(header["name"] == "content-type" for header in headers))
+        if content := _openapi_content(response["body"], infer_json):
+            value["content"] = content
+        previous = operation["responses"].get(code)
+        if previous is None:
+            operation["responses"][code] = value
+            continue
+        old_content, new_content = previous.get("content", {}), value.get("content", {})
+        if bool(old_content) != bool(new_content) and issues is not None:
+            issues.append({"code": "OPENAPI_RESPONSE_VARIANT_UNRESOLVED", "at": "/paths",
+                           "detail": f"{api['method']} {api['path']} has both body and no-body variants for {code}"})
+        merged = dict(old_content)
+        for media_type, entry in new_content.items():
+            if media_type not in merged:
+                merged[media_type] = entry
+                continue
+            previous_entry = merged[media_type]
+            old_schema, new_schema = previous_entry["schema"], entry["schema"]
+            combined = {"schema": old_schema}
+            if old_schema != new_schema:
+                alternatives = list(old_schema.get("anyOf", [old_schema]))
+                if new_schema not in alternatives:
+                    alternatives.append(new_schema)
+                combined["schema"] = {"anyOf": alternatives}
+            if previous_entry.get("x-sade-inferred-media-type") and entry.get("x-sade-inferred-media-type"):
+                combined["x-sade-inferred-media-type"] = True
+            merged[media_type] = combined
+        if merged:
+            previous["content"] = merged
+        old_headers, new_headers = previous.get("headers", {}), value.get("headers", {})
+        if old_headers != new_headers:
+            if issues is not None:
+                issues.append({"code": "OPENAPI_RESPONSE_VARIANT_UNRESOLVED", "at": "/paths",
+                               "detail": f"{api['method']} {api['path']} has different headers for {code}"})
+            common = {name: header for name, header in old_headers.items()
+                      if new_headers.get(name) == header}
+            if common:
+                previous["headers"] = common
+            else:
+                previous.pop("headers", None)
+    if not operation["responses"]:
+        operation["responses"] = {"default": {"description": "Response structure unresolved"}}
+    return operation
+
+
+def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
+                    build_evidence: list[dict] | None = None) -> dict[str, dict]:
+    inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
+    flow_issues = deepcopy(snapshot.issues) + deepcopy(analysis.flow_issues)
+    inventory = {"schema_version": "1.0.0", "scan": _scan(scan_id, inv_issues),
+                 "repo": _repo(snapshot), "apis": analysis.apis}
+    if build_evidence:
+        inventory["build_evidence"] = build_evidence
+    if analysis.definitions:
+        inventory["$defs"] = analysis.definitions
+    for index, api in enumerate(analysis.apis):
+        inv_issues.extend(_unresolved_issues(api, f"/apis/{index}", api["code"]))
+    if analysis.definitions:
+        for name, definition in analysis.definitions.items():
+            escaped = name.replace("~", "~0").replace("/", "~1")
+            inv_issues.extend(_unresolved_issues(definition, f"/$defs/{escaped}",
+                                                  analysis.definition_sources.get(name)))
+    for index, api in enumerate(analysis.apis):
+        request_body = api["fields"]["request"]["body"]
+        location = f"{api['code']['file']}:{api['code']['line']}"
+        for b_index, content in enumerate(request_body.get("content", [])):
+            if content["media_type"] is None:
+                inv_issues.append({"code": "MEDIA_TYPE_UNRESOLVED",
+                    "at": f"/apis/{index}/fields/request/body/content/{b_index}/media_type",
+                    "detail": f"Request media type is not declared at {location}"})
+        for r_index, response in enumerate(api["fields"]["responses"] or []):
+            if response["status_code"] is None:
+                inv_issues.append({"code": "RESPONSE_STATUS_UNRESOLVED",
+                    "at": f"/apis/{index}/fields/responses/{r_index}/status_code",
+                    "detail": f"Response status is determined dynamically at {location}"})
+            if response["headers"] is None:
+                inv_issues.append({"code": "RESPONSE_HEADERS_UNRESOLVED",
+                    "at": f"/apis/{index}/fields/responses/{r_index}/headers",
+                    "detail": f"Response headers are determined dynamically at {location}"})
+            for b_index, content in enumerate(response["body"].get("content", [])):
+                if content["media_type"] is None:
+                    inv_issues.append({"code": "MEDIA_TYPE_UNRESOLVED",
+                        "at": f"/apis/{index}/fields/responses/{r_index}/body/content/{b_index}/media_type",
+                        "detail": f"Response media type is not declared at {location}"})
+    inventory["scan"] = _scan(scan_id, inv_issues)
+    if analysis.inactive_apis:
+        inventory["inactive_apis"] = analysis.inactive_apis
+    if analysis.active_profiles:
+        inventory["active_profiles"] = analysis.active_profiles
+    flow = {"schema_version": "1.0.0", "scan": _scan(scan_id, flow_issues),
+            "repo": _repo(snapshot), "nodes": analysis.nodes, "edges": analysis.edges}
+    if analysis.routing:
+        flow["routing"] = analysis.routing
+    if analysis.call_graph:
+        flow["call_graph"] = analysis.call_graph
+    if analysis.privacy_flows:
+        flow["privacy_flows"] = analysis.privacy_flows
+    for index, edge in enumerate(analysis.edges):
+        if edge.get("resolution") == "unresolved" and not any(issue["at"] == f"/edges/{index}"
+                                                            for issue in flow_issues):
+            flow_issues.append({"code": "EDGE_UNRESOLVED", "at": f"/edges/{index}",
+                                "detail": "Destination could not be resolved at " +
+                                          f"{edge['evidence'][0]['file']}:{edge['evidence'][0]['line']}"})
+    flow["scan"] = _scan(scan_id, flow_issues)
+    result = {"code_inventory.json": inventory, "code_flow.json": flow}
+    services = {api["service"]["name"] for api in analysis.apis}
+    for service in sorted(services):
+        issues = [{**issue, "at": ""} for issue in analysis.server_issues.get(service, [])]
+        doc = {"openapi": "3.1.0", "info": {"title": service, "version": scan_id},
+               "paths": {},
+               "x-sade": {"schema_version": "1.0.0", "source_type": "code", "scan": _scan(scan_id, issues),
+                          "repo": _repo(snapshot)}}
+        if analysis.definitions:
+            doc["components"] = {"schemas": {name: _openapi_schema(value)
+                                                   for name, value in analysis.definitions.items()}}
+            for name, constraints in analysis.openapi_constraints.items():
+                schema = doc["components"]["schemas"].get(name)
+                if schema is None:
+                    continue
+                if constraints.get("required"):
+                    schema["required"] = constraints["required"]
+                for prop_name, prop_constraints in constraints.get("properties", {}).items():
+                    if prop_name in schema.get("properties", {}):
+                        schema["properties"][prop_name].update(prop_constraints)
+        if service in analysis.server_urls:
+            doc["servers"] = [analysis.server_urls[service]]
+        ambiguous_operations: set[tuple[str, str]] = set()
+        for index, api in enumerate(analysis.apis):
+            if api["service"]["name"] != service:
+                continue
+            path, method = api["path"], api["method"]
+            # {id:\d{3}}: a regex constraint may hold braces; _openapi_path reads it to its closing brace
+            openapi_path = _openapi_path(path) if path and path.startswith("/") and "${" not in path else None
+            if (openapi_path is None or
+                    method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}):
+                issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
+                               "detail": f"Cannot represent Inventory API {index} at "
+                                         f"{api['code']['file']}:{api['code']['line']} as OpenAPI operation"})
+                continue
+            operation_key = (openapi_path, method.lower())
+            if operation_key in ambiguous_operations:
+                continue
+            if method.lower() in doc["paths"].get(openapi_path, {}):
+                issues.append({"code": "OPENAPI_PATH_COLLISION", "at": "/paths",
+                               "detail": f"Multiple Inventory APIs map to {method} {openapi_path}; operation omitted"})
+                del doc["paths"][openapi_path][method.lower()]
+                if not doc["paths"][openapi_path]:
+                    del doc["paths"][openapi_path]
+                ambiguous_operations.add(operation_key)
+                continue
+            operation = _openapi_operation(
+                api, analysis.openapi_meta[index] if index < len(analysis.openapi_meta) else None,
+                issues)
+            doc["paths"].setdefault(openapi_path, {})[method.lower()] = operation
+            operation_at = f"/paths/{openapi_path.replace('~', '~0').replace('/', '~1')}/{method.lower()}"
+            for param_index, param in enumerate(operation.get("parameters", [])):
+                if "required" not in param:
+                    issues.append({"code": "REQUIRED_UNRESOLVED",
+                                   "at": f"{operation_at}/parameters/{param_index}",
+                                   "detail": "Parameter requiredness is not declared in source"})
+            if "requestBody" in operation and "required" not in operation["requestBody"]:
+                issues.append({"code": "REQUIRED_UNRESOLVED", "at": f"{operation_at}/requestBody",
+                               "detail": "Request body requiredness is not declared in source"})
+        if doc["paths"]:
+            issues.append({"code": "SECURITY_UNRESOLVED", "at": "",
+                           "detail": "Security requirements are not declared in source"})
+            if "servers" not in doc:
+                issues.append({"code": "SERVERS_UNRESOLVED", "at": "",
+                               "detail": "Server origin is not declared in source"})
+        doc["x-sade"]["scan"] = _scan(scan_id, issues)
+        # One invalid service document must not fail the whole scan: leave that document out, keep the inventory.
+        try:
+            validate_openapi(doc)
+        except OpenAPIValidationError as exc:
+            inv_issues.append({"code": "OPENAPI_INVALID", "at": "/apis",
+                               "detail": f"Generated OpenAPI for {service} was left out: "
+                                         f"{str(exc).splitlines()[0][:300]}"})
+            inventory["scan"] = _scan(scan_id, inv_issues)
+            continue
+        result[f"OpenAPI/{service}.json"] = doc
+    validate_artifacts(result)
+    return result
+
+
+def build_failed_artifacts(repo: str, scan_id: str, commit: str | None,
+                           reason: str) -> dict[str, dict]:
+    issue = {"code": "SCAN_FAILED", "at": "/repo", "detail": reason}
+    scan = {"id": scan_id, "status": "failed", "issues": [issue]}
+    identity = {"schema_version": "1.0.0", "scan": scan,
+                "repo": {"name": repo, "commit": commit}}
+    result = {"code_inventory.json": {**deepcopy(identity), "apis": []},
+              "code_flow.json": {**deepcopy(identity), "nodes": {}, "edges": []}}
+    validate_artifacts(result)
+    return result

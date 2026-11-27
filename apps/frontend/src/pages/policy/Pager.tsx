@@ -1,0 +1,79 @@
+// Paging for the Policy screens: "1-10 of 33", previous / next, page numbers with gaps, and a page size.
+import { useEffect, useState } from 'react';
+import { useT } from '../../i18n/i18n';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { control } from './ui';
+
+export const PAGE_SIZES = [10, 20, 50] as const;
+
+// Read and write a small preference; storage may be missing or blocked (private mode, tests).
+export function loadPref<T>(key: string, fallback: T): T {
+  try { const v = localStorage.getItem(key); return v === null ? fallback : (JSON.parse(v) as T); } catch { return fallback; }
+}
+export function savePref(key: string, value: unknown) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* keep working without storage */ }
+}
+
+// Page numbers to show: first, last, and two around the current one, with null for a gap.
+export function pageList(page: number, pages: number): (number | null)[] {
+  const keep = new Set([1, pages, page - 1, page, page + 1].filter(n => n >= 1 && n <= pages));
+  const sorted = [...keep].sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  sorted.forEach((n, i) => { if (i && n - sorted[i - 1]! > 1) out.push(null); out.push(n); });
+  return out;
+}
+
+// Client-side paging state. `reset` changes (a filter, a search) send the list back to page 1.
+export function usePaged<T>(items: T[], reset: unknown, sizeKey?: string) {
+  const [size, setSizeState] = useState<number>(() => (sizeKey ? loadPref(sizeKey, 10) : 10));
+  const [page, setPage] = useState(1);
+  const resetKey = JSON.stringify(reset);
+  useEffect(() => setPage(1), [resetKey]);
+  const pages = Math.max(1, Math.ceil(items.length / size));
+  const current = Math.min(page, pages);
+  const setSize = (n: number) => { setSizeState(n); setPage(1); if (sizeKey) savePref(sizeKey, n); };
+  return { rows: items.slice((current - 1) * size, current * size), page: current, pages, size, total: items.length, setPage, setSize };
+}
+
+export function Pager({ page, size, total, setPage, setSize, label, canNext, always = false }: {
+  page: number; size: number; total: number; setPage: (n: number) => void; setSize?: (n: number) => void; label: string;
+  // Show page 1 even when everything fits on it, so the pager is always in the same place.
+  always?: boolean;
+  // Cursor paging knows only whether there is a next page, not how many.
+  canNext?: boolean;
+}) {
+  const t = useT();
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (!always && total <= size && page === 1 && !canNext) return null;
+  const from = total ? (page - 1) * size + 1 : 0, to = Math.min(total, page * size);
+  const next = canNext ?? page < pages;
+  return (
+    <nav aria-label={label} className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line px-5 py-2.5 text-[14px]">
+      {setSize && <label className="flex items-center gap-2 text-muted-foreground">{t('Rows per page')}
+        <select className={cn(control, 'h-8 w-auto py-0')} value={size} onChange={e => setSize(Number(e.target.value))}>
+          {PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>}
+      {/* Room for the widest range of this total (e.g. 188-188 / 188), so the buttons beside it never move. */}
+      <span className="inline-block text-right text-muted-foreground tabular-nums" style={{ minWidth: `${String(total).length * 3 + 6}ch` }}>{t('{from}-{to} of {total}', { from, to, total })}</span>
+      <div className="flex items-center gap-1">
+        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label={t('Previous page')}>‹</Button>
+        {canNext === undefined && pageList(page, pages).map((n, i) => n === null
+          ? <span key={`gap${i}`} className="px-1 text-muted-foreground">…</span>
+          : <Button key={n} variant={n === page ? 'default' : 'ghost'} size="sm" className="min-w-8 tabular-nums" aria-current={n === page ? 'page' : undefined}
+              aria-label={t('Page {n}', { n })} onClick={() => setPage(n)}>{n}</Button>)}
+        <Button variant="outline" size="sm" disabled={!next} onClick={() => setPage(page + 1)} aria-label={t('Next page')}>›</Button>
+      </div>
+    </nav>
+  );
+}
+
+// Blank rows that fill a short page, so every page of a table is the same height and the pager never moves.
+export function PadRows({ count, cols, className }: { count: number; cols: number; className: string }) {
+  return <>{Array.from({ length: Math.max(0, count) }, (_, i) =>
+    <tr key={`pad${i}`} aria-hidden="true" data-pad="" className={cn('border-b border-transparent', className)}><td colSpan={cols} /></tr>)}</>;
+}
+
+// Rows on a page: the page size, or fewer when everything fits on one page without a pager.
+export const pageRows = (p: { size: number; total: number }) => (p.total > p.size ? p.size : Math.max(p.total, 1));

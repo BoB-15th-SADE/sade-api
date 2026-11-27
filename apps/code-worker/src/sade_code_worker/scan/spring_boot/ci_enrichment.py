@@ -1,0 +1,344 @@
+"""Join approved CI symbols and library declarations without changing legacy scan output."""
+from collections import Counter, defaultdict
+from hashlib import sha1, sha256
+from typing import NamedTuple
+
+from sade_common.ci_symbols import verify_compiler_symbols
+from sade_common.code_evidence import definition_id
+from sade_common.spring_path_resolution import canonical_sha256
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.spring_boot.code_declarations import _java_type, extract_declaration
+from sade_code_worker.scan.spring_boot.http_client import _restclient_call
+from sade_code_worker.scan.spring_boot.java_mapping import (
+    JavaSymbols, _children, _parse_classes, _text, _walk, controller_mappings,
+)
+from sade_code_worker.scan.spring_boot.library_input import LibraryInputError, ci_module, library_snapshot
+
+
+ENRICHMENT_VERSION = "spring-ci-library-v1"
+DEPENDENCY_KEYS = ("gav", "binary_sha256", "sources_sha256")
+
+
+class Library(NamedTuple):
+    dependency: dict
+    classes: dict
+    owners: dict
+    binary_owners: set | None
+    constants: JavaSymbols
+
+
+def _methods(classes):
+    for owner in classes.values():
+        for overloads in owner.methods.values():
+            for method in overloads:
+                yield owner, method
+
+
+def _owner(clazz):
+    return ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+
+
+def _method_location(owner, method):
+    return owner.file, method.node.start_point.row + 1
+
+
+def _callsite_index(snapshot, methods, module):
+    anchors, callers, files = {}, {}, {}
+    conflicts = set()
+    for owner, method in methods:
+        if module != "." and not owner.file.startswith(module + "/"):
+            continue
+        if owner.file not in files:
+            data = owner.source
+            blob = snapshot.blob_shas.get(owner.file)
+            hasher = sha256 if len(blob or snapshot.commit or "") == 64 else sha1
+            computed = hasher(f"blob {len(data)}\0".encode() + data).hexdigest()
+            files[owner.file] = (None if blob is not None and blob != computed else
+                                 {"source_sha256": sha256(data).hexdigest(), "source_blob_hash": computed})
+        provenance = files[owner.file]
+        body = method.node.child_by_field_name("body")
+        if provenance is None or body is None:
+            continue
+        for node in _walk(body):
+            if node.type != "method_invocation" or node.child_by_field_name("object") is None:
+                continue
+            key = (owner.file, node.start_point.row + 1, node.start_point.column + 1)
+            if key in anchors:
+                conflicts.add(key)
+            anchors[key] = {**provenance, "method": _text(node.child_by_field_name("name"), owner.source)}
+            callers[key] = _method_location(owner, method)
+    for key in conflicts:
+        del anchors[key], callers[key]
+    return anchors, callers
+
+
+def _type_references(method, owner, classes):
+    yield "response", None, _java_type(method.returns, owner, classes)
+    for name, raw, annotations in method.params:
+        if any(kind == "RequestBody" for kind, _, _ in annotations):
+            yield "request", name, _java_type(raw, owner, classes)
+
+
+def _instance_fields(clazz, classes):
+    body = clazz.node.child_by_field_name("body")
+    if clazz.record_fields:
+        parameters = clazz.node.child_by_field_name("parameters")
+        for node in parameters.named_children:
+            name = _text(node.child_by_field_name("name"), clazz.source)
+            declared = _text(node.child_by_field_name("type"), clazz.source)
+            if name and declared:
+                yield name, _java_type(declared, clazz, classes), node.start_point.row + 1
+    elif body is not None:
+        for field in _children(body, "field_declaration"):
+            modifiers = next(iter(_children(field, "modifiers")), None)
+            if modifiers is not None and any(child.type == "static" for child in modifiers.children):
+                continue
+            raw = _text(field.child_by_field_name("type"), clazz.source)
+            for variable in _children(field, "variable_declarator"):
+                name = _text(variable.child_by_field_name("name"), clazz.source)
+                if name and raw:
+                    yield name, _java_type(raw, clazz, classes), variable.start_point.row + 1
+
+
+def _load_libraries(module, dependencies, attachments, approved):
+    libraries = {}
+    reasons = set()
+    duplicates = Counter(row.get("gav") for row in dependencies if isinstance(row, dict)
+                         and isinstance(row.get("gav"), str))
+    for dep in dependencies:
+        if not isinstance(dep, dict) or not isinstance(dep.get("gav"), str) or duplicates[dep["gav"]] != 1:
+            reasons.add("unsupported_dependency_manifest")
+            continue
+        try:
+            files, binary_owners = library_snapshot(dep, attachments, approved, module)
+        except LibraryInputError as error:
+            reasons.add(str(error))
+            continue
+        classes, issues = _parse_classes(SourceSnapshot("dependency", "https://invalid.example/dependency", None, None, files))
+        if issues:
+            reasons.add("dependency_source_parse_incomplete")
+            continue
+        # Source-only attachments prove declarations. When the selected binary
+        # is supplied, also require a same-name class entry. Nested layouts
+        # stay outside this source declaration contract.
+        owners = {_owner(clazz): clazz for clazz in classes.values()
+                  if (binary_owners is None or _owner(clazz) in binary_owners) and "." not in clazz.qualified_name
+                  and clazz.file == "dependency/src/main/java/" + _owner(clazz).replace(".", "/") + ".java"}
+        if not owners:
+            reasons.add("dependency_source_types_unmatched")
+            continue
+        if dep.get("binary_sha256") is None:
+            reasons.add("dependency_binary_digest_missing")
+        libraries[dep["gav"]] = Library(dep, classes, owners, binary_owners, JavaSymbols(classes))
+    return libraries, reasons
+
+
+def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attachments):
+    if ci_input is None:
+        return
+    code = artifact["payload"]
+    try:
+        module_record, attachments = ci_module(artifact, ci_input)
+    except LibraryInputError as error:
+        _write_enrichment(artifact, {"status": "ignored", "reasons": [str(error)], "symbols": []}, code["evidence"])
+        return
+    approved = approved_attachments if isinstance(approved_attachments, dict) else {}
+    module = code["build"]["module"]
+    all_methods = list(_methods(analysis.classes))
+    methods = defaultdict(list)
+    for owner, method in all_methods:
+        methods[_method_location(owner, method)].append((owner, method))
+    anchors, callers = _callsite_index(snapshot, all_methods, module)
+    compiler = verify_compiler_symbols(artifact, ci_input, approved, anchors)
+    libraries, reasons = _load_libraries(module, module_record["dependencies"], attachments, approved)
+    evidence = {row["id"]: row for row in code["evidence"]}
+    dtos = {}
+
+    def evidence_ref(ref, digest, locator, state="confirmed", reason=None):
+        eid = "ci:" + canonical_sha256([ref, digest, locator, state, reason])
+        evidence.setdefault(eid, {"id": eid, "kind": "ci_artifact", "ref": ref, "sha256": digest,
+                                  "locator": locator, "state": state, "reason": reason})
+        return eid
+
+    def source_ref(library, file, line, state="confirmed", reason=None):
+        dep = library.dependency
+        return evidence_ref(dep["sources_ref"], dep["sources_sha256"],
+                            {"file": file.removeprefix("dependency/src/main/java/"), "line": line},
+                            state, reason)
+
+    def binary_ref(library, owner):
+        if library.binary_owners is None:
+            return []
+        dep = library.dependency
+        return [evidence_ref(dep["binary_ref"], dep["binary_sha256"], {"owner": owner})]
+
+    def dto(library, type_name):
+        clazz = library.owners.get(type_name)
+        if clazz is None or clazz.kind not in {"class_declaration", "record_declaration"}:
+            return None
+        dep = {key: library.dependency.get(key) for key in DEPENDENCY_KEYS}
+        dto_id = "dt1:" + canonical_sha256([dep, type_name])
+        if dto_id not in dtos:
+            dtos[dto_id] = {"dto_id": dto_id, "java_type": type_name, "dependency": dep,
+                            "evidence_ids": [source_ref(library, clazz.file, clazz.line), *binary_ref(library, type_name)],
+                            "fields": [{"name": name, "java_type": typ,
+                                        "evidence_ids": [source_ref(library, clazz.file, line)]}
+                                       for name, typ, line in _instance_fields(clazz, library.classes)]}
+        return dto_id
+
+    def dto_links(method, owner, match, classes):
+        result = []
+        for direction, parameter, name in _type_references(method, owner, classes):
+            if (lib := match(name)) and (dto_id := dto(lib, name)):
+                result.append({"direction": direction, "parameter": parameter, "dto_id": dto_id})
+        return result
+
+    local_owners = {_owner(clazz) for clazz in analysis.classes.values()}
+
+    def exact_library(type_name):
+        if type_name in local_owners:
+            return None
+        matches = [lib for lib in libraries.values()
+                   if type_name in (lib.binary_owners if lib.binary_owners is not None else lib.owners)]
+        return matches[0] if len(matches) == 1 else None
+
+    endpoint_methods = {}
+    api_dtos = []
+    for definition in code["definitions"]:
+        aid = definition["api_definition_id"]
+        name = definition["handler"].split("#", 1)[-1].partition("(")[0]
+        for eid in definition["evidence_ids"]:
+            loc = evidence[eid]["locator"]
+            key = (loc.get("file"), loc.get("line"))
+            available = methods.get(key, ())
+            if len(available) != 1 or available[0][1].name != name:
+                continue
+            owner, method = available[0]
+            endpoint_methods.setdefault(key, set()).add(aid)
+            for link in dto_links(method, owner, exact_library, analysis.classes):
+                row = {"api_definition_id": aid, **link, "evidence_ids": [eid]}
+                if row not in api_dtos:
+                    api_dtos.append(row)
+
+    controllers = {}
+    for library in libraries.values():
+        for clazz in library.owners.values():
+            if not any(name in {"RestController", "Controller"} for name, _, _ in clazz.annotations):
+                continue
+            mappings, issues = controller_mappings(clazz, library.classes, library.constants, {})
+            if issues:
+                reasons.add("library_controller_mapping_unresolved")
+            for mapping in mappings:
+                method_owner, method, api_owner, api_method, *parts = mapping
+                rows = extract_declaration(module, clazz, method_owner, method, api_owner, api_method,
+                                           *parts, library.classes, library.constants, {})
+                for row, positions, bindings, reason in rows:
+                    if row is None:
+                        reasons.add(reason)
+                        continue
+                    aid = definition_id(code["build"]["repository_id"], module, row["handler"], row["method"],
+                                        row["path_expression"], row["conditions"])
+                    dep = {key: library.dependency.get(key) for key in DEPENDENCY_KEYS}
+                    candidate_id = "lc1:" + canonical_sha256([dep, aid])
+                    refs = [source_ref(library, file, line, "candidate", "runtime_registration_required")
+                            for file, line in positions]
+                    refs.extend(binary_ref(library, _owner(clazz)))
+                    request_bindings = [{**item, "evidence_ids": [source_ref(
+                        library, file, line, "candidate" if why else "confirmed", why)]}
+                                        for item, file, line, why in bindings if item is not None]
+                    controllers[candidate_id] = {
+                        "candidate_id": candidate_id, "state": "candidate", "registration_required": True,
+                        "dependency": dep, "definition": {**row, "api_definition_id": aid,
+                                                           "request_bindings": request_bindings,
+                                                           "evidence_ids": list(dict.fromkeys(refs))},
+                        "dto_bindings": dto_links(api_method, api_owner,
+                                                  lambda name: library if name in library.owners else None,
+                                                  library.classes),
+                    }
+
+    compiler_refs = {ref: sha256(approved[ref]).hexdigest()
+                     for ref in {symbol["artifact_ref"] for symbol in compiler["symbols"]}}
+    outbound = {}
+    for symbol in compiler["symbols"]:
+        loc = {key: symbol[key] for key in ("file", "line", "column")}
+        eid = evidence_ref(symbol["artifact_ref"], compiler_refs[symbol["artifact_ref"]], loc)
+        symbol["evidence_ids"] = [eid]
+        key = (symbol["file"], symbol["line"], symbol["column"])
+        symbol["caller_api_definition_ids"] = sorted(endpoint_methods.get(callers[key], ()))
+        declaration = symbol["declaration"]
+        if declaration.get("dependency") is None:
+            continue
+        dependency = declaration["dependency"]
+        library = libraries.get(dependency["gav"])
+        owner = library.owners.get(declaration["owner"]) if library else None
+        if owner is None or library.dependency.get("binary_sha256") != dependency["binary_sha256"]:
+            reasons.add("selected_declaration_source_unavailable")
+            continue
+        name = declaration["signature"].partition("(")[0]
+        selected = [method for method in owner.methods.get(name, [])
+                    if _signature(method, owner, library.classes) == declaration["signature"]]
+        if len(selected) != 1:
+            reasons.add("selected_declaration_source_unmatched")
+            continue
+        cache_key = (dependency["gav"], _owner(owner), declaration["signature"])
+        if cache_key not in outbound:
+            outbound[cache_key] = _http_composition(library, owner, selected[0], dto, source_ref, binary_ref)
+        symbol["declared_http"] = outbound[cache_key]
+
+    _write_enrichment(artifact, compiler, evidence.values(),
+                      dependencies=[{key: library.dependency.get(key) for key in DEPENDENCY_KEYS}
+                                    for _, library in sorted(libraries.items())],
+                      dependency_reasons=sorted(reasons), api_dto_bindings=api_dtos,
+                      dto_declarations=sorted(dtos.values(), key=lambda row: row["dto_id"]),
+                      library_controller_candidates=sorted(controllers.values(), key=lambda row: row["candidate_id"]))
+
+
+def _write_enrichment(artifact, compiler, evidence, **details):
+    code = artifact["payload"]
+    code["ci_enrichment"] = {"schema_version": ENRICHMENT_VERSION, "compiler": compiler,
+                             "dependencies": [], "dependency_reasons": [], "api_dto_bindings": [],
+                             "dto_declarations": [], "library_controller_candidates": [], **details}
+    code["engine_version"] += "+" + ENRICHMENT_VERSION
+    code["evidence"] = sorted(evidence, key=lambda row: row["id"])
+    code["artifact_id"] = canonical_sha256({**artifact, "payload": {key: value for key, value in code.items()
+                                                                  if key not in {"scan_id", "artifact_id"}}})
+
+
+def _signature(method, owner, classes):
+    args = [_java_type(raw, owner, classes) for _, raw, _ in method.params]
+    declared = _java_type(method.returns, owner, classes)
+    return f"{method.name}({','.join(args)}):{declared}"
+
+
+def _http_composition(library, owner, method, dto, source_ref, binary_ref):
+    if owner.imports.get("RestClient") != "org.springframework.web.client.RestClient":
+        return []
+    body = method.node.child_by_field_name("body")
+    invocations = [node for node in _walk(body) if node.type == "method_invocation"] if body else []
+    result = []
+    for uri in invocations:
+        fact = _restclient_call(uri, owner, method, library.classes, library.constants)
+        if fact is None:
+            continue
+        path = fact.address
+        if not (fact.path_known and isinstance(path, str) and path.startswith("/") and not path.startswith("//")
+                and not any(char in path for char in "?#\\")
+                and not any(char.isspace() or ord(char) < 32 for char in path)):
+            path = None
+        refs = [source_ref(library, ref["file"], ref["line"]) for ref in fact.evidence]
+        refs.extend(binary_ref(library, _owner(owner)))
+        body_dto = None
+        attach = [node for node in invocations if node.child_by_field_name("object") == uri
+                  and _text(node.child_by_field_name("name"), owner.source) == "body"]
+        if len(attach) == 1:
+            arguments = attach[0].child_by_field_name("arguments")
+            first = arguments.named_children[0] if arguments and len(arguments.named_children) == 1 else None
+            if first is not None and first.type == "object_creation_expression":
+                type_name = _java_type(_text(first.child_by_field_name("type"), owner.source), owner, library.classes)
+                body_dto = dto(library, type_name)
+                if body_dto:
+                    refs.append(source_ref(library, owner.file, first.start_point.row + 1))
+        result.append({"kind": "declared_http", "method": fact.method, "path": path,
+                       "body_dto_id": body_dto, "destination": None,
+                       "evidence_ids": list(dict.fromkeys(refs))})
+    return result

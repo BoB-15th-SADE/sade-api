@@ -1,0 +1,20 @@
+name: 기능 제안
+description: 새 기능, 지원할 프레임워크나 로그 형식 제안
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 어떤 문제를 풀고 싶나요
+      description: 지금 SADE로 할 수 없어 불편한 점을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 생각한 방법
+  - type: dropdown
+    id: area
+    attributes:
+      label: 영역
+      options: [코드 스캔, 명세, 로그 수집, API 인벤토리, Flow, 우선순위와 점검, AI 채팅, 설치와 운영, 기타]

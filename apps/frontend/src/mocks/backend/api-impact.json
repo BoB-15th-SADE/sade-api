@@ -1,0 +1,1150 @@
+{
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9wcm9kdWN0cw": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9wcm9kdWN0cw",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:api-gateway->svc:order-service#route",
+    "depth": 1,
+    "key": "node:svc:api-gateway",
+    "parent": "order-service:GET:/api/products",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "route",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1210,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "client:clients->svc:api-gateway#http",
+    "depth": 2,
+    "key": "node:client:clients",
+    "parent": "node:svc:api-gateway",
+    "node": "Clients",
+    "node_kind": "clients",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1840,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9wcm9kdWN0cy97fQ": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9wcm9kdWN0cy97fQ",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvY2FydC9pdGVtcw": {
+  "api_ref": "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvY2FydC9pdGVtcw",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9jYXJ0": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9jYXJ0",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpERUxFVEU6L2FwaS9jYXJ0L2l0ZW1zL3t9": {
+  "api_ref": "b3JkZXItc2VydmljZTpERUxFVEU6L2FwaS9jYXJ0L2l0ZW1zL3t9",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvb3JkZXJz": {
+  "api_ref": "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvb3JkZXJz",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:api-gateway->svc:order-service#route",
+    "depth": 1,
+    "key": "node:svc:api-gateway",
+    "parent": "order-service:POST:/api/orders",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "route",
+    "request_labels": [
+     "이름",
+     "전화번호",
+     "주소"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1210,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "client:clients->svc:api-gateway#http",
+    "depth": 2,
+    "key": "node:client:clients",
+    "parent": "node:svc:api-gateway",
+    "node": "Clients",
+    "node_kind": "clients",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1840,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [
+   {
+    "edge": "svc:order-service->svc:payment-service#http",
+    "depth": 1,
+    "key": "payment-service:POST:/payments",
+    "parent": "order-service:POST:/api/orders",
+    "node": "payment-service",
+    "node_kind": "service",
+    "api_key": "payment-service:POST:/payments",
+    "method": "POST",
+    "path": "/payments",
+    "via": "http",
+    "request_labels": [
+     "카드번호"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 410,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->ext:pay.example-pg.com:443#http",
+    "depth": 2,
+    "key": "node:ext:pay.example-pg.com:443",
+    "parent": "payment-service:POST:/payments",
+    "node": "pay.example-pg.com:443",
+    "node_kind": "external",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [
+     "카드번호"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 402,
+     "code": "resolved",
+     "estimated": false
+    }
+   }
+  ],
+  "tables": [
+   {
+    "edge": "svc:order-service->db:postgresql/orders-db:5432/store#database",
+    "depth": 1,
+    "parent": "order-service:POST:/api/orders",
+    "store": "store",
+    "table": "orders",
+    "schema": "public",
+    "operation": "read_write",
+    "api_key": "order-service:POST:/api/orders",
+    "labels": [
+     "이름",
+     "전화번호",
+     "주소",
+     "이메일"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 2100,
+     "code": "resolved",
+     "estimated": true
+    }
+   }
+  ],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 1,
+  "sensitive": [
+   "이메일",
+   "전화번호",
+   "카드번호",
+   "주소",
+   "이름"
+  ]
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9vcmRlcnMve30": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9vcmRlcnMve30",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:payment-service->svc:order-service#http",
+    "depth": 1,
+    "key": "payment-service:POST:/webhooks/pg",
+    "parent": "order-service:GET:/api/orders/{}",
+    "node": "payment-service",
+    "node_kind": "service",
+    "api_key": "payment-service:POST:/webhooks/pg",
+    "method": "POST",
+    "path": "/webhooks/pg",
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [
+     "이름",
+     "주소"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 38,
+     "code": "resolved",
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [],
+  "tables": [
+   {
+    "edge": "svc:order-service->db:postgresql/orders-db:5432/store#database",
+    "depth": 1,
+    "parent": "order-service:GET:/api/orders/{}",
+    "store": "store",
+    "table": "orders",
+    "schema": "public",
+    "operation": "read_write",
+    "api_key": "order-service:GET:/api/orders/{}",
+    "labels": [
+     "이름",
+     "전화번호",
+     "주소",
+     "이메일"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 2100,
+     "code": "resolved",
+     "estimated": true
+    }
+   }
+  ],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": [
+   "이메일",
+   "전화번호",
+   "주소",
+   "이름"
+  ]
+ },
+ "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvbWVtYmVycy9zaWdudXA": {
+  "api_ref": "b3JkZXItc2VydmljZTpQT1NUOi9hcGkvbWVtYmVycy9zaWdudXA",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:api-gateway->svc:order-service#route",
+    "depth": 1,
+    "key": "node:svc:api-gateway",
+    "parent": "order-service:POST:/api/members/signup",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "route",
+    "request_labels": [
+     "이메일",
+     "전화번호",
+     "이름"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1210,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "client:clients->svc:api-gateway#http",
+    "depth": 2,
+    "key": "node:client:clients",
+    "parent": "node:svc:api-gateway",
+    "node": "Clients",
+    "node_kind": "clients",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1840,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [],
+  "tables": [
+   {
+    "edge": "svc:order-service->db:postgresql/orders-db:5432/store#database",
+    "depth": 1,
+    "parent": "order-service:POST:/api/members/signup",
+    "store": "store",
+    "table": "members",
+    "schema": "public",
+    "operation": "write",
+    "api_key": "order-service:POST:/api/members/signup",
+    "labels": [
+     "이름",
+     "전화번호",
+     "주소",
+     "이메일"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 2100,
+     "code": "resolved",
+     "estimated": true
+    }
+   }
+  ],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": [
+   "이메일",
+   "이름",
+   "주소",
+   "전화번호"
+  ]
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9tZW1iZXJzL21l": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9tZW1iZXJzL21l",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpQQVRDSDovYXBpL21lbWJlcnMvbWUvYWRkcmVzcw": {
+  "api_ref": "b3JkZXItc2VydmljZTpQQVRDSDovYXBpL21lbWJlcnMvbWUvYWRkcmVzcw",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9yZXBvcnRzLzIwMjQ": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS9yZXBvcnRzLzIwMjQ",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2ludGVybmFsL2RlYnVnL2NhY2hl": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2ludGVybmFsL2RlYnVnL2NhY2hl",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpQT1NUOi9pbnRlcm5hbC9hZG1pbi9mbHVzaA": {
+  "api_ref": "b3JkZXItc2VydmljZTpQT1NUOi9pbnRlcm5hbC9hZG1pbi9mbHVzaA",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "b3JkZXItc2VydmljZTpHRVQ6L2FwaS92MC9wcm9kdWN0cw": {
+  "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L2FwaS92MC9wcm9kdWN0cw",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "out",
+    "node": "user-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRz": {
+  "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRz",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:order-service->svc:payment-service#http",
+    "depth": 1,
+    "key": "order-service:POST:/api/orders",
+    "parent": "payment-service:POST:/payments",
+    "node": "order-service",
+    "node_kind": "service",
+    "api_key": "order-service:POST:/api/orders",
+    "method": "POST",
+    "path": "/api/orders",
+    "via": "http",
+    "request_labels": [
+     "카드번호"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 410,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:api-gateway->svc:order-service#route",
+    "depth": 2,
+    "key": "node:svc:api-gateway",
+    "parent": "order-service:POST:/api/orders",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "route",
+    "request_labels": [
+     "이름",
+     "전화번호",
+     "주소"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1210,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "client:clients->svc:api-gateway#http",
+    "depth": 3,
+    "key": "node:client:clients",
+    "parent": "node:svc:api-gateway",
+    "node": "Clients",
+    "node_kind": "clients",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1840,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [
+   {
+    "edge": "svc:payment-service->ext:pay.example-pg.com:443#http",
+    "depth": 1,
+    "key": "node:ext:pay.example-pg.com:443",
+    "parent": "payment-service:POST:/payments",
+    "node": "pay.example-pg.com:443",
+    "node_kind": "external",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [
+     "카드번호"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 402,
+     "code": "resolved",
+     "estimated": false
+    }
+   }
+  ],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:api-gateway->svc:payment-service#route",
+    "direction": "in",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "via": "route",
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->db:log/payment-service/redis/payment-cache#database",
+    "direction": "out",
+    "node": "payment-cache",
+    "node_kind": "database",
+    "via": "database",
+    "evidence": {
+     "observed": true,
+     "count": 870,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 1,
+  "sensitive": [
+   "전화번호",
+   "주소",
+   "카드번호",
+   "이름"
+  ]
+ },
+ "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMve30": {
+  "api_ref": "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMve30",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:api-gateway->svc:payment-service#route",
+    "direction": "in",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "via": "route",
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->db:log/payment-service/redis/payment-cache#database",
+    "direction": "out",
+    "node": "payment-cache",
+    "node_kind": "database",
+    "via": "database",
+    "evidence": {
+     "observed": true,
+     "count": 870,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRzL3t9L3JlZnVuZA": {
+  "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRzL3t9L3JlZnVuZA",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:api-gateway->svc:payment-service#route",
+    "direction": "in",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "via": "route",
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->db:log/payment-service/redis/payment-cache#database",
+    "direction": "out",
+    "node": "payment-cache",
+    "node_kind": "database",
+    "via": "database",
+    "evidence": {
+     "observed": true,
+     "count": 870,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMvaGVhbHRo": {
+  "api_ref": "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMvaGVhbHRo",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "svc:api-gateway->svc:payment-service#route",
+    "direction": "in",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "via": "route",
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->db:log/payment-service/redis/payment-cache#database",
+    "direction": "out",
+    "node": "payment-cache",
+    "node_kind": "database",
+    "via": "database",
+    "evidence": {
+     "observed": true,
+     "count": 870,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3dlYmhvb2tzL3Bn": {
+  "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3dlYmhvb2tzL3Bn",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [
+   {
+    "edge": "svc:payment-service->svc:order-service#http",
+    "depth": 1,
+    "key": "order-service:GET:/api/orders/{}",
+    "parent": "payment-service:POST:/webhooks/pg",
+    "node": "order-service",
+    "node_kind": "service",
+    "api_key": "order-service:GET:/api/orders/{}",
+    "method": "GET",
+    "path": "/api/orders/{}",
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [
+     "이름",
+     "주소"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 38,
+     "code": "resolved",
+     "estimated": false
+    }
+   }
+  ],
+  "tables": [
+   {
+    "edge": "svc:order-service->db:postgresql/orders-db:5432/store#database",
+    "depth": 2,
+    "parent": "order-service:GET:/api/orders/{}",
+    "store": "store",
+    "table": "orders",
+    "schema": "public",
+    "operation": "read_write",
+    "api_key": "order-service:GET:/api/orders/{}",
+    "labels": [
+     "이름",
+     "전화번호",
+     "주소",
+     "이메일"
+    ],
+    "evidence": {
+     "observed": true,
+     "count": 2100,
+     "code": "resolved",
+     "estimated": true
+    }
+   }
+  ],
+  "service_level": [
+   {
+    "edge": "svc:api-gateway->svc:payment-service#route",
+    "direction": "in",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "via": "route",
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:payment-service->db:log/payment-service/redis/payment-cache#database",
+    "direction": "out",
+    "node": "payment-cache",
+    "node_kind": "database",
+    "via": "database",
+    "evidence": {
+     "observed": true,
+     "count": 870,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": [
+   "이메일",
+   "전화번호",
+   "주소",
+   "이름"
+  ]
+ },
+ "dXNlci1zZXJ2aWNlOkdFVDovYWRtaW4vdXNlcnM": {
+  "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovYWRtaW4vdXNlcnM",
+  "flow_available": true,
+  "upstream": [
+   {
+    "edge": "svc:api-gateway->svc:user-service#route",
+    "depth": 1,
+    "key": "node:svc:api-gateway",
+    "parent": "user-service:GET:/admin/users",
+    "node": "api-gateway",
+    "node_kind": "service",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "route",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 630,
+     "code": "resolved",
+     "estimated": false
+    }
+   },
+   {
+    "edge": "client:clients->svc:api-gateway#http",
+    "depth": 2,
+    "key": "node:client:clients",
+    "parent": "node:svc:api-gateway",
+    "node": "Clients",
+    "node_kind": "clients",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [],
+    "response_labels": [],
+    "evidence": {
+     "observed": true,
+     "count": 1840,
+     "code": null,
+     "estimated": false
+    }
+   }
+  ],
+  "downstream": [],
+  "tables": [
+   {
+    "edge": "svc:user-service->db:postgresql/users-db:5432/users#database",
+    "depth": 1,
+    "parent": "user-service:GET:/admin/users",
+    "store": "users",
+    "table": "users",
+    "schema": null,
+    "operation": "read",
+    "api_key": "user-service:GET:/admin/users",
+    "labels": [],
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "resolved",
+     "estimated": true
+    }
+   }
+  ],
+  "service_level": [
+   {
+    "edge": "client:clients->svc:user-service#http",
+    "direction": "in",
+    "node": "Clients",
+    "node_kind": "clients",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 12,
+     "code": null,
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "in",
+    "node": "order-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ },
+ "dXNlci1zZXJ2aWNlOlBPU1Q6L2FkbWluL3VzZXJzL3t9L3Jlc2V0LXBhc3N3b3Jk": {
+  "api_ref": "dXNlci1zZXJ2aWNlOlBPU1Q6L2FkbWluL3VzZXJzL3t9L3Jlc2V0LXBhc3N3b3Jk",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [
+   {
+    "edge": "svc:user-service->ext:smtp.mailer.example.net#http",
+    "depth": 1,
+    "key": "node:ext:smtp.mailer.example.net",
+    "parent": "user-service:POST:/admin/users/{}/reset-password",
+    "node": "smtp.mailer.example.net",
+    "node_kind": "external",
+    "api_key": null,
+    "method": null,
+    "path": null,
+    "via": "http",
+    "request_labels": [
+     "이메일"
+    ],
+    "response_labels": [],
+    "evidence": {
+     "observed": false,
+     "count": 0,
+     "code": "candidate",
+     "estimated": true
+    }
+   }
+  ],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "client:clients->svc:user-service#http",
+    "direction": "in",
+    "node": "Clients",
+    "node_kind": "clients",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 12,
+     "code": null,
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "in",
+    "node": "order-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 1,
+  "sensitive": [
+   "이메일"
+  ]
+ },
+ "dXNlci1zZXJ2aWNlOkdFVDovYWRtaW4vZXhwb3J0LmNzdg": {
+  "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovYWRtaW4vZXhwb3J0LmNzdg",
+  "flow_available": true,
+  "upstream": [],
+  "downstream": [],
+  "tables": [],
+  "service_level": [
+   {
+    "edge": "client:clients->svc:user-service#http",
+    "direction": "in",
+    "node": "Clients",
+    "node_kind": "clients",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 12,
+     "code": null,
+     "estimated": false
+    }
+   },
+   {
+    "edge": "svc:order-service->svc:user-service#http",
+    "direction": "in",
+    "node": "order-service",
+    "node_kind": "service",
+    "via": "http",
+    "evidence": {
+     "observed": true,
+     "count": 95,
+     "code": "candidate",
+     "estimated": false
+    }
+   }
+  ],
+  "external_count": 0,
+  "sensitive": []
+ }
+}

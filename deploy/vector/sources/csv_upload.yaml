@@ -1,0 +1,11 @@
+# CSV rows uploaded in the dashboard. backend reads the file and posts NDJSON lines of {"row": {<column>: <value>}}.
+# Wrapping the row keeps customer columns apart from the fields vector adds (timestamp, path, source_type).
+type: http_server
+address: 0.0.0.0:8080
+path: /csv
+strict_path: true
+method: POST
+framing:
+  method: newline_delimited
+decoding:
+  codec: json

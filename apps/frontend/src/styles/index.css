@@ -1,0 +1,291 @@
+/* The only global stylesheet: Tailwind, the SADE tokens (tokens.css, generated from the old sade.css,
+   with the font files), and their mapping onto shadcn's variables and the Tailwind theme.
+   Screens style themselves with Tailwind classes and shadcn components; no screen classes live here. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./tokens.css";
+
+/* Dark theme: lib/theme.ts puts .dark on <html> (the saved choice, else the system setting);
+   shadcn's dark: classes and the variables below follow it. */
+@custom-variant dark (&:is(.dark *));
+
+/* The slate theme: a grey-leaning navy. The sidebar is the dark slate (#1E2A36), the work area stays white,
+   and #355770 is the one accent (buttons, the chosen tab, focus). Replaces the old teal of tokens.css. */
+:root {
+  --sade-primary: #355770;
+  --sade-primary-hover: #2b4759;
+  --sade-primary-soft: #e8eef3;
+  --sade-primary-softer: #d3dee7;
+  --sade-primary-text: #2b4a61;
+  --sade-accent: #355770;
+  --sade-frame: #1e2a36;
+  --sade-canvas: #e7ecf2;
+  --sade-canvas-dot: #b3bdca;
+  --sade-canvas-focus: #e4ecf2;
+  --sade-sel: #eef2f6;
+  --sade-text: #111827;
+  --sade-muted: #566173;
+  --sade-faint: #6a7586;
+  --sade-border: #c9d1db;
+  --sade-line: #dbe1e8;
+  --sade-input: #aab5c3;
+  --sade-sunk: #f1f4f8;
+  --sade-hover: #f5f7fa;
+  /* Paths, IDs and ranges use the body face with even-width digits; no separate code font. */
+  --sade-mono: var(--sade-sans);
+  --sade-on-primary: #ffffff;
+  --sade-amber-wash: #fff4d6;
+  --sade-nav: #3a4351;
+  --sade-nav-icon: #6a7586;
+  --sade-head: #5f6b7d;
+  --sade-off: #b3bcc9;
+  --sade-error-bg: #fff6f4;
+  --sade-error-border: #f3c9c2;
+  --sade-error-detail: #7a3a2e;
+  --sade-shadow-card: 0 1px 2px rgb(14 23 38 / 0.04), 0 1px 3px rgb(14 23 38 / 0.03);
+  --sade-chart-2: #6f93c9;
+  --sade-chart-3xx: #9db4d8;
+  --sade-chart-4xx: #e0a50f;
+}
+
+/* Dark: the same slate, deepened. The frame and sidebar are the darkest ground, the work area one step lighter,
+   sunk panels one more; text and accents are lifted so they keep their contrast. */
+.dark {
+  --sade-primary: #4a7698;
+  --sade-primary-hover: #5884a6;
+  --sade-primary-soft: #1d2b38;
+  --sade-primary-softer: #263a4c;
+  --sade-primary-text: #9fc2df;
+  --sade-accent: #7fa9cc;
+  --sade-frame: #0e141a;
+  --sade-surface: #151d25;
+  --sade-bg: #151d25;
+  --sade-canvas: #111820;
+  --sade-canvas-dot: #2a3542;
+  --sade-canvas-focus: #142030;
+  --sade-sel: #1b2733;
+  --sade-text: #e3e9ef;
+  --sade-muted: #98a5b2;
+  --sade-faint: #7b8794;
+  --sade-border: #36424f;
+  --sade-line: #2c3743;
+  --sade-input: #4b5966;
+  --sade-sunk: #1a232d;
+  --sade-hover: #1c2630;
+  --sade-get: #63aef2;
+  --sade-post: #3cc392;
+  --sade-put: #e3a532;
+  --sade-patch: #4cc6c0;
+  --sade-delete: #f07059;
+  --sade-red: #e5553f;
+  --sade-red-bg: #3a1c18;
+  --sade-red-text: #f3a497;
+  --sade-amber-bg: #3a3012;
+  --sade-amber-text: #efc96a;
+  --sade-amber-wash: #2c2612;
+  --sade-tag-bg: #382816;
+  --sade-tag-text: #efb67a;
+  --sade-blue-bg: #15304a;
+  --sade-blue-text: #8fc5f2;
+  --sade-ok-bg: #133029;
+  --sade-ok-text: #74d3b8;
+  --sade-on-primary: #ffffff;
+  --sade-nav: #c9d3dc;
+  --sade-nav-icon: #8c99a6;
+  --sade-head: #9aa7b4;
+  --sade-off: #4a5563;
+  --sade-error-bg: #2a1916;
+  --sade-error-border: #5a2d26;
+  --sade-error-detail: #f0b6a9;
+  --sade-shadow-card: 0 1px 2px rgb(0 0 0 / 0.3);
+  --sade-chart-2: #7d9fd0;
+  --sade-chart-3xx: #4f6c92;
+  --sade-chart-4xx: #e3ae2a;
+}
+
+/* shadcn variables, filled from the SADE tokens. */
+:root {
+  --background: var(--sade-surface);
+  --foreground: var(--sade-text);
+  --card: var(--sade-surface);
+  --card-foreground: var(--sade-text);
+  --popover: var(--sade-surface);
+  --popover-foreground: var(--sade-text);
+  --primary: var(--sade-primary);
+  --primary-foreground: var(--sade-on-primary);
+  --secondary: var(--sade-sunk);
+  --secondary-foreground: var(--sade-text);
+  --muted: var(--sade-sunk);
+  --muted-foreground: var(--sade-muted);
+  --accent: var(--sade-hover);
+  --accent-foreground: var(--sade-text);
+  --destructive: var(--sade-red);
+  --border: var(--sade-border);
+  --input: var(--sade-input);
+  --ring: var(--sade-accent);
+  --radius: var(--sade-radius-card);
+}
+
+/* Chart colours, named as Bklit UI names them (--chart-*), so its charts can be added later without new colours.
+   Answers by status class: the accent for success, a paler accent for redirects, the SADE amber and red
+   for errors. Two calm tones and two warning tones, never a rainbow. */
+:root {
+  --chart-1: var(--sade-primary);
+  --chart-2: var(--sade-chart-2);
+  --chart-grid: var(--sade-line);
+  --chart-label: var(--sade-muted);
+  --chart-2xx: var(--sade-primary);
+  --chart-3xx: var(--sade-chart-3xx);
+  --chart-4xx: var(--sade-chart-4xx);
+  --chart-5xx: var(--sade-red);
+  --chart-other: var(--sade-off);
+  --chart-pending: var(--sade-primary-softer);
+}
+
+@theme inline {
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-grid: var(--chart-grid);
+  --color-chart-label: var(--chart-label);
+  --color-chart-2xx: var(--chart-2xx);
+  --color-chart-3xx: var(--chart-3xx);
+  --color-chart-4xx: var(--chart-4xx);
+  --color-chart-5xx: var(--chart-5xx);
+  --color-chart-other: var(--chart-other);
+  --color-chart-pending: var(--chart-pending);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: var(--sade-radius-small);
+  --radius-md: var(--sade-radius-control);
+  --radius-lg: var(--sade-radius-card);
+  --radius-xl: var(--sade-radius-panel);
+
+  --font-sans: var(--sade-sans);
+  --font-mono: var(--sade-mono);
+
+  /* A faint shadow under cards. */
+  --shadow-card: var(--sade-shadow-card);
+
+  /* SADE colours with no shadcn slot */
+  --color-frame: var(--sade-frame);
+  --color-canvas: var(--sade-canvas);
+  --color-canvas-dot: var(--sade-canvas-dot);
+  --color-canvas-focus: var(--sade-canvas-focus);
+  --color-line: var(--sade-line);
+  --color-faint: var(--sade-faint);
+  --color-sunk: var(--sade-sunk);
+  --color-hover: var(--sade-hover);
+  --color-sel: var(--sade-sel);
+  --color-brand: var(--sade-accent);
+  --color-primary-soft: var(--sade-primary-soft);
+  --color-primary-softer: var(--sade-primary-softer);
+  --color-primary-text: var(--sade-primary-text);
+  --color-ok: var(--sade-ok-text);
+  --color-ok-bg: var(--sade-ok-bg);
+  --color-amber: var(--sade-amber-text);
+  --color-amber-bg: var(--sade-amber-wash);
+  --color-danger: var(--sade-red-text);
+  --color-danger-bg: var(--sade-red-bg);
+  --color-tag: var(--sade-tag-text);
+  --color-tag-bg: var(--sade-tag-bg);
+  --color-get: var(--sade-get);
+  --color-post: var(--sade-post);
+  --color-put: var(--sade-put);
+  --color-patch: var(--sade-patch);
+  --color-delete: var(--sade-delete);
+  /* Sidebar text; the chosen item takes the accent on a pale accent wash. */
+  --color-nav: var(--sade-nav);
+  --color-nav-icon: var(--sade-nav-icon);
+  --color-nav-sub: var(--nav-sub);
+  --color-nav-hover: var(--nav-hover);
+  --color-nav-on: var(--nav-on);
+  --color-head: var(--sade-head);
+  --color-off: var(--sade-off);
+  --color-error-bg: var(--sade-error-bg);
+  --color-error-border: var(--sade-error-border);
+  --color-error-detail: var(--sade-error-detail);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  /* Native controls (the open list of a <select>, scroll bars, date pickers) follow the theme. Without this the
+     browser draws the option list white while the text keeps the dark theme's light colour. */
+  html {
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  option,
+  optgroup {
+    background-color: var(--card);
+    color: var(--foreground);
+  }
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    @apply bg-frame font-sans text-sm text-foreground antialiased;
+    line-height: 1.45;
+    word-break: keep-all;
+  }
+  :focus-visible {
+    outline: 2px solid var(--sade-accent);
+    outline-offset: 1px;
+  }
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* The sidebar is dark slate: the same components, with their colour variables turned for a dark ground. */
+:root {
+  --nav-sub: #4a5361;
+  --nav-hover: #e8ecf2;
+  --nav-on: #e6edf8;
+}
+.sade-side {
+  background: var(--sade-frame);
+  --foreground: #e7edf2;
+  --muted-foreground: #9aa9b6;
+  --primary: #ffffff;
+  --primary-foreground: #1e2a36;
+  --background: #34475a;
+  --border: #2f3e4c;
+  --sade-primary-soft: #2a3948;
+  --sade-faint: #7f8f9c;
+  --sade-sunk: #2a3948;
+  --nav-sub: #b8c5d0;
+  --nav-hover: #273645;
+  --nav-on: #2f4255;
+  color: var(--foreground);
+}
+
+/* Text one step larger than the browser default: rem sizes and spacing grow with it. */
+html {
+  font-size: 106.25%;
+}

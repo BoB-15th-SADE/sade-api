@@ -1,0 +1,498 @@
+# Korean texts for the policies (?lang=ko). English in policy_catalog.yaml and the Akto templates is the original;
+# anything missing here falls back to English. Keyed by policy id. Terms follow apps/frontend/src/i18n/ko-glossary.md:
+# API, OWASP, HTTP methods, paths, field names, scope values (Public, Partner, Internal) and protocol and header
+# names stay in English.
+
+# Evidence sentences: the same keys as `evidence` in policy_catalog.yaml (services/policy_engine.py render_evidence).
+evidence:
+  fallback: 판정에 쓴 값
+  none: 없음
+  values: {public: Public, partner: Partner, internal: Internal, none: 없음, unknown: 알 수 없음, "true": 예, "false": 아니요}
+  policies:
+    auth-public-no-auth: "접근 범위가 Public인 API이고, 명세와 코드 어디에도 인증 설정이 없습니다."
+    auth-credential-in-url: "URL 경로나 쿼리 문자열에서 찾은 데이터 유형은 {url_sensitive_types}입니다."
+    auth-unneeded-method: "이 API는 {method} 요청을 받습니다."
+    auth-mutation-public-no-auth: "접근 범위가 Public인 {method} API이고, 명세와 코드 어디에도 인증 설정이 없습니다."
+    data-sensitive-over-public: "접근 범위가 Public인 API이고, 응답에 민감정보로 분류된 필드가 있습니다."
+    data-sensitive-in-url: "URL 경로나 쿼리 문자열에서 찾은 데이터 유형은 {url_sensitive_types}입니다."
+    data-credential-in-response: "응답 필드에서 찾은 데이터 유형은 {response_sensitive_types}입니다."
+    inv-shadow-api: "트래픽 로그에만 있고, 명세와 코드 스캔에는 없습니다."
+    inv-zombie-api: "명세나 코드에는 있지만, 서비스 로그를 모은 기간에 한 번도 호출되지 않았습니다."
+    inv-old-version-live: "같은 경로의 새 버전이 있는데도 이 이전 버전이 2xx로 응답했습니다."
+    inv-undocumented-method: "명세에는 이 경로의 다른 메서드만 있는데, 로그에 이 메서드가 나타났습니다."
+    exp-actuator-debug: "경로가 알려진 Actuator나 디버그 경로 패턴과 맞고, 2xx로 응답했습니다."
+    exp-config-file: "경로가 알려진 설정 파일이나 비밀 파일 경로 패턴과 맞고, 2xx로 응답했습니다."
+    exp-admin-console: "경로가 알려진 관리 콘솔 경로 패턴과 맞고, 2xx로 응답했습니다."
+    exp-server-status: "경로가 알려진 서버 상태나 메트릭 경로 패턴과 맞고, 2xx로 응답했습니다."
+    exp-api-docs: "경로가 알려진 API 문서 경로 패턴과 맞고, 2xx로 응답했습니다."
+    err-5xx-public: "접근 범위가 Public인 API이고, 호출 {calls}회 중 {error_rate_5xx}가 5xx로 응답했습니다."
+    egress-sensitive-external: "외부 목적지로 가는 요청에 민감정보로 분류된 필드가 있습니다."
+    egress-direct-external: "서비스가 외부 목적지를 HTTP로 직접 호출합니다."
+    egress-gateway-bypass: "외부 클라이언트가 게이트웨이를 거치지 않고 이 API를 호출했습니다."
+  akto:
+    path_probe: "{path} 경로 요청의 응답 코드는 {response_code}입니다. 템플릿의 응답 본문과 헤더 조건은 확인하지 않았습니다(SADE는 이 값을 저장하지 않습니다)."
+    match: "템플릿 조건에 맞는 요청의 응답 코드는 {response_code}입니다."
+  fields:
+    external: 외부 노출
+    exposure: 접근 범위
+    auth: 인증
+    status: 상태
+    usage_reason: 사용 여부
+    path_signature: 알려진 경로 패턴
+    service: 서비스
+    method: 메서드
+    gateway_bypass: 게이트웨이 우회
+    reachable: 도달 가능
+    in_code: 코드에 있음
+    in_spec: 명세에 있음
+    in_log: 로그에 있음
+    has_2xx: 2xx 응답
+    older_version_live: 이전 버전 응답
+    undocumented_method: 명세에 없는 메서드
+    calls: 호출 수
+    error_rate_5xx: 5xx 비율
+    sensitive: 민감정보
+    sensitive_types: 민감정보 유형
+    request_sensitive: 요청의 민감정보
+    request_sensitive_types: 요청의 데이터 유형
+    response_sensitive: 응답의 민감정보
+    response_sensitive_types: 응답의 데이터 유형
+    url_sensitive_types: URL의 데이터 유형
+    kind: 연결 종류
+    source_type: 호출 주체
+    destination: 목적지
+    observed: 관측됨
+    path: 경로
+    response_code: 응답 코드
+  type_names:
+    name: 이름
+    email: 이메일
+    phone: 전화번호
+    address: 주소
+    rrn: 주민등록번호
+    foreign_id: 외국인등록번호
+    ci: CI
+    di: DI
+    driver_license: 운전면허번호
+    passport: 여권번호
+    birth_date: 생년월일
+    account_number: 계좌번호
+    card_number: 카드번호
+    password: 비밀번호
+    access_token: 액세스 토큰
+    refresh_token: 리프레시 토큰
+    api_key: API 키
+    session_cookie: 세션 쿠키
+    secret: 비밀 값
+
+data_needed:
+  response headers: 응답 헤더
+  response body: 응답 본문
+  request headers: 요청 헤더
+  request body: 요청 본문
+  query parameters: 쿼리 파라미터
+  spec security scheme type: 명세의 인증 방식 종류
+  requests per client IP: 클라이언트 IP별 요청 수
+  requests per client IP over time: 시간대별 클라이언트 IP 요청 수
+
+off_reasons:
+  path_2xx: 기본으로 꺼져 있습니다. 경로에 2xx 응답이 있었는지만 보고 판정하는데, SPA나 nginx는 없는 경로에도 200과 첫 화면을 돌려주는 경우가 많습니다. SADE는 응답 본문을 저장하지 않아 둘을 구별하지 못하므로, 오탐을 확인한 뒤 켭니다.
+  egress_allowlist: 기본으로 꺼져 있습니다. 승인된 목적지 허용 목록이 아직 없어, 민감정보를 보내는 외부 호출이 모두 잡힙니다. 목적지를 검토한 뒤 켭니다.
+  egress_gateway: 기본으로 꺼져 있습니다. Flow에 게이트웨이와 egress 프록시 표시가 아직 없어, 서비스의 외부 호출이 모두 잡힙니다. 호출을 검토한 뒤 켭니다.
+
+# Why an Akto template is unsupported (akto_adapter.Unsupported). exact: the whole reason; prefix: a reason that
+# starts with the key, followed by the rest of it (operator and action names stay as written).
+unsupported:
+  exact:
+    "${variable} in a condition": 조건에 ${변수}가 있습니다. SADE는 고정된 값만 비교합니다.
+    "no probed path SADE can observe (site root, another host, or a variable)": SADE가 관측할 수 있는 요청 경로가 없습니다(사이트 루트, 다른 호스트, 변수).
+    "the verdict depends only on the response body or headers": 판정이 응답 본문이나 헤더에만 달려 있습니다. SADE는 이 값을 저장하지 않습니다.
+    "modify_url form": 지원하지 않는 modify_url 형식입니다.
+  prefix:
+    "operator ": "지원하지 않는 연산자: "
+    "data key ": "지원하지 않는 데이터 키: "
+    "execute changes the request: ": "요청을 바꾸는 실행 단계가 있습니다: "
+    "variable ": "고정 단어 목록이 없는 변수: "
+
+# OWASP API Security Top 10 2023 item titles (GET /overview/policy-summary by_owasp). Codes stay as they are.
+owasp_titles:
+  API1:2023: 객체 수준 권한 검사 미흡
+  API2:2023: 인증 미흡
+  API3:2023: 객체 속성 수준 권한 검사 미흡
+  API4:2023: 무제한 리소스 소비
+  API5:2023: 기능 수준 권한 검사 미흡
+  API6:2023: 민감한 비즈니스 흐름 무제한 접근
+  API7:2023: 서버 측 요청 위조(SSRF)
+  API8:2023: 보안 설정 오류
+  API9:2023: 부적절한 API 자산 관리
+  API10:2023: 안전하지 않은 API 사용
+
+# Category names as on the screen (ko-glossary.md). The screen uses its own; these are for API readers.
+categories:
+  auth: 인증과 접근
+  data: 민감정보 노출
+  inventory: API 자산 관리
+  exposure: 관리자, 디버그, 설정 노출
+  headers: 보안 헤더와 쿠키
+  availability: 요청 제한과 가용성
+  egress: 외부 데이터 전송
+
+policies:
+  auth-public-no-auth:
+    name: 인증 설정이 없는 공개 API
+    summary: 명세와 코드 어디에도 인증 설정이 없는 공개 API를 찾습니다.
+    impact: API에 닿을 수 있는 누구나 호출할 수 있습니다. 데이터를 조회하거나 바꾸는 API라면 그 데이터가 그대로 드러납니다.
+    remediation: 이 API를 공개해야 하는지 확인합니다. 공개할 필요가 없다면 코드에서 인증을 요구하고, 명세에도 인증 방식을 적습니다.
+  auth-credential-in-url:
+    name: URL의 인증 정보
+    summary: 토큰, API 키, 세션 ID, 비밀번호를 URL 경로나 쿼리 문자열로 받는 API를 찾습니다.
+    impact: URL은 접근 로그, 브라우저 기록, 프록시, Referer 헤더에 남습니다. URL에 담긴 인증 정보는 그만큼 쉽게 유출됩니다.
+    remediation: 인증 정보는 URL 대신 요청 헤더(예 Authorization)나 요청 본문으로 받습니다.
+  auth-weak-scheme-public:
+    name: 공개 API의 취약한 인증 방식
+    summary: HTTP Basic처럼 취약한 인증 방식을 쓰는 공개 API를 찾습니다.
+    impact: 취약한 방식은 재사용할 수 있는 비밀 값을 요청마다 보냅니다. 요청 하나를 가로채면 그 값을 그대로 쓸 수 있습니다.
+    remediation: 만료 시간이 있는 토큰 방식(예 OAuth 2.0 bearer 토큰)을 쓰고, API는 TLS로만 제공합니다.
+  auth-unneeded-method:
+    name: 불필요한 HTTP 메서드 허용
+    summary: TRACE, TRACK, CONNECT, DEBUG 메서드를 받는 API를 찾습니다.
+    impact: 일반 애플리케이션에는 거의 필요 없는 메서드입니다. 요청 내용이나 디버깅 동작이 호출자에게 드러날 수 있습니다.
+    remediation: 문서화된 용도가 없다면 서버나 게이트웨이에서 이 메서드를 막습니다.
+  auth-mutation-public-no-auth:
+    name: 인증 설정이 없는 공개 변경 API
+    summary: 인증 설정 없이 공개된 PUT, PATCH, DELETE API를 찾습니다.
+    impact: 인증 없이 데이터를 바꾸거나 지우는 API는 누구나 레코드를 고치는 데 쓸 수 있습니다.
+    remediation: 데이터를 바꾸는 모든 메서드에 인증과 권한 확인을 적용합니다.
+  data-sensitive-over-public:
+    name: 공개 API 응답의 민감정보
+    summary: 응답에 민감정보로 분류된 필드가 있는 공개 API를 찾습니다.
+    impact: 공개 API가 돌려주는 민감정보는 그 API를 호출하는 누구나 모을 수 있습니다.
+    remediation: 클라이언트에 필요한 필드만 돌려줍니다. 민감한 필드는 빼거나 마스킹하고, 호출할 수 있는 대상을 제한합니다.
+  data-sensitive-in-url:
+    name: URL의 개인정보
+    summary: URL 경로나 쿼리 문자열로 개인정보나 금융정보를 주고받는 API를 찾습니다.
+    impact: URL은 로그, 캐시, 브라우저 기록에 남습니다. URL에 담긴 개인정보는 관리하기 어려운 곳에 저장됩니다.
+    remediation: 개인정보와 금융정보는 요청 본문으로 옮기거나, 의미 없는 식별자로 바꿔 씁니다.
+  data-credential-in-response:
+    name: 응답의 인증 정보 필드
+    summary: 응답에 비밀번호, 토큰, 키, 비밀 값 필드가 있는 API를 찾습니다.
+    impact: 응답에 담긴 인증 정보는 클라이언트에서 읽히거나 캐시와 로그에 남아, 다른 시스템에 접근하는 데 다시 쓰일 수 있습니다.
+    remediation: 응답에서 인증 정보 필드를 뺍니다. 필요한 값만 돌려주고, 저장된 비밀번호나 비밀 값은 돌려주지 않습니다.
+  inv-shadow-api:
+    name: 로그에만 있는 API(Shadow API)
+    summary: 트래픽 로그에는 있지만 명세와 코드 스캔 어디에도 없는 API를 찾습니다.
+    impact: 문서에 없는 API는 검토, 테스트, 모니터링을 거치지 않아 접근 제어와 데이터 처리 방식을 알 수 없습니다.
+    remediation: 담당자를 찾아 API를 문서화하고 검토합니다. 필요 없는 API라면 없앱니다.
+  inv-zombie-api:
+    name: 호출이 없는 API(Zombie API)
+    summary: 명세나 코드에는 있지만, 서비스 로그를 모은 기간에 한 번도 호출되지 않은 API를 찾습니다.
+    impact: 쓰지 않는 API도 공격 대상입니다. 실제로 쓰는 API만큼 관리되거나 패치되지 않는 경우가 많습니다.
+    remediation: 아직 필요한 API인지 확인하고, 필요 없다면 코드와 명세에서 지웁니다.
+  inv-old-version-live:
+    name: 계속 응답하는 이전 버전 API
+    summary: 새 버전이 있는데도 이전 버전(예 /v1)이 계속 2xx로 응답하는 API를 찾습니다.
+    impact: 이전 버전에는 새 버전에 들어간 수정과 통제가 빠진 경우가 많고, 공격자가 이를 직접 호출할 수 있습니다.
+    remediation: 이전 버전의 종료 일정을 정합니다. 클라이언트가 옮겨 간 뒤에는 차단하거나 새 버전으로 리다이렉트합니다.
+  inv-undocumented-method:
+    name: 명세에 없는 HTTP 메서드
+    summary: 명세에는 다른 메서드만 있는 경로에서, 로그에 새 메서드가 보이는 경우를 찾습니다.
+    impact: 명세에 없는 메서드는 문서화된 메서드가 거친 검토와 접근 제어를 거치지 않았을 수 있습니다.
+    remediation: 메서드를 명세에 적고 접근 제어를 검토합니다. 필요 없다면 막습니다.
+  exp-actuator-debug:
+    name: Actuator와 디버그 엔드포인트 노출
+    summary: Actuator나 디버그 엔드포인트 경로 요청이 2xx로 응답한 경우를 찾습니다.
+    impact: Actuator와 디버그 엔드포인트는 설정, 환경 변수, 메모리 덤프, 내부 상태를 드러낼 수 있습니다.
+    remediation: 운영 환경에서는 끄거나, 인증을 거친 내부망에서만 접근하게 합니다.
+  exp-config-file:
+    name: 설정 파일과 비밀 파일 노출
+    summary: 설정 파일이나 비밀 파일(.env, .git 등) 경로 요청이 2xx로 응답한 경우를 찾습니다.
+    impact: 설정 파일에는 비밀번호, 키, 내부 주소가 들어 있는 경우가 많습니다.
+    remediation: 서버가 이 파일을 제공하지 않게 하고 경로를 막습니다. 노출되었을 수 있는 비밀 값은 모두 바꿉니다.
+  exp-admin-console:
+    name: 관리 콘솔 노출
+    summary: 관리 콘솔 경로 요청이 2xx로 응답한 경우를 찾습니다.
+    impact: 노출된 관리 콘솔은 비밀번호 대입 공격의 대상이 되고, 뚫리면 넓은 권한을 내줍니다.
+    remediation: 관리 콘솔은 내부망이나 VPN에서만 접근하게 하고, 강한 인증을 적용합니다.
+  exp-server-status:
+    name: 서버 상태와 메트릭 페이지 노출
+    summary: 서버 상태나 메트릭 페이지 경로 요청이 2xx로 응답한 경우를 찾습니다.
+    impact: 상태와 메트릭 페이지는 내부 호스트, 버전, 트래픽, 요청 내용을 드러낼 수 있습니다.
+    remediation: 이 페이지는 내부 모니터링 망에서만 접근하게 하거나 인증을 요구합니다.
+  exp-api-docs:
+    name: API 문서 노출
+    summary: API 문서(Swagger UI, OpenAPI, WSDL) 경로 요청이 2xx로 응답한 경우를 찾습니다.
+    impact: 공개된 API 문서는 외부용이 아닌 것까지 엔드포인트와 파라미터 전체를 알려 줍니다.
+    remediation: 문서는 의도한 경우에만 공개합니다. 내부 API 문서는 내부 사용자만 보게 합니다.
+  exp-scan-attempt:
+    name: 알려진 취약 경로 반복 요청
+    summary: 한 IP가 알려진 취약 경로를 반복해서 요청하는 경우를 찾습니다.
+    impact: 관리, 디버그, 설정 경로를 반복해서 요청하는 출발지는 대개 약점을 찾는 스캐너입니다.
+    remediation: 스캔하는 출발지를 차단하거나 요청 수를 제한합니다. 이 점검에는 클라이언트 IP별 요청 수가 필요하며, SADE는 아직 이 값을 저장하지 않습니다.
+  rate-burst-no-throttle:
+    name: 요청 폭주 제한 없음
+    summary: 한 IP가 짧은 시간에 요청을 몰아 보내도 429 응답이 한 번도 없는 경우를 찾습니다.
+    impact: 요청 수 제한이 없는 API는 과부하, 비밀번호 대입, 데이터 수집에 쓰일 수 있습니다.
+    remediation: 클라이언트별, API별로 요청 수를 제한합니다. 이 점검에는 클라이언트 IP별 요청 빈도가 필요하며, SADE는 아직 이 값을 저장하지 않습니다.
+  err-5xx-public:
+    name: 공개 API의 높은 5xx 비율
+    summary: 관측된 호출이 20회 이상이고 그중 5% 이상이 5xx로 응답한 공개 API를 찾습니다.
+    impact: 잦은 서버 오류는 처리하지 못하는 입력이 있다는 신호일 수 있고, 오류 응답에 내부 정보가 담길 수 있습니다.
+    remediation: 오류 원인을 찾아 잘못된 입력을 처리하고, 오류 응답에는 일반적인 메시지만 담습니다.
+  egress-sensitive-external:
+    name: 외부로 나가는 민감정보
+    summary: 서비스가 외부 목적지를 호출하면서 민감정보를 보내는 경우를 찾습니다.
+    impact: 조직 밖으로 나간 민감정보는 더 이상 통제할 수 없고, 개인정보 보호 규정이나 계약에 어긋날 수 있습니다.
+    remediation: 승인된 목적지인지, 그 데이터가 꼭 필요한지 확인하고, 필요한 필드만 보냅니다.
+  egress-direct-external:
+    name: 외부 목적지 직접 호출
+    summary: 서비스가 외부 목적지를 직접 호출하는 경우를 찾습니다.
+    impact: 직접 나가는 호출은 egress 게이트웨이나 프록시를 거치는 호출보다 모니터링하고 통제하기 어렵습니다.
+    remediation: 외부 호출이 목적지를 기록하고 제한하는 게이트웨이나 프록시를 거치게 합니다.
+  egress-gateway-bypass:
+    name: 게이트웨이를 우회한 외부 접근
+    summary: 외부 클라이언트가 게이트웨이를 거치지 않고 접근하는 API를 찾습니다.
+    impact: 인증이나 요청 수 제한처럼 게이트웨이에 둔 통제가 우회한 트래픽에는 적용되지 않습니다.
+    remediation: 네트워크 규칙으로 외부 트래픽이 게이트웨이를 통해서만 들어오게 합니다.
+
+  # Akto templates. Where the published English text describes another check (HSTS remediation, X-Frame-Options
+  # impact), the Korean text describes this check in general terms instead of translating it.
+  akto-expires-max-age-check:
+    name: 영구 쿠키에 저장되는 세션 토큰
+    summary: 세션 토큰을 만료 기간이 긴 영구 쿠키로 저장하는 응답을 찾습니다.
+    impact: 영구 쿠키는 사용자 기기에 오래 남습니다. 세션 토큰이 탈취되면 오랫동안 계정에 접근할 수 있습니다.
+    remediation: 세션 토큰은 브라우저를 닫으면 사라지는 세션 쿠키로 저장하고, 서버의 세션 만료 시간도 짧게 둡니다.
+  akto-cors-misconfiguration-all-origin:
+    name: 모든 Origin을 허용하는 CORS 설정
+    summary: CORS 설정이 모든 Origin(*)을 허용하는 응답을 찾습니다.
+    impact: 어떤 웹사이트든 사용자 브라우저를 거쳐 API 응답을 읽을 수 있어, 민감한 데이터가 다른 도메인으로 새어 나갈 수 있습니다.
+    remediation: Access-Control-Allow-Origin에는 접근이 필요한 Origin만 적고, 와일드카드(*)는 쓰지 않습니다.
+  akto-content-type-header-missing:
+    name: Content-Type 헤더 누락
+    summary: Content-Type 헤더가 없는 응답을 찾습니다.
+    impact: 형식이 적혀 있지 않으면 브라우저가 형식을 추측해 응답을 위험한 방식으로 해석할 수 있습니다.
+    remediation: 모든 응답에 실제 형식에 맞는 Content-Type 헤더를 보냅니다.
+  akto-misconfigured-csp-policy:
+    name: CSP 설정 오류
+    summary: Content-Security-Policy(CSP) 헤더가 없거나 약하게 설정된 응답을 찾습니다.
+    impact: CSP가 약하면 페이지에 주입된 스크립트가 실행되어 데이터 탈취, 세션 하이재킹, 화면 변조로 이어질 수 있습니다.
+    remediation: 허용할 스크립트와 리소스 출처를 좁게 지정한 CSP를 보내고, unsafe-inline 같은 완화 옵션은 쓰지 않습니다.
+  akto-misconfigured-hsts-header:
+    name: HSTS 헤더 설정 오류
+    summary: Strict-Transport-Security(HSTS) 헤더가 없거나, 필수 값이 빠졌거나, 형식이 잘못된 응답을 찾습니다.
+    impact: HSTS가 제대로 설정되지 않으면 SSL stripping 같은 다운그레이드 공격으로 통신이 HTTP로 바뀌어 민감한 정보가 드러날 수 있습니다.
+    remediation: 충분히 긴 max-age로 Strict-Transport-Security 헤더를 보내고, 필요하면 includeSubDomains도 지정합니다.
+  akto-misconfigured-x-frame-options-header:
+    name: X-Frame-Options 헤더 설정 오류
+    summary: X-Frame-Options 헤더가 없거나 잘못 설정된 응답을 찾습니다.
+    impact: 다른 사이트가 페이지를 iframe에 넣을 수 있으면, 사용자가 의도하지 않은 클릭을 하게 만드는 클릭재킹에 쓰일 수 있습니다.
+    remediation: X-Frame-Options를 DENY나 SAMEORIGIN으로 설정하거나, CSP의 frame-ancestors로 페이지를 넣을 수 있는 출처를 제한합니다.
+  akto-referrer-exposes-session-id:
+    name: Referer 헤더로 노출되는 세션 ID
+    summary: 세션 ID가 Referer 헤더에 담겨 다른 사이트로 전달되는 경우를 찾습니다.
+    impact: Referer에 담긴 세션 ID가 외부 사이트나 로그에 남으면 세션 하이재킹에 쓰일 수 있습니다.
+    remediation: 세션 ID는 URL에 넣지 않고 쿠키로만 다룹니다. Referrer-Policy로 외부에 보내는 Referer 정보를 줄입니다.
+  akto-timestamp-disclosure-unix:
+    name: Unix 타임스탬프 노출
+    summary: Unix 타임스탬프가 담긴 응답을 찾습니다.
+    impact: 그 자체로 위험하지는 않지만, 작업 시점, 세션 수명, 캐시 만료 주기를 짐작하게 해 재전송 공격이나 시간 기반 공격을 돕습니다.
+    remediation: 클라이언트에 필요하지 않은 타임스탬프는 응답에서 뺍니다.
+  akto-unwanted-response-headers:
+    name: 불필요한 응답 헤더
+    summary: 서버나 인프라 정보를 드러내는 불필요한 응답 헤더를 찾습니다.
+    impact: 이런 정보는 공격자가 더 정교한 공격을 준비하는 데 쓰입니다.
+    remediation: 서버, 프레임워크, 프록시가 붙이는 불필요한 헤더를 응답에서 지웁니다.
+  akto-activemq-server-version-disclosed:
+    name: ActiveMQ 서버 버전 노출
+    summary: 응답 헤더에 ActiveMQ 서버 버전이 드러나는 경우를 찾습니다.
+    impact: 버전이 드러나면 공격자가 그 버전의 알려진 취약점을 골라 공격하기 쉬워집니다.
+    remediation: 응답에서 ActiveMQ 버전 정보를 숨기고, 서버를 최신 버전으로 유지합니다.
+  akto-apache-config:
+    name: Apache 설정 파일 노출
+    summary: 외부에서 접근할 수 있는 Apache 설정 파일을 찾습니다.
+    impact: 설정 파일로 서버 구성을 파악한 공격자가 취약점을 찾아 표적 공격을 준비할 수 있습니다.
+    remediation: 설정 파일을 웹 루트 밖에 두고, 서버 설정에서 해당 경로 접근을 막습니다.
+  akto-apache-server-files-exposed:
+    name: Apache 서버 파일 노출
+    summary: 설정이나 인증 정보가 담긴 Apache 서버 파일 중 외부에서 접근할 수 있는 것을 찾습니다.
+    impact: 서버 설정과 인증 정보가 유출되어 서버 장악이나 추가 공격으로 이어질 수 있습니다.
+    remediation: 서버 파일이 웹으로 제공되지 않게 경로를 막고, 파일 권한을 최소로 둡니다.
+  akto-apache-server-version-disclosed:
+    name: Apache 서버 버전 노출
+    summary: 응답 헤더에 Apache 서버 버전이 드러나는 경우를 찾습니다.
+    impact: 버전이 드러나면 공격자가 그 버전의 알려진 취약점을 골라 공격하기 쉬워집니다.
+    remediation: ServerTokens Prod, ServerSignature Off로 버전 정보를 숨기고, 서버를 최신 버전으로 유지합니다.
+  akto-appspec-yml-disclosure:
+    name: appspec.yml 노출
+    summary: 외부에서 접근할 수 있는 배포용 appspec.yml 파일을 찾습니다.
+    impact: 배포 절차와 경로가 드러나 애플리케이션 변조나 서비스 방해에 쓰일 수 있습니다.
+    remediation: 배포 설정 파일이 웹으로 제공되지 않게 하고, 배포 산출물에서 빼거나 접근을 막습니다.
+  akto-big-redirects-scan:
+    name: 본문이 큰 리다이렉트 응답
+    summary: 큰 본문을 담은 리다이렉트 응답이나 길게 이어지는 리다이렉트를 찾습니다.
+    impact: 리다이렉트 응답 본문에 원래 페이지 내용이 남아 정보가 새거나, 긴 리다이렉트가 성능 저하와 피싱에 쓰일 수 있습니다.
+    remediation: 리다이렉트 응답에는 본문을 담지 않고, 리다이렉트 단계를 줄입니다.
+  akto-cgi-printenv:
+    name: CGI 스크립트의 환경 변수 노출
+    summary: 서버 환경 변수를 응답에 내보내는 테스트용 CGI 스크립트를 찾습니다.
+    impact: 환경 변수에는 내부 경로, 설정, 비밀 값이 담길 수 있어 표적 공격과 정보 유출로 이어질 수 있습니다.
+    remediation: 운영 서버에서 테스트용 CGI 스크립트를 지우고, cgi-bin 경로 접근을 제한합니다.
+  akto-circleci-config:
+    name: CircleCI config.yml 노출
+    summary: 외부에서 접근할 수 있는 CircleCI 설정 파일(.circleci/config.yml)을 찾습니다.
+    impact: CI/CD 파이프라인 구성과 환경 변수 이름이 드러나 파이프라인 변조나 비밀 값 유출로 이어질 수 있습니다.
+    remediation: 저장소 설정 파일이 웹으로 제공되지 않게 하고, 배포 산출물에서 .circleci 폴더를 뺍니다.
+  akto-config-ruby:
+    name: Ruby 설정 파일 노출
+    summary: 인증 정보나 키가 담길 수 있는 Ruby 설정 파일 중 외부에서 접근할 수 있는 것을 찾습니다.
+    impact: 애플리케이션 구조와 비밀 값이 드러나 무단 접근이나 권한 상승에 쓰일 수 있습니다.
+    remediation: 설정 파일을 웹 디렉터리 밖에 두고, 해당 경로 접근을 막습니다.
+  akto-django-default-homepage-enabled:
+    name: Django 기본 홈페이지 활성화
+    summary: 노출된 Django 기본 설치 페이지를 찾습니다.
+    impact: 기본 페이지는 Django를 쓴다는 사실과 설정이 끝나지 않았다는 점을 알려 표적 공격을 돕습니다.
+    remediation: 운영 환경에서는 DEBUG를 끄고, 기본 페이지 대신 실제 애플리케이션 경로만 제공합니다.
+  akto-docker-exposed:
+    name: Docker API 노출
+    summary: 인증 없이 접근할 수 있는 Docker REST API(컨테이너, 이미지, 네트워크 관리)를 찾습니다.
+    impact: 공격자가 악성 컨테이너를 실행하거나 데이터를 빼내고, 호스트까지 장악할 수 있습니다.
+    remediation: Docker API는 외부에 열지 않습니다. 꼭 필요하면 TLS 클라이언트 인증과 네트워크 제한을 적용합니다.
+  akto-dockerfile-hidden-disclosure:
+    name: 숨김 Dockerfile 노출
+    summary: 외부에서 접근할 수 있는 숨김 Dockerfile을 찾습니다.
+    impact: 이미지 빌드 과정과 그 안의 비밀 값이 드러나 취약점 파악과 표적 공격에 쓰일 수 있습니다.
+    remediation: Dockerfile이 웹으로 제공되지 않게 하고, 비밀 값은 Dockerfile 대신 Docker secret이나 환경 변수로 다룹니다.
+  akto-express-default-homepage-enabled:
+    name: Express 기본 홈페이지 활성화
+    summary: 노출된 Express 기본 페이지를 찾습니다.
+    impact: 프레임워크 정보가 드러나 표적 공격을 받기 쉬워집니다.
+    remediation: 기본 페이지와 예제 경로를 지우고, 실제 애플리케이션 경로만 제공합니다.
+  akto-ftp-credentials-exposure:
+    name: FTP 인증 정보 노출
+    summary: FTP 인증 정보가 담긴 설정 파일 중 외부에서 접근할 수 있는 것을 찾습니다.
+    impact: 공격자가 FTP 서버에 접속해 데이터를 빼내거나 바꿀 수 있고, 연결된 시스템도 위험해집니다.
+    remediation: 파일이 웹으로 제공되지 않게 막고, 노출되었을 수 있는 FTP 계정 비밀번호를 바꿉니다.
+  akto-git-config-nginxoffbyslash:
+    name: Nginx 경로 설정 오류로 노출된 Git 설정
+    summary: Nginx 경로 설정 오류(off-by-slash)로 접근할 수 있는 .git 설정 파일을 찾습니다.
+    impact: 저장소 주소와 인증 정보가 드러나 소스 코드 탈취나 추가 공격으로 이어질 수 있습니다.
+    remediation: Nginx location 설정의 경로 끝 슬래시를 맞추고, .git 경로 접근을 모두 막습니다.
+  akto-github-workflow-disclosure:
+    name: GitHub workflow 파일 노출
+    summary: 외부에서 접근할 수 있는 GitHub workflow 파일을 찾습니다.
+    impact: 배포 절차, 비밀 값 이름, 토큰 사용 방식이 드러나 워크플로 변조나 권한 상승에 쓰일 수 있습니다.
+    remediation: .github 폴더가 웹으로 제공되지 않게 하고, 배포 산출물에서 뺍니다.
+  akto-google-api-key-disclosure:
+    name: Google API 키 노출
+    summary: Google API 키가 담긴 응답을 찾습니다.
+    impact: 노출된 키로 Google 서비스를 무단으로 쓸 수 있어 요금이 늘거나 데이터가 유출될 수 있습니다.
+    remediation: 응답에서 키를 뺍니다. 노출된 키는 폐기하고 새로 발급하며, 새 키에는 사용 범위와 출처 제한을 겁니다.
+  akto-grafana-exposed:
+    name: Grafana 노출
+    summary: 인증 없이 접근할 수 있는 Grafana 설정이나 데이터 API를 찾습니다.
+    impact: 모니터링 데이터와 시스템 구성이 드러나 추가 공격이나 서비스 방해에 쓰일 수 있습니다.
+    remediation: Grafana는 인증을 거쳐야 쓰게 하고, 관리 API는 내부망에서만 접근하게 합니다.
+  akto-hash-disclosure:
+    name: 해시 값 노출
+    summary: 암호 해시 값이 담긴 응답을 찾습니다.
+    impact: MD5, SHA-1 같은 약한 해시는 원래 값을 알아낼 수 있어 인증 정보 탈취나 세션 하이재킹으로 이어질 수 있습니다.
+    remediation: 응답에서 해시 값을 빼고, 비밀번호는 솔트를 쓰는 강한 해시 알고리즘으로 저장합니다.
+  akto-jwt-signing-in-client-side:
+    name: 클라이언트 측 JWT 서명
+    summary: 클라이언트 코드에서 JWT를 서명하는 경우를 찾습니다.
+    impact: 서명 키가 클라이언트에 있으면 공격자가 토큰을 위조해 권한을 높이거나 다른 사용자로 행세할 수 있습니다.
+    remediation: JWT 서명은 서버에서만 하고, 서명 키는 클라이언트에 두지 않습니다.
+  akto-lighthttpd-config-exposed:
+    name: Lighttpd 설정 파일 노출
+    summary: 서버 설정, 경로, 인증 정보가 담길 수 있는 Lighttpd 설정 파일 중 외부에서 접근할 수 있는 것을 찾습니다.
+    impact: 설정이 드러나면 이 서버나 같은 서버의 다른 서비스를 공격하는 데 쓰일 수 있습니다.
+    remediation: 설정 파일이 웹으로 제공되지 않게 경로를 막고, 파일 권한을 제한합니다.
+  akto-misconfigured-docker:
+    name: Docker 컨테이너 정보 노출
+    summary: Docker API로 컨테이너 정보가 드러나는 경우를 찾습니다.
+    impact: 컨테이너 구성과 데이터가 드러나 Docker 환경 전체가 위험해질 수 있습니다.
+    remediation: Docker API는 외부에 열지 않습니다. 접근이 필요하면 인증과 네트워크 제한을 적용합니다.
+  akto-msmtp-config:
+    name: msmtp 설정 파일 노출
+    summary: 외부에서 접근할 수 있는 msmtp 메일 설정 파일을 찾습니다.
+    impact: 메일 계정 정보가 드러나 계정 탈취나 스팸 발송에 쓰일 수 있습니다.
+    remediation: 설정 파일이 웹으로 제공되지 않게 막고, 노출되었을 수 있는 메일 계정 비밀번호를 바꿉니다.
+  akto-nginx-log-exposed:
+    name: Nginx 로그 노출
+    summary: 웹 요청으로 읽을 수 있는 Nginx 로그 파일을 찾습니다.
+    impact: 로그의 IP 주소, 요청 헤더, 파일 경로, 오류 내용이 드러나 개인정보 침해나 추가 공격으로 이어질 수 있습니다.
+    remediation: 로그 파일을 웹 루트 밖에 두고, 로그 경로 접근을 막습니다.
+  akto-nginx-server-version-disclosed:
+    name: Nginx 서버 버전 노출
+    summary: 응답 헤더에 Nginx 서버 버전이 드러나는 경우를 찾습니다.
+    impact: 버전이 드러나면 공격자가 그 버전의 알려진 취약점을 골라 공격하기 쉬워집니다.
+    remediation: server_tokens off로 버전 정보를 숨기고, 서버를 최신 버전으로 유지합니다.
+  akto-nginx-status-visible:
+    name: Nginx 상태 페이지 노출
+    summary: 외부에서 접근할 수 있는 Nginx 상태 모듈(nginx_status)을 찾습니다.
+    impact: 연결 수와 요청 처리 정보가 드러나 시스템 파악과 공격 준비에 쓰일 수 있습니다.
+    remediation: 상태 페이지는 allow, deny 설정으로 내부 모니터링 주소에서만 접근하게 합니다.
+  akto-open-redirect-in-path:
+    name: 경로의 Open Redirect
+    summary: 경로에 외부 주소를 넣으면 그 주소로 리다이렉트하는 경우를 찾습니다.
+    impact: 신뢰하는 도메인을 거쳐 악성 사이트로 보내는 피싱 공격에 쓰일 수 있습니다.
+    remediation: 리다이렉트 대상은 허용 목록에 있는 내부 경로로만 제한합니다.
+  akto-parameters-config:
+    name: parameters.yml 파일 노출
+    summary: 데이터베이스 비밀번호나 비밀 키가 담기는 parameters.yml 파일 중 외부에서 접근할 수 있는 것을 찾습니다.
+    impact: 데이터베이스 인증 정보 등이 드러나 애플리케이션과 데이터가 위험해집니다.
+    remediation: 파일이 웹으로 제공되지 않게 막고, 노출되었을 수 있는 비밀 값을 모두 바꿉니다.
+  akto-prometheus-debug-exposed:
+    name: Prometheus 디버그 엔드포인트 노출
+    summary: 인증 없이 접근할 수 있는 Prometheus 디버그 엔드포인트(/debug/pprof 등)를 찾습니다.
+    impact: 운영 데이터와 성능 정보가 드러나고, 프로파일링 요청으로 서비스에 부하를 줄 수 있습니다.
+    remediation: 운영 환경에서는 디버그 엔드포인트를 끄거나 내부망에서만 접근하게 합니다.
+  akto-rails-debug-mode-enabled:
+    name: Rails 디버그 모드 활성화
+    summary: Rails 디버그 모드가 켜져 오류 페이지에 내부 정보가 드러나는 경우를 찾습니다.
+    impact: 소스 경로, 설정, 요청 정보가 드러나 공격에 쓰일 수 있습니다.
+    remediation: 운영 환경에서는 디버그 모드를 끄고, 일반적인 오류 페이지만 보여 줍니다.
+  akto-rails-default-homepage-enabled:
+    name: Rails 기본 홈페이지 활성화
+    summary: 노출된 Rails 기본 페이지를 찾습니다.
+    impact: 사용하는 기술 스택이 드러나 공격자가 취약점을 찾기 쉬워집니다.
+    remediation: 기본 페이지를 없애고, 실제 애플리케이션 경로만 제공합니다.
+  akto-redis-config:
+    name: Redis 설정 파일 노출
+    summary: 외부에서 접근할 수 있는 Redis 설정 파일(redis.conf)을 찾습니다.
+    impact: 설정이 드러나면 Redis 서버와 데이터에 무단으로 접근하거나 설정을 바꾸는 데 쓰일 수 있습니다.
+    remediation: 설정 파일이 웹으로 제공되지 않게 막고, Redis에는 인증과 네트워크 제한을 적용합니다.
+  akto-source-code-disclosure:
+    name: 소스 코드 노출
+    summary: 애플리케이션 소스 코드가 담긴 응답을 찾습니다.
+    impact: 내부 구조, 비즈니스 로직, API 키, 데이터베이스 인증 정보가 드러나 애플리케이션 전체가 위험해질 수 있습니다.
+    remediation: 서버가 소스 파일을 실행하지 않고 원문 그대로 내보내지 않게 설정하고, 소스 파일을 웹 루트에 두지 않습니다.
+  akto-source-code-disclosure-web-inf:
+    name: WEB-INF를 통한 소스 코드 노출
+    summary: 외부에서 접근할 수 있는 Java 웹 애플리케이션의 WEB-INF 디렉터리 파일을 찾습니다.
+    impact: 설정과 소스 코드가 드러나 SQL 인젝션 지점이나 인증 약점을 찾는 데 쓰일 수 있습니다.
+    remediation: 웹 서버 설정에서 WEB-INF 디렉터리 직접 접근을 막습니다.
+  akto-spring-boot-env-actuator-exposed:
+    name: Spring Boot env Actuator 노출
+    summary: 외부에서 접근할 수 있는 Spring Boot /actuator/env 엔드포인트를 찾습니다.
+    impact: 환경 변수와 설정 값이 드러나 비밀 값 유출이나 무단 접근으로 이어질 수 있습니다.
+    remediation: 운영 환경에서는 env 엔드포인트를 노출하지 않고, Actuator는 인증을 거친 내부망에서만 접근하게 합니다.
+  akto-ssh-known-hosts:
+    name: SSH known_hosts 파일 노출
+    summary: 외부에서 접근할 수 있는 SSH known_hosts 파일을 찾습니다.
+    impact: 이 서버가 접속했던 다른 서버 목록이 드러나 내부 시스템 파악과 추가 공격에 쓰일 수 있습니다.
+    remediation: 홈 디렉터리와 .ssh 폴더가 웹으로 제공되지 않게 경로를 막습니다.
+  akto-unauthenticated-mongo-express:
+    name: 인증 없는 Mongo Express 접근
+    summary: 인증 없이 접근할 수 있는 Mongo Express 관리 화면을 찾습니다.
+    impact: 누구나 데이터베이스를 조회하고 고칠 수 있어 데이터 유출과 변조로 이어집니다.
+    remediation: Mongo Express에 인증을 설정하고, 내부망에서만 접근하게 합니다.
+  akto-wgetrc-config:
+    name: wgetrc 설정 파일 노출
+    summary: 외부에서 접근할 수 있는 Wget 설정 파일(wgetrc)을 찾습니다.
+    impact: 설정에 담긴 사용자 이름과 비밀번호가 드러날 수 있습니다.
+    remediation: 설정 파일이 웹으로 제공되지 않게 막고, 노출되었을 수 있는 인증 정보를 바꿉니다.
+  akto-server-version-exposed-in-an-invalid-request:
+    name: 잘못된 요청 응답의 서버 버전 노출
+    summary: 없는 경로를 요청했을 때 응답 헤더에 서버 소프트웨어 버전이 드러나는 경우를 찾습니다.
+    impact: 버전이 드러나면 공격자가 그 버전의 알려진 취약점을 골라 공격하기 쉬워집니다.
+    remediation: 오류 응답을 포함한 모든 응답에서 서버 버전 정보를 숨깁니다.

@@ -1,0 +1,7 @@
+# 고객 Kafka topic에서 읽는 pull 방식. 같은 group_id면 커밋된 offset부터 이어 읽는다.
+type: kafka
+bootstrap_servers: kafka:9092
+group_id: "${SADE_KAFKA_GROUP}"
+topics:
+  - app-logs
+auto_offset_reset: earliest

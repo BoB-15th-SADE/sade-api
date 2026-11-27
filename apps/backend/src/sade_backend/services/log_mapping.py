@@ -1,0 +1,796 @@
+"""CSV column → SADE field rules, and the vector transform generated from them."""
+import hashlib
+import os
+import re
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sade_backend.services import log_detection
+
+# Field names are the stored log schema (deploy/vector/transforms/normalize.yaml). `description` is shown on the mapping screen;
+# `needs` says what stays empty without the field. Groups say what a field is for: required (the API list), host
+# (placing services on hosts), flow (calls between services); those three are asked for before sending, with a
+# warning only. class, detail and body are optional.
+FIELDS = [
+    {"name": "@timestamp", "description": "Time of the request", "group": "required", "needs": "first_seen, last_seen and the window use the upload time"},
+    {"name": "service.name", "description": "Service that handled the request", "group": "required", "needs": "APIs and flows have no service"},
+    {"name": "http.request.method", "description": "HTTP method (e.g. GET, POST)", "group": "required", "needs": "the API list can be empty"},
+    {"name": "url.path", "description": "Request path without host or query string", "group": "required", "needs": "the API list can be empty"},
+    {"name": "host.name", "description": "Server or container that wrote the log", "group": "host", "needs": "services have no host"},
+    {"name": "client.ip", "description": "IP address of the caller", "group": "flow", "needs": "client IPs are missing from Flows"},
+    {"name": "network.forwarded_ip", "description": "Original client IP passed on by a proxy (X-Forwarded-For)", "group": "flow", "needs": "forwarded client IPs are missing from Flows"},
+    {"name": "network.direction", "description": "Request direction (inbound: received, outbound: sent by the service)", "group": "flow", "needs": "calls between services need trace IDs instead"},
+    {"name": "destination.address", "description": "Destination of an outbound call (host or service)", "group": "flow", "needs": "calls to other services, databases and external hosts are missing"},
+    {"name": "trace.id", "description": "ID shared by every step of one request", "group": "flow", "needs": "calls can be found only from direction and destination"},
+    {"name": "span.id", "description": "ID of this step within the trace", "group": "flow", "needs": "calls can be found only from direction and destination"},
+    {"name": "parent.id", "description": "Span ID of the step that called this one", "group": "flow", "needs": "calls can be found only from direction and destination"},
+    {"name": "event.category", "description": "Log category (e.g. web, database)", "group": "class", "needs": ""},
+    {"name": "service.type", "description": "Role of the service (e.g. gateway)", "group": "class", "needs": "gateway logs are recognized only by having a destination"},
+    {"name": "http.response.status_code", "description": "HTTP response code (e.g. 200, 404)", "group": "detail", "needs": "status counts are empty"},
+    {"name": "http.route", "description": "Route template set by the server (e.g. /items/{id})", "group": "detail", "needs": "build route observations are unavailable"},
+    {"name": "service.version", "description": "Deployment version emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},
+    {"name": "deployment.environment.name", "description": "Deployment environment emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},
+    {"name": "http.request.id", "description": "Request ID set by the app or proxy", "group": "detail", "needs": "the same request in two logs is matched by trace IDs only"},
+    {"name": "destination.port", "description": "Destination port (identifies database calls)", "group": "detail", "needs": "database calls are recognized by name only"},
+    {"name": "http.request.body.content", "description": "Request body (masked before storage)", "group": "body", "needs": ""},
+    {"name": "http.response.body.content", "description": "Response body (masked before storage)", "group": "body", "needs": ""},
+]
+FIELD_NAMES = [f["name"] for f in FIELDS]
+KINDS = {"column", "fixed", "url_path", "path_prefix", "join", "request_line"}
+ONLY_FOR = {"path_prefix": "service.name", "join": "@timestamp"}
+# "GET /orders/1 HTTP/1.1" in one column (nginx $request, many SIEM exports): first word is the method, second the path.
+REQUEST_LINE = {"http.request.method": 0, "url.path": 1}
+MAX_TEXT = 256
+UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+
+STREAM_SOURCES = {"syslog", "kafka"}
+STREAM_TRANSFORMS = {
+    "syslog": Path("transforms") / "syslog_mapping.yaml",
+    "kafka": Path("transforms") / "kafka_mapping.yaml",
+}
+# Key names suggested for syslog/Kafka messages (compared ignoring case), common camelCase names included.
+DEFAULT_ALIASES = {
+    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime"],
+    "event.category": ["event.category", "category"],
+    "service.name": ["service.name", "service", "service_name", "app", "application", "appName", "app_name", "serviceName",
+                     "kubernetes.labels.app", "kubernetes.container.name", "kubernetes.container_name", "container.name",
+                     "container_name"],
+    "service.type": ["service.type", "service_type"],
+    "network.direction": ["network.direction", "direction"],
+    "trace.id": ["trace.id", "trace_id", "traceId", "traceid"],
+    "span.id": ["span.id", "span_id", "spanId"],
+    "parent.id": ["parent.id", "parent_id", "parentSpanId", "parent_span_id"],
+    "http.request.id": ["http.request.id", "request_id", "requestId", "req_id", "req.id", "x_request_id", "xRequestId"],
+    "destination.address": ["destination.address", "destination", "upstream", "upstream_addr", "dest"],
+    "destination.port": ["destination.port", "destination_port", "upstream_port", "dest_port"],
+    "http.request.method": ["http.request.method", "method", "request_method", "http_method", "httpMethod", "requestMethod"],
+    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl"],
+    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status", "statusCode", "httpStatus", "responseCode"],
+    "http.route": ["http.route", "http_route"],
+    "service.version": ["service.version", "service_version"],
+    "deployment.environment.name": ["deployment.environment.name", "deployment.environment", "deployment_environment"],
+    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp"],
+    "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor"],
+    "host.name": ["host.name", "hostname", "host", "podName", "pod", "instance", "host.hostname",
+                  "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname"],
+}
+
+
+class MappingError(ValueError):
+    pass
+
+
+def _text(value, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise MappingError(f"{what} is empty")
+    if len(value) > MAX_TEXT or UNSAFE.search(value):
+        raise MappingError(f"{what} is too long or has control characters")
+    return value
+
+
+def validate(mapping) -> dict:
+    """Return a clean copy. Unknown fields, kinds and unsafe text are rejected."""
+    if not isinstance(mapping, dict):
+        raise MappingError("mapping must be an object")
+    clean = {}
+    for field, rule in mapping.items():
+        if field not in FIELD_NAMES:
+            raise MappingError(f"unknown field {field!r}")
+        if rule is None:
+            continue
+        if not isinstance(rule, dict) or rule.get("kind") not in KINDS:
+            raise MappingError(f"{field}: unknown rule")
+        kind = rule["kind"]
+        if kind in ONLY_FOR and ONLY_FOR[kind] != field:
+            raise MappingError(f"{field}: {kind} is only for {ONLY_FOR[kind]}")
+        if kind == "request_line" and field not in REQUEST_LINE:
+            raise MappingError(f"{field}: request_line is only for http.request.method and url.path")
+        if kind in ("column", "url_path", "request_line"):
+            clean[field] = {"kind": kind, "column": _text(rule.get("column"), f"{field} column")}
+        elif kind == "fixed":
+            clean[field] = {"kind": kind, "value": _text(rule.get("value"), f"{field} value")}
+        elif kind == "join":
+            clean[field] = {"kind": kind, "column": _text(rule.get("column"), f"{field} column"),
+                            "column2": _text(rule.get("column2"), f"{field} second column")}
+        else:
+            clean[field] = {"kind": kind}
+    return clean
+
+
+def identity() -> dict:
+    """Default before anything is saved: each field reads the column with its own name."""
+    return {name: {"kind": "column", "column": name} for name in FIELD_NAMES}
+
+
+def vrl_string(value: str) -> str:
+    # vector replaces $VAR and ${VAR} in config files with its environment (database password included); $$ is a literal $.
+    # VRL reads {{ name }} inside a string as a template, so a column named "a{{ x }}" would stop the transform from
+    # compiling (and vector from starting); \{ is a literal {. "}" is left alone: "\}" is not a valid VRL escape.
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$").replace("{", "\\{") + '"'
+
+
+# Times as transforms/normalize reads them (the zone-less ones are read as UTC here: only whole days matter below).
+TIME_FORMATS = ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y/%m/%d %H:%M:%S.%f", "%Y/%m/%d %H:%M:%S",
+                "%d/%b/%Y:%H:%M:%S %z", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S")
+
+
+def parse_time(value) -> float | None:
+    """Epoch seconds of a log time, or None when it cannot be read."""
+    s = str(value or "").strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{19}", s):  # OpenTelemetry timeUnixNano
+        return int(s) / 1e9
+    if re.fullmatch(r"\d{16}", s):  # microseconds
+        return int(s) / 1e6
+    if re.fullmatch(r"\d{13}", s):
+        return int(s) / 1000
+    if re.fullmatch(r"\d{10}(\.\d+)?", s):
+        return float(s)
+    # logback and log4j write the fraction after a comma: 2026-11-09 10:00:00,123
+    s = re.sub(r"^(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}),(\d+)", r"\1.\2", s)
+    try:
+        t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        t = None
+        for fmt in TIME_FORMATS:
+            try:
+                t = datetime.strptime(s, fmt)
+                break
+            except ValueError:
+                continue
+    if t is None:
+        return None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
+
+
+def count_older(rule: dict | None, rows: list[dict], days: int, now: float | None = None) -> int:
+    """Rows whose @timestamp (by its mapping rule) is older than the log retention. Vector does not store them
+    (transforms/normalize.yaml), so they are counted before sending to tell the person why they are missing."""
+    if not rule:
+        return 0
+    cutoff = (now if now is not None else datetime.now(timezone.utc).timestamp()) - days * 86400
+    old = 0
+    for row in rows:
+        if rule["kind"] == "column":
+            value = row.get(rule["column"])
+        elif rule["kind"] == "join":
+            value = f"{row.get(rule['column']) or ''} {row.get(rule['column2']) or ''}"
+        elif rule["kind"] == "fixed":
+            value = rule["value"]
+        else:
+            continue
+        t = parse_time(value)
+        if t is not None and t < cutoff:
+            old += 1
+    return old
+
+
+def count_empty(mapping: dict | None, rows: list[dict]) -> int:
+    """Rows with no value in any mapped column. Vector drops them (`if length(compact(.)) <= 1 { abort }` in vrl), so
+    they are neither stored nor equal to a stored log. A fixed value fills every row."""
+    if not mapping:
+        return 0
+    columns = set()
+    for rule in mapping.values():
+        if rule.get("kind") == "fixed" and str(rule.get("value", "")).strip():
+            return 0
+        columns.update(c for c in (rule.get("column"), rule.get("column2")) if c)
+    return sum(1 for row in rows if not any(str(row.get(c) or "").strip() for c in columns))
+
+
+def profile_id(columns) -> str:
+    """One saved mapping per header shape: the same column names (any order, any case) give the same ID."""
+    names = sorted({str(c).strip().lower() for c in columns if str(c).strip()})
+    return hashlib.sha1("\x1f".join(names).encode()).hexdigest()[:12]
+
+
+def _rule_lines(mapping: dict) -> list[str]:
+    """VRL that fills the SADE fields of one row from `row` (the CSV columns) with one saved mapping."""
+    lines = []
+    prefix = False
+    for field in FIELD_NAMES:
+        rule = mapping.get(field)
+        if not rule:
+            continue
+        target = "." + vrl_string(field)
+        kind = rule["kind"]
+        if kind in ("column", "url_path"):  # transforms/normalize keeps only the path of a full URL
+            lines.append(f"{target} = get(row, [{vrl_string(rule['column'])}]) ?? null")
+        elif kind == "fixed":
+            lines.append(f"{target} = {vrl_string(rule['value'])}")
+        elif kind == "join":
+            a, b = vrl_string(rule["column"]), vrl_string(rule["column2"])
+            # Trimmed so a row with both columns empty has no time (and can count as empty below).
+            lines.append(f'{target} = strip_whitespace((to_string(get(row, [{a}]) ?? "") ?? "") + " " + (to_string(get(row, [{b}]) ?? "") ?? ""))')
+        elif kind == "request_line":
+            # Only a value with at least "METHOD PATH" is split, so a column that holds just a path is not misread.
+            var = "rl_" + ("method" if field == "http.request.method" else "path")
+            lines += [
+                f'{var} = split(strip_whitespace(to_string(get(row, [{vrl_string(rule["column"])}]) ?? "") ?? ""), " ")',
+                f"if length({var}) >= 2 {{ {target} = {var}[{REQUEST_LINE[field]}] }}",
+            ]
+        elif kind == "path_prefix":
+            prefix = True
+    if prefix:
+        lines += [
+            'p = to_string(."url.path") ?? ""',
+            "if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://') {",
+            "  u, err = parse_url(p)",
+            '  if err == null { p = to_string(u.path) }',
+            "}",
+            'segments = split(p, "/")',
+            '."service.name" = segments[1]',
+        ]
+    return lines
+
+
+def traceparent_lines(src: str, dst: str) -> list[str]:
+    """VRL that copies a W3C traceparent column or key of the object `src` into `dst`, with no mapping (issue #169).
+    Names compared ignoring case: traceparent, trace_parent, or a key ending in .traceparent (headers.traceparent).
+    transforms/normalize reads trace.id, span.id or parent.id from it and drops it: the value itself is not stored."""
+    return [
+        "tp_value = null",
+        f"for_each({src}) -> |tp_key, tp_v| {{",
+        "  tp_name = downcase(tp_key)",
+        '  if tp_value == null && (tp_name == "traceparent" || tp_name == "trace_parent" || ends_with(tp_name, ".traceparent")) {',
+        "    tp_value = tp_v",
+        "  }",
+        "}",
+        f"if is_string(tp_value) {{ {dst} = tp_value }}",
+    ]
+
+
+def _profiles(mapping_or_profiles: dict) -> dict:
+    """{profile ID: mapping}. A plain mapping (field → rule) is the one profile "" used before anything is saved."""
+    if all(key in FIELD_NAMES for key in mapping_or_profiles):
+        return {"": mapping_or_profiles}
+    return mapping_or_profiles
+
+
+def vrl(mapping_or_profiles: dict) -> str:
+    """Each row carries the ID of the mapping saved for its file's header (`profile`); that mapping fills the fields.
+    A row none of whose mapped columns has a value is dropped (the preview counts it as skipped)."""
+    profiles = _profiles(mapping_or_profiles)
+    # detections: type codes backend found in the body columns (services/log_detection.py). Kept only when it is
+    # a list of strings; otherwise the field is left out and ClickHouse stores [].
+    lines = ["row = object(.row) ?? {}", "detections = .detections", "priority_evidence = .priority_evidence"]
+    if list(profiles) == [""]:
+        lines += ['. = {"log.source": "csv"}'] + _rule_lines(profiles[""])
+    else:
+        lines += ['profile = to_string(.profile) ?? ""', '. = {"log.source": "csv"}']
+        for i, (pid, mapping) in enumerate(sorted(profiles.items())):
+            keyword = "if" if i == 0 else "} else if"
+            lines.append(f"{keyword} profile == {vrl_string(pid)} {{")
+            lines += ["  " + line for line in _rule_lines(mapping)]
+        lines.append("}")
+    # Checked before the detections are added, so they never make an empty row look filled.
+    lines += ["if length(compact(.)) <= 1 { abort }"]
+    # The whole original row, columns the mapping does not use included: normalize puts it into content_hash, so
+    # two requests that differ only there (response size, user agent) in the same second stay two rows.
+    lines += ['."sade.line" = sha2(encode_json(row), variant: "SHA-256")']
+    lines += traceparent_lines("row", '."sade.traceparent"')
+    lines += [
+        "labels, err = array(detections)",
+        "if err == null {",
+        "  bad = filter(labels) -> |_i, v| { !is_string(v) }",
+        '  if length(bad) == 0 { ."sade.detections" = labels }',
+        "}",
+    ]
+    # CSV metadata is computed with its saved rules in Python, before any URL/body values are removed.
+    # Old envelopes stay legacy; a fixed mapping value is not a runtime observation.
+    lines += ['if is_object(priority_evidence) { ."sade.priority_evidence" = priority_evidence }']
+    return "\n".join(lines)
+
+
+def transform_yaml(mapping_or_profiles: dict) -> str:
+    body = "\n".join("  " + line for line in vrl(mapping_or_profiles).splitlines())
+    return (
+        "# Generated by backend from ops.log_csv_profile. Do not edit; save the mapping in the dashboard instead.\n"
+        "type: remap\n"
+        "inputs:\n"
+        "  - csv_upload\n"
+        "source: |\n"
+        f"{body}\n"
+    )
+
+
+# The CSV transform's component ID carries a hash of its rules: csv_<hash>_mapping (normalize reads every
+# *_mapping). vector's API lists the components it runs, so backend sends rows only once vector runs the transform
+# with the rules saved for them (issue #48: rows sent before vector reloaded matched no profile and were dropped).
+CSV_TRANSFORM = re.compile(r"^csv(?:_[0-9a-f]{10})?_mapping\.yaml$")
+
+
+def transform_id(mapping_or_profiles: dict) -> str:
+    return "csv_" + hashlib.sha1(vrl(mapping_or_profiles).encode()).hexdigest()[:10] + "_mapping"
+
+
+def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
+    """Write transforms/<transform_id>.yaml and remove the CSV transforms of earlier rules (csv_mapping.yaml too,
+    the name before #48). The file is replaced atomically so vector never reads half of it; the temp file sits
+    outside transforms/."""
+    name = transform_id(mapping_or_profiles) + ".yaml"
+    path = Path(directory) / "transforms" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".csv_mapping.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(transform_yaml(mapping_or_profiles))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    for old in path.parent.iterdir():
+        if old.name != name and CSV_TRANSFORM.match(old.name):
+            old.unlink(missing_ok=True)
+    return path
+
+
+# ── Streaming sources (syslog, kafka) ──
+
+TOPIC_NAME = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+MAX_TOPIC_NAMES = 20
+
+
+def _topic_names(value, source: str) -> dict:
+    """service.name per Kafka topic: {"orders-log": "order"}. Empty names are left out."""
+    if value in (None, {}):
+        return {}
+    if source != "kafka":
+        raise MappingError("service.name: a name per topic is only for Kafka")
+    if not isinstance(value, dict) or len(value) > MAX_TOPIC_NAMES:
+        raise MappingError(f"service.name: topics must map at most {MAX_TOPIC_NAMES} topic names to service names")
+    clean = {}
+    for topic, name in value.items():
+        if not isinstance(topic, str) or not TOPIC_NAME.match(topic):
+            raise MappingError("service.name: topic names may use letters, numbers, '.', '_' and '-'")
+        if isinstance(name, str) and not name.strip():
+            continue
+        clean[topic] = _text(name, f"service.name for topic {topic}").strip()
+    return clean
+
+
+def validate_stream(mapping, source: str = "kafka") -> dict:
+    """Alias rules (message keys tried in order). service.name may also name the service per Kafka topic
+    ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty."""
+    if not isinstance(mapping, dict):
+        raise MappingError("mapping must be an object")
+    clean = {}
+    for field, rule in mapping.items():
+        if field not in FIELD_NAMES:
+            raise MappingError(f"unknown field {field!r}")
+        if rule is None:
+            continue
+        if not isinstance(rule, dict) or rule.get("kind") != "alias":
+            raise MappingError(f"{field}: streaming mapping only supports alias rules")
+        if field != "service.name" and rule.get("topics"):
+            raise MappingError(f"{field}: only service.name can be set per topic")
+        topics = _topic_names(rule.get("topics"), source) if field == "service.name" else {}
+        keys = rule.get("keys")
+        if not isinstance(keys, list) or (not keys and not topics):
+            raise MappingError(f"{field}: keys must be a non-empty list")
+        clean[field] = {"kind": "alias", "keys": [_text(k, f"{field} key") for k in keys]}
+        if topics:
+            clean[field]["topics"] = topics
+    return clean
+
+
+def default_stream_mapping() -> dict:
+    return {f: {"kind": "alias", "keys": list(keys)} for f, keys in DEFAULT_ALIASES.items()}
+
+
+def _stream_aliases_block(mapping: dict) -> list[str]:
+    lines = ["f = flatten(b)", "aliases = {"]
+    for field in FIELD_NAMES:
+        rule = mapping.get(field)
+        if not rule:
+            continue
+        keys_str = ", ".join(vrl_string(k) for k in rule["keys"])
+        lines.append(f"  {vrl_string(field)}: [{keys_str}],")
+    lines.append("}")
+    return lines
+
+
+# Access log lines of nginx and Apache. Only the start has to be the combined (or common) layout, so a log_format that
+# adds fields after it is read too: nginx "main" ("$http_x_forwarded_for"), $request_time, $upstream_addr, key=value
+# pairs (rt=0.012 upstream_addr=10.0.3.7:8080). Vector's parse_nginx_log matches the whole line and failed on them.
+ACCESS_LOG = (r'^(?P<client>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d{3})'
+              r' (?P<size>\S+)(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<agent>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
+# The added fields, one by one: key=value (quoted or not), a quoted value, or a bare word.
+ACCESS_TOKENS = r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:"(?P<kq>[^"]*)"|(?P<kv>\S*)))|(?:"(?P<q>[^"]*)")|(?P<w>\S+)'
+IP_LIST = r"^[0-9A-Fa-f.:]+(?:\s*,\s*[0-9A-Fa-f.:]+)*$"
+HOST_PORTS = r"^[A-Za-z0-9._-]+:\d+(?:\s*[,:]\s*[A-Za-z0-9._-]+:\d+)*$"
+
+
+def _access_lines(src: str, dst: str) -> list[str]:
+    """`dst` from an access log line. The added fields are named so the mapping can use them: key=value by its key
+    (host= is the requested virtual host, so it becomes http_host, not a host.name candidate);
+    a quoted list of IPs right after the user agent is http_x_forwarded_for (nginx "main"); host:port values are
+    upstream_addr; a number with a fraction is request_time; anything else extra_1, extra_2, ... "-" is no value."""
+    a, m = f"{dst}_a", f"{dst}_m"
+    return [
+        f"{a}, {dst}_aerr = parse_regex({src}, r'{ACCESS_LOG}')",
+        f"if {dst}_aerr == null {{",
+        f'  {dst} = {{"@timestamp": {a}.time, "request": {a}.request, "http.response.status_code": {a}.status,',
+        f'         "client.ip": {a}.client}}',
+        f'  if {a}.user != "-" {{ {dst}.remote_user = {a}.user }}',
+        f'  if {a}.size != "-" {{ {dst}.body_bytes_sent = {a}.size }}',
+        f'  if is_string({a}.referer) && {a}.referer != "-" {{ {dst}.http_referer = {a}.referer }}',
+        f'  if is_string({a}.agent) && {a}.agent != "-" {{ {dst}.http_user_agent = {a}.agent }}',
+        f"  {dst}_extra = 0",
+        f"  {dst}_pos = 0",
+        f"  {dst}_toks = parse_regex_all(strip_whitespace(to_string({a}.rest)), r'{ACCESS_TOKENS}') ?? []",
+        f"  for_each({dst}_toks) -> |_{dst}_i, {m}| {{",
+        f"    if is_string({m}.k) {{",
+        f"      {dst}_v = {m}.kq",
+        f"      if {dst}_v == null {{ {dst}_v = {m}.kv }}",
+        f'      if is_string({dst}_v) && {dst}_v != "-" && {dst}_v != "" {{',
+        # host=$host is the requested virtual host, not the server that wrote the log (host.name)
+        f'        {dst}_key = if {m}.k == "host" {{ "http_host" }} else {{ string!({m}.k) }}',
+        f"        {dst} = set!({dst}, [{dst}_key], {dst}_v)",
+        "      }",
+        "    } else {",
+        f"      {dst}_quoted = is_string({m}.q)",
+        f"      {dst}_v = if {dst}_quoted {{ {m}.q }} else {{ {m}.w }}",
+        f'      if is_string({dst}_v) && {dst}_v != "-" && {dst}_v != "" {{',
+        f"        {dst}_s = string!({dst}_v)",
+        f'        {dst}_name = ""',
+        f"        if {dst}_quoted && {dst}_pos == 0 && match({dst}_s, r'{IP_LIST}') {{",
+        f'          {dst}_name = "http_x_forwarded_for"',
+        f"        }} else if match({dst}_s, r'^\\d+\\.\\d+$') && !exists({dst}.request_time) {{",
+        f'          {dst}_name = "request_time"',
+        f"        }} else if match({dst}_s, r'{HOST_PORTS}') && !exists({dst}.upstream_addr) {{",
+        f'          {dst}_name = "upstream_addr"',
+        "        } else {",
+        f"          {dst}_extra = {dst}_extra + 1",
+        f'          {dst}_name = "extra_" + to_string({dst}_extra)',
+        "        }",
+        f"        {dst} = set!({dst}, [{dst}_name], {dst}_s)",
+        "      }",
+        f"      {dst}_pos = {dst}_pos + 1",
+        "    }",
+        "  }",
+        "}",
+    ]
+
+
+def parse_lines(src: str, dst: str) -> list[str]:
+    """VRL that reads the string `src` as a JSON object or an nginx/Apache access log line (combined or common, with
+    fields added after them) into the object `dst` (null when none fits). Shared by the mapping transform and the
+    sample shown on the mapping screen."""
+    return [
+        f"{dst} = null",
+        f"{dst}_j, {dst}_jerr = parse_json({src})",
+        f"if {dst}_jerr == null && is_object({dst}_j) {{",
+        f"  {dst} = {dst}_j",
+        "} else {",
+        *["  " + line for line in _access_lines(src, dst)],
+        "}",
+    ]
+
+
+# Shippers (Filebeat, Fluent Bit, Logstash) wrap the original line: {"message": "<nginx line>", "host": {...}} or
+# {"log": "...", "kubernetes": {...}}. When message or log holds a line that parses, it is read too: its fields win,
+# the shipper's fields stay for the mapping (host.name, kubernetes.labels.app). `line` is the original line
+# (content_hash: the same line shipped twice is one line).
+UNWRAP = [
+    "line = msg",
+    "if is_object(b) {",
+    '  inner = get(b, ["message"]) ?? null',
+    '  if !is_string(inner) { inner = get(b, ["log"]) ?? null }',
+    "  if is_string(inner) {",
+    "    s2 = strip_whitespace(string!(inner))",
+    *["    " + line for line in parse_lines("s2", "ib")],
+    "    if is_object(ib) {",
+    "      b = merge(object!(b), object!(ib))",
+    "      line = s2",
+    "    }",
+    "  }",
+    "}",
+]
+
+_BODY_PARSE = [
+    'msg = strip_whitespace(to_string(.message) ?? "")',
+    *parse_lines("msg", "b"),
+    *UNWRAP,
+    'if !is_object(b) { abort "unparsed" }',
+    "b = object!(b)",
+]
+
+_BODY_EXTRACT = [
+    'req = b."http.request.body.content"',
+    'if req == null { req = get(b, ["http", "request", "body", "content"]) ?? null }',
+    "if req == null { req = b.request_body }",
+    "if req == null { req = b.req_body }",
+    'res = b."http.response.body.content"',
+    'if res == null { res = get(b, ["http", "response", "body", "content"]) ?? null }',
+    "if res == null { res = b.response_body }",
+    "if res == null { res = b.resp_body }",
+]
+
+_ALIAS_RESOLVE = [
+    "out = {}",
+    "for_each(aliases) -> |field, keys| {",
+    "  vals = []",
+    "  for_each(keys) -> |_i, k| {",
+    "    vals = push(vals, get(f, [k]) ?? null)",
+    "  }",
+    "  vals = compact(vals)",
+    "  if length(vals) > 0 {",
+    "    out = set!(out, [field], vals[0])",
+    "  }",
+    "}",
+]
+
+_POST_PROCESS = [
+    'if out."url.path" == null && is_string(f.request) {',
+    '  parts = split(string!(f.request), " ")',
+    "  if length(parts) >= 2 {",
+    '    out."http.request.method" = parts[0]',
+    '    out."url.path" = parts[1]',
+    "  }",
+    "}",
+    # network.forwarded_ip is left as a whole X-Forwarded-For list: transforms/normalize picks one IP for every
+    # input the same way (rightmost public), so syslog and Kafka do not keep a client-written leftmost value.
+    'if is_string(out."destination.address") && out."destination.port" == null {',
+    """  m = parse_regex(string!(out."destination.address"), r'^(?P<h>[^:\\[\\]/]+):(?P<p>\\d+)$') ?? null""",
+    "  if is_object(m) {",
+    '    out."destination.address" = m.h',
+    '    out."destination.port" = m.p',
+    "  }",
+    "}",
+    "if req != null {",
+    "  if is_object(req) || is_array(req) { req = encode_json(req) }",
+    '  out."http.request.body.content" = req',
+    "}",
+    "if res != null {",
+    "  if is_object(res) || is_array(res) { res = encode_json(res) }",
+    '  out."http.response.body.content" = res',
+    "}",
+    "",
+    # A message that is neither a request nor a call (a syslog line about disk space) is dropped. A call with no
+    # method and path (a database call: destination and port) or a row that only links a trace is kept: Flow draws
+    # database lines and trace lines from such rows.
+    'if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null'
+    ' && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }',
+]
+_MERGE = ". = merge(compact(_d), out)"
+# The original message for content_hash (normalize), as CSV rows send their whole row.
+_LINE = '."sade.line" = sha2(line, variant: "SHA-256")'
+
+def _to_zone_lines(zone: str, base: str) -> list[str]:
+    """`t` was read from a time without a zone in `base`; read the same wall-clock time in `zone` instead. The offset
+    of `zone` is looked up at that time (twice, so a time next to a daylight saving change gets the right one)."""
+    z, b = vrl_string(zone), vrl_string(base)
+    return [
+        f'tz_wall = parse_timestamp!(format_timestamp!(timestamp!(t), "%Y-%m-%dT%H:%M:%S%.f", timezone: {b}) + "+00:00",'
+        ' "%Y-%m-%dT%H:%M:%S%.f%:z")',
+        'tz_ms = to_unix_timestamp(tz_wall, unit: "milliseconds")',
+        "tz_t = tz_wall",
+        "for_each([1, 2]) -> |_k, _n| {",
+        f'  tz_o = format_timestamp!(tz_t, "%z", timezone: {z})',
+        '  tz_sign = if starts_with(tz_o, "-") { -1 } else { 1 }',
+        "  tz_s = (to_int!(slice!(tz_o, 1, 3)) * 3600 + to_int!(slice!(tz_o, 3, 5)) * 60) * tz_sign",
+        '  tz_t = from_unix_timestamp!(tz_ms - tz_s * 1000, unit: "milliseconds")',
+        "}",
+        "t = tz_t",
+    ]
+
+
+def _time_lines(topic_timezones: dict | None = None, base_zone: str | None = None) -> list[str]:
+    """The log time in epoch ms (`ms`), read the same way transforms/normalize reads @timestamp, so the period
+    filter and the stored time agree. An unreadable time is dropped here, so the row gets the input's own time
+    (Kafka message time, syslog header time) like a log without a time, instead of the storage time.
+    A time without a zone is read in the transform's timezone (the source's time zone); topic_timezones (Kafka) reads
+    the topics listed in their own zone. The time read is kept as a timestamp, so normalize does not read it again in
+    SADE_LOG_TIMEZONE."""
+    # get(...) ?? null keeps the values typed as "any", so the ?? fallbacks below compile whatever vector knows.
+    zone_lines: list[str] = []
+    if topic_timezones and base_zone:
+        zone_lines.append('    tz_topic = to_string(_topic) ?? ""')
+        for i, (topic, zone) in enumerate(sorted(topic_timezones.items())):
+            keyword = "if" if i == 0 else "} else if"
+            zone_lines.append(f"    {keyword} tz_topic == {vrl_string(topic)} {{")
+            zone_lines += ["      " + line for line in _to_zone_lines(zone, base_zone)]
+        zone_lines.append("    }")
+    return [
+        'v = get(out, ["@timestamp"]) ?? null',
+        "t = null",
+        's = ""',
+        "if is_timestamp(v) {",
+        "  t = v",
+        "} else if v != null {",
+        '  s = strip_whitespace(to_string(v) ?? "")',
+        # logback and log4j write the fraction after a comma ($$ is a $ once vector has read the config)
+        "  s = replace(s, r'^(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")",
+        "  if match(s, r'^\\d{19}$') {",
+        '    t = from_unix_timestamp(to_int(s) ?? 0, unit: "nanoseconds") ?? null',
+        "  } else if match(s, r'^\\d{16}$') {",
+        '    t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null',
+        "  } else if match(s, r'^\\d{13}$') {",
+        '    t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null',
+        "  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {",
+        '    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null',
+        "  } else {",
+        '    t = parse_timestamp(s, "%+") ??',
+        '      parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f%:z") ??',
+        '      parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f%:z") ??',
+        '      parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.fZ") ??',
+        '      parse_timestamp(s, "%Y-%m-%dT%H:%M:%S%.f") ??',
+        '      parse_timestamp(s, "%Y-%m-%d %H:%M:%S%.f") ??',
+        '      parse_timestamp(s, "%Y/%m/%d %H:%M:%S%.f") ??',
+        '      parse_timestamp(s, "%d/%b/%Y:%H:%M:%S %z") ??',
+        "      null",
+        "  }",
+        "}",
+        # Epoch numbers and times with Z or an offset name their instant; only the others depend on a zone.
+        "if t != null && v != null && !is_timestamp(v) {",
+        *(["  zoned = match(s, r'(?i)(?:z|[+-]\\d{2}:?\\d{2})$') || match(s, r'^\\d{10,19}(?:\\.\\d+)?$')",
+           "  if !zoned {", *zone_lines, "  }"] if zone_lines else []),
+        '  out."@timestamp" = t',
+        "}",
+        'if v != null && t == null { out = remove!(out, ["@timestamp"]) }',
+        'if t == null { t = get(_d, ["@timestamp"]) ?? null }',
+        'ms = to_unix_timestamp(timestamp(t) ?? now(), unit: "milliseconds")',
+    ]
+
+
+def _within(start: int | None, end: int | None) -> str:
+    parts = ([f"ms >= {int(start)}"] if start is not None else []) + ([f"ms < {int(end)}"] if end is not None else [])
+    return " && ".join(parts) or "true"
+
+
+def _window_lines(window: tuple[int | None, int | None]) -> list[str]:
+    """Drop messages outside [from, until) in epoch ms."""
+    start, end = window
+    lines = []
+    if start is not None:
+        lines.append(f'if ms < {int(start)} {{ abort "period" }}')
+    if end is not None:
+        lines.append(f'if ms >= {int(end)} {{ abort "period" }}')
+    return lines
+
+
+def _offsets_literal(offsets: dict) -> str:
+    return "{" + ", ".join(
+        f"{vrl_string(topic)}: {{" + ", ".join(f"{vrl_string(str(part))}: {int(off)}" for part, off in parts.items()) + "}"
+        for topic, parts in offsets.items()) + "}"
+
+
+def _read_before_lines(read_before: list[dict]) -> list[str]:
+    """A new Kafka group reads the topic again. A message an earlier group read (offset from where it started up to
+    where it stopped) and stored (its time inside that group's period) is dropped, so each message is stored once
+    when the period changes. Entries without a stop offset add nothing."""
+    lines = []
+    for entry in read_before:
+        if not entry.get("committed"):
+            continue
+        lines.append(f"seen = to_int(get({_offsets_literal(entry['committed'])}, [k_topic, k_part]) ?? -1) ?? -1")
+        lines.append(f"first = to_int(get({_offsets_literal(entry.get('started') or {})}, [k_topic, k_part]) ?? 0) ?? 0")
+        lines.append(f"if k_off >= first && k_off < seen && {_within(entry.get('from'), entry.get('until'))} {{ abort \"already_read\" }}")
+    if not lines:
+        return []
+    return ['k_topic = to_string(.topic) ?? ""', 'k_part = to_string(.partition) ?? ""', "k_off = to_int(.offset) ?? -1",
+            *lines]
+
+
+def _topic_name_lines(names: dict) -> list[str]:
+    """Kafka: the service name given for a topic wins over the message's own value (a topic of one service whose
+    lines carry no service, or carry a container name instead)."""
+    lines = ['tn_topic = to_string(_topic) ?? ""']
+    for i, (topic, name) in enumerate(sorted(names.items())):
+        keyword = "if" if i == 0 else "} else if"
+        lines += [f"{keyword} tn_topic == {vrl_string(topic)} {{", f'  ."service.name" = {vrl_string(name)}']
+    lines.append("}")
+    return lines
+
+
+def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None] | None = None,
+               read_before: list[dict] | None = None, topic_timezones: dict | None = None,
+               timezone: str | None = None, rules: log_detection.UserRules | None = None) -> str:
+    """The stream mapping. Every abort names its reason (unparsed, not_http, period, already_read): the transform
+    reroutes dropped messages, so Log Sources can count them by reason (stream_source.dropped_files).
+    rules: the Data Types ruleset sade.detections applies (log_detection.saved_rules); None = the built-in types."""
+    lines: list[str] = []
+    if source == "syslog":
+        lines += [
+            # RFC 3164 headers carry no zone, and vector's syslog source (0.43) reads them as UTC whatever the
+            # timezone setting. Only RFC 5424 sets .version, so read a 3164 header time again in that setting.
+            "hdr = .timestamp",
+            "if .version == null && is_timestamp(hdr) {",
+            '  hdr = parse_timestamp(format_timestamp!(timestamp!(hdr), "%Y-%m-%dT%H:%M:%S%.f"), "%Y-%m-%dT%H:%M:%S%.f") ?? hdr',
+            "}",
+            '_d = {"log.source": "syslog", "@timestamp": hdr, "host.name": .hostname, "service.name": .appname}',
+        ]
+    else:
+        lines.append('_d = {"log.source": "kafka", "@timestamp": .timestamp}')
+        lines.append("_topic = .topic")
+    lines.append("")
+    lines.extend(_BODY_PARSE)
+    lines.append("")
+    lines.extend(_BODY_EXTRACT)
+    lines.append("")
+    lines.extend(_stream_aliases_block(mapping))
+    lines.extend(_ALIAS_RESOLVE)
+    lines.extend(traceparent_lines("f", 'out."sade.traceparent"'))
+    lines.append("")
+    lines.extend(_time_lines(topic_timezones if source == "kafka" else None, timezone))
+    if window and (window[0] is not None or window[1] is not None):
+        lines.extend(_window_lines(window))
+    if read_before:
+        lines.extend(_read_before_lines(read_before))
+    lines.append("")
+    lines.extend(_POST_PROCESS)
+    lines.append("")
+    lines.extend(log_detection.vrl_lines(rules))
+    lines.append('out."url.scheme" = get(f, ["url.scheme"]) ?? null')
+    lines.extend(log_detection.priority_vrl_lines(rules))
+    lines.append('out = remove!(out, ["url.scheme"])')
+    lines.append("")
+    lines.append(_MERGE)
+    topic_names = (mapping.get("service.name") or {}).get("topics") or {}
+    if source == "kafka" and topic_names:
+        lines.extend(_topic_name_lines(topic_names))
+    if source == "kafka":
+        # Neither service.name nor host.name mapped (a bare nginx line): the topic names the service, so the row
+        # is not left out of every API (log_analysis needs one of the two).
+        lines.append('if ."service.name" == null && ."host.name" == null { ."service.name" = _topic }')
+    lines.append(_LINE)
+    return "\n".join(lines)
+
+
+def stream_transform_yaml(mapping: dict, source: str, window: tuple[int | None, int | None] | None = None,
+                          read_before: list[dict] | None = None, timezone: str | None = None,
+                          topic_timezones: dict | None = None, inputs: list[str] | None = None,
+                          rules: log_detection.UserRules | None = None) -> str:
+    """timezone: the zone of log times written without one for this source (vector reads them in the transform's
+    timezone; without it, vector.yaml's SADE_LOG_TIMEZONE). inputs: the source components (syslog adds the plaintext
+    listeners' check)."""
+    body = "\n".join("  " + line for line in
+                     stream_vrl(mapping, source, window, read_before, topic_timezones, timezone, rules).splitlines())
+    head = "".join(f"  - {i}\n" for i in (inputs or [source]))
+    return (
+        f"# Generated by backend from ops.log_mapping (source={source}). Do not edit.\n"
+        "type: remap\n"
+        "inputs:\n"
+        f"{head}"
+        + (f"timezone: {vrl_string(timezone)}\n" if timezone else "")
+        + "drop_on_abort: true\n"
+        # dropped messages go to <source>_mapping.dropped with their reason (stream_source.dropped_files)
+        "reroute_dropped: true\n"
+        "source: |\n"
+        f"{body}\n"
+    )
+
+
+def write_stream_transform(mapping: dict, source: str, directory: str,
+                           window: tuple[int | None, int | None] | None = None,
+                           read_before: list[dict] | None = None, timezone: str | None = None,
+                           topic_timezones: dict | None = None, inputs: list[str] | None = None,
+                           rules: log_detection.UserRules | None = None) -> Path:
+    path = Path(directory) / STREAM_TRANSFORMS[source]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{source}_mapping.", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(stream_transform_yaml(mapping, source, window, read_before, timezone, topic_timezones, inputs, rules))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return path

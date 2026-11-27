@@ -1,0 +1,32 @@
+// Gradle compiler configuration for SADE javac symbols.
+// Add to the module's build.gradle (or build.gradle.kts equivalent below).
+//
+// The plugin JAR must be on the annotation-processor classpath.
+// Three positional arguments follow the plugin name:
+//   1. Source root (absolute path, resolved by ci_scan.py)
+//   2. Approved-sources TSV (written by ci_scan.py policy mode)
+//   3. Output report file (read by ci_scan.py package mode)
+
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.3.0'
+}
+
+dependencies {
+    // The plugin JAR built from deploy/integrations/spring/compiler
+    annotationProcessor files("${sadePluginJar}")
+
+    // If the project uses Lombok, keep it on annotationProcessor.
+    // The SADE plugin runs at ANALYZE phase, after Lombok processing.
+    // annotationProcessor 'org.projectlombok:lombok:1.18.34'
+    // compileOnly 'org.projectlombok:lombok:1.18.34'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs += [
+        "-Xplugin:SadeCiSymbols ${sadeSourceRoot} ${sadeApprovedTsv} ${sadeReportOut}"
+    ]
+    // For incremental builds: only recompiled files are captured.
+    // Coverage is marked "partial" automatically.
+    // Use `--rerun-tasks` or `clean build` for "complete" coverage.
+}

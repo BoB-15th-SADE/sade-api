@@ -1,0 +1,36 @@
+# Masking before storage. Bodies keep their JSON structure (keys); every value becomes its type:
+# <string>, <integer>, <number>, <boolean>. Keys that look like data are replaced. Non-JSON bodies become <string>.
+# The body is wrapped in {"v": ...} so objects and arrays go through the same map_values/map_keys calls.
+type: remap
+inputs:
+  - normalize
+source: |
+  if exists(."http.request.body.content") {
+    parsed, err = parse_json(to_string(."http.request.body.content") ?? "")
+    if err != null || !(is_object(parsed) || is_array(parsed)) {
+      ."http.request.body.content" = "<string>"
+    } else {
+      shaped = map_values({"v": parsed}, recursive: true) -> |v| {
+        if is_boolean(v) { "<boolean>" } else if is_integer(v) { "<integer>" } else if is_float(v) { "<number>" } else if is_string(v) && v != "" { "<string>" } else { v }
+      }
+      shaped = map_keys(shaped, recursive: true) -> |k| {
+        if length(k) > 256 || match(k, r'@|(?:\{|\[)\s*"|(?:\d[ .()-]?){7,}') { "[REDACTED_KEY]" } else { k }
+      }
+      ."http.request.body.content" = encode_json(shaped.v)
+    }
+  }
+
+  if exists(."http.response.body.content") {
+    parsed, err = parse_json(to_string(."http.response.body.content") ?? "")
+    if err != null || !(is_object(parsed) || is_array(parsed)) {
+      ."http.response.body.content" = "<string>"
+    } else {
+      shaped = map_values({"v": parsed}, recursive: true) -> |v| {
+        if is_boolean(v) { "<boolean>" } else if is_integer(v) { "<integer>" } else if is_float(v) { "<number>" } else if is_string(v) && v != "" { "<string>" } else { v }
+      }
+      shaped = map_keys(shaped, recursive: true) -> |k| {
+        if length(k) > 256 || match(k, r'@|(?:\{|\[)\s*"|(?:\d[ .()-]?){7,}') { "[REDACTED_KEY]" } else { k }
+      }
+      ."http.response.body.content" = encode_json(shaped.v)
+    }
+  }

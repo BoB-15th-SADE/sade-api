@@ -1,0 +1,8 @@
+# 고객 서버가 보내는 syslog. RFC 5425 (TLS, 6514). RFC 5424·3164 둘 다 받는다. 들어오는 동안 계속 받는 push 방식.
+type: syslog
+mode: tcp
+address: 0.0.0.0:6514
+tls:
+  enabled: true
+  crt_file: /certs/server.crt
+  key_file: /certs/server.key

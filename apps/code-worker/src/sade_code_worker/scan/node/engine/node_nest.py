@@ -1,0 +1,1196 @@
+"""NestJS controllers: decorators, modules, global prefix, URI versioning, RouterModule, DTOs, guards and swagger docs.
+
+Read from TypeScript source only. @nestjs/swagger decorators are used as documentation (origin openapi-annotation) and
+never as the only source of an operation.
+"""
+import copy
+import hashlib
+import re
+
+from .node_index import text, line_of, string_value, param_patterns, CLASS_TYPES, FUNCTION_TYPES
+from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, MemberV, CallV, BudgetExceeded)
+from .node_schema import unknown, merge_object, decorators_of, decorator_parts
+from .node_handler import HandlerAnalyzer, HandlerFacts, Frame
+from .node_express import express_path, join_path, parse_doc, name_words
+
+HTTP_DECORATORS = {'Get': 'GET', 'Post': 'POST', 'Put': 'PUT', 'Patch': 'PATCH', 'Delete': 'DELETE', 'Options': 'OPTIONS',
+                   'Head': 'HEAD', 'All': '*', 'Sse': 'GET'}
+REQUEST_METHODS = ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'ALL', 'OPTIONS', 'HEAD', 'SEARCH')     # @nestjs/common RequestMethod order
+IGNORED_PARAM_DECORATORS = {'Req', 'Request', 'Res', 'Response', 'Next', 'Session', 'Ip', 'HostParam'}
+PIPES = {'ParseIntPipe': {'type': 'integer'}, 'ParseFloatPipe': {'type': 'number'}, 'ParseBoolPipe': {'type': 'boolean'},
+         'ParseUUIDPipe': {'type': 'string', 'format': 'uuid'}, 'ParseArrayPipe': {'type': 'array', 'items': {'type': 'string'}},
+         'ParseDatePipe': {'type': 'string', 'format': 'date-time'}}
+API_RESPONSES = {'ApiOkResponse': 200, 'ApiCreatedResponse': 201, 'ApiAcceptedResponse': 202, 'ApiNoContentResponse': 204,
+                 'ApiMovedPermanentlyResponse': 301, 'ApiFoundResponse': 302, 'ApiBadRequestResponse': 400,
+                 'ApiUnauthorizedResponse': 401, 'ApiForbiddenResponse': 403, 'ApiNotFoundResponse': 404,
+                 'ApiMethodNotAllowedResponse': 405, 'ApiNotAcceptableResponse': 406, 'ApiRequestTimeoutResponse': 408,
+                 'ApiConflictResponse': 409, 'ApiGoneResponse': 410, 'ApiPayloadTooLargeResponse': 413,
+                 'ApiUnsupportedMediaTypeResponse': 415, 'ApiUnprocessableEntityResponse': 422, 'ApiTooManyRequestsResponse': 429,
+                 'ApiInternalServerErrorResponse': 500, 'ApiNotImplementedResponse': 501, 'ApiBadGatewayResponse': 502,
+                 'ApiServiceUnavailableResponse': 503, 'ApiGatewayTimeoutResponse': 504, 'ApiDefaultResponse': 'default'}
+PUBLIC_DECORATORS = {'Public', 'SkipAuth', 'AllowAnonymous', 'IsPublic', 'NoAuth', 'PublicRoute', 'Anonymous', 'SkipJwt'}
+ROLE_DECORATORS = re.compile(r'^(Roles?|HasRoles?|Permissions?|RequirePermissions?|RequireRoles?|Scopes?|Policies|CheckPolicies|'
+                             r'Authorize|Auth|Allow|AllowRoles|Rbac)$')
+NEST_EXCEPTION_BODY = {'type': 'object', 'x-sade-origin': 'well-known-type NestJS HttpException response body',
+                       'properties': {'statusCode': {'type': 'integer'}, 'message': {'anyOf': [{'type': 'string'}, {'type': 'array', 'items': {'type': 'string'}}]},
+                                      'error': {'type': 'string'}}}
+
+
+class NestBuilder:
+    def __init__(self, adapter):
+        self.a = adapter
+        self.ix = adapter.ix
+        self.ev = adapter.ev
+        self.sc = adapter.schemas
+        self.ha = HandlerAnalyzer(self.ix, self.ev, self.sc)
+        self.unresolved = []
+        self.diagnostics = []
+        self.schemes = {}
+        self._service_cfg = {}
+        self._module_prefix = None
+        self._controller_module = None
+        self._public = None
+
+    def ctx(self, f):
+        return Ctx(f, {})
+
+    def val(self, node, f):
+        return self.ev.deref(self.ev.ev(node, self.ctx(f)))
+
+    def py(self, node, f):
+        return self.sc.py(self.ev.ev(node, self.ctx(f)))
+
+    # ---------- discovery ----------
+    def controllers(self):
+        out = []
+        for rel in sorted(self.ix.files):
+            f = self.ix.files[rel]
+            if b'Controller' not in f.src or b'@' not in f.src: continue
+            stack = [f.root]
+            while stack:
+                n = stack.pop()
+                if n.type in CLASS_TYPES:
+                    decs = [(decorator_parts(d, f.src), d) for d in decorators_of(n)]
+                    ctrl = next((d for p, d in decs if p[0] == 'Controller'), None)
+                    if ctrl is not None and self.nest_decorator(f, ctrl):
+                        out.append((f, n, decs))
+                    elif ctrl is not None and re.search(rb'@(' + '|'.join(HTTP_DECORATORS).encode() + rb')\b', f.src[n.start_byte:n.end_byte]) and \
+                            self.local_decorator(f, ctrl):
+                        self.diagnostics.append({'code': 'DECORATOR_ROUTES_NOT_MODELLED', 'file': f.rel, 'line': line_of(n),
+                                                 'message': 'Class uses a home-grown @Controller / route decorators (not NestJS); routes registered from '
+                                                            'its metadata at runtime are listed only where the registration code is static.'})
+                stack.extend(reversed(n.named_children))
+        return out
+
+    def decorator_binding(self, f, dec):
+        """(identifier node, binding) of the function a decorator calls; (None, None) when it is not a plain name."""
+        inner = dec.named_children[0] if dec.named_children else None
+        fn = inner.child_by_field_name('function') if inner is not None and inner.type == 'call_expression' else inner
+        while fn is not None and fn.type == 'member_expression': fn = fn.child_by_field_name('object')
+        if fn is None or fn.type != 'identifier': return None, None
+        return fn, self.ix.lookup(f, fn, text(fn, f.src))
+
+    def local_decorator(self, f, dec):
+        _, b = self.decorator_binding(f, dec)
+        return b is not None and b.kind == 'import' and bool(b.spec) and self.ix.resolve_module(f.rel, b.spec) is not None
+
+    def nest_decorator(self, f, dec):
+        """@Controller imported from another framework (routing-controllers, tsoa, inversify-express-utils, ...) is not a
+        NestJS controller: those frameworks are reported as FRAMEWORK_NOT_MODELLED, never read with NestJS semantics."""
+        fn, b = self.decorator_binding(f, dec)
+        if fn is None: return True
+        if b is None or b.kind != 'import' or not b.spec: return True
+        if b.spec.startswith('@nestjs/'): return True
+        if self.ix.resolve_module(f.rel, b.spec) is None: return False
+        # a local module: a re-export of the Nest decorator (or a wrapper calling Nest decorators) is NestJS; a home-grown decorator
+        # (reflect-metadata registry read by the application's own router) is not
+        key = (f.rel, b.spec, b.imported)
+        cache = self.__dict__.setdefault('_local_decorators', {})
+        if key not in cache:
+            try:
+                v = self.ev.deref(self.ev.import_value(f, b))
+            except Exception:
+                v = Unknown('decorator')
+            if isinstance(v, ExtV): cache[key] = v.module.startswith('@nestjs/')
+            elif isinstance(v, FuncV):
+                nest_names = [n for n, ib in v.file.imports.items() if (ib.spec or '').startswith('@nestjs/')]
+                body = text(v.node, v.file.src)
+                cache[key] = any(re.search(r'(?<![\w$.])' + re.escape(n) + r'\b', body) for n in nest_names)
+            else:
+                cache[key] = any('@nestjs/' in d for d in self.ev.package_deps(f.rel))
+        return cache[key]
+
+    def build(self):
+        ops = []
+        for f, cls, decs in self.controllers():
+            try:
+                ops += self.controller_ops(f, cls, decs)
+            except RecursionError:
+                self.diagnostics.append({'code': 'ANALYSIS_RECURSION_LIMIT', 'file': f.rel, 'line': line_of(cls), 'message': 'Controller analysis recursion limit reached.'})
+            except Exception as exc:
+                self.diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': f.rel, 'line': line_of(cls),
+                                         'message': 'Controller analysis failed: ' + type(exc).__name__ + ': ' + str(exc)[:160]})
+        return ops
+
+    # ---------- application configuration ----------
+    def service_config(self, service):
+        if service in self._service_cfg: return self._service_cfg[service]
+        cfg = {'prefix': None, 'exclude': [], 'versioning': None, 'default_version': None, 'version_prefix': 'v', 'global_guards': [],
+               'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
+        for rel in sorted(self.ix.files):
+            if self.a.service_of(rel) != service: continue
+            f = self.ix.files[rel]
+            if not re.search(rb'setGlobalPrefix|enableVersioning|useGlobalGuards|APP_GUARD|useGlobalPipes|APP_PIPE|useGlobalInterceptors', f.src): continue
+            stack = [f.root]
+            while stack:
+                n = stack.pop()
+                stack.extend(n.named_children)
+                if n.type != 'call_expression': continue
+                fn = n.child_by_field_name('function')
+                if fn is None or fn.type != 'member_expression': continue
+                prop = text(fn.child_by_field_name('property'), f.src)
+                args = self.ev.args_of(n)
+                if prop == 'setGlobalPrefix' and args:
+                    v = self.ev.ev(args[0], self.ctx(f))
+                    if isinstance(v, Const) and isinstance(v.value, str):
+                        cfg['prefix'] = v.value
+                        cfg['evidence']['prefix'] = f.evidence(n, 'nest-global-prefix')
+                        if getattr(v, 'env', None):
+                            self.diagnostics.append({'code': 'PREFIX_FROM_ENV_DEFAULT', 'file': f.rel, 'line': line_of(n),
+                                                     'message': 'Global prefix uses the source default of an environment variable: ' + v.value})
+                    else:
+                        cfg['prefix_unknown'] = f.evidence(n, 'nest-global-prefix')
+                        self.diagnostics.append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'file': f.rel, 'line': line_of(n),
+                                                 'message': 'setGlobalPrefix argument is not static; paths are listed without it.'})
+                    if len(args) > 1:
+                        o = self.val(args[1], f)
+                        if isinstance(o, ObjV) and 'exclude' in o.props:
+                            ex = self.ev.deref(self.ev.obj_get(o, 'exclude'))
+                            for item in (ex.items if isinstance(ex, ArrV) else []):
+                                item = self.ev.deref(item)
+                                if isinstance(item, Const) and isinstance(item.value, str): cfg['exclude'].append((item.value, None))
+                                elif isinstance(item, ObjV) and 'path' in item.props:
+                                    p = self.ev.obj_get(item, 'path')
+                                    m = text(item.props.get('method'), f.src) if hasattr(item.props.get('method'), 'type') else ''
+                                    meth = m.rsplit('.', 1)[-1] if m else None
+                                    if isinstance(p, Const): cfg['exclude'].append((p.value, None if meth in (None, 'ALL') else meth))
+                elif prop == 'enableVersioning':
+                    o = self.val(args[0], f) if args else None
+                    vtype = 'URI'
+                    if isinstance(o, ObjV):
+                        tnode = o.props.get('type')
+                        if hasattr(tnode, 'type'): vtype = text(tnode, f.src).rsplit('.', 1)[-1].upper()
+                        if 'defaultVersion' in o.props:
+                            dv = self.ev.deref(self.ev.obj_get(o, 'defaultVersion'))
+                            cfg['default_version'] = self.version_values(dv, o.props['defaultVersion'], f)
+                        if 'prefix' in o.props:
+                            pv = self.ev.obj_get(o, 'prefix')
+                            if isinstance(pv, Const): cfg['version_prefix'] = pv.value if pv.value not in (False, None) else ''
+                    cfg['versioning'] = vtype
+                    cfg['evidence']['versioning'] = f.evidence(n, 'nest-enable-versioning')
+                elif prop == 'useGlobalGuards':
+                    for a in args: cfg['global_guards'].append((a, f, f.evidence(n, 'nest-global-guard')))
+                elif prop == 'useGlobalPipes':
+                    if 'ValidationPipe' in text(n, f.src): cfg['validation_pipe'] = True
+                elif prop == 'useGlobalInterceptors' and args:
+                    unknown_ones = []
+                    for a in args:
+                        wrap = self.interceptor_wrap(a, f)
+                        if wrap is not None: cfg['response_wraps'].append(wrap)
+                        elif not re.match(r'\s*new\s+ClassSerializerInterceptor\b', text(a, f.src)):
+                            unknown_ones.append(re.sub(r'\s+', ' ', text(a, f.src))[:80])
+                    if unknown_ones:
+                        self.diagnostics.append({'code': 'RESPONSE_INTERCEPTOR', 'file': f.rel, 'line': line_of(n), 'service': service,
+                                                 'interceptors': unknown_ones,
+                                                 'message': 'Global interceptor(s) ' + ', '.join(unknown_ones) + ' may wrap or transform response '
+                                                            'bodies; response schemas show handler return values.'})
+            # APP_GUARD / APP_PIPE providers
+            for m in re.finditer(rb'provide\s*:\s*APP_GUARD\s*,\s*(useClass|useExisting)\s*:\s*([A-Za-z_$][\w$]*)', f.src):
+                name = m.group(2).decode()
+                line = f.src[:m.start()].count(b'\n') + 1
+                cfg['global_guards'].append((name, f, {'file': f.rel, 'line': line, 'rule': 'nest-app-guard'}))
+            if re.search(rb'provide\s*:\s*APP_PIPE\s*,\s*useClass\s*:\s*ValidationPipe|provide\s*:\s*APP_PIPE[^}]*ValidationPipe', f.src):
+                cfg['validation_pipe'] = True
+        self._service_cfg[service] = cfg
+        return cfg
+
+    def interceptor_wrap(self, arg, f):
+        """`new TransformInterceptor()` whose intercept() is `next.handle().pipe(map((data) => ({ success: true, data, ... })))`:
+        -> (object literal node, parameter name, file, class name). Anything else (other operators, spreads, several maps) -> None."""
+        try:
+            self.ev.begin_unit()
+            v = self.val(arg, f)
+        except Exception:
+            return None
+        cls = v.cls if isinstance(v, InstV) else None
+        if not isinstance(cls, ClassV): return None
+        body = cls.node.child_by_field_name('body')
+        meth = next((m for m in (body.named_children if body is not None else []) if m.type == 'method_definition' and
+                     text(m.child_by_field_name('name'), cls.file.src) == 'intercept'), None)
+        if meth is None: return None
+        src = cls.file.src
+        found = []
+        stack = [meth.child_by_field_name('body')] if meth.child_by_field_name('body') is not None else []
+        while stack:
+            n = stack.pop()
+            stack.extend(n.named_children)
+            if n.type != 'call_expression': continue
+            fn = n.child_by_field_name('function')
+            name = text(fn, src).rsplit('.', 1)[-1] if fn is not None else ''
+            if name in ('map', 'switchMap', 'mergeMap', 'concatMap', 'tap', 'catchError'):
+                found.append(n)
+        maps = [n for n in found if text(n.child_by_field_name('function'), src).rsplit('.', 1)[-1] == 'map']
+        if len(maps) != 1 or len(found) != 1: return None
+        args = self.ev.args_of(maps[0])
+        cb = args[0] if len(args) == 1 else None
+        if cb is None or cb.type != 'arrow_function': return None
+        params = param_patterns(cb)
+        if len(params) != 1 or params[0][1] is None or params[0][1].type != 'identifier': return None
+        pname = text(params[0][1], src)
+        obj = cb.child_by_field_name('body')
+        while obj is not None and obj.type == 'parenthesized_expression': obj = obj.named_children[0] if obj.named_children else None
+        if obj is None or obj.type != 'object' or any(c.type == 'spread_element' for c in obj.named_children): return None
+        if not any((c.type == 'shorthand_property_identifier' and text(c, src) == pname) or
+                   (c.type == 'pair' and text(c.child_by_field_name('value'), src) == pname) for c in obj.named_children):
+            return None
+        return (obj, pname, cls.file, cls.name, meth)
+
+    def wrap_response(self, schema, wrap):
+        """Handler response schema -> the global interceptor's envelope with the handler value at its `data` position."""
+        obj, pname, wf, cname, meth = wrap
+        props, required = {}, []
+        frame = Frame(wf, meth, Ctx(wf, {}))
+        for c in obj.named_children:
+            if c.type == 'shorthand_property_identifier':
+                key, val = text(c, wf.src), c
+            elif c.type == 'pair':
+                k = c.child_by_field_name('key')
+                key, val = (string_value(k, wf.src) if k.type == 'string' else text(k, wf.src)), c.child_by_field_name('value')
+            else:
+                continue
+            if text(val, wf.src) == pname: props[key] = copy.deepcopy(schema)
+            else:
+                try: props[key] = self.ha.infer(val, frame)
+                except RecursionError: props[key] = unknown('inference-recursion')
+            required.append(key)
+        return {'type': 'object', 'properties': props, 'required': required,
+                'x-sade-origin': 'global interceptor ' + cname + ' (' + wf.rel + ':' + str(line_of(obj)) + ')'}
+
+    def version_values(self, v, node, f):
+        if isinstance(v, Const) and isinstance(v.value, str): return [v.value]
+        if isinstance(v, ArrV):
+            out = []
+            for x in v.items:
+                if isinstance(x, Const) and isinstance(x.value, str): out.append(x.value)
+                elif isinstance(x, (ExtV, MemberV)) and (x.path[-1] if isinstance(x, ExtV) and x.path else getattr(x, 'prop', '')) == 'VERSION_NEUTRAL':
+                    out.append('NEUTRAL')
+            return out or None
+        if node is not None and hasattr(node, 'type') and 'VERSION_NEUTRAL' in text(node, f.src): return ['NEUTRAL']
+        if isinstance(v, ExtV) and v.path and v.path[-1] == 'VERSION_NEUTRAL': return ['NEUTRAL']
+        return None
+
+    # ---------- modules / RouterModule ----------
+    def module_maps(self):
+        if self._module_prefix is not None: return
+        self._module_prefix, self._controller_module = {}, {}
+        for rel in sorted(self.ix.files):
+            f = self.ix.files[rel]
+            if b'@Module' not in f.src and b'RouterModule' not in f.src: continue
+            stack = [f.root]
+            while stack:
+                n = stack.pop()
+                stack.extend(n.named_children)
+                if n.type in CLASS_TYPES:
+                    for d in decorators_of(n):
+                        name, args = decorator_parts(d, f.src)
+                        if name != 'Module' or not args: continue
+                        o = self.val(args[0], f)
+                        if not isinstance(o, ObjV) or 'controllers' not in o.props: continue
+                        arr = self.ev.deref(self.ev.obj_get(o, 'controllers'))
+                        for c in (arr.items if isinstance(arr, ArrV) else []):
+                            c = self.ev.deref(c)
+                            if isinstance(c, ClassV): self._controller_module[(c.file.rel, c.node.start_byte)] = (f.rel, n.start_byte)
+                if n.type == 'call_expression':
+                    fn = n.child_by_field_name('function')
+                    if fn is not None and re.search(r'RouterModule\.(register|forRoutes)$', text(fn, f.src)):
+                        args = self.ev.args_of(n)
+                        if args: self.router_routes(self.val(args[0], f), '', f)
+
+    def router_routes(self, arr, prefix, f, depth=0):
+        if depth > 8: return
+        for item in (arr.items if isinstance(arr, ArrV) else []):
+            item = self.ev.deref(item)
+            if isinstance(item, ClassV):
+                self._module_prefix.setdefault((item.file.rel, item.node.start_byte), prefix)
+                continue
+            if not isinstance(item, ObjV): continue
+            p = self.ev.obj_get(item, 'path') if 'path' in item.props else Const('')
+            path = join_path(prefix, p.value) if isinstance(p, Const) and isinstance(p.value, str) else None
+            if path is None:
+                self.diagnostics.append({'code': 'DYNAMIC_ROUTER_MODULE_PATH', 'file': f.rel, 'message': 'RouterModule path is not static.'})
+                continue
+            if 'module' in item.props:
+                m = self.ev.deref(self.ev.obj_get(item, 'module'))
+                if isinstance(m, ClassV): self._module_prefix[(m.file.rel, m.node.start_byte)] = path
+            if 'children' in item.props:
+                self.router_routes(self.ev.deref(self.ev.obj_get(item, 'children')), path, f, depth + 1)
+
+    def module_prefix(self, f, cls):
+        self.module_maps()
+        mod = self._controller_module.get((f.rel, cls.start_byte))
+        if mod is None: return ''
+        return self._module_prefix.get(mod, '')
+
+    # ---------- public / roles decorators ----------
+    def public_decorators(self):
+        if self._public is not None: return self._public
+        names = set(PUBLIC_DECORATORS)
+        for rel, f in self.ix.files.items():
+            if b'SetMetadata' not in f.src: continue
+            for m in re.finditer(rb'(?:const|function)\s+([A-Z]\w*)\s*=?\s*(?:\([^)]*\)\s*(?::\s*\w+\s*)?=>|\([^)]*\)\s*\{\s*return)\s*SetMetadata\(\s*([^,]+),\s*true', f.src):
+                key = m.group(2).decode()
+                if re.search(r'public|anonym|skip|no_?auth|allow', key, re.I): names.add(m.group(1).decode())
+        self._public = names
+        return names
+
+    # ---------- controllers ----------
+    def class_chain(self, f, cls, name, service):
+        """[(ClassV, type-variable bindings)] from the controller class up its `extends` chain: generic base classes
+        (`extends Base<Tag>` binds T), plain inheritance and mixin factories (`extends createCrud(Tag)`, evaluated
+        statically). A base class that cannot be read from source is reported: routes it declares would be missing."""
+        chain, seen = [], set()
+        cv, tv = ClassV(cls, f, {}, name), {}
+        while cv is not None and len(chain) < 10:
+            key = (cv.file.rel, cv.node.start_byte)
+            if key in seen: break
+            seen.add(key)
+            chain.append((cv, tv))
+            heritage = next((c for c in cv.node.children if c.type == 'class_heritage'), None)
+            ext = next((x for x in (heritage.named_children if heritage is not None else []) if x.type == 'extends_clause'), None)
+            if ext is None: break
+            val = ext.child_by_field_name('value') or (ext.named_children[0] if ext.named_children else None)
+            targs = ext.child_by_field_name('type_arguments')
+            try:
+                self.ev.begin_unit()
+                sup = self.ev.deref(self.ev.superclass(cv))
+            except Exception as exc:
+                sup = Unknown('superclass evaluation failed: ' + type(exc).__name__)
+            if isinstance(sup, ClassV):
+                params = self.sc.type_params(sup.node, sup.file)
+                args = [c for c in (targs.named_children if targs is not None else []) if c.type != 'comment']
+                ntv = {}
+                for p, a in zip(params, args):
+                    try: ntv[p] = self.sc.ts(a, cv.file, tv)
+                    except RecursionError: pass
+                cv, tv = sup, ntv
+                continue
+            label = text(val, cv.file.src)[:80] if val is not None else '?'
+            if isinstance(sup, ExtV) and sup.module.startswith('@nestjs/'): break
+            self.unresolved.append({'service': service, 'file': cv.file.rel, 'line': line_of(ext),
+                                    'reason': 'controller ' + name + ' extends ' + label + ', which is not resolvable from the scanned source '
+                                              '(' + ('external module ' + sup.module if isinstance(sup, ExtV) else 'computed base class') +
+                                              '); routes declared on that base class are not listed', 'nest_method': name})
+            break
+        return chain
+
+    def composed(self, dec, f, depth=0):
+        """Custom method decorator built with applyDecorators(Get(path), HttpCode(202), UseGuards(G), ...) -> the decorators it
+        applies, each as (name, argument nodes, node, file, evaluation context). The decorator factory is evaluated
+        statically with its call arguments bound, so `GetList('custom')` yields Get('custom')."""
+        inner = dec.named_children[0] if dec.named_children else None
+        if inner is None or inner.type not in ('call_expression', 'identifier', 'member_expression'): return []
+        fn = inner.child_by_field_name('function') if inner.type == 'call_expression' else inner
+        while fn is not None and fn.type == 'member_expression': fn = fn.child_by_field_name('object')
+        if fn is None or fn.type != 'identifier': return []
+        b = self.ix.lookup(f, fn, text(fn, f.src))
+        if b is None: return []
+        if b.kind == 'import' and self.ix.resolve_module(f.rel, b.spec) is None: return []   # library decorator: nothing to expand
+        try:
+            self.ev.begin_unit()
+            val = self.ev.deref(self.ev.ev(inner, Ctx(f, {})))
+            return self.applied(val, depth)
+        except Exception as exc:
+            self.diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': f.rel, 'line': line_of(dec),
+                                     'message': 'Custom decorator expansion failed: ' + type(exc).__name__ + '; routes it declares may be missing.'})
+            return []
+
+    def applied(self, val, depth):
+        if not (isinstance(val, CallV) and isinstance(val.callee, ExtV) and val.callee.path[-1:] == ('applyDecorators',)) or depth > 3:
+            return []
+        out = []
+        for a in val.args:
+            node = a
+            if a.type == 'call_expression':
+                fn = a.child_by_field_name('function')
+                callee = self.ev.deref(self.ev.ev(fn, val.ctx))
+                if isinstance(callee, FuncV):
+                    out += self.applied(self.ev.deref(self.ev.ev(a, val.ctx)), depth + 1)
+                    continue
+                name = callee.path[-1] if isinstance(callee, ExtV) and callee.path else text(fn, val.file.src).rsplit('.', 1)[-1]
+                out.append((name, self.ev.args_of(a), node, val.file, val.ctx))
+            elif a.type in ('identifier', 'member_expression'):
+                v = self.ev.deref(self.ev.ev(a, val.ctx))
+                if isinstance(v, CallV): out += self.applied(v, depth + 1)
+                else: out.append((text(a, val.file.src).rsplit('.', 1)[-1], [], node, val.file, val.ctx))
+        return out
+
+    def request_mapping(self, args, ctx):
+        """RequestMapping({ path, method }) -> (verb or None when not static, path value). Nest defaults: GET, '/'."""
+        o = self.ev.deref(self.ev.ev(args[0], ctx)) if args else None
+        if o is not None and not isinstance(o, ObjV): return None, None
+        pv = self.ev.deref(self.ev.obj_get(o, 'path')) if o is not None and 'path' in o.props else Const('')
+        if o is None or 'method' not in o.props: return 'GET', pv
+        mv = self.ev.deref(self.ev.obj_get(o, 'method'))
+        name = None
+        if isinstance(mv, ExtV) and len(mv.path) >= 2 and mv.path[-2] == 'RequestMethod': name = mv.path[-1]
+        elif isinstance(mv, Const) and isinstance(mv.value, int) and 0 <= mv.value < len(REQUEST_METHODS): name = REQUEST_METHODS[mv.value]
+        elif isinstance(mv, Const) and isinstance(mv.value, str): name = mv.value.upper()
+        if name == 'ALL': return '*', pv
+        return (name if name in ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD') else None), pv
+
+    def controller_ops(self, f, cls, decs):
+        src = f.src
+        service = self.a.service_of(f.rel)
+        cfg = self.service_config(service)
+        name = text(cls.child_by_field_name('name'), src)
+        ctrl = next(((p, d) for p, d in decs if p[0] == 'Controller'), None)
+        (cname, cargs), cnode = ctrl
+        prefixes, cversion, host = [''], None, None
+        if cargs:
+            v = self.val(cargs[0], f)
+            if isinstance(v, Const) and isinstance(v.value, str): prefixes = [v.value]
+            elif isinstance(v, ArrV) and all(isinstance(x, Const) for x in v.items): prefixes = [x.value for x in v.items]
+            elif isinstance(v, ObjV):
+                pv = self.ev.deref(self.ev.obj_get(v, 'path')) if 'path' in v.props else Const('')
+                if isinstance(pv, Const): prefixes = [pv.value]
+                elif isinstance(pv, ArrV): prefixes = [x.value for x in pv.items if isinstance(x, Const)]
+                else: prefixes = [None]
+                if 'version' in v.props:
+                    cversion = self.version_values(self.ev.deref(self.ev.obj_get(v, 'version')), v.props['version'], f)
+                if 'host' in v.props: host = self.sc.py(self.ev.obj_get(v, 'host'))
+            else:
+                prefixes = [None]
+        class_decs = {p[0]: (p[1], d) for p, d in decs}
+        if 'Version' in class_decs and class_decs['Version'][0]:
+            cversion = self.version_values(self.val(class_decs['Version'][0][0], f), class_decs['Version'][0][0], f)
+        mprefix = self.module_prefix(f, cls)
+        tags, tag_origin = self.class_tags(decs, f, name)
+        ops = []
+        inst = InstV(ClassV(cls, f, {}, name), cls, typed=True)
+        # own methods first, then inherited ones; a method redeclared in a subclass hides the base declaration (NestJS reads
+        # route metadata from the most derived prototype method)
+        declared = set()
+        for level, (cv, tv) in enumerate(self.class_chain(f, cls, name, service)):
+            mf = cv.file
+            body = cv.node.child_by_field_name('body')
+            for m in (body.named_children if body is not None else []):
+                if m.type != 'method_definition' or self.ev.is_static(m): continue
+                mname = text(m.child_by_field_name('name'), mf.src)
+                if mname in declared: continue
+                declared.add(mname)
+                mdecs = [(decorator_parts(d, mf.src), d) for d in decorators_of(m)]
+                verbs = [(HTTP_DECORATORS[p[0]], p[1], d, None) for p, d in mdecs if p[0] in HTTP_DECORATORS]
+                extra = {'composed': [], 'decorators': []}
+                for p, d in mdecs:
+                    if p[0] == 'RequestMapping' and self.nest_decorator(mf, d):
+                        verb, pv = self.request_mapping(p[1], Ctx(mf, {}))
+                        if verb is None:
+                            self.unresolved.append({'service': service, 'file': mf.rel, 'line': line_of(d), 'nest_method': name + '.' + mname,
+                                                    'reason': '@RequestMapping method is not a static RequestMethod value'})
+                        else: verbs.append((verb, p[1], d, (pv, d, mf)))
+                        continue
+                    if p[0] in HTTP_DECORATORS or not p[0][:1].isupper(): continue
+                    applied = self.composed(d, mf)
+                    if not applied: continue
+                    extra['decorators'].append(p[0])
+                    for (aname, aargs, anode, af, actx) in applied:
+                        extra['composed'].append((aname, aargs, anode, af, actx, d))
+                        if aname in HTTP_DECORATORS:
+                            pv = self.ev.deref(self.ev.ev(aargs[0], actx)) if aargs else Const('')
+                            verbs.append((HTTP_DECORATORS[aname], aargs, d, (pv, anode, af)))
+                        elif aname == 'RequestMapping':
+                            verb, pv = self.request_mapping(aargs, actx)
+                            if verb is None:
+                                self.unresolved.append({'service': service, 'file': af.rel, 'line': line_of(anode), 'nest_method': name + '.' + mname,
+                                                        'reason': 'RequestMapping method in custom decorator @' + p[0] + ' is not a static RequestMethod value'})
+                            else: verbs.append((verb, aargs, d, (pv, anode, af)))
+                if not verbs: continue
+                mdict = {p[0]: (p[1], d) for p, d in mdecs}
+                mversion = cversion
+                if 'Version' in mdict and mdict['Version'][0]:
+                    mversion = self.version_values(self.val(mdict['Version'][0][0], mf), mdict['Version'][0][0], mf)
+                for verb, vargs, vdec, pre in verbs:
+                    paths = ['']
+                    if pre is not None or vargs:
+                        pv = pre[0] if pre is not None else self.val(vargs[0], mf)
+                        if isinstance(pv, Const) and isinstance(pv.value, str): paths = [pv.value]
+                        elif isinstance(pv, Const) and pv.value is None: paths = ['']
+                        elif isinstance(pv, ArrV) and all(isinstance(x, Const) for x in pv.items): paths = [x.value for x in pv.items]
+                        else:
+                            expr = text(vargs[0], (pre[2] if pre is not None else mf).src)[:80] if vargs else '?'
+                            self.unresolved.append({'service': service, 'file': mf.rel, 'line': line_of(vdec),
+                                                    'reason': 'route path is not a static string: ' + expr, 'nest_method': name + '.' + mname})
+                            continue
+                    for cp in prefixes:
+                        if cp is None:
+                            self.unresolved.append({'service': service, 'file': f.rel, 'line': line_of(cnode),
+                                                    'reason': 'controller path is not a static string', 'nest_method': name + '.' + mname})
+                            continue
+                        for p in paths:
+                            for version in (mversion or cfg['default_version'] or [None]):
+                                self._cur = {'tv': tv, 'extra': extra, 'mf': mf, 'base': cv.name if level else None, 'pre': pre}
+                                try:
+                                    ops.append(self.operation(f, cls, name, m, mname, mdecs, mdict, class_decs, decs, verb, cp, p, version,
+                                                              mprefix, cfg, service, tags, tag_origin, inst, vdec, host))
+                                finally:
+                                    self._cur = {}
+        return [o for o in ops if o is not None]
+
+    def tsx(self, t, f):
+        """TypeScript type -> schema with the current controller's generic bindings (T of a generic base class)."""
+        return self.sc.ts(t, f, (getattr(self, '_cur', None) or {}).get('tv') or None)
+
+    def class_tags(self, decs, f, name):
+        for p, d in decs:
+            if p[0] == 'ApiTags' and p[1]:
+                vals = [self.py(a, f) for a in p[1]]
+                vals = [str(v) for v in vals if isinstance(v, str)]
+                if vals: return vals, 'openapi-annotation'
+        return [re.sub(r'Controller$', '', name) or name], 'class-name'
+
+    def full_path(self, cfg, version, mprefix, cp, p, verb):
+        tail = join_path(join_path(mprefix, cp), p)
+        excluded = False
+        for ex, meth in cfg['exclude']:
+            exp = '/' + ex.strip('/')
+            if (meth is None or meth == verb) and (express_path(tail)[0] or tail).rstrip('/') == exp.rstrip('/') or \
+                    (meth is None or meth == verb) and tail.rstrip('/') == exp.rstrip('/'):
+                excluded = True
+        base = ''
+        if cfg['prefix'] and not excluded: base = '/' + cfg['prefix'].strip('/')
+        if cfg['versioning'] == 'URI' and version and version != 'NEUTRAL':
+            base = join_path(base, (cfg['version_prefix'] or '') + version)
+        return join_path(base, tail), excluded
+
+    # ---------- one operation ----------
+    def operation(self, f, cls, cname, m, mname, mdecs, mdict, class_decs, decs, verb, cp, p, version, mprefix, cfg, service,
+                  tags, tag_origin, inst, vdec, host):
+        cur = getattr(self, '_cur', None) or {}
+        mf = cur.get('mf') or f                 # file declaring the method (a base class file for inherited routes)
+        raw, excluded = self.full_path(cfg, version, mprefix, cp, p, verb)
+        path, patterns, optional, wildcard, reason = express_path(raw)
+        if reason:
+            self.unresolved.append({'service': service, 'file': mf.rel, 'line': line_of(vdec), 'reason': reason, 'nest_method': cname + '.' + mname})
+            return None
+        handler = re.sub(r'\.[cm]?tsx?$', '', f.rel) + '.' + cname + '.' + mname
+        oid = hashlib.sha256(f'{service}|{verb}|{path}|{handler}'.encode()).hexdigest()[:20]
+        op = {'id': oid, 'service': service, 'method': verb, 'path': path, 'source': mf.evidence(vdec, 'nest-route-decorator'),
+              'handler': handler, 'operation_name': mname, 'framework': 'nestjs', 'tags': list(tags), 'tag_origin': tag_origin,
+              'parameters': [], 'request_bodies': {}, 'request_schema': None, 'responses': {}, 'diagnostics': [],
+              'scope': 'source-declared-not-runtime-verified', 'nest': {'controller': cname, 'method': mname}}
+        if cur.get('base'):
+            op['nest']['inherited_from'] = cur['base']
+            op['diagnostics'].append({'code': 'NEST_INHERITED_ROUTE', 'message': 'Route declared on base class ' + cur['base'] + ' (' + mf.rel + ':' +
+                                      str(line_of(vdec)) + ') and served by controller ' + cname + '.'})
+        if cur.get('pre') is not None:
+            pnode, pfile = cur['pre'][1], cur['pre'][2]
+            deco = next((p2[0] for p2, d2 in mdecs if d2 == vdec), '?')
+            op['nest']['composed_decorator'] = deco
+            op['route_decorator_evidence'] = pfile.evidence(pnode, 'nest-applyDecorators')
+            op['diagnostics'].append({'code': 'NEST_COMPOSED_DECORATOR', 'message': 'Route comes from custom decorator @' + deco + ' (applyDecorators, ' +
+                                      pfile.rel + ':' + str(line_of(pnode)) + ').'})
+        if raw != path: op['raw_path'] = raw
+        if patterns: op['path_patterns'] = patterns
+        if optional: op['optional_segments'] = optional
+        if wildcard: op['wildcard'] = wildcard
+        if version: op['nest']['version'] = version
+        if cfg.get('versioning') and cfg['versioning'] != 'URI':
+            op['diagnostics'].append({'code': 'NON_URI_VERSIONING', 'message': 'Versioning type ' + cfg['versioning'] + ' selects versions by header/media type, not by path.'})
+        if host: op['nest']['host'] = host
+        if verb == '*': op['diagnostics'].append({'code': 'ALL_METHODS_ROUTE', 'message': '@All() matches every HTTP method.'})
+        if cfg.get('prefix_unknown'): op['diagnostics'].append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'message': 'setGlobalPrefix argument is not static; path is listed without it.'})
+        if excluded: op['nest']['global_prefix_excluded'] = True
+        mtags = mdict.get('ApiTags')
+        if mtags and mtags[0]:
+            vals = [str(x) for x in (self.py(a, mf) for a in mtags[0]) if isinstance(x, str)]
+            if vals: op['tags'], op['tag_origin'] = vals, 'openapi-annotation'
+        try:
+            self.ev.begin_unit()
+            self.analyse(op, f, cls, m, mdict, class_decs, mdecs, decs, verb, path, cfg, service, inst, mname)
+        except Exception as exc:            # keep the declared route; report what could not be analysed
+            code = 'ANALYSIS_BUDGET_EXCEEDED' if isinstance(exc, BudgetExceeded) else \
+                'ANALYSIS_RECURSION_LIMIT' if isinstance(exc, RecursionError) else 'ANALYSIS_ERROR'
+            op['diagnostics'].append({'code': code, 'message': 'Handler analysis failed: ' + type(exc).__name__ + (': ' + str(exc)[:160] if str(exc) else ''),
+                                      'line': line_of(m)})
+        op.setdefault('documentation', {'summary': name_words(mname), 'description': None, 'x-sade-origin': 'name-derived'})
+        op.setdefault('access', {'authentication_declared': False, 'authorization_declared': False, 'rate_limited': False, 'requirements': [],
+                                 'wrappers': [], 'basis': 'Access analysis did not complete for this operation.'})
+        return op
+
+    def analyse(self, op, f, cls, m, mdict, class_decs, mdecs, decs, verb, path, cfg, service, inst, mname):
+        mf = (getattr(self, '_cur', None) or {}).get('mf') or f
+        fv = FuncV(m, mf, {}, inst, mname, inst.cls)
+        self.a.handler_funcs[op['id']] = fv      # code-worker: the handler, where flows and privacy start
+        facts = HandlerFacts()
+        res_param = self.params(op, m, mf, mdict, facts, path)
+        self.request_body(op, facts, mdict, mf)
+        self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts)
+        self.documentation(op, m, mf, mdict)
+        self.access(op, f, cls, mdecs, decs, cfg, service, mf)
+        if cfg.get('validation_pipe') or mdict.get('UsePipes') or class_decs.get('UsePipes'):
+            if op['request_bodies'] or any(p['in'] in ('query', 'path') for p in op['parameters']):
+                op['responses'].setdefault('400', []).append({'media_type': 'application/json', 'schema': copy.deepcopy(NEST_EXCEPTION_BODY),
+                    'evidence': [cfg['evidence'].get('prefix') or op['source']], 'origin': 'ValidationPipe rejects invalid input', 'reachability': 'possible'})
+        return op
+
+    # ---------- parameters ----------
+    def params(self, op, m, f, mdict, facts, path):
+        src = f.src
+        names = re.findall(r'\{([^{}]+)\}', path)
+        params = {}
+        res_param = None
+        uploads = self.upload_fields(mdict, f)
+        for i, pattern, tnode, default, pdecs in param_patterns(m):
+            pname = text(pattern, src) if pattern is not None else ''
+            optional = pattern is not None and pattern.parent is not None and pattern.parent.type == 'optional_parameter'
+            for d in pdecs:
+                dname, dargs = decorator_parts(d, src)
+                ev = f.evidence(d, 'nest-param-decorator')
+                key = string_value(dargs[0], src) if dargs else None
+                if dargs and key is None and dargs[0].type in ('identifier', 'member_expression'):
+                    kv = self.val(dargs[0], f)
+                    if isinstance(kv, Const) and isinstance(kv.value, str): key = kv.value
+                pipes = [a for a in dargs[1:]] if key is not None else list(dargs)
+                if dname in ('Res', 'Response'):
+                    passthrough = any(re.search(r'passthrough\s*:\s*true', text(a, src)) for a in dargs)
+                    res_param = (pname, passthrough)
+                    continue
+                if dname in IGNORED_PARAM_DECORATORS: continue
+                if dname == 'Param':
+                    if key is not None:
+                        s = self.param_schema(tnode, f, pipes)
+                        params[('path', key)] = self.pentry(key, 'path', True, s, ev, '@Param')
+                    else:
+                        for k, ps, req in self.dto_props(tnode, f):
+                            params[('path', k)] = self.pentry(k, 'path', True, ps, ev, '@Param() dto')
+                elif dname == 'Query':
+                    if key is not None:
+                        s = self.param_schema(tnode, f, pipes)
+                        req = not optional and self.pipe_required(pipes, f)
+                        dflt = self.default_pipe(pipes, f)
+                        if dflt is not None: s = {**s, 'default': dflt}; req = False
+                        params[('query', key)] = self.pentry(key, 'query', req, s, ev, '@Query')
+                    else:
+                        for k, ps, req in self.dto_props(tnode, f):
+                            params[('query', k)] = self.pentry(k, 'query', req, ps, ev, '@Query() dto')
+                elif dname == 'Headers':
+                    if key is not None:
+                        params[('header', key.lower())] = self.pentry(key.lower(), 'header', False, self.param_schema(tnode, f, pipes), ev, '@Headers')
+                elif dname == 'Body':
+                    if key is not None:
+                        s = self.param_schema(tnode, f, pipes) if tnode is not None else {}
+                        facts.body_fields[key] = (s, not optional, ev)
+                    else:
+                        s = self.tsx(tnode, f) if tnode is not None else unknown('untyped-body', '@Body() parameter has no type.')
+                        for a in pipes:
+                            if 'ParseArrayPipe' in text(a, src) and a.type in ('new_expression', 'call_expression'):
+                                pargs = self.ev.args_of(a)
+                                o = self.val(pargs[0], f) if pargs else None
+                                cls = self.ev.deref(self.ev.obj_get(o, 'items')) if isinstance(o, ObjV) and 'items' in o.props else None
+                                if isinstance(cls, ClassV): s = {'type': 'array', 'items': self.sc.class_ref(cls.node, cls.file)}
+                        facts.body_schemas.append((s, ev, '@Body() ' + (text(tnode, src) if tnode is not None else '')))
+                        op['request_body_required'] = True
+                elif dname in ('UploadedFile', 'UploadedFiles'):
+                    facts.__dict__['multipart'] = True
+                    if uploads:
+                        for name, s, uev in uploads: facts.files[name] = (s, uev)
+                    else:
+                        facts.files['file' if dname == 'UploadedFile' else 'files'] = ({'type': 'string', 'format': 'binary'} if dname == 'UploadedFile' else
+                                                                                       {'type': 'array', 'items': {'type': 'string', 'format': 'binary'}}, ev)
+                        op['diagnostics'].append({'code': 'UPLOAD_FIELD_NAME_ASSUMED', 'message': 'No FileInterceptor field name found; the parameter name is used.'})
+                else:
+                    op.setdefault('nest', {}).setdefault('custom_param_decorators', []).append(dname)
+        # swagger @ApiParam / @ApiQuery / @ApiHeader documentation
+        for (dname, dargs), d in [(decorator_parts(x, src), x) for x in decorators_of(m)]:
+            if dname not in ('ApiParam', 'ApiQuery', 'ApiHeader') or not dargs: continue
+            o = self.val(dargs[0], f)
+            if not isinstance(o, ObjV) or 'name' not in o.props: continue
+            nm = self.sc.py(self.ev.obj_get(o, 'name'))
+            if not isinstance(nm, str): continue
+            where = {'ApiParam': 'path', 'ApiQuery': 'query', 'ApiHeader': 'header'}[dname]
+            if where == 'header': nm = nm.lower()
+            desc = self.sc.py(self.ev.obj_get(o, 'description')) if 'description' in o.props else None
+            entry = params.get((where, nm))
+            if entry is None:
+                if where == 'path' and nm not in names: continue
+                req = self.sc.py(self.ev.obj_get(o, 'required')) if 'required' in o.props else (where == 'path')
+                s = {'type': 'string'}
+                if 'type' in o.props:
+                    tv = self.ev.deref(self.ev.obj_get(o, 'type'))
+                    if isinstance(tv, ExtV) and tv.path: s = {'Number': {'type': 'number'}, 'Boolean': {'type': 'boolean'}}.get(tv.path[-1], s)
+                    elif isinstance(tv, Const) and tv.value in ('number', 'integer', 'boolean', 'string'): s = {'type': tv.value}
+                if 'enum' in o.props:
+                    vals = self.sc.enum_values(self.ev.deref(self.ev.obj_get(o, 'enum')))
+                    if vals: s['enum'] = vals
+                entry = self.pentry(nm, where, bool(req), s, f.evidence(d, 'openapi-annotation-parameter'), 'openapi-annotation ' + dname)
+                params[(where, nm)] = entry
+            if isinstance(desc, str) and desc:
+                entry['description'] = desc; entry['x-sade-description-origin'] = 'openapi-annotation'
+        for (where, nm), p in sorted(params.items()):
+            if where == 'path' and nm not in names:
+                op['diagnostics'].append({'code': 'PATH_PARAMETER_NOT_IN_ROUTE', 'message': '@Param(' + repr(nm) + ') has no :' + nm + ' segment in the route path.'})
+                continue
+            op['parameters'].append(p)
+        for nm in names:
+            if ('path', nm) not in params:
+                schema = {'type': 'string'}
+                op['parameters'].insert(0, {'name': nm, 'in': 'path', 'required': True, 'schema': schema, 'x-sade-evidence': [op['source']],
+                                            'x-sade-binding': 'route-path-segment'})
+        return res_param
+
+    def pentry(self, name, where, required, schema, ev, binding):
+        return {'name': name, 'in': where, 'required': bool(required) or where == 'path', 'schema': schema or {'type': 'string'},
+                'x-sade-evidence': [ev], 'x-sade-binding': binding}
+
+    def param_schema(self, tnode, f, pipes):
+        for a in pipes:
+            t = text(a, f.src)
+            for pipe, s in PIPES.items():
+                if pipe in t:
+                    out = dict(s)
+                    if pipe == 'ParseUUIDPipe': pass
+                    return out
+            if 'ParseEnumPipe' in t:
+                args = a.child_by_field_name('arguments')
+                if args is not None and args.named_children:
+                    vals = self.sc.enum_values(self.val(args.named_children[0], f))
+                    if vals: return {'type': 'string' if isinstance(vals[0], str) else 'integer', 'enum': vals}
+        if tnode is None: return {'type': 'string'}
+        s = self.tsx(tnode, f)
+        if s.get('x-sade-unknown') and not s.get('properties'): return {'type': 'string'}
+        if s.get('type') == 'number':
+            return {'type': 'string', 'x-sade-declared-type': 'number', 'description': 'Declared as number in TypeScript; no ParseIntPipe/ParseFloatPipe, so the value arrives as a string.'} \
+                if False else s
+        return s
+
+    def pipe_required(self, pipes, f):
+        txt = ' '.join(text(a, f.src) for a in pipes)
+        return bool(re.search(r'Parse(Int|Float|Bool|UUID|Enum|Array)Pipe', txt)) and 'DefaultValuePipe' not in txt and \
+            not re.search(r'optional\s*:\s*true', txt)
+
+    def default_pipe(self, pipes, f):
+        for a in pipes:
+            if 'DefaultValuePipe' in text(a, f.src):
+                args = a.child_by_field_name('arguments')
+                if args is not None and args.named_children:
+                    return self.sc.py(self.ev.ev(args.named_children[0], self.ctx(f)))
+        return None
+
+    def dto_props(self, tnode, f):
+        if tnode is None: return []
+        s = self.sc.deref(self.tsx(tnode, f))
+        req = set(s.get('required') or [])
+        out = []
+        for k, ps in (s.get('properties') or {}).items():
+            out.append((k, {kk: vv for kk, vv in ps.items() if kk != 'x-sade-evidence'}, k in req))
+        return out
+
+    def upload_fields(self, mdict, f):
+        out = []
+        ui = mdict.get('UseInterceptors')
+        if not ui: return out
+        src = f.src
+        for a in ui[0]:
+            if a.type != 'call_expression': continue
+            name = text(a.child_by_field_name('function'), src).rsplit('.', 1)[-1]
+            args = self.ev.args_of(a)
+            ev = f.evidence(a, 'nest-file-interceptor')
+            if name == 'FileInterceptor' and args:
+                fld = self.py(args[0], f)
+                if isinstance(fld, str): out.append((fld, {'type': 'string', 'format': 'binary'}, ev))
+            elif name == 'FilesInterceptor' and args:
+                fld = self.py(args[0], f)
+                mx = self.py(args[1], f) if len(args) > 1 else None
+                if isinstance(fld, str):
+                    s = {'type': 'array', 'items': {'type': 'string', 'format': 'binary'}}
+                    if isinstance(mx, int): s['maxItems'] = mx
+                    out.append((fld, s, ev))
+            elif name == 'FileFieldsInterceptor' and args:
+                arr = self.py(args[0], f)
+                for item in arr or []:
+                    if isinstance(item, dict) and isinstance(item.get('name'), str):
+                        mc = item.get('maxCount')
+                        s = {'type': 'string', 'format': 'binary'} if mc == 1 else {'type': 'array', 'items': {'type': 'string', 'format': 'binary'}}
+                        out.append((item['name'], s, ev))
+            elif name == 'AnyFilesInterceptor':
+                out.append(('[any]', {'type': 'string', 'format': 'binary'}, ev))
+        return out
+
+    def request_body(self, op, facts, mdict, f):
+        body = None
+        if facts.body_schemas:
+            body = facts.body_schemas[0][0] if len(facts.body_schemas) == 1 else merge_object([self.sc.deref(s) for s, _, _ in facts.body_schemas])
+        if facts.body_fields:
+            props, req = {}, []
+            for k, (s, r, ev) in facts.body_fields.items():
+                props[k] = dict(s, **({'x-sade-evidence': [ev]} if '$ref' not in s else {}))
+                if r: req.append(k)
+            fields = {'type': 'object', 'properties': props, **({'required': req} if req else {})}
+            body = fields if body is None else merge_object([self.sc.deref(body), fields])
+            op['request_body_required'] = True
+        api_body = mdict.get('ApiBody')
+        if api_body and api_body[0]:
+            o = self.val(api_body[0][0], f)
+            if body is None and isinstance(o, ObjV) and 'type' in o.props:
+                tv = self.ev.deref(self.ev.obj_get(o, 'type'))
+                if isinstance(tv, ClassV):
+                    body = self.sc.class_ref(tv.node, tv.file)
+                    op['diagnostics'].append({'code': 'BODY_FROM_DOCUMENTATION', 'message': 'Request body type comes from @ApiBody only (no @Body parameter).'})
+            if isinstance(o, ObjV) and 'schema' in o.props:
+                doc = self.sc.py(self.ev.obj_get(o, 'schema'))
+                dprops = doc.get('properties') if isinstance(doc, dict) else None
+                if isinstance(dprops, dict) and body is not None and '$ref' not in body:
+                    for k, ps in (body.get('properties') or {}).items():
+                        d = (dprops.get(k) or {}).get('description') if isinstance(dprops.get(k), dict) else None
+                        if isinstance(d, str) and d and 'description' not in ps:
+                            ps['description'] = d; ps['x-sade-description-origin'] = 'openapi-annotation'
+        consumes = mdict.get('ApiConsumes')
+        media = None
+        if consumes and consumes[0]:
+            media = self.py(consumes[0][0], f)
+        if facts.files or facts.__dict__.get('multipart') or media == 'multipart/form-data':
+            props = {k: dict(s, **{'x-sade-evidence': [ev]}) for k, (s, ev) in facts.files.items() if not k.startswith('[')}
+            if body is not None:
+                for k, v in (self.sc.deref(body).get('properties') or {}).items(): props.setdefault(k, v)
+            mp = {'type': 'object', 'properties': props}
+            if any(k.startswith('[') for k in facts.files) and not props:
+                mp = {'type': 'object', 'x-sade-unknown': 'upload-field-names', 'description': 'File field names are not declared in source.',
+                      'additionalProperties': {'type': 'string', 'format': 'binary'}}
+            op['request_bodies']['multipart/form-data'] = mp
+        elif body is not None:
+            op['request_bodies'][media if isinstance(media, str) and '/' in media else 'application/json'] = body
+        if op['request_bodies']:
+            op['request_schema'] = op['request_bodies'].get('application/json') or next(iter(op['request_bodies'].values()))
+
+    # ---------- responses ----------
+    def responses(self, op, m, f, fv, mdict, class_decs, verb, res_param, facts):
+        src = f.src
+        ev = f.evidence(m, 'nest-handler-return')
+        status = 201 if verb == 'POST' else 200
+        hc = mdict.get('HttpCode')
+        if hc and hc[0]:
+            st = self.ha.status_value(hc[0][0], Frame(f, m, Ctx(f, {})))
+            if st: status = st
+        else:
+            for aname, aargs, anode, af, actx, _ in ((getattr(self, '_cur', None) or {}).get('extra') or {}).get('composed', []):
+                if aname == 'HttpCode' and aargs:
+                    st = self.ha.status_value(aargs[0], Frame(af, anode, actx))
+                    if st: status = st
+        media = 'application/json'
+        hdr = mdict.get('Header')
+        if hdr and len(hdr[0]) >= 2 and (self.py(hdr[0][0], f) or '').lower() == 'content-type':
+            media = self.py(hdr[0][1], f) or media
+        if 'Sse' in mdict: media = 'text/event-stream'
+        if 'Render' in mdict: media = 'text/html'
+        if 'Redirect' in mdict:
+            rargs = mdict['Redirect'][0]
+            st = self.ha.status_value(rargs[1], Frame(f, m, Ctx(f, {}))) if len(rargs) > 1 else 302
+            op['responses'].setdefault(str(st or 302), []).append({'media_type': None, 'schema': None, 'evidence': [f.evidence(mdict['Redirect'][1], 'nest-redirect')], 'origin': '@Redirect'})
+        frame_facts = HandlerFacts()
+        if res_param is not None and not res_param[1]:
+            frame = Frame(f, m, Ctx(f, {}, fv.this, 1))
+            frame.res.add(res_param[0])
+            body = m.child_by_field_name('body')
+            if body is not None: self.ha.walk(body, frame, frame_facts)
+            for r in frame_facts.responses:
+                item = {'media_type': r['media_type'], 'schema': r['schema'], 'evidence': r['evidence'], 'origin': r['origin'] + ' (@Res)'}
+                if r.get('reachability'): item['reachability'] = r['reachability']
+                op['responses'].setdefault(r['status'], []).append(item)
+            op['diagnostics'].append({'code': 'NEST_RES_LIBRARY_MODE', 'message': '@Res() without passthrough: the handler writes the response itself.'})
+        else:
+            rt = m.child_by_field_name('return_type')
+            schema, origin = None, None
+            if rt is not None:
+                schema = self.tsx(rt, f)
+                origin = 'declared-return-type'
+            if schema is None or schema.get('x-sade-unknown') and not schema.get('properties'):
+                inferred = self.infer_return(m, fv)
+                if inferred is not None:
+                    schema, origin = inferred, 'inferred-return-expression'
+            if schema is not None and schema.get('x-sade-void') and 'Redirect' not in mdict:
+                op['responses'].setdefault(str(status), []).append({'media_type': None, 'schema': None, 'evidence': [ev], 'origin': origin or 'void return'})
+            elif 'Redirect' not in mdict:
+                if schema is not None and schema.get('format') == 'binary' and media == 'application/json':
+                    media = 'application/octet-stream'          # an explicit @Header('Content-Type', ...) is kept
+                if schema is None:
+                    schema = unknown('response-body-type-not-inferred', 'Handler return type is not declared and could not be inferred.')
+                    origin = 'undeclared-return'
+                if status in (204, 304): op['responses'].setdefault(str(status), []).append({'media_type': None, 'schema': None, 'evidence': [ev], 'origin': origin + ' (@HttpCode ' + str(status) + ')'})
+                else: op['responses'].setdefault(str(status), []).append({'media_type': media, 'schema': schema, 'evidence': [ev], 'origin': origin})
+        if res_param is None or res_param[1]:
+            for wrap in reversed(self.service_config(op['service']).get('response_wraps') or []):
+                for code, items in op['responses'].items():
+                    if not code.startswith('2') or code == '204': continue
+                    for i in items:
+                        if i.get('media_type') == 'application/json' and i.get('schema') is not None:
+                            i['schema'] = self.wrap_response(i['schema'], wrap)
+                            i['origin'] += ' + global interceptor ' + wrap[3]
+        # exceptions in the handler and one level into injected services
+        for st, origin, eev, reach in self.exceptions(m, fv, f):
+            item = {'media_type': 'application/json', 'schema': copy.deepcopy(NEST_EXCEPTION_BODY), 'evidence': [eev], 'origin': origin}
+            if reach: item['reachability'] = reach
+            if not any(i.get('origin') == origin for i in op['responses'].get(str(st), [])):
+                op['responses'].setdefault(str(st), []).append(item)
+        self.documented_responses(op, m, f, mdict, class_decs)
+
+    def infer_return(self, m, fv):
+        rets = self.ha.return_exprs(m)
+        if not rets: return {'x-sade-void': True} if m.child_by_field_name('body') is not None else None
+        frame = Frame(fv.file, m, Ctx(fv.file, {}, fv.this, 1))
+        shapes = []
+        for r in rets[:6]:
+            try:
+                shapes.append(self.ha.infer(r, frame))
+            except RecursionError:
+                shapes.append(unknown('inference-recursion'))
+        known = [s for s in shapes if s and not s.get('x-sade-unknown')]
+        if known: return self.ha.union(known)
+        return shapes[0] if shapes else None
+
+    def exceptions(self, m, fv, f, depth=0, seen=None):
+        out = []
+        seen = seen or set()
+        body = m.child_by_field_name('body')
+        if body is None or depth > 2: return out
+        frame = Frame(fv.file, m, Ctx(fv.file, dict(fv.env), fv.this, 1))
+        stack = [body]
+        while stack:
+            n = stack.pop()
+            if n.type == 'throw_statement' and n.named_children:
+                st, label = self.ha.error_status(n.named_children[0], frame)
+                if isinstance(st, int):
+                    out.append((st, label + (' thrown in ' + (fv.name or '') if depth else ' thrown in handler'), fv.file.evidence(n, 'nest-throw'),
+                                None if depth == 0 else None))
+            elif n.type == 'call_expression' and depth < 2:
+                fn = n.child_by_field_name('function')
+                if fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('object'), fv.file.src).startswith('this.'):
+                    callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+                    if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
+                        callee = self.ev.inst_member(callee.base, callee.prop, None)
+                    if isinstance(callee, FuncV) and (callee.file.rel, callee.node.id) not in seen and callee.node != m:
+                        seen.add((callee.file.rel, callee.node.id))
+                        owner = callee.cls.name if isinstance(callee.cls, ClassV) else ''
+                        callee = FuncV(callee.node, callee.file, callee.env, callee.this, (owner + '.' if owner else '') + (callee.name or ''), callee.cls)
+                        out += self.exceptions(callee.node, callee, callee.file, depth + 1, seen)
+            if n.type in FUNCTION_TYPES and n != m and n.type != 'arrow_function': continue
+            stack.extend(n.named_children)
+        return out
+
+    def documented_responses(self, op, m, f, mdict, class_decs):
+        src = f.src
+        found = []
+        for (dname, dargs), d in [(decorator_parts(x, src), x) for x in decorators_of(m)]:
+            if dname == 'ApiResponse' and dargs:
+                o = self.val(dargs[0], f)
+                st = self.sc.py(self.ev.obj_get(o, 'status')) if isinstance(o, ObjV) and 'status' in o.props else None
+                if not isinstance(st, int) and isinstance(o, ObjV) and hasattr(o.props.get('status'), 'type'):
+                    st = self.ha.status_value(o.props['status'], Frame(f, m, Ctx(f, {})))
+                found.append((st, o, d))
+            elif dname in API_RESPONSES:
+                o = self.val(dargs[0], f) if dargs else None
+                found.append((API_RESPONSES[dname], o, d))
+        for st, o, d in found:
+            if st is None: continue
+            code = str(st)
+            desc = self.sc.py(self.ev.obj_get(o, 'description')) if isinstance(o, ObjV) and 'description' in o.props else None
+            schema = None
+            if isinstance(o, ObjV) and 'type' in o.props:
+                tv = self.ev.deref(self.ev.obj_get(o, 'type'))
+                is_array = isinstance(o, ObjV) and 'isArray' in o.props and self.sc.py(self.ev.obj_get(o, 'isArray')) is True
+                if isinstance(tv, ArrV) and tv.items: tv, is_array = self.ev.deref(tv.items[0]), True
+                if isinstance(tv, ClassV):
+                    schema = self.sc.class_ref(tv.node, tv.file)
+                    if is_array: schema = {'type': 'array', 'items': schema}
+            items = op['responses'].get(code)
+            if items:
+                for i in items:
+                    if isinstance(desc, str) and desc: i['documented_description'] = desc
+                    generic = str((i.get('schema') or {}).get('x-sade-origin', '')).startswith('well-known-type NestJS')
+                    if schema is not None and (i.get('schema') is None or (i.get('schema') or {}).get('x-sade-unknown') or generic) and \
+                            code not in ('204', '304'):
+                        i['schema'], i['media_type'] = schema, 'application/json'
+                        i['origin'] += ' + openapi-annotation type'
+            else:
+                op['responses'][code] = [{'media_type': 'application/json' if schema is not None else None, 'schema': schema,
+                                          'evidence': [f.evidence(d, 'openapi-annotation-response')], 'origin': 'openapi-annotation @ApiResponse',
+                                          'documented_description': desc if isinstance(desc, str) else None, 'reachability': 'possible'}]
+
+    # ---------- docs ----------
+    def documentation(self, op, m, f, mdict):
+        api = mdict.get('ApiOperation')
+        if api and api[0]:
+            o = self.val(api[0][0], f)
+            if isinstance(o, ObjV):
+                summary = self.sc.py(self.ev.obj_get(o, 'summary')) if 'summary' in o.props else None
+                desc = self.sc.py(self.ev.obj_get(o, 'description')) if 'description' in o.props else None
+                if isinstance(summary, str) and summary or isinstance(desc, str) and desc:
+                    op['documentation'] = {'summary': summary if isinstance(summary, str) and summary else desc.split('.')[0],
+                                           'description': desc if isinstance(desc, str) and desc else None, 'x-sade-origin': 'openapi-annotation'}
+                    if 'deprecated' in o.props and self.sc.py(self.ev.obj_get(o, 'deprecated')) is True: op['deprecated'] = True
+                    return
+        doc, origin = self.ix.doc_comment(f, m)
+        parsed = parse_doc(doc) if doc else None
+        if parsed and parsed.get('summary'):
+            op['documentation'] = {'summary': parsed['summary'], 'description': parsed.get('description'), 'x-sade-origin': 'jsdoc' if origin == 'jsdoc' else 'comment'}
+            for p in op['parameters']:
+                d = parsed['params'].get(p['name'])
+                if d and 'description' not in p: p['description'] = d; p['x-sade-description-origin'] = 'jsdoc'
+            return
+        op['documentation'] = {'summary': name_words(op['operation_name']), 'description': None, 'x-sade-origin': 'name-derived'}
+
+    # ---------- access ----------
+    def guard_info(self, node, f, ev):
+        """@UseGuards argument / global guard -> wrapper dict."""
+        src = f.src
+        if isinstance(node, str):
+            name = node
+            b = self.ix.lookup(f, f.root, name) or self.ix.top_decl(f, name)
+            v = self.ev.binding_value(b, name, Ctx(f, {})) if b is not None else Unknown('guard')
+        else:
+            name = text(node, src)
+            v = self.val(node, f)
+        w = {'name': name[:120], 'kind': 'other', 'values': [], 'evidence': ev}
+        strategy = None
+        m = re.match(r'(?:new\s+)?AuthGuard\s*\(\s*([^)]*)\)', name)
+        if m:
+            strategy = m.group(1).strip(' \'"[]')
+        if isinstance(v, InstV): v = v.cls
+        if isinstance(v, ClassV):
+            heritage = next((c for c in v.node.children if c.type == 'class_heritage'), None)
+            htext = text(heritage, v.file.src) if heritage is not None else ''
+            hm = re.search(r'AuthGuard\s*\(\s*([^)]*)\)', htext)
+            if hm: strategy = hm.group(1).strip(' \'"[]')
+            body = text(v.node, v.file.src)
+            if strategy is None:
+                if re.search(r'x-api-key|api-key|apikey', body, re.I):
+                    w['scheme'] = 'apiKey'
+                    km = re.search(r"""['"`]((?:x-)?api[-_]?key)['"`]""", body, re.I)
+                    w['api_key_header'] = km.group(1) if km else 'x-api-key'
+                elif re.search(r'authorization|Bearer|verifyAsync|jwtService\.verify|jwt\.verify', body, re.I):
+                    w['scheme'] = 'bearerAuth'
+            if re.search(r'Reflector|getAllAndOverride|roles|permission', body, re.I) and not strategy and 'scheme' not in w:
+                w['kind'] = 'authorization'
+        if strategy is not None:
+            w['values'] = [s.strip(' \'"') for s in strategy.split(',') if s.strip(' \'"')]
+            if any('jwt' in s or s == 'bearer' for s in w['values']) or not w['values']: w['scheme'] = 'bearerAuth'
+            elif any(s in ('basic',) for s in w['values']): w['scheme'] = 'basicAuth'
+            elif any('api' in s.lower() for s in w['values']): w['scheme'] = 'apiKey'
+            w['kind'] = 'credentials' if w['values'] == ['local'] else 'authentication'
+            return w
+        if re.search(r'Throttler', name): w['kind'] = 'rate_limit'
+        elif w['kind'] == 'other':
+            if re.search(r'role|permission|polic|admin|owner|scope|acl|casl|ability', name, re.I): w['kind'] = 'authorization'
+            elif re.search(r'auth|jwt|token|session|apikey|api_key|guard', name, re.I) or w.get('scheme'): w['kind'] = 'authentication'
+        return w
+
+    def access(self, op, f, cls, mdecs, cdecs, cfg, service, mf=None):
+        mf = mf or f
+        wrappers, reqs = [], []
+        public = self.public_decorators()
+        composed = ((getattr(self, '_cur', None) or {}).get('extra') or {}).get('composed', [])
+        is_public = any(p[0] in public for p, _ in mdecs) or any(p[0] in public for p, _ in cdecs) or any(c[0] in public for c in composed)
+        late = []                 # guards / roles applied through custom decorators (applyDecorators)
+        for (aname, aargs, anode, af, actx, deco) in composed:
+            ev = af.evidence(anode, 'nest-applyDecorators')
+            if aname == 'UseGuards':
+                for a in aargs:
+                    w = self.guard_info(a, af, ev); w['scope'] = 'method'; w['via'] = 'applyDecorators'
+                    late.append(w)
+            elif ROLE_DECORATORS.match(aname) and aargs:
+                vals = []
+                for a in aargs:
+                    v = self.ev.deref(self.ev.ev(a, actx))
+                    for x in (v.items if isinstance(v, ArrV) else [v]):
+                        if isinstance(x, Const) and isinstance(x.value, (str, int)): vals.append(str(x.value))
+                late.append({'name': '@' + aname, 'kind': 'authorization', 'values': vals, 'evidence': ev, 'scope': 'method', 'via': 'applyDecorators'})
+                reqs += vals
+        for scope, decs, df in (('controller', cdecs, f), ('method', mdecs, mf)):
+            src = df.src
+            for (dname, dargs), d in decs:
+                ev = df.evidence(d, 'nest-' + scope + '-decorator')
+                if dname == 'UseGuards':
+                    for a in dargs:
+                        w = self.guard_info(a, df, ev); w['scope'] = scope
+                        wrappers.append(w)
+                elif ROLE_DECORATORS.match(dname) and dargs:
+                    vals = []
+                    for a in dargs:
+                        v = self.ev.deref(self.ev.ev(a, Ctx(df, {})))
+                        for x in (v.items if isinstance(v, ArrV) else [v]):
+                            if isinstance(x, Const) and isinstance(x.value, (str, int)): vals.append(str(x.value))
+                            elif not isinstance(x, Const): vals.append(text(a, src))
+                    wrappers.append({'name': '@' + dname, 'kind': 'authorization', 'values': vals, 'evidence': ev, 'scope': scope})
+                    reqs += vals
+                elif dname in public:
+                    wrappers.append({'name': '@' + dname, 'kind': 'public', 'values': [], 'evidence': ev, 'scope': scope})
+                elif dname in ('ApiBearerAuth', 'ApiSecurity', 'ApiBasicAuth', 'ApiOAuth2', 'ApiCookieAuth'):
+                    wrappers.append({'name': '@' + dname, 'kind': 'documented-security', 'values': [x for x in (self.py(a, df) for a in dargs) if isinstance(x, str)],
+                                     'evidence': ev, 'scope': scope})
+                elif dname == 'Throttle':
+                    wrappers.append({'name': '@Throttle', 'kind': 'rate_limit', 'values': [], 'evidence': ev, 'scope': scope})
+                elif dname == 'SkipThrottle':
+                    wrappers.append({'name': '@SkipThrottle', 'kind': 'rate_limit-skip', 'values': [], 'evidence': ev, 'scope': scope})
+        wrappers += late
+        for g, gf, gev in cfg['global_guards']:
+            w = self.guard_info(g, gf, gev); w['scope'] = 'global'
+            if is_public and w['kind'] in ('authentication', 'authorization'):
+                w['skipped_by_public_decorator'] = True
+            wrappers.append(w)
+        active = [w for w in wrappers if not w.get('skipped_by_public_decorator')]
+        guards = [w for w in active if not w['name'].startswith('@') and w['kind'] in ('authentication', 'authorization')]
+        roles_declared = any(w['kind'] == 'authorization' and w['name'].startswith('@') for w in active)
+        authn = bool(guards)
+        authz = any(w['kind'] == 'authorization' for w in guards) or (roles_declared and authn)
+        if roles_declared and not authn:
+            op['diagnostics'].append({'code': 'ROLE_METADATA_WITHOUT_GUARD', 'message': 'Role metadata decorator found but no guard reading it is declared for this route.'})
+        rate = any(w['kind'] == 'rate_limit' for w in active) and not any(w['kind'] == 'rate_limit-skip' for w in active)
+        op['access'] = {'authentication_declared': authn,
+                        'authorization_declared': bool(authz), 'rate_limited': rate,
+                        'requirements': sorted(set(reqs)) if authz else [], 'wrappers': wrappers,
+                        'basis': 'NestJS guards (@UseGuards, useGlobalGuards, APP_GUARD), role metadata and public decorators; '
+                                 'guards are classified by name and source, not runtime enforcement proof.'}
+        if is_public: op['access']['public_route'] = True
+        schemes = []
+        if op['access']['authentication_declared']:
+            for w in active:
+                if w.get('scheme'): schemes.append(self.register_scheme(service, w))
+        if not schemes and op['access']['authentication_declared']:
+            for w in active:
+                if w['kind'] == 'documented-security' and w['name'] == '@ApiBearerAuth': schemes.append(self.register_scheme(service, dict(w, scheme='bearerAuth')))
+        if not op['access']['authentication_declared'] and not is_public:
+            for w in wrappers:
+                if w['kind'] == 'documented-security':
+                    op['diagnostics'].append({'code': 'SECURITY_DOCUMENTED_ONLY', 'message': w['name'] + ' documents a security scheme but no guard is declared for this route.'})
+        schemes = [s for s in schemes if s]
+        if schemes: op['security_requirements'] = sorted(set(schemes))
+        if op['access']['authentication_declared']:
+            for st, why in (('401', 'guard rejects unauthenticated requests'),) + ((('403', 'guard rejects insufficient roles'),) if authz else ()):
+                if st not in op['responses']:
+                    op['responses'][st] = [{'media_type': 'application/json', 'schema': copy.deepcopy(NEST_EXCEPTION_BODY), 'evidence': [w['evidence'] for w in active if w.get('evidence')][:1] or [op['source']],
+                                            'origin': why, 'reachability': 'possible'}]
+
+    def register_scheme(self, service, w):
+        name = w['scheme']
+        if name == 'bearerAuth':
+            scheme = {'type': 'http', 'scheme': 'bearer', 'bearerFormat': 'JWT', 'x-sade-origin': 'guard ' + w['name'][:60]}
+        elif name == 'basicAuth':
+            scheme = {'type': 'http', 'scheme': 'basic', 'x-sade-origin': 'guard ' + w['name'][:60]}
+        elif name == 'apiKey':
+            header = w.get('api_key_header') or 'x-api-key'
+            name = 'apiKey_' + re.sub(r'\W', '_', header)
+            scheme = {'type': 'apiKey', 'in': 'header', 'name': header, 'x-sade-origin': 'guard ' + w['name'][:60]}
+        else:
+            return None
+        if w.get('evidence'): scheme['x-sade-evidence'] = [w['evidence']]
+        self.schemes.setdefault(service, {}).setdefault(name, scheme)
+        return name

@@ -1,0 +1,1617 @@
+"""Express-style handler bodies: request reads, response writes, thrown / forwarded errors and value shapes.
+
+The handler is read, not run: `req.params.x`, destructuring of req.body / req.query, `req.get('X')`, typed Request
+generics, validation calls (`schema.parse(req.body)`), `res.status(201).json(obj)` chains, helpers that receive `res`,
+`next(createError(404))` and `throw new NotFoundError()` are collected with evidence. Shapes of returned values come from
+object literals, TypeScript annotations, ORM model calls (mongoose / Sequelize / Prisma / TypeORM) and source functions.
+"""
+from dataclasses import dataclass, field
+import copy
+import re
+
+from .node_index import text, line_of, string_value, param_patterns, pattern_names, FUNCTION_TYPES
+from .node_eval import (Ctx, Const, Unknown, ObjV, ArrV, FuncV, ExtV, ClassV, InstV, CallV, MemberV, is_unknown, activate)
+from .node_schema import unknown, nullable, merge_object, OBJECT_ID, decorators_of, decorator_parts
+
+STATUS_NAMES = {'CONTINUE': 100, 'SWITCHING_PROTOCOLS': 101, 'OK': 200, 'CREATED': 201, 'ACCEPTED': 202,
+                'NON_AUTHORITATIVE_INFORMATION': 203, 'NO_CONTENT': 204, 'RESET_CONTENT': 205, 'PARTIAL_CONTENT': 206,
+                'MULTIPLE_CHOICES': 300, 'MOVED_PERMANENTLY': 301, 'FOUND': 302, 'MOVED_TEMPORARILY': 302, 'SEE_OTHER': 303,
+                'NOT_MODIFIED': 304, 'TEMPORARY_REDIRECT': 307, 'PERMANENT_REDIRECT': 308, 'BAD_REQUEST': 400,
+                'UNAUTHORIZED': 401, 'PAYMENT_REQUIRED': 402, 'FORBIDDEN': 403, 'NOT_FOUND': 404, 'METHOD_NOT_ALLOWED': 405,
+                'NOT_ACCEPTABLE': 406, 'PROXY_AUTHENTICATION_REQUIRED': 407, 'REQUEST_TIMEOUT': 408, 'CONFLICT': 409, 'GONE': 410,
+                'LENGTH_REQUIRED': 411, 'PRECONDITION_FAILED': 412, 'PAYLOAD_TOO_LARGE': 413, 'REQUEST_TOO_LONG': 413,
+                'URI_TOO_LONG': 414, 'UNSUPPORTED_MEDIA_TYPE': 415, 'I_AM_A_TEAPOT': 418, 'IM_A_TEAPOT': 418,
+                'UNPROCESSABLE_ENTITY': 422, 'UNPROCESSABLE_CONTENT': 422, 'LOCKED': 423, 'FAILED_DEPENDENCY': 424,
+                'PRECONDITION_REQUIRED': 428, 'TOO_MANY_REQUESTS': 429, 'INTERNAL_SERVER_ERROR': 500, 'NOT_IMPLEMENTED': 501,
+                'BAD_GATEWAY': 502, 'SERVICE_UNAVAILABLE': 503, 'GATEWAY_TIMEOUT': 504}
+ERROR_CLASS_STATUS = {'BadRequest': 400, 'Unauthorized': 401, 'Unauthenticated': 401, 'PaymentRequired': 402, 'Forbidden': 403,
+                      'NotFound': 404, 'MethodNotAllowed': 405, 'NotAcceptable': 406, 'RequestTimeout': 408, 'Conflict': 409,
+                      'Gone': 410, 'PreconditionFailed': 412, 'PayloadTooLarge': 413, 'UnsupportedMediaType': 415,
+                      'ImATeapot': 418, 'UnprocessableEntity': 422, 'Unprocessable': 422, 'Locked': 423, 'TooManyRequests': 429,
+                      'InternalServerError': 500, 'Internal': 500, 'NotImplemented': 501, 'BadGateway': 502,
+                      'ServiceUnavailable': 503, 'GatewayTimeout': 504, 'Validation': 400, 'Authentication': 401,
+                      'Authorization': 403, 'Duplicate': 409, 'AlreadyExists': 409, 'Misdirected': 421}
+BOOM = {'badRequest': 400, 'unauthorized': 401, 'paymentRequired': 402, 'forbidden': 403, 'notFound': 404, 'methodNotAllowed': 405,
+        'notAcceptable': 406, 'proxyAuthRequired': 407, 'clientTimeout': 408, 'conflict': 409, 'resourceGone': 410,
+        'lengthRequired': 411, 'preconditionFailed': 412, 'entityTooLarge': 413, 'uriTooLong': 414, 'unsupportedMediaType': 415,
+        'rangeNotSatisfiable': 416, 'expectationFailed': 417, 'teapot': 418, 'badData': 422, 'locked': 423, 'failedDependency': 424,
+        'preconditionRequired': 428, 'tooManyRequests': 429, 'illegal': 451, 'internal': 500, 'badImplementation': 500,
+        'notImplemented': 501, 'badGateway': 502, 'serverUnavailable': 503, 'gatewayTimeout': 504}
+NEST_EXCEPTIONS = {'BadRequestException': 400, 'UnauthorizedException': 401, 'NotFoundException': 404, 'ForbiddenException': 403,
+                   'NotAcceptableException': 406, 'RequestTimeoutException': 408, 'ConflictException': 409, 'GoneException': 410,
+                   'HttpVersionNotSupportedException': 505, 'PayloadTooLargeException': 413, 'UnsupportedMediaTypeException': 415,
+                   'UnprocessableEntityException': 422, 'InternalServerErrorException': 500, 'NotImplementedException': 501,
+                   'ImATeapotException': 418, 'MethodNotAllowedException': 405, 'BadGatewayException': 502,
+                   'ServiceUnavailableException': 503, 'GatewayTimeoutException': 504, 'PreconditionFailedException': 412,
+                   'MisdirectedException': 421}
+MANY = {'find', 'findAll', 'findMany', 'findBy', 'distinct', 'aggregate', 'findWhere', 'query', 'getMany', 'fetchAll'}
+ONE = {'findById', 'findOne', 'findByPk', 'findUnique', 'findFirst', 'findOneBy', 'findUniqueOrThrow', 'findFirstOrThrow',
+       'findOneOrFail', 'findOneByOrFail', 'create', 'save', 'upsert', 'findByIdAndUpdate', 'findOneAndUpdate', 'findByIdAndDelete',
+       'findOneAndDelete', 'findByIdAndRemove', 'findOneAndRemove', 'findOneAndReplace', 'getOne', 'insert', 'preload', 'reload',
+       'merge', 'softRemove', 'remove', 'restore', 'increment', 'decrement', 'getOrCreate'}
+PRISMA_ONE = {'findUnique', 'findFirst', 'findUniqueOrThrow', 'findFirstOrThrow', 'create', 'update', 'upsert', 'delete'}
+COUNTS = {'count', 'countDocuments', 'estimatedDocumentCount', 'countBy'}
+QUERY_PASS = {'populate', 'sort', 'limit', 'skip', 'lean', 'exec', 'select', 'where', 'equals', 'gt', 'gte', 'lt', 'lte', 'in',
+              'nin', 'orFail', 'session', 'collation', 'hint', 'then', 'catch', 'finally', 'setOptions', 'or', 'and', 'regex',
+              'sortBy', 'offset', 'order', 'returning', 'transacting'}
+STRING_METHODS = {'toString', 'toLowerCase', 'toUpperCase', 'trim', 'join', 'toFixed', 'padStart', 'padEnd', 'replace', 'replaceAll',
+                  'substring', 'substr', 'toLocaleString', 'toLocaleDateString', 'toDateString', 'charAt', 'normalize', 'trimStart', 'trimEnd'}
+EXPRESS_VALIDATOR_ERRORS = {'type': 'array', 'x-sade-origin': 'well-known-type express-validator ValidationError[]',
+                            'items': {'type': 'object', 'properties': {'type': {'type': 'string'}, 'msg': {'type': 'string'},
+                                                                       'path': {'type': 'string'}, 'location': {'type': 'string'},
+                                                                       'value': {}}}}
+MULTER_FILE = {'fieldname': {'type': 'string'}, 'originalname': {'type': 'string'}, 'encoding': {'type': 'string'},
+               'mimetype': {'type': 'string'}, 'size': {'type': 'integer'}, 'destination': {'type': 'string'},
+               'filename': {'type': 'string'}, 'path': {'type': 'string'}, 'buffer': {'type': 'string', 'format': 'binary'}}
+SHORT_MEDIA = {'json': 'application/json', 'html': 'text/html', 'text': 'text/plain', 'txt': 'text/plain', 'xml': 'application/xml',
+               'csv': 'text/csv', 'pdf': 'application/pdf', 'js': 'application/javascript', 'png': 'image/png', 'bin': 'application/octet-stream'}
+REQ_LOCATIONS = {'params': 'path', 'query': 'query', 'body': 'body', 'headers': 'header', 'cookies': 'cookie', 'signedCookies': 'cookie'}
+
+
+def merge_nested(a, b, depth=0):
+    """Union of two object schemas built from nested reads (`req.body.user.name` + `req.body.user.address.city`)."""
+    out = dict(a)
+    props = dict(a.get('properties') or {})
+    for k, v in (b.get('properties') or {}).items():
+        if k in props and isinstance(props[k], dict) and props[k].get('properties') and v.get('properties') and depth < 8:
+            props[k] = merge_nested(props[k], v, depth + 1)
+        elif k not in props or not props[k]:
+            props[k] = v
+    out['properties'] = props
+    return out
+
+
+def status_from_name(name):
+    name = name.rsplit('.', 1)[-1]
+    if name in STATUS_NAMES: return STATUS_NAMES[name]
+    up = re.sub(r'([a-z0-9])([A-Z])', r'\1_\2', name).upper()
+    if up in STATUS_NAMES: return STATUS_NAMES[up]
+    if re.fullmatch(r'HTTP_\d{3}(_\w+)?', name): return int(name[5:8])
+    if re.fullmatch(r'(HTTP_)?STATUS_\w+', up):
+        rest = re.sub(r'^(HTTP_)?STATUS_', '', up)
+        return STATUS_NAMES.get(rest)
+    return None
+
+
+def error_class_status(name):
+    base = re.sub(r'(Http)?(Exception|Error)$', '', name)
+    if name in NEST_EXCEPTIONS: return NEST_EXCEPTIONS[name]
+    if base in ERROR_CLASS_STATUS: return ERROR_CLASS_STATUS[base]
+    for key, st in ERROR_CLASS_STATUS.items():
+        if base.endswith(key) and len(key) > 4: return st
+    return None
+
+
+@dataclass
+class Frame:
+    file: object
+    func: object
+    ctx: object
+    subst: dict = field(default_factory=dict)        # name -> (node, Frame)
+    req: set = field(default_factory=set)
+    res: set = field(default_factory=set)
+    nxt: set = field(default_factory=set)
+    aliases: dict = field(default_factory=dict)      # local name -> request location ('body', 'query', ...)
+    parent: object = None
+    depth: int = 0
+    label: str = ''
+
+
+@dataclass
+class HandlerFacts:
+    params: dict = field(default_factory=dict)        # (in, name) -> entry
+    body_fields: dict = field(default_factory=dict)   # name -> (schema, required, evidence)
+    body_schemas: list = field(default_factory=list)  # (schema, evidence, origin)
+    body_whole: list = field(default_factory=list)    # evidence of whole-body reads
+    files: dict = field(default_factory=dict)         # field name -> (schema, evidence)
+    responses: list = field(default_factory=list)     # dicts: status, media, schema, evidence, origin, extra
+    diagnostics: list = field(default_factory=list)
+    query_whole: bool = False
+    uses_user: bool = False
+    typed_response: object = None
+
+
+class HandlerAnalyzer:
+    def __init__(self, index, evaluator, schemas):
+        self.ix = index
+        self.ev = evaluator
+        self.sc = schemas
+        self._class_status_cache = {}
+
+    # ---------- entry ----------
+    def frame_for(self, fv, label=''):
+        f = fv.file
+        node = fv.node
+        env = activate(fv.env, f, node)
+        frame = Frame(f, node, Ctx(f, env, fv.this, 1), label=label)
+        params = param_patterns(node)
+        for i, pattern, tnode, default, decs in params:
+            if pattern is None: continue
+            if i == 0 and pattern.type == 'object_pattern':
+                for name, path, d, _ in pattern_names(pattern, f.src):
+                    if path and path[0] in REQ_LOCATIONS:
+                        if len(path) == 1: frame.aliases[name] = path[0]
+                    elif path and path[0] in ('file', 'files', 'user', 'get', 'header'):
+                        frame.aliases[name] = path[0]
+                continue
+            if pattern.type != 'identifier': continue
+            name = text(pattern, f.src)
+            if i == 0: frame.req.add(name)
+            elif i == 1: frame.res.add(name)
+            elif i == 2: frame.nxt.add(name)
+        return frame
+
+    def analyze(self, fv, facts=None, label='', skip=None):
+        """Request / response facts of a handler; `skip` holds ids of statement nodes not walked (branches of a req.method
+        dispatch that belong to other methods)."""
+        facts = facts or HandlerFacts()
+        frame = self.frame_for(fv, label)
+        frame.facts = facts
+        if skip: frame.skip = set(skip)
+        self.typed_request(fv, frame, facts)
+        body = fv.node.child_by_field_name('body')
+        if body is None: return facts
+        self.walk(body, frame, facts)
+        if body.type != 'statement_block' and frame.res:
+            pass
+        return facts
+
+    # ---------- typed requests ----------
+    def typed_request(self, fv, frame, facts):
+        f = fv.file
+        params = param_patterns(fv.node)
+        req_type = params[0][2] if params else None
+        res_type = params[1][2] if len(params) > 1 else None
+        handler_type = None
+        p = fv.node.parent
+        if p is not None and p.type == 'variable_declarator':
+            ta = p.child_by_field_name('type')
+            if ta is not None and ta.named_children: handler_type = ta.named_children[0]
+        gen = None
+        if handler_type is not None and handler_type.type == 'generic_type' and \
+                text(handler_type.child_by_field_name('name'), f.src).rsplit('.', 1)[-1] in ('RequestHandler', 'Handler', 'AsyncRequestHandler'):
+            gen = handler_type
+        if req_type is not None and req_type.type == 'generic_type' and \
+                text(req_type.child_by_field_name('name'), f.src).rsplit('.', 1)[-1] == 'Request':
+            gen = req_type
+        if gen is not None:
+            targs = gen.child_by_field_name('type_arguments')
+            args = [c for c in (targs.named_children if targs is not None else []) if c.type != 'comment']
+            ev = f.evidence(gen, 'ts-request-generic')
+            if len(args) > 0 and not self.empty_type(args[0], f): self.location_schema(self.sc.ts(args[0], f), 'path', facts, ev, 'ts-request-params')
+            if len(args) > 1 and gen is handler_type and not self.empty_type(args[1], f): facts.typed_response = (self.sc.ts(args[1], f), ev)
+            if len(args) > 2 and not self.empty_type(args[2], f): self.body_schema(self.sc.ts(args[2], f), facts, ev, 'ts-request-body')
+            if len(args) > 3 and not self.empty_type(args[3], f): self.location_schema(self.sc.ts(args[3], f), 'query', facts, ev, 'ts-request-query')
+        elif req_type is not None and text(req_type, f.src).rsplit('.', 1)[-1] not in ('Request', 'any', 'IncomingMessage'):
+            s = self.sc.deref(self.sc.ts(req_type, f))
+            props = s.get('properties') or {}
+            ev = f.evidence(req_type, 'ts-request-type')
+            for key, where in (('params', 'path'), ('query', 'query'), ('headers', 'header'), ('cookies', 'cookie')):
+                if key in props: self.location_schema(props[key], where, facts, ev, 'ts-request-' + key)
+            if 'body' in props: self.body_schema(props['body'], facts, ev, 'ts-request-body')
+        if res_type is not None and res_type.type == 'generic_type' and \
+                text(res_type.child_by_field_name('name'), f.src).rsplit('.', 1)[-1] == 'Response':
+            targs = res_type.child_by_field_name('type_arguments')
+            args = [c for c in (targs.named_children if targs is not None else []) if c.type != 'comment']
+            if args: facts.typed_response = (self.sc.ts(args[0], f), f.evidence(res_type, 'ts-response-generic'))
+
+    def empty_type(self, t, f):
+        raw = re.sub(r'\s', '', text(t, f.src))
+        return raw in ('{}', 'any', 'unknown', 'never', 'object', 'Record<string,never>', 'Record<string,unknown>', 'Record<string,any>',
+                       'void', 'undefined', 'null', 'ParamsDictionary', 'core.ParamsDictionary', 'ParsedQs', 'qs.ParsedQs')
+
+    def location_schema(self, schema, where, facts, ev, binding):
+        s = self.sc.deref(schema)
+        req = set(s.get('required') or [])
+        for name, ps in (s.get('properties') or {}).items():
+            ps = {k: v for k, v in ps.items() if k != 'x-sade-evidence'}
+            self.add_param(facts, where, name, ps, ev, binding, required=(name in req) or where == 'path', strong=True)
+
+    def body_schema(self, schema, facts, ev, origin):
+        if not schema or schema.get('x-sade-unknown') and not schema.get('properties'):
+            facts.body_whole.append(ev)
+            return
+        facts.body_schemas.append((schema, ev, origin))
+
+    def add_param(self, facts, where, name, schema, ev, binding, required=False, strong=False, description=None):
+        key = (where, name)
+        cur = facts.params.get(key)
+        if cur is None:
+            entry = {'name': name, 'in': where, 'required': bool(required) or where == 'path', 'schema': schema or {'type': 'string'},
+                     'x-sade-evidence': [ev], 'x-sade-binding': binding}
+            if description: entry['description'] = description; entry['x-sade-description-origin'] = 'jsdoc'
+            facts.params[key] = entry
+            return entry
+        if ev not in cur['x-sade-evidence']: cur['x-sade-evidence'].append(ev)
+        if not strong and schema and 'default' in schema and 'default' not in cur['schema'] and '$ref' not in cur['schema'] and \
+                (cur['schema'].get('enum') is None or schema['default'] in cur['schema']['enum']):
+            cur['schema'] = {**cur['schema'], 'default': schema['default']}     # `const { sort = 'asc' } = req.query` with a typed query
+        if strong or (cur['schema'] == {'type': 'string'} and schema and schema != {'type': 'string'}):
+            if schema: cur['schema'] = {**cur['schema'], **schema} if not strong else schema
+            cur['x-sade-binding'] = binding if strong else cur['x-sade-binding']
+        if required: cur['required'] = True
+        return cur
+
+    # ---------- body walk ----------
+    def walk(self, root, frame, facts):
+        stack = [root]
+        skip = frame.__dict__.get('skip')
+        while stack:
+            n = stack.pop()
+            if skip and n.id in skip: continue
+            t = n.type
+            if t == 'member_expression' or t == 'subscript_expression':
+                if self.request_member(n, frame, facts): continue
+            elif t == 'call_expression':
+                self.call(n, frame, facts)
+            elif t == 'variable_declarator':
+                self.declarator(n, frame, facts)
+            elif t == 'throw_statement':
+                c = n.named_children[0] if n.named_children else None
+                if c is not None: self.error_response(c, frame, facts, 'throw')
+            elif t == 'return_statement' and frame.depth == 0 and frame.label == 'nest':
+                pass
+            elif t == 'as_expression':
+                self.cast(n, frame, facts)
+            stack.extend(reversed(n.named_children))
+
+    def req_root(self, node, frame):
+        """`req.<loc>...` -> (loc, [names after loc], chain nodes) | None."""
+        names = []
+        cur = node
+        chain = []
+        while cur is not None and cur.type in ('member_expression', 'subscript_expression', 'non_null_expression', 'parenthesized_expression'):
+            chain.append(cur)
+            if cur.type == 'member_expression':
+                names.insert(0, text(cur.child_by_field_name('property'), frame.file.src))
+                cur = cur.child_by_field_name('object')
+            elif cur.type == 'subscript_expression':
+                idx = cur.child_by_field_name('index')
+                sv = string_value(idx, frame.file.src)
+                names.insert(0, sv if sv is not None else '[computed]')
+                cur = cur.child_by_field_name('object')
+            else:
+                cur = cur.named_children[0] if cur.named_children else None
+        if cur is None: return None
+        if cur.type == 'identifier':
+            name = text(cur, frame.file.src)
+            if name in frame.req and self.own_param(cur, frame):
+                return names
+            if name in frame.aliases:
+                return [frame.aliases[name]] + names
+        return None
+
+    def request_member(self, n, frame, facts):
+        # only the outermost member of a chain is processed
+        p = n.parent
+        if p is not None and p.type in ('member_expression', 'subscript_expression') and p.child_by_field_name('object') == n:
+            return False
+        names = self.req_root(n, frame)
+        if names is None: return False
+        if p is not None and p.type == 'call_expression' and p.child_by_field_name('function') == n:
+            return False   # req.get('X') etc. handled as a call
+        self.request_read(names, n, frame, facts)
+        return True
+
+    def conversion_type(self, node, frame):
+        p = node.parent
+        while p is not None and p.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'):
+            node, p = p, p.parent
+        if p is not None and p.type == 'arguments':
+            call = p.parent
+            fn = call.child_by_field_name('function') if call is not None else None
+            name = text(fn, frame.file.src) if fn is not None else ''
+            if name in ('parseInt', 'Number.parseInt'): return {'type': 'integer'}
+            if name in ('Number', 'parseFloat', 'Number.parseFloat', '+'): return {'type': 'number'}
+            if name in ('Boolean',): return {'type': 'boolean'}
+            if name in ('String',): return {'type': 'string'}
+            if name.endswith('Types.ObjectId') or name.endswith('isValidObjectId') or name.endswith('ObjectId.isValid'):
+                return dict(OBJECT_ID)
+        if p is not None and p.type == 'unary_expression' and text(p, frame.file.src).startswith('+'): return {'type': 'number'}
+        if p is not None and p.type == 'binary_expression':
+            other = p.child_by_field_name('right') if p.child_by_field_name('left') == node else p.child_by_field_name('left')
+            if other is not None and other.type in ('true', 'false') or string_value(other, frame.file.src) in ('true', 'false'):
+                return {'type': 'boolean'} if other.type in ('true', 'false') else None
+        return None
+
+    def request_read(self, names, node, frame, facts):
+        f = frame.file
+        ev = f.evidence(node, 'request-read')
+        if not names: return
+        loc = names[0]
+        if loc in ('user', 'auth', 'session'):
+            facts.uses_user = True
+            return
+        if loc in ('file',):
+            facts.files.setdefault('[file]', ({'type': 'string', 'format': 'binary'}, ev))
+            return
+        if loc in ('files',):
+            facts.files.setdefault('[files]', ({'type': 'array', 'items': {'type': 'string', 'format': 'binary'}}, ev))
+            return
+        if loc not in REQ_LOCATIONS: return
+        where = REQ_LOCATIONS[loc]
+        if len(names) == 1:
+            if where == 'body':
+                cast = self.enclosing_cast(node, frame)
+                if cast is None: facts.body_whole.append(ev)
+            elif where == 'query':
+                facts.query_whole = True
+            return
+        name = names[1]
+        if name == '[computed]': return
+        if where == 'body' and name in ('length', 'forEach', 'map', 'filter', 'some', 'every', 'reduce', 'slice', 'find', 'flat', 'concat'):
+            facts.__dict__['body_array'] = True
+            facts.body_whole.append(ev)
+            return
+        if where == 'body' and name in ('hasOwnProperty', 'toString', 'constructor'):
+            return
+        if where == 'body':
+            schema = self.conversion_type(node, frame) if len(names) == 2 else self.nested_read(names[2:], node, frame)
+            self.body_field(facts, name, schema, False, ev)
+            return
+        if where == 'header':
+            name = name.lower()
+        schema = self.conversion_type(node, frame) or {'type': 'string'}
+        self.add_param(facts, where, name, schema, ev, 'req.' + loc)
+
+    def nested_read(self, rest, node, frame):
+        """`req.body.user.address.city` -> {user: {address: {city}}} (the part below the top-level field)."""
+        keys = []
+        leaf = None
+        for k in rest:
+            if k in ('length', 'forEach', 'map', 'filter', 'some', 'every', 'reduce', 'slice', 'find', 'includes', 'push', 'join'):
+                leaf = {'type': 'array'}; break
+            if k in STRING_METHODS: leaf = {'type': 'string'}; break
+            if k == '[computed]' or k in ('hasOwnProperty', 'constructor'): leaf = {'type': 'object'}; break
+            keys.append(k)
+        if leaf is None: leaf = self.conversion_type(node, frame) if len(keys) == len(rest) else None
+        if not leaf: leaf = unknown('untyped-request-field', 'Field read from req.body; type not declared in source.')
+        if not keys: return leaf if leaf else {'type': 'object'}
+        for k in reversed(keys):
+            leaf = {'type': 'object', 'properties': {k: leaf}}
+        return leaf
+
+    def body_field(self, facts, name, schema, required, ev):
+        cur = facts.body_fields.get(name)
+        if cur is None:
+            facts.body_fields[name] = (schema or {}, required, ev)
+        else:
+            s, r, e = cur
+            if schema and (not s or s.get('x-sade-unknown')): s = schema
+            elif schema and s.get('properties') and schema.get('properties') and '$ref' not in s:
+                s = merge_nested(s, schema)
+            facts.body_fields[name] = (s, r or required, e)
+
+    def enclosing_cast(self, node, frame):
+        p = node.parent
+        while p is not None and p.type in ('parenthesized_expression', 'non_null_expression'):
+            p = p.parent
+        if p is not None and p.type in ('as_expression', 'satisfies_expression'): return p
+        if p is not None and p.type == 'variable_declarator' and p.child_by_field_name('type') is not None: return p
+        return None
+
+    def cast(self, n, frame, facts):
+        expr = n.named_children[0] if n.named_children else None
+        if expr is None: return
+        names = self.req_root(expr, frame) if expr.type in ('member_expression', 'subscript_expression') else None
+        tnode = n.named_children[-1]
+        if names and len(names) == 1:
+            where = REQ_LOCATIONS.get(names[0])
+            ev = frame.file.evidence(n, 'ts-cast')
+            s = self.sc.ts(tnode, frame.file)
+            if where == 'body': self.body_schema(s, facts, ev, 'ts-cast')
+            elif where in ('query', 'path'): self.location_schema(s, where, facts, ev, 'ts-cast')
+        elif names and len(names) == 2 and REQ_LOCATIONS.get(names[0]) in ('query', 'path', 'header') and isinstance(names[1], str):
+            # const tags = req.query.tags as string[] | undefined
+            s = {k: v for k, v in self.sc.deref(self.sc.ts(tnode, frame.file)).items() if k != 'x-sade-evidence'}
+            alts = [a for a in (s.get('anyOf') or []) if a.get('type') != 'null']
+            if len(alts) == 1 and len(s.get('anyOf')) == 2: s = alts[0]
+            if s.get('type') in ('string', 'integer', 'number', 'boolean', 'array') and '$ref' not in s:
+                where = REQ_LOCATIONS[names[0]]
+                self.add_param(facts, where, names[1].lower() if where == 'header' else names[1], s, frame.file.evidence(n, 'ts-cast'), 'ts-cast', strong=True)
+
+    def declarator(self, d, frame, facts):
+        f = frame.file
+        value = d.child_by_field_name('value')
+        if value is None: return
+        inner = value
+        while inner.type in ('await_expression', 'parenthesized_expression', 'as_expression', 'non_null_expression', 'satisfies_expression'):
+            inner = inner.named_children[0] if inner.named_children else inner
+            if inner is value: break
+        pattern = d.child_by_field_name('name')
+        names = self.req_root(inner, frame) if inner.type in ('member_expression', 'subscript_expression') else None
+        if inner.type == 'identifier' and text(inner, f.src) in frame.req:
+            names = []
+        if names is None and inner.type == 'identifier' and text(inner, f.src) in frame.aliases:
+            names = [frame.aliases[text(inner, f.src)]]
+        if names is None: return
+        ev = f.evidence(d, 'request-destructuring')
+        ta = d.child_by_field_name('type')
+        if not names:
+            # const { body, query, params } = req
+            for name, path, default, nnode in pattern_names(pattern, f.src):
+                if len(path) == 1 and path[0] in REQ_LOCATIONS: frame.aliases[name] = path[0]
+                elif len(path) == 2 and path[0] in REQ_LOCATIONS:
+                    self.destructured(path[0], path[1], default, nnode, frame, facts, ev)
+                elif path and path[0] in ('user',): facts.uses_user = True
+            return
+        if len(names) == 1 and names[0] in REQ_LOCATIONS:
+            loc = names[0]
+            if ta is not None:
+                s = self.sc.ts(ta, f)
+                if REQ_LOCATIONS[loc] == 'body': self.body_schema(s, facts, ev, 'ts-annotated-variable')
+                else: self.location_schema(s, REQ_LOCATIONS[loc], facts, ev, 'ts-annotated-variable')
+            elif value.type == 'as_expression':
+                pass  # handled by cast()
+            if pattern.type == 'identifier':
+                if ta is None and value.type not in ('as_expression', 'satisfies_expression'):
+                    frame.aliases[text(pattern, f.src)] = loc     # typed / cast variables keep their declared type
+                return
+            for name, path, default, nnode in pattern_names(pattern, f.src):
+                if path and path[0] != '...':
+                    self.destructured(loc, path[0], default, nnode, frame, facts, ev, nested=len(path) > 1, rest=path[1:])
+            return
+
+    def destructured(self, loc, name, default, nnode, frame, facts, ev, nested=False, rest=()):
+        where = REQ_LOCATIONS[loc]
+        schema = None
+        dv = None
+        keys = []
+        for k in rest:
+            if not isinstance(k, str) or k == '...': break
+            keys.append(k)
+        if where == 'body' and nested and keys and len(keys) == len(rest):
+            # const { payload: { id, attrs = {} } = {} } = req.body -> payload: {id, attrs}
+            leaf = {}
+            if default is not None:
+                v = self.ev.ev(default, frame.ctx)
+                if isinstance(v, Const) and v.value is not None and not isinstance(v.value, (dict, list)):
+                    leaf = {'type': 'boolean' if isinstance(v.value, bool) else 'integer' if isinstance(v.value, int) else
+                            'number' if isinstance(v.value, float) else 'string', 'default': v.value}
+                elif default.type == 'array': leaf = {'type': 'array'}
+                elif default.type == 'object': leaf = {'type': 'object'}
+            if not leaf: leaf = unknown('untyped-request-field', 'Field read from req.body; type not declared in source.')
+            for k in reversed(keys[1:]): leaf = {'type': 'object', 'properties': {k: leaf}}
+            self.body_field(facts, name, {'type': 'object', 'properties': {keys[0]: leaf}}, False, ev)
+            return
+        if default is not None:
+            v = self.ev.ev(default, frame.ctx)
+            if isinstance(v, Const) and v.value is not None and not isinstance(v.value, (dict, list)):
+                dv = v.value
+                schema = {'type': 'boolean' if isinstance(dv, bool) else 'integer' if isinstance(dv, int) else 'number' if isinstance(dv, float) else 'string'}
+            elif default.type == 'array': schema = {'type': 'array'}
+            elif default.type == 'object': schema = {'type': 'object'}
+        if nested: schema = {'type': 'object'}
+        if where == 'body':
+            s = dict(schema) if schema else {}
+            if dv is not None: s['default'] = dv
+            self.body_field(facts, name, s, False, ev)
+            return
+        if where == 'header': name = name.lower()
+        s = {'type': 'string'}
+        if dv is not None and where == 'query':
+            s = {**schema, 'default': dv} if schema and schema.get('type') != 'string' else {'type': 'string', 'default': str(dv)}
+        self.add_param(facts, where, name, s, ev, 'destructured req.' + loc)
+
+    # ---------- calls inside the handler ----------
+    def call(self, n, frame, facts):
+        f = frame.file
+        fn = n.child_by_field_name('function')
+        if fn is None: return
+        args = self.ev.args_of(n)
+        if fn.type == 'member_expression':
+            obj = fn.child_by_field_name('object')
+            prop = text(fn.child_by_field_name('property'), f.src)
+            # req.get('X') / req.header('X')
+            if obj.type == 'identifier' and (text(obj, f.src) in frame.req) and prop in ('get', 'header') and args:
+                h = string_value(args[0], f.src)
+                if h: self.add_param(facts, 'header', h.lower(), {'type': 'string'}, f.evidence(n, 'req.get'), 'req.get')
+                return
+            if obj.type == 'identifier' and frame.aliases.get(text(obj, f.src)) in ('get', 'header') and args:
+                h = string_value(args[0], f.src)
+                if h: self.add_param(facts, 'header', h.lower(), {'type': 'string'}, f.evidence(n, 'req.get'), 'req.get')
+                return
+            if obj.type == 'identifier' and text(obj, f.src) in frame.req and prop == 'param' and args:
+                p = string_value(args[0], f.src)
+                if p: self.add_param(facts, 'query', p, {'type': 'string'}, f.evidence(n, 'req.param'), 'req.param')
+                return
+            # validation: schema.validate(req.body) / parse / safeParse / validateAsync
+            if prop in ('validate', 'validateAsync', 'parse', 'safeParse', 'parseAsync', 'safeParseAsync', 'validateSync', 'isValid', 'cast') and args:
+                if self.validation_call(obj, args, n, frame, facts): return
+            if self.is_res_chain(n, frame):
+                self.response_chain(n, frame, facts)
+                return
+        if text(fn, f.src).rsplit('.', 1)[-1] in ('pick', 'omit') and len(args) >= 2 and text(fn, f.src).rsplit('.', 1)[-1] == 'pick':
+            names = self.req_root(args[0], frame) if args[0].type in ('member_expression', 'subscript_expression') else None
+            keys = self.ev.ev(args[1], frame.ctx)
+            if names and len(names) == 1 and names[0] in REQ_LOCATIONS and isinstance(keys, ArrV):
+                where = REQ_LOCATIONS[names[0]]
+                ev = f.evidence(n, 'request-pick')
+                for k in keys.items:
+                    if not (isinstance(k, Const) and isinstance(k.value, str)): continue
+                    if where == 'body': self.body_field(facts, k.value, {}, False, ev)
+                    else: self.add_param(facts, where, k.value.lower() if where == 'header' else k.value, {'type': 'string'}, ev, 'pick(req.' + names[0] + ')')
+                return
+        last = text(fn, f.src).rsplit('.', 1)[-1]
+        if last in ('plainToInstance', 'plainToClass', 'plainToClassFromExist', 'transformAndValidate', 'transformAndValidateSync') and len(args) >= 2:
+            # class-transformer: plainToInstance(Dto, req.body) (+ class-validator validate(dto)) types the body as Dto
+            target = args[1]
+            while target.type in ('parenthesized_expression', 'as_expression', 'non_null_expression'): target = target.named_children[0]
+            names = self.req_root(target, frame) if target.type in ('member_expression', 'subscript_expression') else None
+            if names and len(names) == 1 and names[0] in REQ_LOCATIONS:
+                cls = self.ev.deref(self.ev.ev(args[0], frame.ctx))
+                if isinstance(cls, ClassV):
+                    ev = f.evidence(n, 'class-transformer-' + last)
+                    schema = self.sc.class_ref(cls.node, cls.file)
+                    where = REQ_LOCATIONS[names[0]]
+                    if where == 'body': self.body_schema(schema, facts, ev, 'class-transformer ' + last + ' ' + cls.name)
+                    else: self.location_schema(schema, where, facts, ev, 'class-transformer ' + last + ' ' + cls.name)
+        if fn.type == 'identifier':
+            name = text(fn, f.src)
+            if name in frame.nxt:
+                if args: self.error_response(args[0], frame, facts, 'next')
+                return
+            if name in ('validationResult',) and args:
+                facts.diagnostics.append({'code': 'EXPRESS_VALIDATOR_RESULT', 'message': 'Handler checks express-validator results.'})
+            if name == 'validate' and len(args) >= 2 and frame.depth == 0:
+                # Joi.validate(req.body, schema) legacy form
+                names = self.req_root(args[0], frame) if args[0].type in ('member_expression',) else None
+                if names: self.validation_call(args[1], args[:1], n, frame, facts)
+        # helpers that receive `res` (sendResponse(res, 200, data))
+        if frame.res and frame.depth < 3 and any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
+            self.res_helper(n, fn, args, frame, facts)
+        elif frame.res and frame.depth < 3 and fn.type == 'member_expression' and \
+                text(fn.child_by_field_name('property'), f.src) in ('send', 'respond', 'sendResponse', 'json', 'toResponse', 'reply') and \
+                any(a.type == 'identifier' and text(a, f.src) in frame.res for a in args):
+            self.res_helper(n, fn, args, frame, facts)
+
+    def validation_call(self, obj, args, n, frame, facts):
+        f = frame.file
+        target = args[0]
+        while target.type in ('parenthesized_expression', 'as_expression', 'spread_element'):
+            target = target.named_children[0]
+        names = self.req_root(target, frame) if target.type in ('member_expression', 'subscript_expression') else None
+        whole_req = target.type == 'identifier' and text(target, f.src) in frame.req
+        if target.type == 'object':
+            names = None
+            for c in target.named_children:
+                if c.type == 'spread_element' and c.named_children:
+                    names = self.req_root(c.named_children[0], frame)
+        if names is None and not whole_req: return False
+        val = self.ev.ev(obj, frame.ctx)
+        lib = self.sc.library_of(val) if isinstance(val, CallV) else None
+        if lib not in ('joi', 'zod', 'yup'):
+            if obj.type in ('call_expression', 'member_expression') and self.sc.library_of(CallV(obj, f, frame.ctx, None)) in ('joi', 'zod', 'yup'):
+                schema = self.sc.chain_schema(obj, frame.ctx)
+            else:
+                return False
+        else:
+            schema = self.sc.chain_schema(val.node, val.ctx)
+        schema = self.sc.strip_required_markers(copy.deepcopy(schema))
+        ev = f.evidence(n, 'validation-' + (lib or 'schema'))
+        if whole_req:
+            self.segmented(schema, facts, ev, 'validation-' + (lib or 'schema'))
+            return True
+        loc = names[0] if names else 'body'
+        where = REQ_LOCATIONS.get(loc)
+        if where == 'body': self.body_schema(schema, facts, ev, 'validation-' + (lib or 'schema'))
+        elif where: self.location_schema(schema, where, facts, ev, 'validation-' + (lib or 'schema'))
+        return True
+
+    def segmented(self, schema, facts, ev, origin):
+        """{body: ..., query: ..., params: ...} validation schemas (zod / Joi request-segment objects)."""
+        s = self.sc.deref(schema)
+        props = s.get('properties') or {}
+        found = False
+        for key, where in (('body', 'body'), ('query', 'query'), ('params', 'path'), ('headers', 'header'), ('cookies', 'cookie')):
+            if key in props:
+                found = True
+                if where == 'body': self.body_schema(props[key], facts, ev, origin)
+                else: self.location_schema(props[key], where, facts, ev, origin)
+        if not found and props:
+            self.body_schema(schema, facts, ev, origin)
+        return found
+
+    # ---------- responses ----------
+    def is_res_chain(self, n, frame):
+        cur = n
+        while cur is not None and cur.type in ('call_expression', 'member_expression'):
+            cur = cur.child_by_field_name('function') if cur.type == 'call_expression' else cur.child_by_field_name('object')
+        return cur is not None and cur.type == 'identifier' and text(cur, frame.file.src) in frame.res and \
+            not (n.parent is not None and n.parent.type == 'member_expression') and self.own_param(cur, frame)
+
+    def own_param(self, ident, frame):
+        """The identifier is the frame function's own parameter (not a shadowing callback parameter such as
+        `fetch(u).then(res => res.json())`)."""
+        if frame.func is None: return True
+        b = self.ix.lookup(frame.file, ident, text(ident, frame.file.src))
+        return b is not None and b.kind == 'param' and b.node == frame.func
+
+    def chain_calls(self, n, src):
+        calls = []
+        cur = n
+        while cur is not None and cur.type == 'call_expression':
+            fn = cur.child_by_field_name('function')
+            if fn is None or fn.type != 'member_expression': break
+            calls.insert(0, (text(fn.child_by_field_name('property'), src), self.ev.args_of(cur), cur))
+            cur = fn.child_by_field_name('object')
+        return calls
+
+    def status_value(self, node, frame, depth=0):
+        """Status code expression -> int | None."""
+        if node is None or depth > 4: return None
+        f = frame.file
+        if node.type == 'identifier' and text(node, f.src) in frame.subst:
+            sn, sf = frame.subst[text(node, f.src)]
+            return self.status_value(sn, sf, depth + 1)
+        if node.type == 'number':
+            try: return int(text(node, f.src))
+            except ValueError: return None
+        if node.type == 'identifier':
+            b = self.ix.lookup(f, node, text(node, f.src))
+            if b is not None and b.kind == 'var' and not b.path and b.file is f:
+                value = b.node.child_by_field_name('value')
+                if value is not None and depth < 4:
+                    st = self.status_value(value, frame, depth + 1)
+                    if st: return st
+        if node.type in ('member_expression',):
+            name = text(node.child_by_field_name('property'), f.src)
+            st = status_from_name(name)
+            if st: return st
+        if node.type == 'subscript_expression':
+            idx = string_value(node.child_by_field_name('index'), f.src)
+            if idx: return status_from_name(idx)
+        if node.type == 'binary_expression':
+            return self.status_value(node.child_by_field_name('right'), frame, depth + 1) if \
+                self.status_value(node.child_by_field_name('left'), frame, depth + 1) is None else \
+                self.status_value(node.child_by_field_name('left'), frame, depth + 1)
+        v = self.ev.ev(node, frame.ctx)
+        if isinstance(v, Const) and isinstance(v.value, int) and 100 <= v.value <= 599: return v.value
+        if isinstance(v, ExtV) and v.path:
+            return status_from_name(v.path[-1])
+        return None
+
+    def response_chain(self, n, frame, facts):
+        f = frame.file
+        seen = facts.__dict__.setdefault('seen_res', set())
+        if (f.rel, n.id) in seen: return
+        seen.add((f.rel, n.id))
+        override = frame.__dict__.get('media_override')
+        calls = self.chain_calls(n, f.src)
+        status, media, schema, origin, body_seen = None, None, None, None, False
+        ev = f.evidence(n, 'response-write')
+        extra = {}
+        for name, args, node in calls:
+            if name == 'status' and args:
+                st = self.status_value(args[0], frame)
+                if st is None:
+                    status = 'dynamic'
+                    extra['status_expression'] = text(args[0], f.src)[:80]
+                else:
+                    status = st
+            elif name == 'sendStatus' and args:
+                status = self.status_value(args[0], frame) or 'dynamic'
+                media, schema, body_seen, origin = None, None, True, 'res.sendStatus'
+            elif name in ('json', 'jsonp'):
+                body_seen = True
+                origin = 'res.' + name
+                media = 'application/json'
+                schema = self.infer(args[0], frame) if args else None
+                if not args: media = None
+            elif name == 'send':
+                body_seen = True
+                origin = 'res.send'
+                if not args:
+                    media, schema = None, None
+                else:
+                    inner = self.stringified(args[0], f)
+                    schema = self.infer(inner or args[0], frame)
+                    media = 'application/json' if inner is not None else self.send_media(args[0], schema)
+            elif name in ('type', 'contentType') and args:
+                mt = string_value(args[0], f.src)
+                if mt:
+                    media = SHORT_MEDIA.get(mt, mt if '/' in mt else None)
+                    extra['content_type'] = media
+            elif name in ('set', 'header', 'setHeader') and len(args) >= 2 and (string_value(args[0], f.src) or '').lower() == 'content-type':
+                extra['content_type'] = string_value(args[1], f.src)
+            elif name in ('set', 'header') and len(args) == 1 and args[0].type == 'object':
+                m = re.search(r'''['"]?content-type['"]?\s*:\s*['"]([^'"]+)['"]''', text(args[0], f.src), re.I)
+                if m: extra['content_type'] = m.group(1)
+            elif name == 'writeHead' and args:
+                st = self.status_value(args[0], frame)
+                if st: frame.__dict__['head_status'] = st
+                m = re.search(r'''['"]?content-type['"]?\s*:\s*['"]([^'"]+)['"]''', text(args[-1], f.src), re.I) if len(args) > 1 else None
+                if m: extra['content_type'] = m.group(1)
+            elif name == 'end':
+                body_seen = True
+                origin = origin or 'res.end'
+                if args:
+                    schema = self.infer(self.stringified(args[0], f) or args[0], frame)
+                    media = extra.get('content_type') or frame.__dict__.get('content_type') or \
+                        ('application/json' if self.stringified(args[0], f) is not None else self.send_media(args[0], schema))
+            elif name == 'redirect':
+                body_seen = True
+                origin = 'res.redirect'
+                st = None
+                if len(args) >= 2: st = self.status_value(args[0], frame)
+                status = st or (status if isinstance(status, int) else 302)
+                media, schema = None, None
+                loc = string_value(args[-1], f.src) if args else None
+                if loc: extra['location'] = loc
+            elif name == 'render':
+                body_seen = True
+                origin = 'res.render'
+                media, schema = 'text/html', {'type': 'string', 'description': 'Server-rendered view' + (
+                    ' `' + string_value(args[0], f.src) + '`' if args and string_value(args[0], f.src) else '') + '.'}
+            elif name in ('download', 'sendFile', 'sendfile'):
+                body_seen = True
+                origin = 'res.' + name
+                media, schema = 'application/octet-stream', {'type': 'string', 'format': 'binary'}
+            elif name == 'attachment':
+                extra['attachment'] = True
+            elif name in ('write',):
+                body_seen = True
+                origin = 'res.write'
+                media = extra.get('content_type') or 'application/octet-stream'
+                schema = {'type': 'string'}
+            elif name == 'format':
+                o = args[0] if args and args[0].type == 'object' else None
+                for c in (o.named_children if o is not None else []):
+                    if c.type not in ('pair', 'method_definition'): continue
+                    key = c.child_by_field_name('key') if c.type == 'pair' else c.child_by_field_name('name')
+                    k = string_value(key, f.src) if key.type == 'string' else text(key, f.src)
+                    mt = {'json': 'application/json', 'html': 'text/html', 'text': 'text/plain', 'default': 'application/json',
+                          'xml': 'application/xml', 'csv': 'text/csv'}.get(k, k if '/' in k else None)
+                    fnode = c.child_by_field_name('value') if c.type == 'pair' else c
+                    if mt is None or fnode is None or fnode.type not in ('arrow_function', 'function_expression', 'method_definition'): continue
+                    before = len(facts.responses)
+                    sub = Frame(frame.file, frame.func, frame.ctx, frame.subst, frame.req, frame.res, frame.nxt, frame.aliases, frame.parent, frame.depth, frame.label)
+                    sub.media_override = mt
+                    body = fnode.child_by_field_name('body')
+                    if body is not None: self.walk(body, sub, facts)
+                    if len(facts.responses) == before:
+                        self.add_response(facts, status if isinstance(status, int) else 200, mt, {}, ev, 'res.format ' + k, {})
+                return
+            elif name == 'pipe' or name == 'stream':
+                body_seen = True
+        if not body_seen and extra.get('content_type'):
+            # res.type('text/csv'); / res.set('Content-Type', ...); as its own statement: applies to the body sent later
+            frame.__dict__['content_type'] = extra['content_type']
+        if calls and calls[0][0] in ('cookie', 'clearCookie', 'set', 'header', 'setHeader', 'append', 'location', 'vary', 'links', 'locals', 'on', 'once', 'getHeader', 'removeHeader', 'writeHead'):
+            if calls[0][0] == 'writeHead' and calls[0][1]:
+                st = self.status_value(calls[0][1][0], frame)
+                if st and not body_seen: self.add_response(facts, st, None, None, ev, 'res.writeHead', {'placeholder': True})
+            if not body_seen: return
+        if not body_seen:
+            if status is not None and calls and calls[-1][0] == 'status':
+                # res.status(x) as a statement: the body follows elsewhere
+                facts.diagnostics.append({'code': 'RESPONSE_STATUS_ONLY', 'message': 'res.status(...) set without a body in the same expression.', 'line': line_of(n)})
+                if isinstance(status, int): self.add_response(facts, status, None, None, ev, 'res.status', {})
+            return
+        if override and media is not None: media = override
+        ctype = extra.get('content_type') or frame.__dict__.get('content_type')
+        if media == 'text/html' and ctype:
+            media = ctype
+        if ctype and origin in ('res.send', 'res.end', 'res.write') and media is not None and '/' in str(ctype):
+            media = ctype
+        if extra.get('attachment') and media in ('text/html', None) and schema:
+            media = 'application/octet-stream'
+        st = status if status is not None else frame.__dict__.get('head_status', 200)
+        if st == 'dynamic':
+            facts.diagnostics.append({'code': 'DYNAMIC_STATUS', 'message': 'Status code expression not statically known: ' + extra.get('status_expression', ''), 'line': line_of(n)})
+            st = 'default'
+        if schema is not None and schema.get('x-sade-void'): schema, media = None, None
+        self.add_response(facts, st, media, schema, ev, origin, extra)
+
+    def stringified(self, node, f):
+        """`JSON.stringify(x)` -> x (the body is x serialised as JSON)."""
+        if node is not None and node.type == 'call_expression' and text(node.child_by_field_name('function'), f.src).replace(' ', '') == 'JSON.stringify':
+            args = self.ev.args_of(node)
+            return args[0] if args else None
+        return None
+
+    def send_media(self, node, schema):
+        t = node.type
+        if t in ('string', 'template_string'): return 'text/html'
+        st = (schema or {}).get('type')
+        if st in ('object', 'array') or (schema or {}).get('$ref') or (schema or {}).get('properties'): return 'application/json'
+        if st == 'string':
+            return 'application/octet-stream' if schema.get('format') == 'binary' else 'text/html'
+        if st in ('integer', 'number', 'boolean'): return 'application/json'
+        return 'application/json'
+
+    def add_response(self, facts, status, media, schema, ev, origin, extra, reachability=None):
+        item = {'status': str(status), 'media_type': media if schema is not None or media else None, 'schema': schema if media else None,
+                'evidence': [ev], 'origin': origin}
+        if extra.get('placeholder'): item['placeholder'] = True
+        elif media is not None:
+            # res.writeHead(200, ...) followed by res.end(body): one response, the body write replaces the bodiless head
+            facts.responses[:] = [r for r in facts.responses if not (r.get('placeholder') and r['status'] == str(status))]
+        if reachability: item['reachability'] = reachability
+        for k in ('location',):
+            if extra.get(k): item[k] = extra[k]
+        facts.responses.append(item)
+
+    def res_helper(self, n, fn, args, frame, facts):
+        """A function receiving `res` (helper / response utility): analyse its body with its parameters bound."""
+        f = frame.file
+        callee = self.ev.ev(fn, frame.ctx)
+        callee = self.ev.deref(callee)
+        if not isinstance(callee, FuncV):
+            if isinstance(callee, MemberV) and isinstance(callee.base, InstV) and isinstance(callee.base.cls, ClassV):
+                callee = self.ev.inst_member(callee.base, callee.prop, None)
+            if not isinstance(callee, FuncV):
+                facts.diagnostics.append({'code': 'RESPONSE_HELPER_UNRESOLVED', 'message': 'res is passed to `' + text(fn, f.src)[:60] + '`, which is not resolvable from source.', 'line': line_of(n)})
+                return
+        sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1), parent=frame, depth=frame.depth + 1,
+                    label='helper ' + (callee.name or ''))
+        for i, pattern, tnode, default, decs in param_patterns(callee.node):
+            if pattern is None or pattern.type != 'identifier': continue
+            pname = text(pattern, callee.file.src)
+            if i < len(args):
+                a = args[i]
+                if a.type == 'identifier' and text(a, f.src) in frame.res: sub.res.add(pname)
+                elif a.type == 'identifier' and text(a, f.src) in frame.req: sub.req.add(pname)
+                elif a.type == 'identifier' and text(a, f.src) in frame.nxt: sub.nxt.add(pname)
+                else: sub.subst[pname] = (a, frame)
+            elif default is not None:
+                sub.subst[pname] = (default, sub)
+        # `this` fields of response objects (new ApiResponse(data).send(res))
+        if fn.type == 'member_expression':
+            obj = fn.child_by_field_name('object')
+            if obj is not None and obj.type == 'new_expression':
+                inst = self.ev.ev(obj, frame.ctx)
+                if isinstance(inst, InstV): sub.ctx = Ctx(callee.file, dict(callee.env), inst, 1); sub.instance_args = (obj, frame)
+        before = len(facts.responses)
+        body = callee.node.child_by_field_name('body')
+        if body is not None: self.walk(body, sub, facts)
+        for r in facts.responses[before:]:
+            r['origin'] = r['origin'] + ' via ' + (callee.name or text(fn, f.src)[:40])
+
+    # ---------- errors ----------
+    def error_response(self, node, frame, facts, how):
+        f = frame.file
+        ev = f.evidence(node, 'error-' + how)
+        st, label = self.error_status(node, frame)
+        if st is None: return
+        if st == 'generic':
+            facts.responses.append({'status': '500', 'media_type': None, 'schema': None, 'evidence': [ev],
+                                    'origin': label + ' (' + how + '; default error handler status)', 'reachability': 'possible', 'error': True})
+            return
+        facts.responses.append({'status': str(st), 'media_type': None, 'schema': None, 'evidence': [ev], 'origin': label + ' (' + how + ')', 'error': True})
+
+    def error_status(self, node, frame, depth=0):
+        f = frame.file
+        while node.type in ('await_expression', 'parenthesized_expression'):
+            node = node.named_children[0]
+        if depth > 4: return None, ''
+        if node.type == 'identifier':
+            v = self.ev.ev(node, frame.ctx)
+            b = self.ix.lookup(f, node, text(node, f.src))
+            if b is not None and b.kind == 'var' and b.node.child_by_field_name('value') is not None and not b.path:
+                return self.error_status(b.node.child_by_field_name('value'), frame, depth + 1)
+            return None, ''
+        if node.type in ('new_expression', 'call_expression'):
+            fn = node.child_by_field_name('constructor') if node.type == 'new_expression' else node.child_by_field_name('function')
+            args = self.ev.args_of(node)
+            if fn is None: return None, ''
+            ftext = text(fn, f.src)
+            last = ftext.rsplit('.', 1)[-1]
+            callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+            # http-errors / boom
+            if isinstance(callee, ExtV) and callee.module in ('http-errors', 'createError', 'create-http-error'):
+                if callee.path:
+                    st = error_class_status(callee.path[-1]) or status_from_name(callee.path[-1])
+                    return (st, 'http-errors ' + callee.path[-1]) if st else (None, '')
+                st = self.status_value(args[0], frame) if args else None
+                return (st, 'http-errors createError') if st else ('generic', 'createError')
+            if isinstance(callee, ExtV) and callee.module in ('@hapi/boom', 'boom') and callee.path:
+                st = BOOM.get(callee.path[-1])
+                return (st, 'boom ' + callee.path[-1]) if st else (None, '')
+            if isinstance(callee, ClassV):
+                st = self.class_error_status(callee, args, frame, depth)
+                if st: return st, 'error class ' + callee.name
+                st = error_class_status(callee.name)
+                if st: return st, 'error class name ' + callee.name
+                return 'generic', 'error class ' + callee.name
+            if isinstance(callee, FuncV) and depth < 3 and node.type == 'call_expression':
+                # factory: ApiError.notFound(...) / errors.notFound()
+                body = callee.node.child_by_field_name('body')
+                ret = self.return_exprs(callee.node)
+                for r in ret:
+                    if r.type in ('new_expression', 'call_expression'):
+                        sub = Frame(callee.file, callee.node, Ctx(callee.file, dict(callee.env), callee.this, 1))
+                        for i, pattern, *_ in param_patterns(callee.node):
+                            if pattern is not None and pattern.type == 'identifier' and i < len(args):
+                                sub.subst[text(pattern, callee.file.src)] = (args[i], frame)
+                        st, label = self.error_status(r, sub, depth + 1)
+                        if st: return st, label + ' via ' + (callee.name or last)
+                st = error_class_status(last) or status_from_name(last)
+                if st: return st, 'error factory ' + last
+                return None, ''
+            if last in NEST_EXCEPTIONS: return NEST_EXCEPTIONS[last], last
+            if last == 'HttpException' and len(args) >= 2:
+                st = self.status_value(args[1], frame)
+                return (st, 'HttpException') if st else (None, '')
+            if last in ('Error', 'TypeError', 'RangeError') and node.type == 'new_expression':
+                return 'generic', 'Error'
+            st = error_class_status(last)
+            if st and (isinstance(callee, ExtV) or isinstance(callee, MemberV)): return st, 'error ' + last
+            if isinstance(callee, ExtV) and re.search(r'Error|Exception', last) and args:
+                st = self.status_value(args[0], frame) or (self.status_value(args[1], frame) if len(args) > 1 else None)
+                if st: return st, last
+            return None, ''
+        if node.type == 'object':
+            o = self.ev.ev(node, frame.ctx)
+            if isinstance(o, ObjV):
+                for k in ('status', 'statusCode', 'code', 'httpStatus'):
+                    if k in o.props and hasattr(o.props[k], 'type'):
+                        st = self.status_value(o.props[k], frame)
+                        if st and 100 <= st <= 599: return st, 'error object {' + k + '}'
+        return None, ''
+
+    def return_exprs(self, fn):
+        body = fn.child_by_field_name('body')
+        if body is None: return []
+        if body.type != 'statement_block': return [body]
+        out, stack = [], [body]
+        while stack:
+            n = stack.pop()
+            if n.type in FUNCTION_TYPES and n != fn: continue
+            if n.type == 'return_statement' and n.named_children: out.append(n.named_children[0])
+            stack.extend(n.named_children)
+        return out
+
+    def class_error_status(self, cls, args, frame, depth):
+        """Status of `new XError(args)`: field initialisers, this.status(Code) = ..., super(...) chains."""
+        if depth > 5: return None
+        src = cls.file.src
+        ctor = self.ev.constructor(cls)
+        params = {}
+        if ctor is not None:
+            for i, pattern, *_ in param_patterns(ctor):
+                if pattern is not None and pattern.type == 'identifier': params[text(pattern, src)] = i
+                elif pattern is not None and pattern.type == 'assignment_pattern':
+                    left = pattern.child_by_field_name('left')
+                    params[text(left, src)] = i
+        def resolve(expr):
+            if expr is None: return None
+            if expr.type == 'identifier' and text(expr, src) in params:
+                i = params[text(expr, src)]
+                if i < len(args): return self.status_value(args[i], frame)
+                # default parameter value
+                for j, pattern, _, default, _ in param_patterns(ctor):
+                    if j == i:
+                        dflt = default if default is not None else (pattern.child_by_field_name('right') if pattern is not None and pattern.type == 'assignment_pattern' else None)
+                        if dflt is not None: return self.status_value(dflt, Frame(cls.file, ctor, Ctx(cls.file, {})))
+                return None
+            return self.status_value(expr, Frame(cls.file, ctor or cls.node, Ctx(cls.file, {})))
+        for m in self.ev.class_body_members(cls):
+            if m.type in ('public_field_definition', 'field_definition'):
+                name = self.ev.member_name(m, src)
+                if name in ('status', 'statusCode', 'httpStatus', 'httpCode', 'code', 'status_code'):
+                    st = resolve(m.child_by_field_name('value'))
+                    if st and 100 <= st <= 599: return st
+            elif m.type == 'method_definition' and any(c.type == 'get' for c in m.children) and \
+                    self.ev.member_name(m, src) in ('status', 'statusCode', 'httpStatus', 'httpCode', 'status_code'):
+                # `get status() { return 422; }`: the getter, not the class name, gives the status
+                for r in self.return_exprs(m):
+                    st = self.status_value(r, Frame(cls.file, m, Ctx(cls.file, {})))
+                    if st and 100 <= st <= 599: return st
+        if ctor is not None:
+            body = ctor.child_by_field_name('body')
+            stack = [body] if body is not None else []
+            while stack:
+                n = stack.pop()
+                if n.type == 'assignment_expression':
+                    left = text(n.child_by_field_name('left'), src).replace(' ', '')
+                    if left in ('this.status', 'this.statusCode', 'this.httpStatus', 'this.httpCode', 'this.code', 'this.status_code'):
+                        st = resolve(n.child_by_field_name('right'))
+                        if st and 100 <= st <= 599: return st
+                if n.type == 'call_expression' and n.child_by_field_name('function') is not None and n.child_by_field_name('function').type == 'super':
+                    sargs = self.ev.args_of(n)
+                    sup = self.ev.superclass(cls)
+                    mapped = []
+                    sub = Frame(cls.file, ctor, Ctx(cls.file, {}))
+                    for a in sargs:
+                        if a.type == 'identifier' and text(a, src) in params and params[text(a, src)] < len(args):
+                            mapped.append((args[params[text(a, src)]], frame))
+                        else:
+                            mapped.append((a, sub))
+                    if isinstance(sup, ClassV):
+                        st = self.class_error_status_mapped(sup, mapped, depth + 1)
+                        if st: return st
+                    elif isinstance(sup, ExtV) and sup.path and sup.path[-1] == 'HttpException' and len(mapped) >= 2:
+                        st = self.status_value(mapped[1][0], mapped[1][1])
+                        if st: return st
+                    elif isinstance(sup, ExtV) and sup.path and sup.path[-1] in NEST_EXCEPTIONS:
+                        return NEST_EXCEPTIONS[sup.path[-1]]
+                    for a, fr in mapped:
+                        st = self.status_value(a, fr)
+                        if st and 400 <= st <= 599: return st
+                if n.type in FUNCTION_TYPES and n != ctor: continue
+                stack.extend(n.named_children)
+        sup = self.ev.superclass(cls)
+        if isinstance(sup, ClassV) and ctor is None:
+            return self.class_error_status(sup, args, frame, depth + 1)
+        if isinstance(sup, ExtV) and sup.path and sup.path[-1] in NEST_EXCEPTIONS:
+            return NEST_EXCEPTIONS[sup.path[-1]]
+        if isinstance(sup, ExtV) and sup.path and sup.path[-1] == 'HttpException' and ctor is None and len(args) >= 2:
+            return self.status_value(args[1], frame)
+        return None
+
+    def class_error_status_mapped(self, cls, mapped, depth):
+        # evaluate with argument nodes coming from different frames
+        args = [a for a, _ in mapped]
+        frames = [fr for _, fr in mapped]
+        fr = frames[0] if frames else Frame(cls.file, cls.node, Ctx(cls.file, {}))
+        if len(set(id(x) for x in frames)) > 1:
+            # statuses usually are literals or constants, which evaluate in any frame
+            pass
+        return self.class_error_status(cls, args, fr, depth)
+
+    # ---------- value shapes ----------
+    def infer(self, node, frame, depth=0):
+        """Schema of the value an expression produces (response bodies)."""
+        if node is None: return None
+        if depth > 8: return unknown('inference-depth-limit')
+        f = frame.file
+        src = f.src
+        t = node.type
+        if t in ('parenthesized_expression', 'await_expression', 'non_null_expression'):
+            return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1)
+        if t in ('as_expression', 'satisfies_expression'):
+            target = node.named_children[-1]
+            if text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression' and False:
+                return self.infer(node.named_children[0], frame, depth + 1)
+            return self.sc.ts(target, f)
+        if t == 'type_assertion':
+            return self.sc.ts(node.named_children[0], f)
+        if t in ('string', 'template_string'): return {'type': 'string'}
+        if t == 'number':
+            return {'type': 'integer'} if re.fullmatch(r'-?\d+', text(node, src)) else {'type': 'number'}
+        if t in ('true', 'false'): return {'type': 'boolean'}
+        if t in ('null',): return {'type': 'null'}
+        if t == 'undefined': return {'x-sade-void': True}
+        if t == 'object': return self.infer_object(node, frame, depth)
+        if t == 'array':
+            items = [self.infer(c.named_children[0] if c.type == 'spread_element' and c.named_children else c, frame, depth + 1) for c in node.named_children if c.type != 'comment']
+            items = [i.get('items', {}) if c.type == 'spread_element' and isinstance(i, dict) else i for i, c in zip(items, [c for c in node.named_children if c.type != 'comment'])]
+            uniq = []
+            for i in items:
+                if i and i not in uniq: uniq.append(i)
+            return {'type': 'array', 'items': uniq[0] if len(uniq) == 1 else ({'anyOf': uniq} if uniq else {})}
+        if t == 'ternary_expression':
+            return self.union([self.infer(node.child_by_field_name('consequence'), frame, depth + 1),
+                               self.infer(node.child_by_field_name('alternative'), frame, depth + 1)])
+        if t == 'binary_expression':
+            op = text(node.child_by_field_name('operator'), src)
+            if op in ('||', '??'):
+                left = self.infer(node.child_by_field_name('left'), frame, depth + 1)
+                right = self.infer(node.child_by_field_name('right'), frame, depth + 1)
+                if left and not left.get('x-sade-unknown'): return left if not right or right == left or right.get('type') == 'null' else self.union([left, right])
+                return right
+            if op == '&&': return self.infer(node.child_by_field_name('right'), frame, depth + 1)
+            if op in ('==', '===', '!=', '!==', '<', '>', '<=', '>=', 'instanceof', 'in'): return {'type': 'boolean'}
+            if op == '+':
+                l = self.infer(node.child_by_field_name('left'), frame, depth + 1)
+                r = self.infer(node.child_by_field_name('right'), frame, depth + 1)
+                if 'string' in (l or {}).get('type', '') or 'string' in (r or {}).get('type', ''): return {'type': 'string'}
+            return {'type': 'number'}
+        if t == 'unary_expression':
+            op = text(node, src)[:1]
+            if op == '!': return {'type': 'boolean'}
+            if text(node, src).startswith('typeof'): return {'type': 'string'}
+            return {'type': 'number'}
+        if t == 'identifier' or t == 'shorthand_property_identifier':
+            return self.infer_identifier(node, frame, depth)
+        if t == 'member_expression':
+            return self.infer_member(node, frame, depth)
+        if t == 'subscript_expression':
+            if self.req_root(node, frame) is not None: return self.infer_member(node, frame, depth)
+            base = self.sc.deref(self.infer(node.child_by_field_name('object'), frame, depth + 1) or {})
+            idx = node.child_by_field_name('index')
+            k = string_value(idx, src)
+            if k and k in (base.get('properties') or {}): return base['properties'][k]
+            if base.get('type') == 'array': return base.get('items') or {}
+            if base.get('prefixItems') and idx.type == 'number':
+                try: return base['prefixItems'][int(text(idx, src))]
+                except (ValueError, IndexError): pass
+            return unknown('computed-member')
+        if t in ('call_expression',):
+            return self.infer_call(node, frame, depth)
+        if t == 'new_expression':
+            ctor = node.child_by_field_name('constructor')
+            name = text(ctor, src)
+            if name == 'Date': return {'type': 'string', 'format': 'date-time'}
+            v = self.ev.deref(self.ev.ev(ctor, frame.ctx))
+            if isinstance(v, ClassV):
+                return self.class_value(v, node, frame)
+            if isinstance(v, CallV) and self.sc.library_of(v) == 'mongoose-model':
+                return self.sc.mongoose_model_ref(v)
+            if isinstance(v, ExtV) and v.path and v.path[-1] in ('Map',): return {'type': 'object'}
+            if isinstance(v, ExtV) and v.path and v.path[-1] in ('Set', 'Array'): return {'type': 'array'}
+            return unknown('constructed-external ' + name[:60])
+        if t in ('arrow_function', 'function_expression'): return unknown('function-value')
+        if t == 'spread_element':
+            return self.infer(node.named_children[0], frame, depth + 1)
+        return unknown('expression ' + t)
+
+    def frame_facts(self, frame):
+        while frame is not None:
+            if frame.__dict__.get('facts') is not None: return frame.facts
+            frame = frame.parent
+        return None
+
+    def union(self, schemas):
+        out = []
+        for s in schemas:
+            if s is None or s.get('x-sade-void'): continue
+            if s not in out: out.append(s)
+        if not out: return {}
+        if len(out) == 1: return out[0]
+        known = [s for s in out if not s.get('x-sade-unknown')]
+        if len(known) == 1 and len(out) == 2 and any(s.get('type') == 'null' for s in out): return nullable(known[0])
+        return {'anyOf': out}
+
+    def infer_object(self, node, frame, depth):
+        f = frame.file
+        props, required, parts = {}, [], []
+        for c in node.named_children:
+            if c.type == 'pair':
+                k = c.child_by_field_name('key')
+                if k.type == 'computed_property_name':
+                    kv = self.ev.ev(k.named_children[0] if k.named_children else None, frame.ctx)
+                    if not isinstance(kv, Const): continue
+                    name = str(kv.value)
+                else:
+                    name = string_value(k, f.src) if k.type == 'string' else text(k, f.src)
+                s = self.infer(c.child_by_field_name('value'), frame, depth + 1) or {}
+            elif c.type == 'shorthand_property_identifier':
+                name = text(c, f.src)
+                s = self.infer_identifier(c, frame, depth + 1) or {}
+            elif c.type == 'spread_element':
+                inner = self.sc.deref(self.infer(c.named_children[0], frame, depth + 1) or {})
+                if inner.get('properties'):
+                    for k2, v2 in inner['properties'].items():
+                        props[k2] = v2
+                        if k2 in (inner.get('required') or []) and k2 not in required: required.append(k2)
+                else:
+                    parts.append(inner)
+                continue
+            elif c.type == 'method_definition':
+                continue
+            else:
+                continue
+            if s.get('x-sade-void'): continue
+            s = dict(s)
+            if '$ref' not in s and 'allOf' not in s:
+                s.setdefault('x-sade-evidence', [f.evidence(c, 'object-literal-property')])
+            props[name] = s
+            if name not in required: required.append(name)
+        out = {'type': 'object', 'properties': props}
+        if required: out['required'] = required
+        if any(p.get('x-sade-unknown') for p in parts):
+            out['x-sade-unknown'] = 'spread-of-unresolved-value'
+            out['description'] = 'Object includes spread properties whose shape is not determinable from source.'
+        return out
+
+    def binding_frame(self, b, frame):
+        return frame if b.file is frame.file else Frame(b.file, None, Ctx(b.file, {}))
+
+    def infer_identifier(self, node, frame, depth):
+        f = frame.file
+        name = text(node, f.src)
+        if name in frame.subst:
+            n2, fr2 = frame.subst[name]
+            return self.infer(n2, fr2, depth + 1)
+        if name == 'undefined': return {'x-sade-void': True}
+        b = self.ix.lookup(f, node, name)
+        if b is None:
+            return unknown('global ' + name)
+        if b.kind == 'var':
+            d = b.node
+            ta = d.child_by_field_name('type')
+            if ta is not None and not b.path:
+                return self.sc.ts(ta, b.file)
+            value = d.child_by_field_name('value')
+            if value is None:
+                # let x; ... x = expr
+                assigned = self.last_assignment(d, name, b.file)
+                if assigned is not None: return self.infer(assigned, self.binding_frame(b, frame), depth + 1)
+                return unknown('declared-without-value ' + name)
+            fr = self.binding_frame(b, frame)
+            if b.path:
+                # const [a, b] = await Promise.all([...]) / const { data } = await x
+                base = self.infer(value, fr, depth + 1)
+                for p in b.path:
+                    base = self.sc.deref(base or {})
+                    if isinstance(p, int):
+                        if base.get('prefixItems') and p < len(base['prefixItems']): base = base['prefixItems'][p]
+                        elif base.get('type') == 'array': base = base.get('items') or {}
+                        else: return unknown('destructured-element')
+                    elif p == '...':
+                        return base
+                    else:
+                        if p in (base.get('properties') or {}): base = base['properties'][p]
+                        else:
+                            # destructured from req.body etc.
+                            return unknown('destructured-property ' + p)
+                return base
+            if value.type in ('arrow_function', 'function_expression'): return unknown('function-value')
+            return self.infer(value, fr, depth + 1)
+        if b.kind == 'param':
+            fn = b.node
+            # callback parameter: .then(x => ...), .map(x => ...), Model.find({}, (err, docs) => ...)
+            p = fn.parent
+            if p is not None and p.type == 'arguments':
+                call = p.parent
+                callee = call.child_by_field_name('function') if call is not None else None
+                if callee is not None and callee.type == 'member_expression':
+                    prop = text(callee.child_by_field_name('property'), b.file.src)
+                    obj = callee.child_by_field_name('object')
+                    if prop == 'then' and b.index == 0:
+                        return self.infer(obj, self.binding_frame(b, frame), depth + 1)
+                    if prop in ('map', 'forEach', 'filter', 'find', 'some', 'every', 'flatMap') and b.index == 0:
+                        arr = self.sc.deref(self.infer(obj, self.binding_frame(b, frame), depth + 1) or {})
+                        return arr.get('items') or unknown('array-item')
+                    if b.index == 1 and len(self.ev.args_of(call)) >= 1 and self.ev.args_of(call)[-1] == fn:
+                        # node-style callback: Model.findById(id, (err, doc) => ...)
+                        shape = self.model_call_shape(call, self.binding_frame(b, frame), depth)
+                        if shape is not None: return shape
+            # typed parameter
+            for i, pattern, tnode, default, decs in param_patterns(fn):
+                if i == b.index and tnode is not None and not b.path:
+                    return self.sc.ts(tnode, b.file)
+            if frame.parent is not None and fn == frame.func:
+                pass
+            return unknown('parameter ' + name)
+        if b.kind in ('decl', 'import'):
+            v = self.ev.binding_value(b, name, frame.ctx if b.file is f else Ctx(b.file, {}))
+            return self.value_shape(v, depth)
+        if b.kind == 'loop':
+            loop = b.node
+            right = loop.child_by_field_name('right')
+            arr = self.sc.deref(self.infer(right, self.binding_frame(b, frame), depth + 1) or {})
+            return arr.get('items') or unknown('loop-item')
+        return unknown('binding ' + b.kind)
+
+    def last_assignment(self, d, name, f):
+        scope = d.parent.parent if d.parent is not None else None
+        found = None
+        stack = [scope] if scope is not None else []
+        while stack:
+            n = stack.pop()
+            if n.type == 'assignment_expression':
+                left = n.child_by_field_name('left')
+                if left is not None and left.type == 'identifier' and text(left, f.src) == name:
+                    found = n.child_by_field_name('right')
+            stack.extend(reversed(n.named_children))
+        return found
+
+    def value_shape(self, v, depth):
+        v = self.ev.deref(v)
+        if isinstance(v, Const):
+            x = v.value
+            if isinstance(x, bool): return {'type': 'boolean'}
+            if isinstance(x, int): return {'type': 'integer'}
+            if isinstance(x, float): return {'type': 'number'}
+            if isinstance(x, str): return {'type': 'string'}
+            return {'type': 'null'}
+        if isinstance(v, ObjV) and v.node is not None and v.node.type == 'object':
+            return self.infer_object(v.node, Frame(v.file, None, v.ctx or Ctx(v.file, {})), depth + 1)
+        if isinstance(v, ArrV) and v.node is not None:
+            return self.infer(v.node, Frame(v.file if hasattr(v, 'file') else None, None, Ctx(None, {})), depth + 1) if False else {'type': 'array'}
+        if isinstance(v, CallV):
+            return self.infer(v.node, Frame(v.file, None, v.ctx), depth + 1)
+        if isinstance(v, InstV) and isinstance(v.cls, ClassV):
+            return self.sc.class_ref(v.cls.node, v.cls.file)
+        return unknown('value ' + type(v).__name__)
+
+    def infer_member(self, node, frame, depth):
+        f = frame.file
+        obj = node.child_by_field_name('object')
+        prop_node = node.child_by_field_name('property') or node.child_by_field_name('index')
+        prop = string_value(prop_node, f.src) if prop_node is not None and prop_node.type == 'string' else text(prop_node, f.src)
+        names = self.req_root(node, frame)
+        if names is not None:
+            if names and names[0] == 'body' and len(names) == 1: return unknown('request-body-echo', 'Echoes the request body.')
+            if len(names) == 2 and names[0] == 'file' and names[1] in MULTER_FILE: return dict(MULTER_FILE[names[1]])
+            facts = self.frame_facts(frame)
+            if facts is not None and len(names) == 2:
+                if names[0] == 'body':
+                    for s0, _, _ in facts.body_schemas:
+                        ps = (self.sc.deref(s0).get('properties') or {}).get(names[1])
+                        if ps: return ps
+                    bf = facts.body_fields.get(names[1])
+                    if bf and bf[0] and not bf[0].get('x-sade-unknown'): return bf[0]
+                where = REQ_LOCATIONS.get(names[0])
+                p = facts.params.get((where, names[1] if where != 'header' else names[1].lower())) if where else None
+                if p: return p['schema']
+            return {'type': 'string'} if names and names[0] in ('params', 'query', 'headers') else unknown('request-value')
+        if prop == 'length': return {'type': 'integer'}
+        if prop in ('message', 'name', 'stack') and obj.type == 'identifier':
+            b = self.ix.lookup(f, obj, text(obj, f.src))
+            if b is not None and (b.kind == 'catch' or (b.kind == 'param' and re.fullmatch(r'(err|error|e|ex|exception)', text(obj, f.src)))):
+                return {'type': 'string', 'x-sade-origin': 'Error.' + prop}
+        if obj.type == 'this' or (obj.type == 'member_expression' and text(obj, f.src).startswith('this.')):
+            v = self.ev.ev(node, frame.ctx)
+            if not is_unknown(v) and not isinstance(v, MemberV): return self.value_shape(v, depth)
+        base = self.sc.deref(self.infer(obj, frame, depth + 1) or {})
+        props = base.get('properties') or {}
+        if prop in props: return props[prop]
+        if base.get('format') == 'binary' and prop in MULTER_FILE: return dict(MULTER_FILE[prop])
+        if base.get('x-sade-model') and prop in ('dataValues', '_doc'): return base
+        if 'x-sade-unknown' in base or not base:
+            v = self.ev.ev(node, frame.ctx)
+            if isinstance(v, (Const, ObjV)): return self.value_shape(v, depth)
+            return unknown('member ' + text(node, f.src)[:60])
+        return unknown('member ' + prop + ' not in inferred shape')
+
+    def infer_call(self, node, frame, depth):
+        f = frame.file
+        src = f.src
+        fn = node.child_by_field_name('function')
+        args = self.ev.args_of(node)
+        ftext = text(fn, src)
+        last = ftext.rsplit('.', 1)[-1]
+        if ftext in ('String',) or last in STRING_METHODS or (last == 'sign' and 'jwt' in ftext.lower()) or \
+                (last in ('hash', 'hashSync') and 'bcrypt' in ftext.lower()):
+            return {'type': 'string'}
+        if last == 'toISOString' or ftext in ('dayjs().format', 'moment().format'): return {'type': 'string', 'format': 'date-time'}
+        if ftext in ('Number', 'parseFloat', 'Math.round', 'Math.floor', 'Math.ceil', 'Math.max', 'Math.min', 'Math.abs'):
+            return {'type': 'number'} if ftext in ('Number', 'parseFloat') else {'type': 'integer'} if ftext in ('Math.round', 'Math.floor', 'Math.ceil') else {'type': 'number'}
+        if ftext in ('parseInt', 'Date.now'): return {'type': 'integer'}
+        if ftext in ('Boolean',): return {'type': 'boolean'}
+        if ftext in ('JSON.stringify',): return {'type': 'string'}
+        if ftext in ('Object.keys',): return {'type': 'array', 'items': {'type': 'string'}}
+        if ftext in ('Object.assign',) and args:
+            parts = [self.sc.deref(self.infer(a, frame, depth + 1) or {}) for a in args]
+            return merge_object([p for p in parts if p.get('properties')]) if any(p.get('properties') for p in parts) else unknown('object-assign')
+        if ftext in ('Promise.all', 'Promise.allSettled') and args and args[0].type == 'array':
+            items = [self.infer(c, frame, depth + 1) for c in args[0].named_children]
+            return {'type': 'array', 'prefixItems': items}
+        if ftext in ('Promise.resolve',) and args: return self.infer(args[0], frame, depth + 1)
+        if ftext in ('Array.from',) and args: return {'type': 'array'}
+        if last in ('uuid', 'v4', 'uuidv4', 'randomUUID'): return {'type': 'string', 'format': 'uuid'}
+        if fn.type == 'member_expression':
+            obj = fn.child_by_field_name('object')
+            if obj.type == 'identifier' and (text(obj, src) in frame.req or frame.aliases.get(text(obj, src)) in ('get', 'header')) and last in ('get', 'header'):
+                return {'type': 'string'}
+            if last == 'array' and obj.type == 'call_expression' and text(obj.child_by_field_name('function'), src).endswith('validationResult'):
+                return dict(EXPRESS_VALIDATOR_ERRORS)
+            if last == 'array' and obj.type == 'identifier':
+                b = self.ix.lookup(f, obj, text(obj, src))
+                val = b.node.child_by_field_name('value') if b is not None and b.kind == 'var' else None
+                if val is not None and val.type == 'call_expression' and text(val.child_by_field_name('function'), b.file.src).endswith('validationResult'):
+                    return dict(EXPRESS_VALIDATOR_ERRORS)
+            if last in ('toJSON', 'toObject', 'get', 'lean', 'exec', 'populate', 'select', 'sort', 'limit', 'skip', 'orFail', 'then') and \
+                    not (last == 'get' and args and string_value(args[0], src) not in (None,) and not text(args[0], src).startswith('{')):
+                shape = self.model_call_shape(node, frame, depth)
+                if shape is not None: return shape
+                return self.infer(obj, frame, depth + 1)
+            if last in ('map', 'flatMap') and args:
+                cb = args[0]
+                if cb.type in ('arrow_function', 'function_expression'):
+                    body = cb.child_by_field_name('body')
+                    rets = self.return_exprs(cb)
+                    item = self.union([self.infer(r, frame, depth + 1) for r in rets]) if rets else unknown('map-callback')
+                    return {'type': 'array', 'items': item}
+                return {'type': 'array'}
+            if last in ('filter', 'sort', 'slice', 'reverse', 'concat', 'splice'):
+                return self.infer(obj, frame, depth + 1)
+            if last in ('find', 'pop', 'shift', 'at') and not self.model_value(obj, frame):
+                arr = self.sc.deref(self.infer(obj, frame, depth + 1) or {})
+                if arr.get('type') == 'array': return arr.get('items') or {}
+            if last in ('includes', 'some', 'every', 'has', 'startsWith', 'endsWith', 'test'): return {'type': 'boolean'}
+            if last in ('reduce',): return unknown('reduce-result')
+            shape = self.model_call_shape(node, frame, depth)
+            if shape is not None: return shape
+        callee = self.ev.deref(self.ev.ev(fn, frame.ctx))
+        if isinstance(callee, FuncV):
+            return self.function_result(callee, args, frame, depth)
+        if isinstance(callee, MemberV) and isinstance(callee.base, InstV):
+            m = self.ev.inst_member(callee.base, callee.prop, None)
+            if isinstance(m, FuncV): return self.function_result(m, args, frame, depth)
+        if isinstance(callee, ExtV):
+            return unknown('external-call ' + ftext[:60], 'Value returned by external function `' + ftext[:60] + '` is not determinable from source.')
+        return unknown('call ' + ftext[:60], 'Value returned by `' + ftext[:60] + '` is not determinable from source.')
+
+    def function_result(self, fv, args, frame, depth):
+        rt = fv.node.child_by_field_name('return_type')
+        if rt is not None:
+            s = self.sc.ts(rt, fv.file)
+            if not s.get('x-sade-unknown') and not s.get('x-sade-void'): return s
+        if depth > 5: return unknown('call-depth-limit')
+        sub = Frame(fv.file, fv.node, Ctx(fv.file, dict(fv.env), fv.this, 1), parent=frame, depth=frame.depth + 1)
+        for i, pattern, tnode, default, decs in param_patterns(fv.node):
+            if pattern is not None and pattern.type == 'identifier' and i < len(args):
+                sub.subst[text(pattern, fv.file.src)] = (args[i], frame)
+        rets = self.return_exprs(fv.node)
+        if not rets: return {'x-sade-void': True} if fv.node.child_by_field_name('body') is not None and \
+            fv.node.child_by_field_name('body').type == 'statement_block' else unknown('no-return')
+        shapes = [self.infer(r, sub, depth + 2) for r in rets[:6]]
+        known = [s for s in shapes if s and not s.get('x-sade-unknown') and not s.get('x-sade-void')]
+        return self.union(known) if known else (shapes[0] if shapes else unknown('function-result'))
+
+    def class_value(self, cls, node, frame):
+        return self.sc.class_ref(cls.node, cls.file)
+
+    # ---------- ORM model calls ----------
+    def model_value(self, node, frame):
+        """Expression -> ('mongoose'|'sequelize'|'prisma'|'typeorm'|'name', schema thunk) when it denotes a model / repository."""
+        v = self.ev.deref(self.ev.ev(node, frame.ctx))
+        return self.model_of_value(v, node, frame)
+
+    def model_of_value(self, v, node=None, frame=None):
+        sc = self.sc
+        if isinstance(v, CallV):
+            lib = sc.library_of(v)
+            if lib == 'mongoose-model': return ('mongoose', lambda: sc.mongoose_model_ref(v))
+            ft = text(v.node.child_by_field_name('function') or v.node, v.file.src) if v.node.type == 'call_expression' else ''
+            if ft.endswith('.define'):
+                args = self.ev.args_of(v.node)
+                name = string_value(args[0], v.file.src) if args else None
+                if name and name in sc.models(): return ('sequelize', sc.models()[name])
+            if ft.endswith('getRepository') or ft.endswith('getMongoRepository') or ft.endswith('getCustomRepository'):
+                args = self.ev.args_of(v.node)
+                if args:
+                    ent = self.ev.deref(self.ev.ev(args[0], v.ctx))
+                    if isinstance(ent, ClassV): return ('typeorm', lambda: sc.class_ref(ent.node, ent.file))
+            if isinstance(v.callee, CallV) is False and ft.endswith('.model') and self.ev.args_of(v.node):
+                name = string_value(self.ev.args_of(v.node)[0], v.file.src)
+                if name and name in sc.models(): return ('mongoose', sc.models()[name])
+        if isinstance(v, ClassV):
+            reg = sc.models()
+            if v.name in reg: return ('class', lambda: sc.class_ref(v.node, v.file) if self.is_decorated_model(v) else reg[v.name]())
+            sup = self.ev.superclass(v)
+            if isinstance(sup, (ExtV, MemberV, CallV)): return ('class', lambda: sc.class_ref(v.node, v.file))
+        if isinstance(v, InstV):
+            tnode = v.fields.get('__type_node__')
+            if isinstance(v.cls, ExtV) and v.cls.path and v.cls.path[-1] in ('Repository', 'Model', 'MongoRepository', 'EntityRepository', 'TreeRepository') and tnode is not None:
+                return ('mongoose' if v.cls.module == 'mongoose' else 'typeorm' if v.cls.module == 'typeorm' else v.cls.module,
+                        lambda: self.type_arg_schema(tnode, v))
+        if isinstance(v, MemberV):
+            base = v.base
+            # prisma.user / this.prisma.user
+            if sc.prisma_models and self.is_prisma(base):
+                name = sc.prisma_name(v.prop)
+                if name: return ('prisma', lambda: sc.prisma_model(name))
+            # db.User / models.User (dynamic sequelize index) -> registry by name
+            if re.fullmatch(r'[A-Z]\w*', v.prop or '') and v.prop in sc.models():
+                return ('name', sc.models()[v.prop])
+        if isinstance(v, (Unknown, ExtV)) and node is not None and node.type == 'identifier' and frame is not None:
+            name = text(node, frame.file.src)
+            if re.fullmatch(r'[A-Z]\w*', name) and name in sc.models(): return ('name', sc.models()[name])
+        if isinstance(v, Unknown) and node is not None and node.type == 'member_expression' and frame is not None:
+            prop = text(node.child_by_field_name('property'), frame.file.src)
+            if sc.prisma_models and re.search(r'prisma', text(node.child_by_field_name('object'), frame.file.src), re.I):
+                name = sc.prisma_name(prop)
+                if name: return ('prisma', lambda: sc.prisma_model(name))
+            if re.fullmatch(r'[A-Z]\w*', prop) and prop in sc.models(): return ('name', sc.models()[prop])
+        return None
+
+    def is_decorated_model(self, cls):
+        names = [decorator_parts(d, cls.file.src)[0] for d in decorators_of(cls.node)]
+        return any(n in ('Entity', 'Table', 'Schema', 'ObjectType') for n in names)
+
+    def type_arg_schema(self, tnode, inst):
+        targs = tnode.child_by_field_name('type_arguments') if tnode.type == 'generic_type' else None
+        args = [c for c in (targs.named_children if targs is not None else [])]
+        f = inst.fields.get('__type_file__')
+        if not args or f is None: return unknown('repository-entity')
+        return self.sc.ts(args[0], f)
+
+    def is_prisma(self, v):
+        if isinstance(v, InstV):
+            c = v.cls
+            if isinstance(c, ExtV) and c.module.startswith('@prisma/client'): return True
+            if isinstance(c, ClassV):
+                sup = self.ev.superclass(c)
+                if isinstance(sup, ExtV) and sup.module.startswith('@prisma/client'): return True
+                if re.search(r'prisma', c.name, re.I): return True
+        if isinstance(v, CallV) and isinstance(v.callee, ExtV) and v.callee.module.startswith('@prisma/client'): return True
+        if isinstance(v, ExtV) and ('prisma' in v.module.lower()): return True
+        if isinstance(v, MemberV) and re.search(r'prisma', v.prop or '', re.I): return True
+        if isinstance(v, Unknown): return False
+        return False
+
+    def model_call_shape(self, node, frame, depth):
+        """`Model.find(...)...exec()` -> schema with inferred confidence, or None."""
+        f = frame.file
+        calls = []
+        cur = node
+        while cur is not None and cur.type in ('call_expression', 'await_expression', 'parenthesized_expression', 'member_expression'):
+            if cur.type == 'call_expression':
+                fn = cur.child_by_field_name('function')
+                if fn is None or fn.type != 'member_expression': break
+                mname = text(fn.child_by_field_name('property'), f.src)
+                if mname in ('getRepository', 'getMongoRepository', 'getTreeRepository', 'getCustomRepository', 'model') and calls:
+                    break           # the call itself denotes the model / repository
+                calls.insert(0, (mname, self.ev.args_of(cur), cur))
+                cur = fn.child_by_field_name('object')
+            elif cur.type == 'member_expression':
+                break
+            else:
+                cur = cur.named_children[0] if cur.named_children else None
+        if not calls or cur is None: return None
+        if cur.type == 'new_expression':
+            cur = cur.child_by_field_name('constructor')
+            if cur is None: return None
+        model = self.model_value(cur, frame)
+        if model is None: return None
+        kind, thunk = model
+        primary = None
+        for name, args, n in calls:
+            if name in QUERY_PASS: continue
+            primary = (name, args, n); break
+        if primary is None: return None
+        name, args, n = primary
+        if kind == 'prisma':
+            include = select = None
+            if args:
+                o = self.ev.deref(self.ev.ev(args[0], frame.ctx))
+                if isinstance(o, ObjV):
+                    for key in ('include', 'select'):
+                        if key in o.props:
+                            sel = self.ev.deref(self.ev.obj_get(o, key))
+                            if isinstance(sel, ObjV):
+                                keys = [k for k in sel.props if not (isinstance(self.ev.obj_get(sel, k), Const) and self.ev.obj_get(sel, k).value is False)]
+                                if key == 'include': include = keys
+                                else: select = keys
+            pname = None
+            v = self.ev.deref(self.ev.ev(cur, frame.ctx))
+            if isinstance(v, MemberV): pname = self.sc.prisma_name(v.prop)
+            if pname is None and cur.type == 'member_expression':
+                pname = self.sc.prisma_name(text(cur.child_by_field_name('property'), f.src))
+            base = (self.sc.prisma_model(pname, include, select) if pname and (include or select) else thunk())
+            if name in ('findMany',): s = {'type': 'array', 'items': base}
+            elif name in PRISMA_ONE: s = base if name not in ('findUnique', 'findFirst') else nullable(base)
+            elif name in ('count',): s = {'type': 'integer'}
+            elif name in ('createMany', 'updateMany', 'deleteMany'): s = {'type': 'object', 'properties': {'count': {'type': 'integer'}}}
+            elif name in ('aggregate', 'groupBy'): s = unknown('prisma-aggregate')
+            else: return None
+            return self.inferred(s, 'prisma-client ' + name)
+        if name in MANY:
+            s = {'type': 'array', 'items': thunk()}
+        elif name in ONE or (name == 'update' and kind in ('typeorm',)):
+            s = thunk()
+        elif name in COUNTS:
+            s = {'type': 'integer'}
+        elif name == 'findAndCountAll':
+            s = {'type': 'object', 'properties': {'count': {'type': 'integer'}, 'rows': {'type': 'array', 'items': thunk()}}}
+        elif name in ('findAndCount', 'findAndCountBy'):
+            s = {'type': 'array', 'prefixItems': [{'type': 'array', 'items': thunk()}, {'type': 'integer'}]}
+        elif name == 'findOrCreate':
+            s = {'type': 'array', 'prefixItems': [thunk(), {'type': 'boolean'}]}
+        elif name in ('paginate',):
+            s = unknown('paginate-plugin-result')
+        else:
+            return None
+        return self.inferred(s, kind + ' model ' + name)
+
+    def inferred(self, s, how):
+        s = dict(s)
+        s['x-sade-confidence'] = 'inferred-from-model-call'
+        s['x-sade-inferred-from'] = how
+        return s

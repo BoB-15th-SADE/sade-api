@@ -1,0 +1,36 @@
+{
+  "run": {
+    "run_id": "run-20261107T161517Z-56f53967",
+    "finished_at": "2026-11-07T16:15:17.475250Z",
+    "input_scope": null
+  },
+  "inputs": {
+    "code": {
+      "connected": false,
+      "updated_at": null
+    },
+    "spec": {
+      "connected": false,
+      "updated_at": null
+    },
+    "log": {
+      "connected": false,
+      "updated_at": null
+    }
+  },
+  "results_stale": false,
+  "counts": {
+    "apis": 17,
+    "services": 5,
+    "sensitive_apis": 5,
+    "exposed_apis": 15,
+    "bypass_apis": 4,
+    "by_status": {
+      "documented": 10,
+      "not_in_spec": 0,
+      "shadow": 2,
+      "unknown": 5
+    },
+    "by_analysis": {}
+  }
+}

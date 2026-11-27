@@ -1,0 +1,445 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "$ref": "https://spec.openapis.org/oas/3.1/schema-base/2026-08-03"
+    }
+  ],
+  "properties": {
+    "openapi": {
+      "const": "3.1.0"
+    },
+    "x-sade": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "source_type": {
+          "enum": [
+            "code",
+            "spec"
+          ]
+        },
+        "scan": {
+          "$ref": "#/$defs/scan"
+        },
+        "repo": {
+          "$ref": "#/$defs/repo"
+        },
+        "spec": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "id",
+            "sha256"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version"
+      ],
+      "if": {
+        "properties": {
+          "source_type": {
+            "const": "spec"
+          }
+        },
+        "required": [
+          "source_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "spec"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["scan"]
+            },
+            {
+              "required": ["repo"]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "scan",
+          "repo"
+        ],
+        "not": {
+          "required": ["spec"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "paths": {
+      "patternProperties": {
+        "^/": {
+          "$ref": "#/$defs/path_extensions"
+        }
+      }
+    },
+    "webhooks": {
+      "additionalProperties": {
+        "$ref": "#/$defs/path_extensions"
+      }
+    },
+    "components": {
+      "properties": {
+        "schemas": {
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/parameter_extensions"
+          }
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/parameter_extensions"
+          }
+        },
+        "requestBodies": {
+          "additionalProperties": {
+            "$ref": "#/$defs/body_extensions"
+          }
+        },
+        "responses": {
+          "additionalProperties": {
+            "$ref": "#/$defs/response_extensions"
+          }
+        },
+        "pathItems": {
+          "additionalProperties": {
+            "$ref": "#/$defs/path_extensions"
+          }
+        },
+        "callbacks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/callback_extensions"
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "x-sade"
+  ],
+  "$defs": {
+    "source_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\r\\n]+$"
+    },
+    "issue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^(?:/(?:[^~]|~[01])*)*$"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "at",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "scan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "partial",
+            "failed"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "partial",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "issues": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "repo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "format": "uri",
+          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
+        },
+        "scan_root": {
+          "$ref": "#/$defs/source_path"
+        }
+      },
+      "required": [
+        "name",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "schema_extensions": {
+      "properties": {
+        "x-sade-unknown": {
+          "const": "unresolved"
+        },
+        "x-sade-input-name-matching": {
+          "enum": [
+            "go-json-v1-ascii",
+            "unknown",
+            "unknown-third-party-decoder"
+          ]
+        },
+        "x-sade-custom-json-unmarshal": {
+          "const": true
+        },
+        "properties": {
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "patternProperties": {
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "$defs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "dependentSchemas": {
+          "additionalProperties": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "items": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "contains": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "additionalProperties": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "unevaluatedProperties": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "unevaluatedItems": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "propertyNames": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "not": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "if": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "then": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "else": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "contentSchema": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "allOf": {
+          "items": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "anyOf": {
+          "items": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "oneOf": {
+          "items": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        },
+        "prefixItems": {
+          "items": {
+            "$ref": "#/$defs/schema_extensions"
+          }
+        }
+      }
+    },
+    "content_extensions": {
+      "additionalProperties": {
+        "properties": {
+          "schema": {
+            "$ref": "#/$defs/schema_extensions"
+          },
+          "encoding": {
+            "additionalProperties": {
+              "properties": {
+                "headers": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/parameter_extensions"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "parameter_extensions": {
+      "properties": {
+        "schema": {
+          "$ref": "#/$defs/schema_extensions"
+        },
+        "content": {
+          "$ref": "#/$defs/content_extensions"
+        }
+      }
+    },
+    "body_extensions": {
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/content_extensions"
+        }
+      }
+    },
+    "response_extensions": {
+      "properties": {
+        "content": {
+          "$ref": "#/$defs/content_extensions"
+        },
+        "headers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/parameter_extensions"
+          }
+        }
+      }
+    },
+    "callback_extensions": {
+      "patternProperties": {
+        "^(?!x-)": {
+          "$ref": "#/$defs/path_extensions"
+        }
+      }
+    },
+    "operation_extensions": {
+      "properties": {
+        "x-sade-inventory-path": {
+          "type": "string",
+          "pattern": "^/[^\\r\\n]*$"
+        },
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/parameter_extensions"
+          }
+        },
+        "requestBody": {
+          "$ref": "#/$defs/body_extensions"
+        },
+        "responses": {
+          "properties": {
+            "default": {
+              "$ref": "#/$defs/response_extensions"
+            }
+          },
+          "patternProperties": {
+            "^1-5$": {
+              "$ref": "#/$defs/response_extensions"
+            }
+          }
+        },
+        "callbacks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/callback_extensions"
+          }
+        }
+      }
+    },
+    "path_extensions": {
+      "properties": {
+        "parameters": {
+          "items": {
+            "$ref": "#/$defs/parameter_extensions"
+          }
+        }
+      },
+      "patternProperties": {
+        "^(get|put|post|delete|options|head|patch|trace)$": {
+          "$ref": "#/$defs/operation_extensions"
+        }
+      }
+    }
+  }
+}

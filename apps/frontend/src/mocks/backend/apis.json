@@ -1,0 +1,914 @@
+{
+  "items": [
+    {
+      "api_ref": "YWRtaW4tc2VydmljZTpHRVQ6L2FkbWluL2pvYnM",
+      "api_key": "admin-service:GET:/admin/jobs",
+      "service": "admin-service",
+      "method": "GET",
+      "path_template": "/admin/jobs",
+      "summary": "Batch jobs",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": false
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [],
+      "sensitive_labels": [],
+      "sensitive_state": "not_analyzed",
+      "external": "unknown",
+      "exposure": "unknown",
+      "reachable": null,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 0,
+        "last_seen": null,
+        "reason": "not_called"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": null,
+        "last_call": "not_called"
+      }
+    },
+    {
+      "api_ref": "YWRtaW4tc2VydmljZTpHRVQ6L2FkbWluL3N0YXRz",
+      "api_key": "admin-service:GET:/admin/stats",
+      "service": "admin-service",
+      "method": "GET",
+      "path_template": "/admin/stats",
+      "summary": "Usage stats",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [],
+      "sensitive_labels": [],
+      "sensitive_state": "not_analyzed",
+      "external": "unknown",
+      "exposure": "internal",
+      "reachable": null,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 4,
+        "last_seen": "2026-11-01T16:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T16:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRz",
+      "api_key": "payment-service:POST:/payments",
+      "service": "payment-service",
+      "method": "POST",
+      "path_template": "/payments",
+      "summary": "Create a payment",
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": false
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc2"
+      ],
+      "access": {
+        "auth": {
+          "spec": "declared",
+          "code": "declared",
+          "log": "unknown"
+        },
+        "auth_summary": "required",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [
+        "card_number",
+        "name",
+        "pan"
+      ],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "unknown",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 0,
+        "last_seen": null,
+        "reason": "not_called"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": null,
+        "last_call": "not_called"
+      }
+    },
+    {
+      "api_ref": "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMvaGVhbHRo",
+      "api_key": "payment-service:GET:/payments/health",
+      "service": "payment-service",
+      "method": "GET",
+      "path_template": "/payments/health",
+      "summary": null,
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc2"
+      ],
+      "access": {
+        "auth": {
+          "spec": "declared",
+          "code": "not_declared",
+          "log": "unknown"
+        },
+        "auth_summary": "mismatch",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 30,
+        "last_seen": "2026-11-01T23:59:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T23:59:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRzL3JlZnVuZA",
+      "api_key": "payment-service:POST:/payments/refund",
+      "service": "payment-service",
+      "method": "POST",
+      "path_template": "/payments/refund",
+      "summary": null,
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "status": "shadow",
+      "external_target": false,
+      "hosts": [
+        "pc2"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "value_unavailable",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 1,
+        "last_seen": "2026-11-01T10:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T10:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "cGF5bWVudC1zZXJ2aWNlOkRFTEVURTovcGF5bWVudHMve30",
+      "api_key": "payment-service:DELETE:/payments/{}",
+      "service": "payment-service",
+      "method": "DELETE",
+      "path_template": "/payments/{paymentId}",
+      "summary": null,
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": false
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc2"
+      ],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "not_declared",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "unknown",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 0,
+        "last_seen": null,
+        "reason": "not_called"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": null,
+        "last_call": "not_called"
+      }
+    },
+    {
+      "api_ref": "cGF5bWVudC1zZXJ2aWNlOkdFVDovcGF5bWVudHMve30",
+      "api_key": "payment-service:GET:/payments/{}",
+      "service": "payment-service",
+      "method": "GET",
+      "path_template": "/payments/{paymentId}",
+      "summary": "Get payment (generated)",
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc2"
+      ],
+      "access": {
+        "auth": {
+          "spec": "declared",
+          "code": "declared",
+          "log": "unknown"
+        },
+        "auth_summary": "required",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "https://pay.example.com",
+          "from": "log",
+          "calls": 2
+        },
+        {
+          "url": "http://pay.example.com",
+          "from": "log",
+          "calls": 1
+        }
+      ],
+      "sensitive_labels": [
+        "card_number"
+      ],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 4,
+        "last_seen": "2026-11-01T09:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T09:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3AvaW50ZXJuYWwvZGVidWc",
+      "api_key": "order-service:GET:/shop/internal/debug",
+      "service": "order-service",
+      "method": "GET",
+      "path_template": "/shop/internal/debug",
+      "summary": null,
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "status": "shadow",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [
+        "jwt"
+      ],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "internal",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 3,
+        "last_seen": "2026-11-01T05:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T05:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZToqOi9zaG9wL29yZGVycy9sZWdhY3kve30",
+      "api_key": "order-service:*:/shop/orders/legacy/{}",
+      "service": "order-service",
+      "method": "*",
+      "path_template": "/shop/orders/legacy/{id}",
+      "summary": null,
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "status": "unknown",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "not_declared",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 2,
+        "last_seen": "2026-11-01T03:30:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T03:30:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3Avb3JkZXJzL3t9",
+      "api_key": "order-service:GET:/shop/orders/{}",
+      "service": "order-service",
+      "method": "GET",
+      "path_template": "/shop/orders/{orderId}",
+      "summary": "Get one order (generated)",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "status": "unknown",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "not_declared",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [
+        "email"
+      ],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 12,
+        "last_seen": "2026-11-01T20:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T20:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3AvcmVwb3J0cy8yMDI0",
+      "api_key": "order-service:GET:/shop/reports/2024",
+      "service": "order-service",
+      "method": "GET",
+      "path_template": "/shop/reports/2024",
+      "summary": null,
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "status": "unknown",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 5,
+        "last_seen": "2026-11-01T20:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T20:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3AvcmVwb3J0cy97fQ",
+      "api_key": "order-service:GET:/shop/reports/{}",
+      "service": "order-service",
+      "method": "GET",
+      "path_template": "/shop/reports/{year}",
+      "summary": null,
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "status": "unknown",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 4,
+        "last_seen": "2026-11-01T22:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T22:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3Avd3AtbG9naW4ucGhw",
+      "api_key": "order-service:GET:/shop/wp-login.php",
+      "service": "order-service",
+      "method": "GET",
+      "path_template": "/shop/wp-login.php",
+      "summary": null,
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "status": "unknown",
+      "external_target": false,
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "value_unavailable",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": false,
+      "usage": {
+        "calls": 7,
+        "last_seen": "2026-11-01T07:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T07:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovdjEvdXNlcnMvMA",
+      "api_key": "user-service:GET:/v1/users/0",
+      "service": "user-service",
+      "method": "GET",
+      "path_template": "/v1/users/0",
+      "summary": "System account",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc4"
+      ],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": true,
+      "usage": {
+        "calls": 3,
+        "last_seen": "2026-11-01T11:40:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T11:40:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovdjEvdXNlcnMvbWU",
+      "api_key": "user-service:GET:/v1/users/me",
+      "service": "user-service",
+      "method": "GET",
+      "path_template": "/v1/users/me",
+      "summary": "Current user",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc4"
+      ],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "partner",
+      "reachable": true,
+      "gateway_bypass": true,
+      "usage": {
+        "calls": 5,
+        "last_seen": "2026-11-01T14:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T14:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovdjEvdXNlcnMve30",
+      "api_key": "user-service:GET:/v1/users/{}",
+      "service": "user-service",
+      "method": "GET",
+      "path_template": "/v1/users/{userId}",
+      "summary": "Get a user",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc4"
+      ],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [
+        "phone"
+      ],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "public",
+      "reachable": true,
+      "gateway_bypass": true,
+      "usage": {
+        "calls": 17,
+        "last_seen": "2026-11-01T12:00:00Z",
+        "reason": "ok"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": "2026-11-01T12:00:00Z",
+        "last_call": "called"
+      }
+    },
+    {
+      "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovdjEvdXNlcnMve30vc2Vzc2lvbnM",
+      "api_key": "user-service:GET:/v1/users/{}/sessions",
+      "service": "user-service",
+      "method": "GET",
+      "path_template": "/v1/users/{userId}/sessions",
+      "summary": null,
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": false
+      },
+      "status": "documented",
+      "external_target": false,
+      "hosts": [
+        "pc4"
+      ],
+      "access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sensitive_labels": [],
+      "sensitive_state": "analyzed",
+      "external": "public",
+      "exposure": "unknown",
+      "reachable": true,
+      "gateway_bypass": true,
+      "usage": {
+        "calls": 0,
+        "last_seen": null,
+        "reason": "not_called"
+      },
+      "sensitive_analysis": {},
+      "history": {
+        "first_found_at": "2026-11-08T01:00:00Z",
+        "last_found_at": "2026-11-08T01:00:00Z",
+        "first_called_at": null,
+        "last_called_at": null,
+        "last_call": "not_called"
+      }
+    }
+  ],
+  "next_cursor": null,
+  "total": 17
+}

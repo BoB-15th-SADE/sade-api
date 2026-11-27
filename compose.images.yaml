@@ -1,0 +1,24 @@
+# Run the app images CI built (.github/workflows/sade-v2-images.yml) instead of building them on this PC, so everyone
+# runs the same build. Vector, nginx config and migrations still come from this checkout: check out the same branch.
+#   git switch <branch> && git pull
+#   docker compose -f compose.yaml -f compose.images.yaml pull
+#   docker compose -f compose.yaml -f compose.images.yaml up -d      (no --build: that would build locally again)
+# SADE_IMAGE_TAG: main (default, the newest main), a release tag (v2.0.0) or one commit (sha-<short>).
+# Private packages: docker login ghcr.io with a GitHub token that has read:packages.
+services:
+  frontend:
+    image: ghcr.io/bob-15th-sade/sade-frontend:${SADE_IMAGE_TAG:-main}
+    pull_policy: always
+  backend:
+    image: ghcr.io/bob-15th-sade/sade-backend:${SADE_IMAGE_TAG:-main}
+    pull_policy: always
+  code-worker:
+    image: ghcr.io/bob-15th-sade/sade-code-worker:${SADE_IMAGE_TAG:-main}
+    pull_policy: always
+  analysis-worker:
+    image: ghcr.io/bob-15th-sade/sade-analysis-worker:${SADE_IMAGE_TAG:-main}
+    pull_policy: always
+  # Makes the syslog certificate with the backend image's openssl (compose.yaml), so nothing is downloaded at start.
+  syslog-certs:
+    image: ghcr.io/bob-15th-sade/sade-backend:${SADE_IMAGE_TAG:-main}
+    pull_policy: always

@@ -1,0 +1,219 @@
+// The API details tabs, shared by the API details page and the Inventory side panel so both show the same
+// content (11-11). `narrow` fits the panel.
+import { useState, type ReactNode } from 'react';
+import type { ApiDetail } from '../../api/types';
+import { useSaveApiOwners, useStatus } from '../../api/hooks';
+import { KeyValue, KeyValueList, Section } from '../../components/section';
+import { NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
+import { useLang } from '../../i18n/i18n';
+import { ACCESS_SCOPE, ANALYSIS_LOOK, EXPOSURE_FROM, STATUS } from '../inventory/display';
+import { analysisState } from '../../api/analysis';
+import { LookText, SourceBadges } from '../inventory/look';
+import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
+import { useInventoryT } from '../inventory/words';
+import { AccessRules, Findings, SensitiveValue, SpecMatch } from './parts';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { PriorityManagement } from './priority';
+import { codeFileUrl } from './code-link';
+
+export type DetailTab = 'overview' | 'fields' | 'manage';
+// Each tab answers one question. Summary: what is this API and is it a concern now. Fields: what data it carries.
+// Priority Evidence: why it has its grade.
+export const DETAIL_TABS: { id: DetailTab; label: string }[] = [
+  { id: 'overview', label: 'Summary' },
+  { id: 'fields', label: 'Fields' },
+  { id: 'manage', label: 'Priority Evidence' },
+];
+
+const mono = 'font-mono';
+
+function Fact({ label, children, action }: { label: string; children: ReactNode; action?: ReactNode }) {
+  const t = useInventoryT();
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5 border-line px-4 py-3" data-fact={label}>
+      <span className="flex items-center justify-between gap-2 text-[13px] text-muted-foreground">{t(label)}{action}</span>
+      <div className="min-w-0 text-[14.5px] [overflow-wrap:anywhere]">{children}</div>
+    </div>
+  );
+}
+
+// The five answers a reviewer looks for first, each in its own box.
+function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailTab) => void; narrow?: boolean }) {
+  const t = useInventoryT();
+  const reasons = api.priority?.matched_rules ?? [];
+  const scopeFrom = api.exposure_from.map(e => t(EXPOSURE_FROM[e])).join(', ');
+  return (
+    <div className={cn('grid border border-line bg-card [&>*]:border-line', narrow
+      ? 'grid-cols-2 [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b'
+      : 'grid-cols-4 [&>*:not(:last-child)]:border-r max-[1100px]:grid-cols-2 max-[1100px]:[&>*:nth-child(2)]:border-r-0 max-[1100px]:[&>*:nth-child(-n+2)]:border-b')} aria-label={t('Key Facts')}>
+      <Fact label="Management Priority" action={<button type="button" className="text-[13px] text-primary-text hover:underline" onClick={() => onTab('manage')}>{t('Why')}</button>}>
+        <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{t(PRIORITY_REASON[r])}</span>)}</span>
+      </Fact>
+      <Fact label="Access Scope">
+        <LookText look={ACCESS_SCOPE[api.external]} />
+        {scopeFrom && <div className="mt-0.5 text-[13px] text-muted-foreground">{scopeFrom}</div>}
+      </Fact>
+      <Fact label="Sensitive Data">{api.sensitive_labels.length || analysisState(api) === 'completed' ? <SensitiveValue api={api} />
+        : <NoValue why={ANALYSIS_LOOK[analysisState(api)].hint ?? 'Not analysed yet'} />}</Fact>
+      <Fact label="Calls">
+        <span className="tabular-nums">{api.usage.reason === 'ok' ? t('{n} calls', { n: api.usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY[api.usage.reason].label)}</span>
+        {api.usage.last_seen && <div className="mt-0.5 text-[13px] text-muted-foreground">{t('Last')}: <Time value={api.usage.last_seen} why="Not recorded" /></div>}
+      </Fact>
+    </div>
+  );
+}
+
+const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
+
+// The confirmed owners, from CODEOWNERS or changed by a person; a person's change outlives later scans.
+// Only the latest analysis can be changed.
+function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
+  const t = useInventoryT();
+  const [editing, setEditing] = useState(false), [draft, setDraft] = useState('');
+  const save = useSaveApiOwners(runId ?? '', api.api_ref);
+  const latest = useStatus(null);
+  const assignment = api.owner_assignment;
+  const historical = !runId || (!!latest.data?.run && latest.data.run.run_id !== runId);
+  const done = { onSuccess: () => setEditing(false) };
+  if (editing) return (
+    <form className="flex flex-col gap-2" onSubmit={event => {
+      event.preventDefault();
+      const owners = [...new Set(draft.split(/[,\n]/).map(value => value.trim()).filter(Boolean))];
+      save.mutate({ mode: 'manual', owners, baseVersion: assignment.version }, done);
+    }}>
+      <label className="text-[13.5px] text-muted-foreground" htmlFor="api-owner-handles">{t('Owner handles (comma separated)')}</label>
+      <Input id="api-owner-handles" value={draft} onChange={event => setDraft(event.target.value)} disabled={save.isPending} placeholder="@org/team, @person" />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={save.isPending}>{t('Save')}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => setEditing(false)}>{t('Cancel')}</Button>
+        {assignment.source === 'manual' && <Button type="button" variant="outline" size="sm" disabled={save.isPending}
+          onClick={() => save.mutate({ mode: 'codeowners', owners: [], baseVersion: assignment.version }, done)}>{t('Return to CODEOWNERS')}</Button>}
+      </div>
+      {save.isError && <p role="alert" className="text-[13.5px] text-danger">{save.error.message}</p>}
+    </form>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {assignment.owners.length ? <span className={mono}>{assignment.owners.join(', ')}</span> : <span className="text-muted-foreground">{t('No assigned owner')}</span>}
+      {(assignment.owners.length > 0 || assignment.source === 'manual') && <span className="text-[13px] text-muted-foreground">
+        {t(assignment.source === 'manual' ? 'Manually changed' : 'Automatically assigned from CODEOWNERS')}</span>}
+      <Button variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
+        title={historical ? t('Open the latest analysis to change the owner.') : undefined}
+        onClick={() => { setDraft(assignment.owners.join(', ')); setEditing(true); save.reset(); }}>{t('Change Owner')}</Button>
+    </div>
+  );
+}
+
+// Where the API lives and who looks after it; code facts sit here so no tab holds only "not in code".
+function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
+  const t = useInventoryT();
+  const { lang } = useLang();
+  const code = api.code;
+  const location = code?.file ? `${code.file}${code.line != null ? `:${code.line}` : ''}` : null;
+  const fileUrl = code ? codeFileUrl(code) : null;
+  const statuses = Object.entries(api.usage.status_counts).sort(([a], [b]) => a.localeCompare(b));
+  const date = (at: string) => new Intl.DateTimeFormat(lang === 'ko' ? 'ko-KR' : 'en-US', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(at));
+  return (
+    <Section title={t('Basic Info')}>
+      <KeyValueList lined>
+        <KeyValue label={t('Service')} className={mono}>{api.service}</KeyValue>
+        {api.hosts.length > 0 && <KeyValue label={t('Server')} className={mono}>{api.hosts.join(', ')}</KeyValue>}
+        <KeyValue label={t('Source')}><SourceBadges sources={api.sources} /></KeyValue>
+        <KeyValue label={t('Spec Status')}><LookText look={STATUS[api.status]} /></KeyValue>
+        <KeyValue label={t('Owners')}><Owners api={api} runId={runId} /></KeyValue>
+        {code && <KeyValue label={t('File')} className={mono}>{location && fileUrl
+          ? <a className="underline decoration-input underline-offset-[3px] hover:decoration-foreground" href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
+          : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
+        {code?.library && <KeyValue label={t('Library mapping')}>
+          <span className={mono}>{code.library.archive}</span>
+          <div className="text-sm text-muted-foreground">{t('From the supplied build mapping snapshot')}</div>
+          {code.library.build_sha256 && <div className="mt-1 text-xs text-muted-foreground">
+            {t('Build SHA-256')} <span className={mono} title={code.library.build_sha256}>{code.library.build_sha256.slice(0, 12)}</span>
+          </div>}
+          {!!code.library.captures?.length && <ul className="mb-0 mt-2 grid list-none gap-2 p-0">
+            {code.library.captures.map((capture, index) => (
+              <li key={index} className="text-sm">
+                {[capture.profile, capture.environment, capture.deployment_version].filter(Boolean).join(', ') || t('Unlabeled capture')}
+                {capture.observation ? <div className="text-muted-foreground">
+                  {t('Matching deployment logs')} {capture.observation.log_entries.toLocaleString()}, {date(capture.observation.first_seen)} ~ {date(capture.observation.last_seen)}
+                </div> : capture.deployment_version && capture.environment && <div className="text-muted-foreground">{t('No observation attached to this build.')}</div>}
+              </li>
+            ))}
+          </ul>}
+          {code.library.revision_match !== 'match' && (
+            <div className="text-sm text-muted-foreground">{t('Build revision needs verification against this scan.')}</div>
+          )}
+        </KeyValue>}
+        {code?.privacy_taint && <KeyValue label={t('Personal data flow')}>
+          {code.privacy_taint.findings.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {code.privacy_taint.findings.map(({ source, sink }) => (
+                <li key={JSON.stringify([source.field, source.file, source.line, sink.kind, sink.file, sink.line])}>
+                  <span className={mono}>{source.field}</span>
+                  <span className="ml-2">{t({ log: 'May reach a log message', response: 'May reach the API response',
+                    database: 'May reach a database write', http: 'May reach an outbound HTTP call' }[sink.kind])}</span>
+                  <div className="font-mono text-xs text-muted-foreground">{sink.file}:{sink.line}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {code.privacy_taint.status === 'partial' && (
+            <div className="text-sm text-muted-foreground">{t('Some value paths need further review.')}</div>
+          )}
+          {code.privacy_taint.status === 'complete' && !code.privacy_taint.findings.length && (
+            <div className="text-sm text-muted-foreground">{t('No personal data flow found in the checked scope.')}</div>
+          )}
+          {code.privacy_taint.status === 'not_analyzed' && (
+            <div className="text-sm text-muted-foreground">{t('No supported personal data input to trace.')}</div>
+          )}
+        </KeyValue>}
+        {code && <KeyValue label={t('Access Rules')}><AccessRules access={code.access} /></KeyValue>}
+        {code && code.db_access.length > 0 && <KeyValue label={t('Database Access')}>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">{code.db_access.map((d, i) => <li key={d.database ?? i}>
+            <span className={mono}>{d.database ?? t('Database not identified')}</span>
+            {d.operation && <span className="ml-2 text-muted-foreground">{t(OPERATION_WORD[d.operation] ?? d.operation)}</span>}
+            {d.tables && d.tables.length > 0 && <span className="ml-2 font-mono text-[13.5px] text-muted-foreground">{d.tables.map(x => (x.schema ? `${x.schema}.${x.name}` : x.name)).join(', ')}</span>}
+          </li>)}</ul>
+        </KeyValue>}
+        {code?.last_change && <KeyValue label={t('Last Editor')}>
+          {code.last_change.author_login ? `@${code.last_change.author_login}` : <NoValue why="GitHub author account not identified" />}
+          <span className="ml-2 text-[13px] text-muted-foreground">{date(code.last_change.at)}</span>
+        </KeyValue>}
+        {api.base_urls.length > 0 && <KeyValue label={t('Base URL')} className={mono}>{api.base_urls.map(u => u.url).join(', ')}</KeyValue>}
+        {api.external_paths.length > 0 && <KeyValue label={t('External Paths')} className={mono}>{api.external_paths.map(x => x.path).join(', ')}</KeyValue>}
+        {statuses.length > 0 && <KeyValue label={t('Status Codes')} className="flex flex-wrap gap-1">{statuses.map(([status, n]) => (
+          <Tag key={status} tone={status.startsWith('2') ? 'ok' : status.startsWith('5') ? 'danger' : 'amber'}><span className={mono}>{status}</span> {n.toLocaleString('en-US')}</Tag>
+        ))}</KeyValue>}
+        {api.history.first_found_at && <KeyValue label={t('First Found')}><Time value={api.history.first_found_at} why="Not recorded" /></KeyValue>}
+      </KeyValueList>
+    </Section>
+  );
+}
+
+export function DetailOverview({ api, onTab, narrow, runId = null }: { api: ApiDetail; onTab: (tab: DetailTab) => void; narrow?: boolean; runId?: string | null }) {
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <KeyFacts api={api} onTab={onTab} narrow={narrow} />
+      <Findings api={api} />
+      {api.mismatch && api.mismatch.length > 0 && <SpecMatch api={api} />}
+      <About api={api} runId={runId} />
+    </div>
+  );
+}
+
+// Fields with how each sensitive one was found, on one tab.
+export function DetailFields({ api }: { api: ApiDetail }) {
+  return (
+    <div className="grid grid-cols-1 gap-4">
+      <FieldsTab api={api} />
+      {sensitiveFields(api).length > 0 && <SensitiveTab api={api} />}
+    </div>
+  );
+}
+
+export function DetailManage({ api, runId = null }: { api: ApiDetail; runId?: string | null }) {
+  return <PriorityManagement priority={api.priority} usage={api.usage} runId={runId} />;
+}

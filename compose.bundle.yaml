@@ -1,0 +1,28 @@
+# Offline bundle: fixed image names, so `./sade.sh bundle` can save them to one file and `./sade.sh load` can run them
+# on a server with no internet. Never pulls; the images come from the bundle (docker load).
+# SADE_VERSION is the bundle's version (the VERSION file in the bundle folder).
+services:
+  frontend:
+    image: sade-frontend:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  backend:
+    image: sade-backend:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  migrate:
+    image: sade-backend:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  syslog-certs:
+    image: sade-backend:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  code-worker:
+    image: sade-code-worker:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  analysis-worker:
+    image: sade-analysis-worker:${SADE_VERSION:?Set SADE_VERSION}
+    pull_policy: never
+  postgres:
+    pull_policy: never
+  clickhouse:
+    pull_policy: never
+  vector:
+    pull_policy: never

@@ -1,0 +1,21 @@
+# Build context is the repository root. Only what the images copy is sent.
+**
+!pyproject.toml
+!uv.lock
+!apps/
+!apps/**
+!libs/
+!libs/**
+!db/
+!db/postgres/
+!db/postgres/migrations/
+!db/postgres/migrations/**
+!deploy/
+!deploy/nginx/
+!deploy/nginx/**
+**/tests/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+**/.DS_Store

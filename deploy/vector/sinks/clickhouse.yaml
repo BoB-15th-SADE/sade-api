@@ -1,0 +1,19 @@
+# Masked rows → ClickHouse sade.logs (db/clickhouse/migrations/0001_create_logs.sql).
+type: clickhouse
+inputs:
+  - mask
+endpoint: "${SADE_CLICKHOUSE_URL:-http://clickhouse:8123}"
+database: "${CLICKHOUSE_DB}"
+table: logs
+auth:
+  strategy: basic
+  user: "${CLICKHOUSE_USER}"
+  password: "${CLICKHOUSE_PASSWORD}"
+date_time_best_effort: true
+skip_unknown_fields: true
+batch:
+  timeout_secs: 1
+# Sources wait for ClickHouse to store the rows: the CSV upload answers backend only then (backend counts the new
+# lines right after), and Kafka offsets are committed only for stored messages.
+acknowledgements:
+  enabled: true

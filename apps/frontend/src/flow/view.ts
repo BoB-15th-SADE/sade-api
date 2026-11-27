@@ -1,0 +1,110 @@
+// Turns a Flow graph into what the canvas draws: Clients, gateways, services, databases and outside
+// targets, one drawn node per Flow node and one drawn edge per Flow edge. Every mark comes from
+// contract fields. Servers are not drawn; a service's servers show in its panel and as the
+// same-server outline when it is chosen.
+import type { CodeResolution, FlowEdge, FlowEdgeKind, FlowNode, FlowUnresolved } from '../api/types';
+import { gatewayServices, roleOf, topologyColumns, type NodeRole } from './grouping';
+
+export type UnresolvedByKind = Partial<Record<FlowEdgeKind, number>>;
+
+export interface ViewNode {
+  id: string;
+  node: FlowNode;
+  role: NodeRole;
+  // A service or gateway with sensitive APIs.
+  sensitive: boolean;
+  // Public: the node's own `exposed` (result_flow.json), never worked out from the lines drawn.
+  exposed: boolean;
+  unresolved: UnresolvedByKind;
+  column: number;
+  component: string;
+  // Local presentation metadata. Members and their evidence remain original objects.
+  externalGroup?: { members: FlowNode[]; internalEdges: FlowEdge[] };
+}
+
+export interface ViewEdge {
+  id: string;
+  source: string;
+  target: string;
+  // The Flow edges this line stands for. One part = a plain edge.
+  parts: FlowEdge[];
+  merged: boolean;
+  kinds: FlowEdgeKind[];
+  code: CodeResolution;
+  observed: boolean;
+  count: number;
+  externalGroup?: boolean;
+  callsUnknown?: boolean;
+}
+
+export interface FlowView {
+  nodes: ViewNode[];
+  edges: ViewEdge[];
+}
+
+const CODE_RANK = { resolved: 2, candidate: 1 } as const;
+const codeRank = (c: CodeResolution) => (c === null ? 0 : CODE_RANK[c]);
+
+// The surest code value wins: resolved > candidate > null (logs only).
+export function strongestCode(codes: readonly CodeResolution[]): CodeResolution {
+  return codes.reduce<CodeResolution>((best, c) => (codeRank(c) > codeRank(best) ? c : best), null);
+}
+
+// Several Flow edges read as one (a drawn line between two nodes, for the line panel).
+export function mergeEdges(id: string, source: string, target: string, parts: FlowEdge[]): ViewEdge {
+  return {
+    id,
+    source,
+    target,
+    parts,
+    merged: true,
+    kinds: [...new Set(parts.map(p => p.kind))],
+    code: strongestCode(parts.map(p => p.code)),
+    observed: parts.some(p => p.observed),
+    count: parts.reduce((sum, p) => sum + p.count, 0),
+  };
+}
+
+const plainEdge = (e: FlowEdge): ViewEdge => ({ ...mergeEdges(e.id, e.source, e.target, [e]), merged: false });
+
+export function unresolvedByNode(unresolved: readonly FlowUnresolved[]): Map<string, UnresolvedByKind> {
+  const out = new Map<string, UnresolvedByKind>();
+  for (const u of unresolved) {
+    const byKind = out.get(u.from) ?? {};
+    byKind[u.kind] = (byKind[u.kind] ?? 0) + u.count;
+    out.set(u.from, byKind);
+  }
+  return out;
+}
+
+export const unresolvedTotal = (u: UnresolvedByKind | undefined) =>
+  Object.values(u ?? {}).reduce((sum, n) => sum + n, 0);
+
+interface GraphInput {
+  nodes: readonly FlowNode[];
+  edges: readonly FlowEdge[];
+  unresolved: readonly FlowUnresolved[];
+}
+
+export function buildView(graph: GraphInput): FlowView {
+  const gateways = gatewayServices(graph.edges);
+  const unresolved = unresolvedByNode(graph.unresolved);
+  const columns = topologyColumns(graph.nodes.map(n => n.id), graph.edges);
+  const nodes: ViewNode[] = graph.nodes.map(node => {
+    const role = roleOf(node, gateways);
+    return {
+      id: node.id,
+      node,
+      role,
+      // DB and outside-target sensitivity comes in a later step.
+      sensitive: node.type === 'service' && node.sensitive,
+      exposed: node.exposed,
+      unresolved: unresolved.get(node.id) ?? {},
+      ...columns.get(node.id)!,
+    };
+  });
+  const ids = new Set(nodes.map(n => n.id));
+  // One drawn edge per Flow edge (one per kind, as in the contract); an edge to itself is not drawn.
+  const edges = graph.edges.filter(e => ids.has(e.source) && ids.has(e.target) && e.source !== e.target).map(plainEdge);
+  return { nodes, edges };
+}

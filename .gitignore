@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.pyc
+
+# Runtime state written by the dashboard (regenerated after connecting sources)
+# Local backup and isolated verification workspaces for this migration.
+/state/structure-migration-20261025/
+*.db
+*.db-wal
+*.db-shm
+
+# Logs can contain raw requests, tokens and personal data
+*.log
+*.jsonl
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Local CA certificates for SIEM connections
+certs/
+
+# Local integration evidence and certificates (not product source)
+lab-runtime/
+packages/sade-request-id-spring-boot/target/
+
+# Python environments and tool caches
+.venv/
+.pytest_cache/
+
+# Generated test and benchmark results
+/output/
+test-results/
+benchmark-results/
+coverage/
+htmlcov/
+.coverage*
+junit*.xml
+
+# TLS certificates and private keys (development ones are generated at first start)
+*.pem
+*.key
+*.crt
+
+# Offline bundles made by ./sade.sh bundle
+/dist/
+
+# Test caches written next to the apps (vitest), never source.
+node_modules/

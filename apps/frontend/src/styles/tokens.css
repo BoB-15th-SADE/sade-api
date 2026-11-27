@@ -1,0 +1,70 @@
+/* Design tokens of the dashboard (colors, spacing, type). Edit here. */
+@font-face{font-family:'SADE Sans';src:url('/fonts/sade-sans-variable.woff') format('woff');font-weight:45 920;font-style:normal;font-display:swap}
+:root{
+  --sade-primary:#2a7f71;
+  --sade-primary-hover:#236b5f;
+  --sade-primary-soft:#eaf5f3;
+  --sade-primary-softer:#d5ebe7;
+  --sade-primary-text:#1d6156;
+  --sade-bg:#ffffff;
+  --sade-surface:#ffffff;
+  --sade-sunk:#f1f3f4;
+  --sade-hover:#f6f7f8;
+  --sade-sel:#f0f8f7;
+  --sade-text:#141718;
+  --sade-muted:#595f62;
+  --sade-faint:#6a6f72;
+  --sade-border:#e2e5e7;
+  --sade-line:#edf0f1;
+  --sade-input:#c8cdd0;
+  --sade-get:#3b8fe0;
+  --sade-post:#1a9a6c;
+  --sade-put:#d08700;
+  --sade-patch:#2aa7a1;
+  --sade-delete:#d72c0d;
+  --sade-options:#8c9196;
+  --sade-red:#d72c0d;
+  --sade-red-bg:#fed3d1;
+  --sade-red-text:#8e1f0b;
+  --sade-amber-bg:#ffea8a;
+  --sade-amber-text:#5c4400;
+  --sade-tag-bg:#fcf0e1;
+  --sade-tag-text:#87480b;
+  --sade-blue-bg:#e0f0ff;
+  --sade-blue-text:#00527c;
+  --sade-shadow:none;
+  --sade-dw:min(50vw,820px);
+  --sade-sans:'SADE Sans','Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,'Segoe UI','Malgun Gothic',sans-serif;
+  --sade-mono:var(--sade-sans);
+  --sade-radius-small:2px;
+  --sade-radius-control:2px;
+  --sade-radius-card:3px;
+  --sade-radius-panel:4px;
+  --sade-radius-round:999px;
+  --sade-s1:4px;
+  --sade-s2:8px;
+  --sade-s3:12px;
+  --sade-s4:16px;
+  --sade-s5:24px;
+  --sade-s6:32px;
+  --sade-privacy-table-min:860px;
+  --sade-ok-bg:#e3f5f2;
+  --sade-ok-text:#1e6b5e;
+  --sade-frame:#f2f4f5;
+  --sade-accent:#2f9483;
+  --sade-sbw:228px;
+  --sade-shell-inset:8px;
+  --sade-teal:#7fbfb4;
+}
+@media(max-width:1200px){
+  :root{
+    --sade-dw:min(56vw,760px);
+    --sade-sbw:200px;
+  }
+}
+@media(max-width:900px){
+  :root{
+    --sade-dw:calc(100vw - 64px);
+    --sade-sbw:64px;
+  }
+}

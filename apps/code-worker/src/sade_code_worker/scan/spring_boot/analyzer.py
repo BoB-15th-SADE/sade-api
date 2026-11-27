@@ -1,0 +1,1890 @@
+"""Conservative Spring MVC source facts and reachable destination analysis."""
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any
+from urllib.parse import urlparse
+
+from tree_sitter import Node
+
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.spring_boot.application_context import (
+    ApplicationContext, discover_applications, mvc_json_modules,
+)
+from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
+from sade_code_worker.scan.spring_boot.call_resolution import (
+    CompilerCall, overload_candidates, plugin_calls, spring_field_candidate,
+)
+from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
+from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.spring_config import (
+    ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders,
+    resolve_config_expression, resolve_config_text, resolve_mapping_path, resolve_property,
+)
+from sade_code_worker.scan.spring_boot.java_mapping import (
+    JavaClass, JavaMethod, JavaSymbols, _PARSER, _access, _annotation_attribute,
+    _annotation_status,
+    _children, _composed_annotations, _definition_base, _enclosing_catches, _join_path,
+    _literal_strings, _mapping, _openapi_constraints, _parameters, _parse_classes,
+    _receiver_type, _resolve_class, _response, _status_values, _text, _thrown_exceptions, _walk, controller_mappings,
+    implicit_json_allowed, mapping_conditions,
+)
+from sade_code_worker.scan.spring_boot.dto_schemas import project_dto_schemas
+from sade_code_worker.scan.spring_boot.library_endpoints import LibraryEndpoints
+from sade_code_worker.scan.routing import analyze_routing
+from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFlows
+from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
+from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
+from sade_code_worker.scan.spring_boot.generated_api import generated_sources
+from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
+from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
+
+_CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
+_DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
+
+
+def _controller_kinds(clazz: JavaClass, composed: dict) -> set[str]:
+    """Controller stereotypes on the class, also through a composed annotation such as @ApiController."""
+    names = {name for name, _, _ in clazz.annotations}
+    for name in list(names):
+        names.update(meta for meta, _, _ in composed.get(name, ([], ""))[0])
+    return names & _CONTROLLERS
+
+
+@dataclass
+class ProfileContext:
+    """The resolved active profiles for one module, with their provenance."""
+    profiles: set[str]
+    unknown: bool
+    sources: list[dict]
+    explicit: bool = False
+    order: tuple[str, ...] = ()
+
+    def winners(self, facts: list[ConfigFact]) -> list[ConfigFact]:
+        """Facts that decide the value, in Spring's order: a profile's value over the default, the profile listed
+        last over earlier ones, and .properties over YAML in the same profile."""
+        applicable = facts if self.unknown else [
+            fact for fact in facts if fact.profile is None or fact.profile in self.profiles]
+        selected = [fact for fact in applicable if fact.profile is not None] or applicable
+        if len({str(fact.value) for fact in selected}) > 1 and not self.unknown:
+            rank = {name: index for index, name in enumerate(self.order)}
+            last = max((rank.get(fact.profile, -1) for fact in selected), default=-1)
+            if last >= 0:
+                selected = [fact for fact in selected if rank.get(fact.profile, -1) == last]
+            properties = [fact for fact in selected if fact.file.endswith(".properties")]
+            if properties and len({str(fact.value) for fact in selected}) > 1:
+                selected = properties
+        return selected
+
+    def select(self, facts: list[ConfigFact], env: dict[str, str | None] | None = None
+               ) -> tuple[str | None, bool]:
+        """Pick one value from facts that match the active profiles. Returns (value, known)."""
+        if not facts:
+            return "", True
+        selected = self.winners(facts)
+        if not selected:
+            return None, False
+        values = {str(fact.value) for fact in selected}
+        if len(values) != 1:
+            return None, False
+        value, okay = _resolve_placeholders(next(iter(values)), env)
+        return value, okay
+
+    def is_active(self, expression: str) -> bool | None:
+        """Evaluate a @Profile SpEL expression. True/False when known, None when unknown.
+        Only filters when profiles were explicitly configured or requested."""
+        if self.unknown or not self.explicit:
+            return None
+        return _eval_profile_expression(expression, self.profiles)
+
+
+def _eval_profile_expression(expression: str, profiles: set[str]) -> bool | None:
+    """Evaluate a Spring @Profile expression (supports !, &, | and parentheses)."""
+    expression = expression.strip()
+    if not expression:
+        return None
+    if expression.startswith("!"):
+        inner = _eval_profile_expression(expression[1:], profiles)
+        return None if inner is None else not inner
+    if expression.startswith("(") and expression.endswith(")"):
+        return _eval_profile_expression(expression[1:-1], profiles)
+    if " & " in expression:
+        parts = expression.split(" & ")
+        results = [_eval_profile_expression(part, profiles) for part in parts]
+        if None in results:
+            return None
+        return all(results)
+    if " | " in expression:
+        parts = expression.split(" | ")
+        results = [_eval_profile_expression(part, profiles) for part in parts]
+        if None in results:
+            return None
+        return any(results)
+    return expression in profiles
+
+
+def resolve_active_profiles(module: str, config: ConfigIndex, compose: ComposeIndex,
+                            requested: list[str] | set[str] | None = None) -> ProfileContext:
+    """Determine the active Spring profiles for a module.
+    requested: profiles explicitly provided by the scan request (highest priority), in activation order."""
+    service = _compose_for_module(module, compose)
+    env = service.environment if service else None
+    sources: list[dict] = []
+
+    if requested is not None:
+        order = tuple(dict.fromkeys(requested))
+        return ProfileContext(profiles=set(order), unknown=False, sources=[], explicit=True, order=order)
+
+    active: str | None = None
+    unknown = False
+    explicit = False
+
+    if service and "SPRING_PROFILES_ACTIVE" in service.environment:
+        raw_active = service.environment["SPRING_PROFILES_ACTIVE"]
+        source = service.env_sources.get("SPRING_PROFILES_ACTIVE", (service.file, service.line))
+        sources.append({"file": source[0], "line": source[1]})
+        unknown = raw_active is None
+        explicit = True
+    else:
+        declared = [fact for fact in config.values(module, "spring.profiles.active")
+                    if fact.profile is None and fact.value is not None]
+        sources.extend({"file": fact.file, "line": fact.line} for fact in declared)
+        values = {str(fact.value) for fact in declared}
+        raw_active = next(iter(values)) if len(values) == 1 else None
+        unknown = len(values) > 1
+        explicit = bool(declared)
+
+    if raw_active is not None:
+        active, okay = _resolve_placeholders(str(raw_active), env)
+        unknown = unknown or not okay
+
+    if not unknown and not active:
+        defaults = [fact for fact in config.values(module, "spring.profiles.default")
+                    if fact.profile is None and fact.value is not None]
+        sources.extend({"file": fact.file, "line": fact.line} for fact in defaults)
+        values = {str(fact.value) for fact in defaults}
+        if len(values) > 1:
+            unknown = True
+        elif values:
+            active, okay = _resolve_placeholders(next(iter(values)), env)
+            unknown = not okay
+            explicit = True
+        else:
+            active = "default"
+
+    # expand profile groups: spring.profiles.group.<name>=a,b
+    order = list(dict.fromkeys(v.strip() for v in active.split(",") if v.strip())) if active and active != "none" else []
+    if not unknown:
+        for group_name in list(order):
+            group_facts = config.values(module, f"spring.profiles.group.{group_name}")
+            for fact in group_facts:
+                if fact.profile is None and fact.value:
+                    members = [v.strip() for v in str(fact.value).split(",") if v.strip()]
+                    at = order.index(group_name) + 1
+                    order[at:at] = [m for m in members if m not in order]
+
+    return ProfileContext(profiles=set(order), unknown=unknown, sources=sources, explicit=explicit, order=tuple(order))
+
+
+def _single_setting(module: str, config: ConfigIndex, *keys: str) -> tuple[str | None, bool]:
+    """(value, known): one unconditional value of the first key that is set; ("", True) when none is."""
+    for key in keys:
+        facts = config.values(module, key)
+        if facts:
+            values = {str(fact.value) for fact in facts}
+            if len(values) != 1 or any(fact.profile for fact in facts):
+                return None, False
+            return values.pop(), True
+    return "", True
+
+
+@dataclass
+class Analysis:
+    apis: list[dict]
+    definitions: dict[str, dict]
+    nodes: dict[str, dict]
+    edges: list[dict]
+    inventory_issues: list[dict]
+    flow_issues: list[dict]
+    server_urls: dict[str, dict[str, str]] = field(default_factory=dict)
+    server_issues: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    openapi_meta: list[dict[str, Any]] = field(default_factory=list)
+    openapi_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
+    definition_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    api_history_eligible: list[bool] = field(default_factory=list)
+    routing: dict[str, Any] = field(default_factory=dict)
+    call_graph: dict[str, Any] = field(default_factory=dict)
+    privacy_flows: dict[str, Any] = field(default_factory=dict)
+    # (module, declaration, source locations, request bindings, reason) per annotated mapping: code_evidence.json
+    code_declarations: list[tuple] = field(default_factory=list)
+    classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)   # CI enrichment reads them
+    inactive_apis: list[dict] = field(default_factory=list)
+    active_profiles: dict[str, dict] = field(default_factory=dict)
+
+
+def _exception_distance(thrown: str, handled: str, owner: JavaClass,
+                        classes: dict[tuple[str, str], JavaClass]) -> int | None:
+    thrown_class = _resolve_class(classes, owner, thrown)
+    handled_class = _resolve_class(classes, owner, handled)
+    if thrown_class and handled_class and thrown_class == handled_class:
+        return 0
+    if thrown.rsplit(".", 1)[-1] == handled.rsplit(".", 1)[-1]:
+        return 0 if thrown_class is None or handled_class is None else None
+    builtin_parents = {"RuntimeException": "Exception", "Exception": "Throwable", "Error": "Throwable"}
+    distance = 0
+    current = thrown_class
+    name = thrown.rsplit(".", 1)[-1]
+    seen = set()
+    while name and name not in seen:
+        seen.add(name)
+        if name == handled.rsplit(".", 1)[-1]:
+            return distance
+        parent = current.superclass.rsplit(".", 1)[-1] if current and current.superclass else builtin_parents.get(name)
+        current = _resolve_class(classes, current, parent) if current and parent else None
+        name = parent
+        distance += 1
+    return None
+
+
+def _handler_types(method: JavaMethod) -> list[str]:
+    annotation = next((raw for name, raw, _ in method.annotations if name == "ExceptionHandler"), None)
+    if annotation is None:
+        return []
+    declared = re.findall(r"([A-Za-z_$][\w.$]*)\.class\b", annotation)
+    return declared or [type_name for _, type_name, _ in method.params]
+
+
+def _advice_applies(advice: JavaClass, controller: JavaClass) -> bool | None:
+    raw = next((raw for name, raw, _ in advice.annotations
+                if name in {"ControllerAdvice", "RestControllerAdvice"}), None)
+    if raw is None:
+        return False
+    if "(" not in raw:
+        return True
+    if any(re.search(r"\b" + key + r"\s*=", raw)
+           for key in ("assignableTypes", "basePackageClasses", "annotations")):
+        return None
+    packages = re.findall(r'"([^"\\]+)"', raw)
+    if packages and not all(re.fullmatch(r"[A-Za-z_$][\w.$]*", item) for item in packages):
+        return None
+    return any(controller.package == item or controller.package.startswith(item + ".")
+               for item in packages) if packages else True
+
+
+def _advice_order(advice: JavaClass) -> int | None:
+    for name, raw, _ in advice.annotations:
+        if name == "Order":
+            match = re.search(r"\b-?\d+\b", raw)
+            return int(match.group()) if match else None
+    return 2**31 - 1
+
+
+def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node: Node,
+                         controller: JavaClass, classes: dict[tuple[str, str], JavaClass],
+                         definitions: dict,
+                         application: ApplicationContext | None = None) -> tuple[list[dict], str | None]:
+    if thrown is None:
+        return [], "Exception type unresolved"
+    candidates = []
+    for owner in [controller, *(candidate for candidate in classes.values() if candidate != controller)]:
+        if owner == controller:
+            scope = 0
+        elif (application.scans(owner) is True if application else owner.module == controller.module) and any(
+                name in {"ControllerAdvice", "RestControllerAdvice"} for name, _, _ in owner.annotations):
+            if any(item[0] == 0 for item in candidates):
+                continue
+            applies = _advice_applies(owner, controller)
+            if applies is None:
+                return [], f"Advice applicability unresolved for {owner.name}"
+            if not applies:
+                continue
+            scope = 1
+        else:
+            continue
+        for methods in owner.methods.values():
+            for method in methods:
+                distances = [_exception_distance(thrown, handled, source_owner, classes)
+                             for handled in _handler_types(method)]
+                distances = [distance for distance in distances if distance is not None]
+                if distances:
+                    order = _advice_order(owner) if scope else -1
+                    if order is None:
+                        return [], f"Advice order unresolved for {owner.name}"
+                    candidates.append((scope, order, min(distances), owner, method))
+    if candidates:
+        candidates.sort(key=lambda item: item[:3])
+        best = candidates[0][:3]
+        selected = [item for item in candidates if item[:3] == best]
+        if len(selected) != 1:
+            return [], f"Multiple exception handlers match {thrown}"
+        _, _, _, owner, method = selected[0]
+        return _response(method, owner, classes, definitions) or [], None
+    if thrown.rsplit(".", 1)[-1] == "ResponseStatusException":
+        expression = next(iter(throw_node.named_children), None)
+        args = expression.child_by_field_name("arguments") if expression else None
+        first = args.named_children[0] if args and args.named_children else None
+        codes = _status_values(first, source_owner) if first else [None]
+        return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
+                 for code in codes], None)
+    exception_class = _resolve_class(classes, source_owner, thrown)
+    if exception_class:
+        raw = next((raw for name, raw, _ in exception_class.annotations if name == "ResponseStatus"), None)
+        if raw:
+            status = _annotation_status(raw, exception_class)
+            if status:
+                return [{"status_code": status, "headers": [], "body": {"state": "absent"}}], None
+            return [], f"Exception response status unresolved for {thrown}"
+    return [], f"No declared response mapping for {thrown}"
+
+
+def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
+    names = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile is None and f.value}
+    for service in compose.services.values():
+        if service.build_context == module and not service.profiles and service.environment.get("SPRING_APPLICATION_NAME"):
+            names.add(str(service.environment["SPRING_APPLICATION_NAME"]))
+    conditional = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile and f.value}
+    if conditional and (conditional != names):
+        return PurePosixPath(module).name if module != "." else "service"
+    if len(names) == 1:
+        return names.pop()
+    return PurePosixPath(module).name if module != "." else "service"
+
+
+def _server_for_module(module: str, service_name: str, config: ConfigIndex,
+                       compose: ComposeIndex, pctx: ProfileContext | None = None) -> tuple[dict[str, str] | None, list[dict[str, str]]]:
+    paths = []
+    sources = []
+    service = _compose_for_module(module, compose)
+    env = service.environment if service else None
+    for key, env_key in (("server.servlet.context-path", "SERVER_SERVLET_CONTEXT_PATH"),
+                         ("spring.mvc.servlet.path", "SPRING_MVC_SERVLET_PATH"),
+                         ("spring.webflux.base-path", "SPRING_WEBFLUX_BASE_PATH")):
+        facts = config.values(module, key)
+        if service and service.environment.get(env_key):
+            source_file, source_line = service.env_sources.get(env_key, (service.file, service.line))
+            facts = [ConfigFact(module, key, service.environment[env_key], source_file, source_line, None)]
+        if not facts:
+            continue
+        if pctx is not None and any(fact.profile for fact in facts):
+            value, known = pctx.select(facts, env)
+            if not known or value is None:
+                return None, [{"code": "SERVER_PATH_UNRESOLVED", "at": "/servers",
+                               "detail": f"Multiple or conditional {key} values for {service_name}"}]
+            if value and not value.startswith("/"):
+                return None, [{"code": "SERVER_PATH_UNRESOLVED", "at": "/servers",
+                               "detail": f"Cannot resolve {key} for {service_name}"}]
+            paths.append(value.rstrip("/"))
+            selected = [fact for fact in facts if fact.profile is not None and fact.profile in pctx.profiles]
+            sources.append(f"{(selected or facts)[0].file}:{(selected or facts)[0].line}")
+            continue
+        values = {str(fact.value) for fact in facts}
+        if len(values) != 1 or any(fact.profile for fact in facts):
+            return None, [{"code": "SERVER_PATH_UNRESOLVED", "at": "/servers",
+                           "detail": f"Multiple or conditional {key} values for {service_name}"}]
+        value, resolved = _resolve_placeholders(str(facts[0].value), env)
+        if not resolved or value is None or (value and not value.startswith("/")):
+            return None, [{"code": "SERVER_PATH_UNRESOLVED", "at": "/servers",
+                           "detail": f"Cannot resolve {key} for {service_name}"}]
+        paths.append(value.rstrip("/"))
+        sources.append(f"{facts[0].file}:{facts[0].line}")
+    if not paths:
+        return None, []
+    return {"url": "".join(paths) or "/", "description": "Declared in " + ", ".join(sources)}, []
+
+
+def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
+              application_modules: set[str] | None = None,
+              datasource_name: str | None = None,
+              pctx: ProfileContext | None = None) -> tuple[list[dict], list[dict], bool]:
+    service = _compose_for_module(module, compose)
+    env = service.environment if service else None
+    if pctx is None:
+        pctx = resolve_active_profiles(module, config, compose)
+    profile_sources = list(pctx.sources)
+    profile_unknown = pctx.unknown
+    profiles = pctx.profiles
+    source_modules = sorted(application_modules or {module})
+    all_facts = [fact for source_module in source_modules for fact in config.facts
+                 if fact.module == source_module]
+    dynamic = {}
+    for fact in all_facts:
+        match = re.fullmatch(r"spring\.datasource\.dynamic\.datasource\.([^.]+)\.url", fact.key)
+        if match:
+            dynamic.setdefault(match.group(1), []).append(fact)
+    selected_names: list[str | None]
+    selection_known = True
+    primary_sources: list[dict] = []
+    if datasource_name == "*":
+        selected_names = sorted(dynamic) if dynamic else [None]
+        selection_known = False
+    elif datasource_name is not None:
+        if datasource_name not in dynamic:
+            return [], profile_sources, False
+        selected_names = [datasource_name]
+    elif dynamic:
+        primary_facts = [fact for fact in all_facts
+                         if fact.key == "spring.datasource.dynamic.primary"
+                         and (profile_unknown or fact.profile is None or fact.profile in profiles)]
+        profile_primary = [fact for fact in primary_facts if fact.profile is not None]
+        selected_primary = primary_facts if profile_unknown else (profile_primary or primary_facts)
+        primary_sources = [{"file": fact.file, "line": fact.line} for fact in selected_primary]
+        primary = set()
+        primary_unknown = False
+        for fact in selected_primary:
+            value, okay = _resolve_placeholders(str(fact.value), env)
+            if okay and value is not None:
+                primary.add(value)
+            else:
+                primary_unknown = True
+        if len(primary) == 1 and not primary_unknown and not profile_unknown:
+            selected = next(iter(primary))
+            if selected not in dynamic:
+                return [], primary_sources, False
+            selected_names = [selected]
+        elif not primary and not primary_unknown and len(dynamic) == 1:
+            selected_names = [next(iter(dynamic))]
+        else:
+            selected_names = sorted(dynamic)
+            selection_known = False
+    else:
+        selected_names = [None]
+    sources = [*profile_sources, *primary_sources]
+    candidates: dict[tuple, dict] = {}
+    all_known = selection_known
+    has_facts = False
+    for selected in selected_names:
+        facts = (dynamic[selected] if selected is not None else
+                 [fact for fact in all_facts if fact.key == "spring.datasource.url"])
+        override_key = ("SPRING_DATASOURCE_DYNAMIC_DATASOURCE_" + re.sub(
+            r"([a-z0-9])([A-Z])", r"\1_\2", selected).upper().replace("-", "_") + "_URL"
+            if selected is not None else "SPRING_DATASOURCE_URL")
+        direct_override = bool(service and service.environment.get(override_key))
+        if direct_override and service:
+            source = service.env_sources.get(override_key, (service.file, service.line))
+            facts = [ConfigFact(module, facts[0].key if facts else "spring.datasource.url",
+                                service.environment[override_key], source[0], source[1], None)]
+        if not facts:
+            continue
+        has_facts = True
+        sources.extend({"file": fact.file, "line": fact.line} for fact in facts)
+        if profile_unknown and not direct_override:
+            applicable = facts
+            all_known = False
+        else:
+            applicable = [fact for fact in facts if fact.profile is None or fact.profile in profiles]
+            conditional = [fact for fact in applicable if fact.profile is not None]
+            if conditional:
+                applicable = conditional
+        if not applicable:
+            all_known = False
+        for fact in applicable:
+            evidence = [{"file": fact.file, "line": fact.line}, *profile_sources, *primary_sources]
+            if service:
+                evidence.append({"file": service.file, "line": service.line})
+                for key in re.findall(r"\$\{([^}:]+)", str(fact.value)):
+                    if key in service.env_sources:
+                        file, line = service.env_sources[key]
+                        evidence.append({"file": file, "line": line})
+            resolved, okay = _resolve_placeholders(str(fact.value), env)
+            if not okay or resolved is None:
+                all_known = False
+                continue
+            memory_db = re.fullmatch(r"jdbc:h2:mem:([^;?]+)(?:[;?].*)?", resolved)
+            if memory_db:
+                system, host, port, name = "h2", None, None, memory_db.group(1)
+            else:
+                match = re.fullmatch(r"jdbc:([a-zA-Z0-9]+)://([A-Za-z0-9._-]+)(?::(\d+))?/([^?]+)(?:\?.*)?", resolved)
+                if match is None:
+                    all_known = False
+                    continue
+                system, host, raw_port, name = match.groups()
+                port = int(raw_port) if raw_port else None
+            if service and host:
+                compose_targets = compose.host_candidates(service.key, host)
+                if len(compose_targets) > 1:
+                    all_known = False
+                    continue
+                if len(compose_targets) == 1:
+                    target = compose.services[next(iter(compose_targets))]
+                    evidence.append({"file": target.file, "line": target.line})
+            key = (system, host, port, name)
+            if key not in candidates:
+                candidates[key] = {"kind": "database", "system": system, "name": name,
+                                   "host": host, "port": port, "evidence": evidence}
+            else:
+                for source in evidence:
+                    if source not in candidates[key]["evidence"]:
+                        candidates[key]["evidence"].append(source)
+    if not has_facts and not dynamic:
+        if datasource_name is not None:
+            return [], [], True
+        return _mongodb_database(module, all_facts, service, profiles, profile_unknown, profile_sources, env)
+    ordered = sorted(candidates.values(), key=lambda node: (
+        node["system"] or "", node["host"] or "", node["port"] or 0, node["name"] or ""))
+    return ordered, sources, all_known and len(ordered) == 1
+
+
+def _mongodb_database(module: str, all_facts: list[ConfigFact], service: ComposeService | None,
+                      profiles: set[str], profile_unknown: bool, profile_sources: list[dict],
+                      env: dict[str, str | None] | None) -> tuple[list[dict], list[dict], bool]:
+    facts = [fact for fact in all_facts if fact.key == "spring.data.mongodb.uri"]
+    direct_override = bool(service and service.environment.get("SPRING_DATA_MONGODB_URI"))
+    if direct_override and service:
+        source = service.env_sources.get("SPRING_DATA_MONGODB_URI", (service.file, service.line))
+        facts = [ConfigFact(module, "spring.data.mongodb.uri", service.environment["SPRING_DATA_MONGODB_URI"],
+                            source[0], source[1], None)]
+    if not facts:
+        return [], [], True
+    sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in facts)]
+    if profile_unknown and not direct_override:
+        return [], sources, False
+    applicable = [fact for fact in facts if fact.profile is None or fact.profile in profiles]
+    conditional = [fact for fact in applicable if fact.profile is not None]
+    if conditional:
+        applicable = conditional
+    if not applicable:
+        return [], sources, False
+    nodes: dict[tuple, dict] = {}
+    complete = True
+    for fact in applicable:
+        resolved, okay = _resolve_placeholders(str(fact.value), env)
+        if not okay or resolved is None:
+            complete = False
+            continue
+        try:
+            parsed = urlparse(resolved)
+            port = parsed.port
+        except ValueError:
+            complete = False
+            continue
+        if parsed.scheme not in {"mongodb", "mongodb+srv"} or not parsed.hostname:
+            complete = False
+            continue
+        evidence = [{"file": fact.file, "line": fact.line}, *profile_sources]
+        if service:
+            evidence.append({"file": service.file, "line": service.line})
+        name = parsed.path.lstrip("/") or None
+        key = (parsed.hostname, port, name)
+        nodes.setdefault(key, {"kind": "database", "system": "mongodb", "name": name,
+                               "host": parsed.hostname, "port": port, "evidence": evidence})
+    return list(nodes.values()), sources, complete and len(nodes) == 1
+
+
+def _direct_jdbc_database(url: str) -> dict | None:
+    memory = re.fullmatch(r"jdbc:h2:mem:([^;?]+)(?:[;?].*)?", url)
+    if memory:
+        return {"kind": "database", "system": "h2", "name": memory.group(1),
+                "host": None, "port": None}
+    match = re.fullmatch(r"jdbc:([a-zA-Z0-9]+)://([A-Za-z0-9._-]+)(?::(\d+))?/([^?]+)(?:\?.*)?", url)
+    if not match:
+        return None
+    system, host, raw_port, name = match.groups()
+    return {"kind": "database", "system": system, "name": name,
+            "host": host, "port": int(raw_port) if raw_port else None}
+
+
+def _database_node_id(module: str, node: dict, nodes: dict[str, dict]) -> str:
+    db_id = "database_" + re.sub(r"[^A-Za-z0-9_]+", "_",
+        module + "_" + str(node["host"]) + "_" + str(node["name"])).strip("_")
+    if db_id in nodes and any(nodes[db_id].get(key) != node.get(key)
+                              for key in ("system", "host", "port", "name")):
+        db_id += "_" + re.sub(r"[^A-Za-z0-9_]+", "_",
+                            str(node["system"]) + "_" + str(node["port"])).strip("_")
+    return db_id
+
+
+def _named_jdbc_targets(module: str, datasource_name: str, config: ConfigIndex,
+                        compose: ComposeIndex, reachable: set[str],
+                        nodes: dict[str, dict]) -> tuple[list[tuple[str, list[dict]]], list[dict], bool]:
+    configured, evidence, resolved = _database(
+        module, config, compose, reachable, datasource_name)
+    targets = []
+    for node in configured:
+        db_id = _database_node_id(module, node, nodes)
+        nodes.setdefault(db_id, node)
+        targets.append((db_id, node["evidence"]))
+    return targets, evidence, resolved
+
+
+def _repository_entity(clazz: JavaClass) -> str | None:
+    match = re.search(r"(?:JpaRepositoryImplementation|JpaRepository|MongoRepository|CrudRepository|Repository)<\s*([A-Za-z_][A-Za-z0-9_]*)", clazz.extends)
+    return match.group(1) if match else None
+
+
+def _table_attribute(raw: str, key: str) -> str | None:
+    body = raw.partition("(")[2]
+    start = 0
+    depth = 0
+    quoted = False
+    escaped = False
+    parts = []
+    end = len(body)
+    for index, char in enumerate(body):
+        if quoted:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char in "({":
+            depth += 1
+        elif char in ")}":
+            if depth == 0:
+                end = index
+                break
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(body[start:index])
+            start = index + 1
+    parts.append(body[start:end])
+    for part in parts:
+        match = re.fullmatch(r"\s*" + re.escape(key) + r'\s*=\s*"([^"\\]+)"\s*', part)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
+                    compose: ComposeIndex, profiles: ProfileContext | None = None) -> tuple[list[dict] | None, list[dict]]:
+    if entity is None:
+        return None, []
+    table = next((raw for name, raw, _ in entity.annotations if name == "Table"), None)
+    name = _table_attribute(table, "name") if table else None
+    schema = _table_attribute(table, "schema") if table else None
+    sources = [entity.source_ref()]
+    if not name:
+        if not any(annotation == "Entity" for annotation, _, _ in entity.annotations):
+            return None, []
+        strategies = [resolve_property(config, compose, module, key, profiles) for key in (
+            "spring.jpa.hibernate.naming.physical-strategy",
+            "spring.jpa.properties.hibernate.physical_naming_strategy",
+        )]
+        declared = [(value, evidence) for value, evidence in strategies if value or evidence]
+        physical = {value for value, _ in declared}
+        if len(physical) != 1 or next(iter(physical)) not in {
+            "org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl",
+            "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy",
+        }:
+            return None, []
+        implicit = [resolve_property(config, compose, module, key, profiles) for key in (
+            "spring.jpa.hibernate.naming.implicit-strategy",
+            "spring.jpa.properties.hibernate.implicit_naming_strategy",
+        )]
+        if any(evidence and value != "org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl"
+               for value, evidence in implicit):
+            return None, []
+        sources.extend(source for _, evidence in declared for source in evidence if source not in sources)
+        sources.extend(source for _, evidence in implicit for source in evidence if source not in sources)
+        entity_raw = next(raw for annotation, raw, _ in entity.annotations if annotation == "Entity")
+        name = next(iter(_annotation_attribute(entity_raw, "name")), None) or entity.name
+        if next(iter(physical)).endswith("CamelCaseToUnderscoresNamingStrategy"):
+            # shortcut: Handle simple ASCII class names; leave other naming cases unresolved.
+            if not re.fullmatch(r"[A-Z][a-z0-9]*(?:[A-Z][a-z0-9]*)*", name):
+                return None, []
+            name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower()
+    result = {"name": name}
+    if schema:
+        result["schema"] = schema
+    return [result], sources
+
+
+def _operation(method_name: str) -> str | None:
+    if method_name in {"findAll", "findAllById", "findById", "getById", "getOne",
+                       "getReferenceById", "count", "existsById"}:
+        return "read"
+    if method_name in {"save", "saveAll", "saveAndFlush", "saveAllAndFlush", "delete",
+                       "deleteById", "deleteAll", "deleteAllById", "deleteAllInBatch",
+                       "deleteAllByIdInBatch", "deleteInBatch"}:
+        return "write"
+    if re.fullmatch(r"(?:find|read|get|query|search|stream|count|exists)[A-Za-z0-9]*By[A-Z][A-Za-z0-9]*", method_name):
+        return "read"
+    if re.fullmatch(r"(?:delete|remove)[A-Za-z0-9]*By[A-Z][A-Za-z0-9]*", method_name):
+        return "write"
+    return None
+
+
+def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[dict | None, str | None, dict | None]:
+    if len(candidates) != 1:
+        return None, None, None
+    for name, raw, line in candidates[0].annotations:
+        if name != "Query":
+            continue
+        source = {"file": clazz.file, "line": line}
+        named = bool(re.search(r"\bvalue\s*=", raw))
+        values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
+        expression = re.split(r"\bvalue\s*=", raw, maxsplit=1)[1] if named else raw.partition("(")[2]
+        if (not values or not values[0].strip()
+                or not re.match(r'\s*"(?:\\.|[^"\\])*"\s*(?:,|\)|$)', expression)):
+            return None, None, source
+        statement = re.sub(r"'[^']*'", ":literal", values[0])
+        language = "sql" if re.search(r"nativeQuery\s*=\s*true", raw) else "jpql"
+        leading = statement.lstrip()
+        while leading.startswith(("/*", "--")):
+            if leading.startswith("/*"):
+                end = leading.find("*/", 2)
+                if end < 0:
+                    break
+                leading = leading[end + 2:].lstrip()
+            else:
+                leading = leading.partition("\n")[2].lstrip()
+        first = leading.split(None, 1)[0].upper() if leading else ""
+        operation = "read" if first == "SELECT" else "write" if first in {"INSERT", "UPDATE", "DELETE"} else None
+        return {"language": language, "statement": statement}, operation, source
+    return None, None, None
+
+
+def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, dict],
+                   edges: list[dict], issues: list[dict]) -> None:
+    grouped: dict[tuple[str, str, str | None, str], dict[str, ConfigFact]] = {}
+    for fact in config.facts:
+        match = re.match(r"spring\.cloud\.gateway(?:\.server\.webflux)?\.routes\.(\d+)\.(.+)", fact.key)
+        if match:
+            grouped.setdefault((fact.module, fact.file, fact.profile, match.group(1)), {})[match.group(2)] = fact
+    for (module, _, _, _), facts in grouped.items():
+        uri = facts.get("uri")
+        if uri is None:
+            issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges", "detail": f"Gateway route URI missing in {module}"})
+            continue
+        name = _service_name(module, config, compose)
+        service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + name).strip("_")
+        nodes.setdefault(service_id, {"kind": "service", "name": name,
+                                      "evidence": [{"file": uri.file, "line": uri.line}]})
+        predicates = [fact for key, fact in sorted(facts.items()) if key.startswith("predicates.")]
+        filters = [fact for key, fact in sorted(facts.items()) if key.startswith("filters.")]
+        path_value = next((str(fact.value).split("=", 1)[1] for fact in predicates
+                           if str(fact.value).startswith("Path=")), None)
+        if path_value is None or "," in path_value:
+            issues.append({"code": "GATEWAY_MATCH_UNRESOLVED", "at": "/edges", "detail": f"Gateway path unresolved in {uri.file}"})
+            match_value = None
+        else:
+            if path_value.endswith("/**"):
+                match_value = {"kind": "segment_prefix", "path": path_value[:-3] or "/"}
+            elif "{" in path_value:
+                match_value = {"kind": "template", "path": path_value}
+            else:
+                match_value = {"kind": "exact", "path": path_value}
+            method_value = next((str(fact.value).split("=", 1)[1] for fact in predicates
+                                 if str(fact.value).startswith("Method=")), None)
+            match_value["methods"] = [part.strip() for part in method_value.split(",")] if method_value else ["*"]
+            host_value = next((str(fact.value).split("=", 1)[1] for fact in predicates
+                               if str(fact.value).startswith("Host=")), None)
+            if host_value:
+                match_value["host"] = host_value
+        rewrite = {"kind": "identity"} if not filters else None
+        raw_rewrite = None
+        if match_value:
+            for fact in filters:
+                value = str(fact.value)
+                if value.startswith("SetPath="):
+                    rewrite = {"kind": "set_path", "path": value.split("=", 1)[1]}
+                elif value.startswith("StripPrefix="):
+                    try:
+                        count = int(value.split("=", 1)[1])
+                        parts = match_value["path"].strip("/").split("/")
+                        if 0 < count <= len(parts):
+                            rewrite = {"kind": "replace_prefix", "from": "/" + "/".join(parts[:count]), "to": ""}
+                    except ValueError:
+                        pass
+                elif value.startswith("RewritePath="):
+                    raw_rewrite = value
+                    issues.append({"code": "GATEWAY_REWRITE_UNRESOLVED", "at": f"/edges/{len(edges)}/route/rewrite",
+                                   "detail": f"Regex rewrite unresolved in {fact.file}:{fact.line}"})
+        if raw_rewrite:
+            rewrite = None
+        resolved_uri, target_sources = resolve_config_expression(
+            str(uri.value), config, compose, module, uri.profile)
+        try:
+            parsed = urlparse(resolved_uri) if resolved_uri is not None else None
+            port = parsed.port if parsed else None
+        except ValueError:
+            parsed, port = None, None
+        target_id = None
+        if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
+            target_id = "http_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + parsed.scheme + "_" + parsed.hostname + "_" + str(port or "")).strip("_")
+            source = {"file": uri.file, "line": uri.line}
+            endpoint_sources = [source, *target_sources]
+            if target_id in nodes:
+                nodes[target_id]["evidence"].extend(
+                    item for item in endpoint_sources if item not in nodes[target_id]["evidence"])
+            else:
+                nodes[target_id] = {"kind": "http_endpoint", "scheme": parsed.scheme,
+                                    "host": parsed.hostname, "port": port, "evidence": endpoint_sources}
+        elif parsed and parsed.scheme == "lb" and parsed.hostname:
+            matches = [node_id for node_id, node in nodes.items()
+                       if node["kind"] == "service" and node["name"] == parsed.hostname]
+            if len(matches) == 1:
+                target_id = matches[0]
+            else:
+                issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges",
+                               "detail": f"Gateway target unresolved in {uri.file}"})
+        else:
+            issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges", "detail": f"Gateway target unresolved in {uri.file}"})
+        evidence = [{"file": fact.file, "line": fact.line} for fact in [uri, *predicates, *filters]]
+        evidence.extend(source for source in target_sources if source not in evidence)
+        route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": None}
+        if uri.profile:
+            route["profile"] = uri.profile
+        if facts.get("id") and facts["id"].value:
+            route["route_id"] = str(facts["id"].value)
+        if raw_rewrite:
+            route["raw_rewrite"] = raw_rewrite
+        edge = {"from": service_id, "to": target_id, "kind": "route",
+                "resolution": "candidate" if target_id and parsed and parsed.scheme == "lb" else "resolved" if target_id else "unresolved", "evidence": evidence,
+                "route": route}
+        if target_id:
+            edge["basis"] = "service_name" if parsed and parsed.scheme == "lb" else "route_rule"
+        edges.append(edge)
+        issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
+                       "detail": f"Gateway payload behavior unresolved in {uri.file}"})
+
+
+def _zuul_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, dict],
+                edges: list[dict], issues: list[dict]) -> None:
+    grouped: dict[tuple[str, str], dict[str, ConfigFact]] = {}
+    for fact in config.facts:
+        match = re.fullmatch(r"zuul\.routes\.([^.]+)(?:\.(.+))?", fact.key)
+        if match and fact.profile is None:
+            grouped.setdefault((fact.module, match.group(1)), {})[match.group(2) or "path"] = fact
+    for (module, route_id), facts in grouped.items():
+        path = facts.get("path")
+        target = facts.get("serviceId") or facts.get("service-id") or facts.get("url")
+        if path is None or target is None:
+            issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges",
+                           "detail": f"Zuul route {route_id} incomplete in {module}"})
+            continue
+        name = _service_name(module, config, compose)
+        service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + name).strip("_")
+        nodes.setdefault(service_id, {"kind": "service", "name": name,
+                                      "evidence": [{"file": path.file, "line": path.line}]})
+        raw_path = str(path.value)
+        prefix = raw_path[:-3] if raw_path.endswith("/**") else raw_path
+        if (not prefix.startswith("/") or "${" in prefix or "*" in prefix or "?" in prefix
+                or config.values(module, "zuul.prefix")):
+            match_rule = None
+            issues.append({"code": "GATEWAY_MATCH_UNRESOLVED", "at": "/edges",
+                           "detail": f"Zuul route path unresolved in {path.file}"})
+        else:
+            match_rule = {"kind": "segment_prefix" if raw_path.endswith("/**") else "exact",
+                          "path": prefix or "/", "methods": ["*"]}
+        strip = facts.get("stripPrefix") or facts.get("strip-prefix")
+        rewrite = None
+        if match_rule is not None and not config.values(module, "zuul.prefix"):
+            if strip and str(strip.value).lower() == "false":
+                rewrite = {"kind": "identity"}
+            elif strip is None or str(strip.value).lower() == "true":
+                rewrite = {"kind": "replace_prefix", "from": prefix or "/", "to": ""}
+        if rewrite is None:
+            issues.append({"code": "GATEWAY_REWRITE_UNRESOLVED", "at": f"/edges/{len(edges)}/route/rewrite",
+                           "detail": f"Zuul route rewrite unresolved in {path.file}"})
+        target_id = None
+        basis = None
+        resolution = "unresolved"
+        resolved_target, target_sources = resolve_config_expression(
+            str(target.value), config, compose, module, target.profile)
+        if target.key.endswith("url") and resolved_target is not None:
+            try:
+                parsed = urlparse(resolved_target)
+                port = parsed.port
+            except ValueError:
+                parsed, port = None, None
+            if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
+                target_id = "http_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + resolved_target).strip("_")
+                nodes.setdefault(target_id, {"kind": "http_endpoint", "scheme": parsed.scheme,
+                                             "host": parsed.hostname, "port": port,
+                                             "evidence": [{"file": target.file, "line": target.line}, *target_sources]})
+                basis, resolution = "route_rule", "resolved"
+        elif not target.key.endswith("url") and resolved_target is not None:
+            matches = [node_id for node_id, node in nodes.items()
+                       if node["kind"] == "service" and node["name"] == resolved_target]
+            if len(matches) == 1:
+                target_id = matches[0]
+                basis, resolution = "service_name", "candidate"
+        if target_id is None:
+            issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": f"/edges/{len(edges)}",
+                           "detail": f"Zuul target unresolved in {target.file}"})
+        evidence = [{"file": fact.file, "line": fact.line} for fact in facts.values()]
+        evidence.extend(source for source in target_sources if source not in evidence)
+        edge = {"from": service_id, "to": target_id, "kind": "route", "resolution": resolution,
+                "evidence": evidence, "route": {"match": match_rule, "rewrite": rewrite,
+                                                "payload_passthrough": None}}
+        if basis:
+            edge["basis"] = basis
+        edges.append(edge)
+        issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
+                       "detail": f"Gateway payload behavior unresolved in {path.file}"})
+
+
+def _link_http_services(classes: dict[tuple[str, str], JavaClass], config: ConfigIndex,
+                        compose: ComposeIndex, apis: list[dict], api_conditions: list[dict], nodes: dict[str, dict],
+                        edges: list[dict], issues: list[dict],
+                        server_urls: dict[str, dict], server_issues: dict[str, list]) -> None:
+    modules = {clazz.module for clazz in classes.values()} | {fact.module for fact in config.facts}
+    node_modules = {}
+    for module in modules:
+        name = _service_name(module, config, compose)
+        node_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + name).strip("_")
+        if node_id in nodes:
+            node_modules[node_id] = module
+    compose_modules = {}
+    for service in compose.services.values():
+        matches = [module for module in modules if _compose_for_module(module, compose) is service]
+        docker_module = (str(PurePosixPath(service.dockerfile_path).parent)
+                         if service.dockerfile_path else None)
+        if service.build_context == "." and docker_module in matches:
+            compose_modules[service.key] = docker_module
+        elif service.build_context in matches:
+            compose_modules[service.key] = service.build_context
+        elif len(matches) == 1:
+            compose_modules[service.key] = matches[0]
+    for index, edge in enumerate(edges):
+        if edge["kind"] not in {"http_call", "route"}:
+            continue
+        endpoint = nodes[edge["to"]] if edge["to"] is not None else None
+        if endpoint is not None and endpoint["kind"] != "http_endpoint":
+            continue
+        service_name = edge.get("_service_name_hint")
+        if service_name and "${" not in service_name and endpoint is None:
+            matches = [node_id for node_id, node in nodes.items()
+                       if node["kind"] == "service" and node["name"] == service_name]
+            if len(matches) == 1:
+                edge["to"] = matches[0]
+                edge["resolution"] = "candidate"
+                edge["basis"] = "service_name"
+                continue
+            if len(matches) > 1:
+                issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": f"/edges/{index}",
+                               "detail": "Multiple services match the declared service name"})
+                continue
+        caller_module = node_modules.get(edge["from"])
+        caller = _compose_for_module(caller_module, compose) if caller_module else None
+        if caller is None:
+            continue
+        candidates = compose.host_candidates(caller.key, endpoint["host"]) if endpoint else set()
+        by_address = bool(candidates)
+        if not candidates and endpoint is None and edge["kind"] == "http_call":
+            property_key = edge.get("_address_property_key", "")
+            parts = {part.lower() for part in re.split(r"[._-]+", property_key) if part}
+            generic = {"url", "uri", "base", "host", "endpoint", "address", "api", "client", "clients",
+                       "service", "services"}
+            parts -= generic
+            for candidate_key in compose.services:
+                module = compose_modules.get(candidate_key)
+                if not module:
+                    continue
+                name = _service_name(module, config, compose)
+                identifiers = {candidate_key.lower(), name.lower(), PurePosixPath(module).name.lower()}
+                identifiers |= {name.removesuffix("-service").lower()}
+                if parts & identifiers:
+                    candidates.add(candidate_key)
+        matched = []
+        for candidate_key in candidates:
+            target = compose.services[candidate_key]
+            module = compose_modules.get(candidate_key)
+            if not module:
+                continue
+            target_name = _service_name(module, config, compose)
+            target_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + target_name).strip("_")
+            if target_id not in nodes:
+                continue
+            if by_address and endpoint is not None:
+                port = endpoint["port"] or (443 if endpoint["scheme"] == "https" else 80)
+                declared_ports = {internal for _, internal in target.ports}
+                if not declared_ports:
+                    declared_ports = {int(fact.value) for fact in config.values(module, "server.port")
+                                      if fact.profile is None and str(fact.value).isdigit()}
+                if port not in declared_ports:
+                    continue
+            matched.append((target_id, target))
+        if len(matched) != 1:
+            if len(matched) > 1:
+                issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": f"/edges/{index}",
+                               "detail": "Multiple services match the declared HTTP address or property"})
+                if endpoint is None:
+                    edge["target_candidates"] = [{"to": target_id} for target_id, _ in matched]
+            continue
+        target_id, target = matched[0]
+        if by_address:
+            edge["to"] = target_id
+            edge["resolution"] = "resolved"
+            edge["basis"] = "configured_address"
+            source = {"file": target.file, "line": target.line}
+            if source not in edge["evidence"]:
+                edge["evidence"].append(source)
+        target_name = nodes[target_id]["name"]
+        if target_name in server_issues:
+            continue
+        if edge["kind"] == "http_call":
+            method, path = edge["http_call"]["method"], edge["http_call"]["path"]
+        else:
+            route = edge["route"]
+            match = route["match"]
+            if match is None or match["kind"] != "exact" or not match["methods"] or len(match["methods"]) != 1:
+                continue
+            method, path = match["methods"][0], match["path"]
+            rewrite = route["rewrite"]
+            if rewrite is None:
+                continue
+            if rewrite["kind"] == "set_path":
+                path = rewrite["path"]
+            elif rewrite["kind"] == "replace_prefix":
+                prefix = rewrite["from"]
+                if not (path == prefix or path.startswith(prefix + "/")):
+                    continue
+                path = rewrite["to"] + path[len(prefix):]
+        server = server_urls.get(target_name)
+        if server and path:
+            prefix = server["url"].rstrip("/")
+            if prefix and prefix != "/":
+                if path == prefix:
+                    path = "/"
+                elif path.startswith(prefix + "/"):
+                    path = path[len(prefix):]
+                elif endpoint is not None:
+                    continue
+        target_api, reason = match_target_api(method, path, apis, target_name, api_conditions)
+        if target_api:
+            if not by_address:
+                edge["to"] = target_id
+                edge["resolution"] = "candidate"
+                edge["basis"] = "api_match"
+                source = {"file": target.file, "line": target.line}
+                if source not in edge["evidence"]:
+                    edge["evidence"].append(source)
+                if endpoint:
+                    hint = edge.get("target_hint") or "Property " + edge.get("_address_property_key", "")
+                    edge["target_hint"] = hint + "; configured host " + endpoint["host"]
+            edge["target_api"] = target_api
+        elif reason:
+            issues.append({"code": "TARGET_API_UNRESOLVED", "at": f"/edges/{index}/target_api",
+                           "detail": reason})
+    referenced = {edge["to"] for edge in edges if edge["to"] is not None}
+    for node_id in list(nodes):
+        if nodes[node_id]["kind"] == "http_endpoint" and node_id not in referenced:
+            del nodes[node_id]
+
+
+def _resolve_feign_property(key: str, module: str, config: ConfigIndex,
+                            compose: ComposeIndex, pctx: ProfileContext | None = None) -> tuple[str | None, list[dict], bool]:
+    url, sources = resolve_property(config, compose, module, key, pctx)
+    if url is not None or not sources:
+        return url, sources, bool(sources)
+    facts = config.values(module, key)
+    if not any(fact.profile for fact in facts):
+        return None, sources, True
+
+    service = _compose_for_module(module, compose)
+    override_key = key.replace("-", "").replace(".", "_").upper()
+    if service and override_key in service.environment:
+        return None, sources, True
+    env = service.environment if service else None
+    if pctx is None:
+        pctx = resolve_active_profiles(module, config, compose)
+    if pctx.unknown:
+        return None, [*sources, *pctx.sources], True
+    value, known = pctx.select(facts, env)
+    if not known:
+        return None, [*sources, *pctx.sources], True
+    if value is None:
+        return None, pctx.sources, False
+    selected_facts = [fact for fact in facts if fact.profile is None or fact.profile in pctx.profiles]
+    return value, [*({"file": fact.file, "line": fact.line} for fact in selected_facts), *pctx.sources], True
+
+
+def _resolve_feign_annotation_url(value: str, module: str, config: ConfigIndex,
+                                  compose: ComposeIndex, pctx: ProfileContext | None = None) -> tuple[str | None, list[dict]]:
+    evidence = []
+    for match in re.finditer(r"\$\{([^{}]+)\}", value):
+        key, separator, default = match.group(1).partition(":")
+        replacement, sources, declared = _resolve_feign_property(key, module, config, compose, pctx)
+        evidence.extend(source for source in sources if source not in evidence)
+        if replacement is None:
+            if declared or not separator:
+                return None, evidence
+            replacement = default
+        if "${" in replacement:
+            return None, evidence
+        value = value.replace(match.group(0), replacement)
+    return (None if "${" in value else value), evidence
+
+
+def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
+                      via: list[dict], entry: dict | None, config: ConfigIndex,
+                      compose: ComposeIndex, nodes: dict[str, dict], edges: list[dict],
+                      profiles: ProfileContext | None = None) -> None:
+    evidence = fact.evidence.copy()
+    url = fact.address
+    service_name_hint = fact.service_name
+    configured_feign_url = False
+    if fact.library == "OpenFeign":
+        if url is not None:
+            url, sources = _resolve_feign_annotation_url(url, module, config, compose, profiles)
+            evidence.extend(source for source in sources if source not in evidence)
+        elif service_name_hint:
+            key = f"spring.cloud.openfeign.client.config.{service_name_hint}.url"
+            url, sources, configured_feign_url = _resolve_feign_property(key, module, config, compose, profiles)
+            evidence.extend(source for source in sources if source not in evidence)
+            if configured_feign_url:
+                service_name_hint = None
+    if fact.property_key:
+        url, sources = resolve_property(config, compose, module, fact.property_key, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
+    base_url = fact.base_url
+    if fact.base_property_key:
+        base_url, sources = resolve_property(config, compose, module, fact.base_property_key, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
+    if url and base_url and _relative_address(url):
+        url = base_url.rstrip("/") + "/" + url.lstrip("/")
+    if url and fact.suffix:
+        try:
+            parsed_base = urlparse(url)
+            url = parsed_base._replace(path=parsed_base.path.rstrip("/") + "/" + fact.suffix.lstrip("/")).geturl()
+        except ValueError:
+            url = None
+    try:
+        parsed = urlparse(url) if url else None
+        port = parsed.port if parsed else None
+    except ValueError:
+        parsed = None
+        port = None
+    endpoint = None
+    if parsed and parsed.scheme in {"http", "https"} and parsed.hostname:
+        endpoint = {"kind": "http_endpoint", "scheme": parsed.scheme, "host": parsed.hostname,
+                    "port": port, "evidence": evidence.copy()}
+    detail = {"method": fact.method, "path": None, "library": fact.library}
+    if fact.path_known:
+        if endpoint:
+            detail["path"] = parsed.path or "/"
+        elif fact.address and _relative_address(fact.address) and "${" not in fact.address:
+            detail["path"] = "/" + (fact.address.rstrip("/") + fact.suffix).lstrip("/")
+        elif fact.suffix.startswith("/"):
+            detail["path"] = fact.suffix
+    target_id = None
+    if endpoint:
+        target_id = "http_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + endpoint["scheme"] + "_" + endpoint["host"] + "_" + str(endpoint["port"] or "")).strip("_")
+        if target_id in nodes:
+            nodes[target_id]["evidence"].extend(source for source in evidence
+                                                if source not in nodes[target_id]["evidence"])
+        else:
+            nodes[target_id] = endpoint
+    edge = {"from": service_id, "to": target_id, "kind": "http_call",
+            "resolution": "resolved" if target_id else "unresolved",
+            "evidence": evidence, "via": via, "http_call": detail}
+    if fact.property_key or fact.base_property_key:
+        edge["_address_property_key"] = fact.property_key or fact.base_property_key
+    if target_id:
+        edge["basis"] = "configured_address" if fact.property_key or fact.base_property_key or configured_feign_url else "code_reference"
+    if fact.hint:
+        edge["target_hint"] = fact.hint
+    if service_name_hint:
+        edge["_service_name_hint"] = service_name_hint
+    if entry:
+        edge["entry_api"] = entry
+    edges.append(edge)
+
+
+def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
+                       db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
+                       db_resolved: bool, via: list[dict], entry: dict | None,
+                       nodes: dict[str, dict], edges: list[dict]) -> None:
+    detail = {"operation": fact.operation, "tables": fact.tables}
+    if fact.query:
+        detail["query"] = fact.query
+    targets = db_targets
+    resolved = db_resolved
+    if fact.driver_manager:
+        direct_node = _direct_jdbc_database(fact.address) if fact.address else None
+        targets = []
+        resolved = direct_node is not None
+        if direct_node:
+            existing = next((node_id for node_id, node in nodes.items()
+                             if node.get("kind") == "database"
+                             and all(node.get(key) == direct_node[key]
+                                     for key in ("system", "host", "port", "name"))), None)
+            db_id = existing or ("database_" + re.sub(
+                r"[^A-Za-z0-9_]+", "_", module + "_" +
+                str(direct_node["host"]) + "_" + str(direct_node["name"])
+                + "_" + str(direct_node["port"])).strip("_"))
+            direct_evidence = [fact.connection_evidence] if fact.connection_evidence else []
+            nodes.setdefault(db_id, {**direct_node, "evidence": direct_evidence})
+            targets = [(db_id, direct_evidence)]
+    for db_id, target_evidence in (targets or [(None, db_evidence if not fact.driver_manager else [])]):
+        evidence = [fact.evidence]
+        if fact.connection_evidence and fact.connection_evidence not in evidence:
+            evidence.append(fact.connection_evidence)
+        evidence.extend(source for source in target_evidence if source not in evidence)
+        edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                "resolution": ("resolved" if resolved else "candidate") if db_id else "unresolved",
+                "evidence": evidence, "via": via, "database": detail}
+        if db_id:
+            edge["basis"] = "code_reference" if fact.driver_manager else "configured_address"
+        if entry:
+            edge["entry_api"] = entry
+        edges.append(edge)
+
+
+def _implementation(target: JavaClass, owner: JavaClass, current: JavaMethod, receiver: Node | None,
+                    classes: dict, reachable: set[str], application: ApplicationContext | None
+                    ) -> tuple[JavaClass | None, list[dict], str | None]:
+    """The bean behind an interface-typed call: the injected field's @Qualifier / @Primary candidate, else the one
+    unconditional implementation. Returns (class, evidence, issue code when not decided)."""
+    implementations = [candidate for candidate in classes.values()
+                       if candidate.module in reachable
+                       and (application is None or application.scans(candidate) is not False)
+                       and any(_resolve_class(classes, candidate, interface) is target for interface in candidate.interfaces)]
+    chosen, evidence, requires_qualifier = None, [], False
+    if receiver is not None:
+        eligible = implementations if all(application is None or application.scans(candidate) is True
+                                          for candidate in implementations) else []
+        chosen, evidence, requires_qualifier = spring_field_candidate(owner, current, receiver, eligible)
+    if chosen is None and not requires_qualifier and len(implementations) == 1 and not any(
+            name == "Profile" or name.startswith("Conditional") for name, _, _ in implementations[0].annotations):
+        chosen = implementations[0]
+    if chosen is None:
+        return None, [], "CALL_TARGET_AMBIGUOUS" if len(implementations) > 1 else "CALL_TARGET_UNRESOLVED"
+    return chosen, evidence, None
+
+
+def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str], owner: JavaClass,
+                  current: JavaMethod, call: Node, compiler_calls: dict[tuple[str, int, str], CompilerCall]
+                  ) -> list[tuple[JavaClass, JavaMethod]]:
+    """Methods a source call reaches, decided as the API traversal does: compiler binding when supplied, else the
+    receiver type, the injected bean behind an interface, and the overload the argument types select."""
+    receiver = call.child_by_field_name("object")
+    target_method = _text(call.child_by_field_name("name"), owner.source)
+    binding = compiler_calls.get((owner.file, call.start_byte, target_method))
+    if binding:
+        target: JavaClass | None = binding.owner
+    elif receiver is None or receiver.type == "this":
+        target = owner
+    else:
+        target_name = _receiver_type(owner, current, receiver, owner.source)
+        target = _resolve_class(classes, owner, target_name) if target_name else None
+    if target is None or target_method not in target.methods:
+        return []
+    if target.kind == "interface_declaration":
+        target, _, _ = _implementation(target, owner, current, receiver, classes, reachable, None)
+        if target is None:
+            return []
+        matches = binding.overrides(target, classes) if binding else overload_candidates(
+            call, owner, current, target, target_method, classes)
+    else:
+        matches = [binding.method] if binding else overload_candidates(call, owner, current, target, target_method, classes)
+    return [(target, matches[0])] if len(matches) == 1 and matches[0].node.child_by_field_name("body") else []
+
+
+def _sinks(edges: list[dict], nodes: dict[str, dict]) -> dict[tuple[str, int], dict]:
+    """Call sites the analyzer already linked to a database or an outbound HTTP target, by (file, line)."""
+    out: dict[tuple[str, int], dict] = {}
+    for edge in edges:
+        site = edge["evidence"][0] if edge.get("evidence") else None
+        if not site or not site.get("line"):
+            continue
+        target = nodes.get(edge["to"]) if edge.get("to") else None
+        if edge["kind"] == "database_access":
+            detail = edge.get("database") or {}
+            call = detail.get("repository_call") or {}
+            out.setdefault((site["file"], site["line"]), {
+                "kind": "database", "operation": detail.get("operation"),
+                **({"repository": call["type_name"]} if call.get("type_name") else {}),
+                **({"table": detail["tables"][0]["name"]} if detail.get("tables") else {}),
+                **({"database": target.get("name") or target.get("host")} if target else {})})
+        elif edge["kind"] == "http_call":
+            detail = edge.get("http_call") or {}
+            out.setdefault((site["file"], site["line"]), {
+                "kind": "http", "method": detail.get("method"), "path": detail.get("path"),
+                **({"target": target.get("name") or target.get("host")} if target else {})})
+    return {key: {k: v for k, v in value.items() if v is not None} for key, value in out.items()}
+
+
+def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex,
+            on_progress: Callable[[float], None] | None = None, *, sensitive_rules: dict | None = None,
+            build: dict | None = None, ci_input: dict | None = None,
+            ci_attachments: dict[str, bytes] | None = None,
+            requested_profiles: dict[str, list[str]] | None = None,
+            routing_declaration: str | None = None) -> Analysis:
+    """requested_profiles: {service_name: ["prod", …]} from the scan request.
+    routing_declaration: sade-routing.yml text entered with the scan request (replaces the repository's file)."""
+    generated, generated_issues = generated_sources(snapshot.files)
+    extra = [(path, text, module, True) for path, text, module in generated]
+    classes, parse_issues = _parse_classes(
+        snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
+    # call targets the javac plugin recorded in the customer's own compile (deploy/integrations/spring/compiler)
+    compiler_calls, compiler_issues = plugin_calls(snapshot, classes, build, ci_input, ci_attachments or {})
+    parse_issues = [*parse_issues, *generated_issues]
+    if on_progress:
+        on_progress(0.25)
+    applications, gradle_reachable = discover_applications(classes, snapshot.files)
+    json_modules = mvc_json_modules(snapshot.files, classes, gradle_reachable) if applications else set()
+    constants = JavaSymbols(classes)
+    composed = _composed_annotations(
+        snapshot.files, (lambda fraction: on_progress(0.25 + 0.15 * fraction)) if on_progress else None)
+    if on_progress:
+        on_progress(0.4)
+    definitions: dict[str, dict] = {}
+    apis: list[dict] = []
+    api_history_eligible: list[bool] = []
+    nodes: dict[str, dict] = {}
+    edges: list[dict] = []
+    inv_issues = list(parse_issues)
+    flow_issues = [*config.issues, *compose.issues, *compiler_issues]
+    server_urls: dict[str, dict[str, str]] = {}
+    server_issues: dict[str, list[dict[str, str]]] = {}
+    openapi_meta: list[dict[str, Any]] = []
+    api_conditions: list[dict] = []
+    covered_sites: set[tuple[str, int]] = set()
+    controller_contexts: list[tuple[str, JavaClass, ApplicationContext | None, list[tuple] | None]] = []
+    prefix_rules = path_prefix_rules(classes, constants)
+    routes, route_problems = functional_routes(classes, constants)
+    route_mappings: dict[tuple[str, str], list[tuple]] = {}
+    route_sources: dict[int, dict] = {}
+    for route in routes:
+        route_mappings.setdefault((route.owner.file, route.owner.qualified_name), []).append(
+            # the handler method is read in its own class's source; the route's file and line are kept apart below
+            (route.handler[0], route.handler[1], route.handler[0], route.handler[1], route.method, route.path,
+             None, None, []))
+        route_sources[id(route_mappings[(route.owner.file, route.owner.qualified_name)][-1])] = {
+            "file": route.owner.file, "line": route.line, **({"conditions": route.conditions} if route.conditions else {})}
+    for owner, line, reason in route_problems:
+        inv_issues.append({"code": "FUNCTIONAL_ROUTE_UNRESOLVED", "at": "/apis", "detail": f"{owner.file}:{line}: {reason}"})
+    graph = CallGraph()
+    flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
+    code_declarations: list[tuple] = []
+    library = LibraryEndpoints(snapshot.files, classes, config, lambda module: _service_name(module, config, compose))
+    # every application's active profiles before anything reads its settings: a library controller's
+    # @ConditionalOnProperty and spring.autoconfigure.exclude are judged with the same profiles as its APIs
+    profile_cache: dict[str, ProfileContext] = {}
+    for application in applications:
+        if application.module not in profile_cache:
+            svc_name = _service_name(application.module, config, compose)
+            req = (requested_profiles or {}).get(svc_name)
+            profile_cache[application.module] = resolve_active_profiles(application.module, config, compose, req)
+    library.profile_contexts = profile_cache
+    activated: dict[tuple[str, str, str], dict] = {}
+    for clazz in classes.values():
+        fixed = route_mappings.get((clazz.file, clazz.qualified_name))
+        if not fixed and not _controller_kinds(clazz, composed):
+            continue
+        if not applications:
+            controller_contexts.append((clazz.module, clazz, None, fixed))
+            continue
+        verdicts = []
+        for application in applications:
+            included = application.scans(clazz)
+            verdicts.append(included)
+            if included is None:
+                inv_issues.append({"code": "APPLICATION_SCAN_UNRESOLVED", "at": "/apis",
+                                   "detail": f"Component scan scope of {application.source_file} is unresolved for {clazz.file}"})
+                continue
+            if not included:
+                # outside the component scan, but an auto-configuration, @Import or @EnableX of the application turns it on
+                why = library.activation(application, clazz)
+                if why is None:
+                    continue
+                verdicts[-1] = True
+                activated[(application.source_file, clazz.file, clazz.name)] = why
+            controller_contexts.append((application.module, clazz, application, fixed))
+        if all(verdict is False for verdict in verdicts):
+            # Every application rules the controller out: say so, so an empty result is not read as "no APIs".
+            inv_issues.append({"code": "CONTROLLER_NOT_IN_APPLICATION", "at": "/apis",
+                               "detail": f"No application in the scan includes {clazz.file}; candidates: " +
+                                         ", ".join(app.source_file for app in applications)})
+    inactive_apis: list[dict] = []
+    for context_index, (module, clazz, application, fixed) in enumerate(controller_contexts):
+        if on_progress:
+            on_progress(0.4 + 0.4 * context_index / len(controller_contexts))
+        if module not in profile_cache:
+            svc_name = _service_name(module, config, compose)
+            req = (requested_profiles or {}).get(svc_name)
+            profile_cache[module] = resolve_active_profiles(module, config, compose, req)
+        pctx = profile_cache[module]
+        json_default = (
+            application is not None and module in json_modules
+            and "RestController" in _controller_kinds(clazz, composed)
+            and not config.values(module, "spring.autoconfigure.exclude")
+            and not any(str(fact.value).lower() != "jackson"
+                        for key in ("spring.mvc.converters.preferred-json-mapper",
+                                    "spring.http.converters.preferred-json-mapper")
+                        for fact in config.values(module, key))
+        )
+        service_name = _service_name(module, config, compose)
+        declared_names = {str(f.value) for f in config.values(module, "spring.application.name")
+                          if f.profile is None and f.value}
+        declared_names.update(str(service.environment["SPRING_APPLICATION_NAME"])
+                              for service in compose.services.values()
+                              if service.build_context == module and not service.profiles
+                              and service.environment.get("SPRING_APPLICATION_NAME"))
+        conditional_names = {str(f.value) for f in config.values(module, "spring.application.name")
+                             if f.profile and f.value}
+        if len(declared_names) != 1 or conditional_names and conditional_names != declared_names:
+            inv_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
+                               "detail": f"Using module name for service in {module}"})
+        if service_name not in server_urls and service_name not in server_issues:
+            server, issues = _server_for_module(module, service_name, config, compose, pctx)
+            if server:
+                server_urls[service_name] = server
+            if issues:
+                server_issues[service_name] = issues
+        service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + service_name).strip("_")
+        evidence = ([{"file": application.source_file, "line": application.source_line}]
+                    if application else []) + [clazz.source_ref()]
+        nodes.setdefault(service_id, {"kind": "service", "name": service_name, "evidence": evidence})
+        db_nodes, db_evidence, db_resolved = _database(
+            module, config, compose, gradle_reachable.get(module, {module}), pctx=pctx)
+        if db_nodes and not db_resolved:
+            flow_issues.append({"code": "DATABASE_CANDIDATE", "at": "/nodes",
+                                "detail": f"Multiple or conditional datasource destinations for {module}"})
+        elif not db_resolved:
+            flow_issues.append({"code": "DATABASE_UNRESOLVED", "at": "/nodes", "detail": f"Datasource destination unresolved for {module}"})
+        db_targets = []
+        for db_node in db_nodes:
+            db_id = _database_node_id(module, db_node, nodes)
+            nodes[db_id] = db_node
+            db_targets.append((db_id, db_node["evidence"]))
+        kinds = _controller_kinds(clazz, composed)
+        mappings, mapping_issues = controller_mappings(clazz, classes, constants, composed) if kinds else ([], [])
+        mappings = [*mappings, *(fixed or [])]       # a controller may also declare RouterFunction beans
+        inv_issues.extend(mapping_issues)
+        in_scope = ((lambda owner: application.scans(owner) is True) if application is not None
+                    else (lambda owner: owner.module == clazz.module))
+        prefix, prefix_known = prefix_for(clazz, prefix_rules, in_scope, classes, composed) if kinds else (None, True)
+        if not prefix_known:
+            inv_issues.append({"code": "PATH_PREFIX_UNRESOLVED", "at": "/apis",
+                               "detail": f"{prefix.text} at {prefix.owner.file}:{prefix.line} is not statically known; "
+                                         f"paths of {clazz.file} are listed without it"})
+        data_rest_base, data_rest_known = (
+            _single_setting(module, config, "spring.data.rest.base-path", "spring.data.rest.basePath")
+            if kinds & _DATA_REST_CONTROLLERS else ("", True))
+        if not data_rest_known:
+            inv_issues.append({"code": "DATA_REST_BASE_PATH_UNRESOLVED", "at": "/apis",
+                               "detail": f"Multiple or conditional spring.data.rest.base-path for {clazz.file}"})
+        for mapping_index, mapping in enumerate(mappings):
+            method_owner, method, api_owner, api_method, method_name, api_path, type_path, method_path, type_owners = mapping
+            if on_progress:
+                on_progress(0.4 + 0.4 * (context_index + mapping_index / len(mappings)) / len(controller_contexts))
+            original_path = api_path
+            route_source = route_sources.get(id(mapping)) if fixed else None
+            if route_source is None:      # annotated mappings: the stable definitions of code_evidence.json
+                code_declarations.extend((module, *row) for row in extract_declaration(
+                    module, clazz, method_owner, method, api_owner, api_method, method_name, original_path,
+                    type_path, method_path, type_owners, classes, constants, composed))
+            if data_rest_base and route_source is None:
+                api_path = _join_path(data_rest_base, api_path)
+            if prefix is not None and prefix_known and route_source is None:   # addPathPrefix is for annotated controllers
+                api_path = _join_path(prefix.prefix, api_path)
+            path_sources = []
+            if application is not None:
+                api_path, path_sources = resolve_mapping_path(api_path, config, compose, module, pctx)
+            if application is not None and api_path is None and original_path is not None and "${" in original_path:
+                location = ", ".join(f"{source['file']}:{source['line']}" for source in path_sources)
+                inv_issues.append({"code": "MAPPING_CONFIG_UNRESOLVED",
+                                   "at": f"/apis/{len(apis)}/path",
+                                   "detail": f"Cannot resolve mapping in {module} at {method_owner.file}:{method.node.start_point.row + 1}"
+                                             + (f" using {location}" if location else "")})
+            if route_source is not None:
+                # the handler reads a ServerRequest: its request and response contract is not analysed
+                parameters, body, unannotated, meta = [], {"state": "unresolved"}, False, {"parameters_required": []}
+            else:
+                parameters, body, unannotated, meta = _parameters(api_method, api_owner, classes, definitions)
+                for parameter in parameters:
+                    if application is not None and "${" in parameter["name"]:
+                        name, _ = resolve_config_text(parameter["name"], config, compose, module, pctx)
+                        if name:
+                            parameter["name"] = name.lower() if parameter["in"] == "header" else name
+                        else:
+                            inv_issues.append({"code": "PARAMETER_CONFIG_UNRESOLVED",
+                                               "at": f"/apis/{len(apis)}/fields/request/parameters",
+                                               "detail": f"Cannot resolve parameter {parameter['name']} in {module} "
+                                                         f"at {method_owner.file}:{method.node.start_point.row + 1}"})
+            if api_path:
+                bound_paths = {item["name"] for item in parameters if item["in"] == "path"}
+                for path_name in re.findall(r"\{([^}:]+)(?::[^}]+)?\}", api_path):
+                    if path_name not in bound_paths:
+                        parameters.append({"in": "path", "name": path_name,
+                                           "schema": {"type": "string", "state": "unresolved"}})
+                        meta["parameters_required"].append(True)
+                        bound_paths.add(path_name)
+            response = (_response(api_method, api_owner, classes, definitions) if route_source is None else
+                        [{"status_code": None, "headers": None, "body": {"state": "unresolved"}}])
+            if json_default:
+                meta["infer_request_json"] = implicit_json_allowed(api_method, api_owner, "consumes")
+                if implicit_json_allowed(api_method, api_owner, "produces"):
+                    meta["infer_response_json_count"] = len(response or [])
+            access = _access(method_owner, method, composed)
+            access_declarations = _access(method_owner, method, composed, scope_prefix="handler")
+            if api_method is not method:
+                access.extend(_access(api_owner, api_method, composed))
+                access_declarations.extend(_access(api_owner, api_method, composed, scope_prefix="route"))
+            api = {"service": {"name": service_name}, "method": method_name, "path": api_path,
+                   "fields": {"request": {"parameters": parameters, "body": body}, "responses": response},
+                   "code": {"file": method_owner.file, "line": method.node.start_point.row + 1,
+                            "handler": method.name, "access": access,
+                            "access_declarations": {"schema_version": "code-access-declarations-v1",
+                                                    "items": access_declarations}}}
+            if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
+                api["code"]["registration"] = {"kind": "library-controller", **why}
+            if api_owner.generated:
+                api["code"]["registration"] = {"kind": "openapi-generated", "spec": {
+                    "file": api_owner.file, "line": api_method.node.start_point.row + 1}}
+            if route_source is not None:
+                api["code"].update(file=route_source["file"], line=route_source["line"])
+                api["code"]["registration"] = {"kind": "functional-route", "handler": {
+                    "file": method_owner.file, "line": method.node.start_point.row + 1, "name": method.name},
+                    **({"conditions": route_source["conditions"]} if "conditions" in route_source else {})}
+            if prefix is not None and prefix_known and original_path is not None and route_source is None:
+                api["code"]["path_prefix"] = {"prefix": prefix.prefix, "file": prefix.owner.file, "line": prefix.line}
+            apis.append(api)
+            api_history_eligible.append(method_owner is api_owner and method is api_method
+                                        and original_path is not None and "${" not in original_path)
+            conditions = list(dict.fromkeys(
+                (name, owner.file, line)
+                for owner, annotations in ((clazz, clazz.annotations),
+                                           (method_owner, method.annotations),
+                                           (api_owner, api_method.annotations))
+                for name, _, line in annotations
+                if name == "Profile" or name.startswith("Conditional")
+            ))
+            profile_inactive = False
+            if not pctx.unknown:
+                for owner, annotations in ((clazz, clazz.annotations),
+                                           (method_owner, method.annotations),
+                                           (api_owner, api_method.annotations)):
+                    for name, raw, line in annotations:
+                        if name != "Profile":
+                            continue
+                        values = _annotation_attribute(raw, "value") or _literal_strings(raw)
+                        for expr in values:
+                            result = pctx.is_active(str(expr))
+                            if result is False:
+                                profile_inactive = True
+                                break
+                        if profile_inactive:
+                            break
+                    if profile_inactive:
+                        break
+            if profile_inactive:
+                inactive_apis.append({
+                    "service": api.get("service", {}).get("name"), "method": method_name, "path": api_path,
+                    "reason": "profile", "profiles": sorted(pctx.profiles),
+                    "file": method_owner.file, "line": method.node.start_point.row + 1})
+                apis.pop()
+                api_history_eligible.pop()
+                continue
+            if conditions:
+                declarations = ", ".join(f"@{name} at {file}:{line}" for name, file, line in conditions)
+                inv_issues.append({"code": "API_CONDITIONAL", "at": f"/apis/{len(apis)-1}",
+                                   "detail": f"Activation depends on runtime configuration: {declarations}"})
+            openapi_meta.append(meta)
+            api_conditions.append(mapping_conditions(clazz.annotations, api_method.annotations))
+            if unannotated:
+                inv_issues.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{len(apis)-1}/fields/request/parameters",
+                                   "detail": f"Unannotated parameters in {method_owner.file}:{method.node.start_point.row + 1}"})
+            if api_path is None or method_name is None:
+                missing = "path" if api_path is None else "method"
+                inv_issues.append({"code": "API_MAPPING_UNRESOLVED",
+                                   "at": f"/apis/{len(apis)-1}/{missing}",
+                                   "detail": f"Mapping unresolved at {method_owner.file}:{method.node.start_point.row + 1}"})
+            entry = {"method": method_name, "path": api_path} if method_name and api_path else None
+            graph.entry(method_owner, method, service_name, {"service": service_name, **entry} if entry else None)
+            if entry:
+                flow_entries.append((len(apis) - 1, {"service": service_name, **entry}, method_owner, method, api_method,
+                                     clazz, module))
+            queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
+                (method_owner, method, [], frozenset())]
+            seen: set[tuple[str, int, frozenset[str]]] = set()
+            thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
+            while queue:
+                owner, current, via, caught_context = queue.pop(0)
+                key = (owner.file, current.node.start_byte, caught_context)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if len(seen) > 100:
+                    flow_issues.append({"code": "CALL_LIMIT", "at": "/edges", "detail": f"Call graph limit at {clazz.file}"})
+                    break
+                body_node = current.node.child_by_field_name("body")
+                if body_node is None:
+                    continue
+                thrown_facts.extend((type_name, owner, throw_node)
+                                    for type_name, throw_node, local_catches in _thrown_exceptions(current, owner)
+                                    if type_name is None or not any(
+                                        _exception_distance(type_name, caught, owner, classes) is not None
+                                        for caught in caught_context | local_catches))
+                next_via = via + [owner.source_ref(current.node.start_point.row + 1, current.name)]
+                for call in _walk(body_node):
+                    if call.type == "method_reference" and len(call.named_children) >= 2:
+                        receiver, referred = call.named_children[:2]
+                        if receiver.type == "this":
+                            name = _text(referred, owner.source)
+                            references = owner.methods.get(name, [])
+                            if len(references) == 1:
+                                graph.call((owner, current), (owner, references[0]), call.start_point.row + 1, service_name)
+                                queue.append((owner, references[0], next_via, caught_context))
+                            elif len(references) > 1:
+                                flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
+                                    "detail": f"Method reference ambiguous at {owner.file}:{call.start_point.row + 1}"})
+                        continue
+                    if call.type != "method_invocation":
+                        continue
+                    jdbc = (spring_jdbc_call(call, owner, current, constants)
+                            or raw_jdbc_call(call, owner, current, constants))
+                    if jdbc:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        if jdbc.datasource_name is not None and not jdbc.driver_manager:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, jdbc.datasource_name, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_jdbc_edges(jdbc, module, service_id, targets, evidence,
+                                           resolved, next_via, entry, nodes, edges)
+                        continue
+                    jdk_client = _jdk_http_call(call, owner, current, classes, constants)
+                    if jdk_client:
+                        covered_sites.add((owner.file, call.start_byte))
+                        _append_http_edge(jdk_client, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                        if edges[-1]["to"] is None or edges[-1]["http_call"]["method"] is None or edges[-1]["http_call"]["path"] is None:
+                            flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
+                                                "detail": f"JDK HTTP request partly unresolved at {owner.file}:{call.start_point.row + 1}"})
+                        continue
+                    restclient = (_restclient_call(call, owner, current, classes, constants)
+                                  or _webclient_call(call, owner, current, constants))
+                    if restclient:
+                        covered_sites.add((owner.file, call.start_byte))
+                        _append_http_edge(restclient, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                        continue
+                    target_method = _text(call.child_by_field_name("name"), owner.source)
+                    binding = compiler_calls.get((owner.file, call.start_byte, target_method))
+                    receiver = call.child_by_field_name("object")
+                    target_name = binding.owner.name if binding else (
+                        owner.name if receiver is None or receiver.type == "this"
+                        else _receiver_type(owner, current, receiver, owner.source))
+                    if not target_name or not target_method:
+                        continue
+                    target = binding.owner if binding else (
+                        owner if receiver is None or receiver.type == "this"
+                        else _resolve_class(classes, owner, target_name))
+                    call_ref = owner.source_ref(call.start_point.row + 1,
+                                                binding.signature if binding else f"{target_name}.{target_method}")
+                    matches = [binding.method] if binding else (
+                        overload_candidates(call, owner, current, target, target_method, classes) if target else [])
+                    if target and _repository_entity(target):
+                        entity_name = _repository_entity(target)
+                        entity = _resolve_class(classes, target, entity_name) if entity_name else None
+                        query, query_operation, query_source = _repository_query(target, matches)
+                        tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
+                        database_detail = {"operation": query_operation if query_source else _operation(target_method),
+                                           "tables": tables,
+                                           "entity_type": entity_name,
+                                           "repository_call": {"type_name": target.name,
+                                                               "method_name": target_method}}
+                        if query:
+                            database_detail["query"] = query
+                        for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
+                            edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                                    "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                                    "evidence": [call_ref, *table_sources, *([query_source] if query_source else []), *target_evidence],
+                                    "via": next_via, "database": database_detail}
+                            if db_id:
+                                edge["basis"] = "configured_address"
+                            if entry:
+                                edge["entry_api"] = entry
+                            edges.append(edge)
+                            if query_source and query is None:
+                                flow_issues.append({"code": "QUERY_UNRESOLVED", "at": f"/edges/{len(edges)-1}/database/query",
+                                                    "detail": f"Repository query unresolved at {query_source['file']}:{query_source['line']}"})
+                    elif http_fact := _http_call(target_name, target_method, call, owner):
+                        _append_http_edge(http_fact, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                    elif target and any(name == "FeignClient" for name, _, _ in target.annotations):
+                        feign = _feign_call(target, matches[0], call_ref, constants) if len(matches) == 1 else None
+                        if feign is None:
+                            flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                                "detail": f"Feign call unresolved at {owner.file}:{call.start_point.row + 1}"})
+                            continue
+                        _append_http_edge(feign, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                    elif target and target_method in target.methods:
+                        bean_evidence = []
+                        if target.kind == "interface_declaration":
+                            chosen, bean_evidence, problem = _implementation(
+                                target, owner, current, receiver, classes, gradle_reachable.get(module, {module}), application)
+                            if chosen is None:
+                                flow_issues.append({"code": problem, "at": "/edges",
+                                    "detail": f"Implementation of {target.name} unresolved at {owner.file}:{call.start_point.row + 1}"})
+                                continue
+                            target = chosen
+                            matches = binding.overrides(target, classes) if binding else overload_candidates(
+                                call, owner, current, target, target_method, classes)
+                        if len(matches) == 1:
+                            for item in _access(target, matches[0], composed):
+                                if item not in api["code"]["access"]:
+                                    api["code"]["access"].append(item)
+                            for item in _access(target, matches[0], composed, scope_prefix="callee"):
+                                if item not in access_declarations:
+                                    access_declarations.append(item)
+                            catches = _enclosing_catches(call, owner)
+                            graph.call((owner, current), (target, matches[0]), call.start_point.row + 1, service_name,
+                                       compiler_resolved=binding is not None)
+                            call_via = [*next_via, *([call_ref] if binding else []), *bean_evidence]
+                            queue.append((target, matches[0], call_via,
+                                          caught_context | frozenset(catches)))
+                        elif len(matches) > 1:
+                            flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
+                                "detail": f"Overloaded call ambiguous at {owner.file}:{call.start_point.row + 1}"})
+                        else:
+                            flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                                "detail": f"No matching method at {owner.file}:{call.start_point.row + 1}"})
+            for type_name, throw_owner, throw_node in thrown_facts:
+                added, unresolved = _exception_responses(type_name, throw_owner, throw_node, clazz, classes,
+                                                         definitions, application)
+                for item in added:
+                    if item not in api["fields"]["responses"]:
+                        api["fields"]["responses"].append(item)
+                if unresolved:
+                    inv_issues.append({"code": "EXCEPTION_RESPONSE_UNRESOLVED",
+                                       "at": f"/apis/{len(apis)-1}/fields/responses",
+                                       "detail": f"{unresolved} at {throw_owner.file}:{throw_node.start_point.row + 1}"})
+    # A source call can exist without a provable Controller path. Preserve the
+    # declaration as an outbound call, but leave entry_api absent and explain it.
+    if on_progress:
+        on_progress(0.8)
+    for class_index, clazz in enumerate(classes.values()):
+        if on_progress:
+            on_progress(0.8 + 0.15 * class_index / len(classes))
+        for methods in clazz.methods.values():
+            for method in methods:
+                body = method.node.child_by_field_name("body")
+                if body is None:
+                    continue
+                for call in _walk(body):
+                    if call.type != "method_invocation":
+                        continue
+                    jdbc = (spring_jdbc_call(call, clazz, method, constants)
+                            or raw_jdbc_call(call, clazz, method, constants))
+                    if jdbc is not None:
+                        site = (clazz.file, call.start_byte)
+                        if site in covered_sites:
+                            continue
+                        covered_sites.add(site)
+                        source_module = clazz.module
+                        if applications:
+                            owners = [app for app in applications if app.scans(clazz) is True]
+                            if len(owners) != 1:
+                                flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
+                                    "detail": f"No unique application for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                                continue
+                            source_module = owners[0].module
+                        name = _service_name(source_module, config, compose)
+                        service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", source_module + "_" + name).strip("_")
+                        nodes.setdefault(service_id, {"kind": "service", "name": name,
+                                                      "evidence": [clazz.source_ref()]})
+                        db_nodes, db_evidence, db_resolved = _database(
+                            source_module, config, compose, gradle_reachable.get(source_module, {source_module}))
+                        targets = []
+                        for node in db_nodes:
+                            db_id = _database_node_id(source_module, node, nodes)
+                            nodes.setdefault(db_id, node)
+                            targets.append((db_id, node["evidence"]))
+                        if jdbc.datasource_name is not None and not jdbc.driver_manager:
+                            targets, db_evidence, db_resolved = _named_jdbc_targets(
+                                source_module, jdbc.datasource_name, config, compose,
+                                gradle_reachable.get(source_module, {source_module}), nodes)
+                        previous = len(edges)
+                        _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
+                                           db_resolved,
+                                           [clazz.source_ref(method.node.start_point.row + 1, method.name)],
+                                           None, nodes, edges)
+                        for index in range(previous, len(edges)):
+                            flow_issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{index}",
+                                "detail": f"No Controller path confirmed for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                        continue
+                    found = (_jdk_http_call(call, clazz, method, classes, constants)
+                             or _restclient_call(call, clazz, method, classes, constants)
+                             or _webclient_call(call, clazz, method, constants))
+                    if found is None:
+                        continue
+                    site = (clazz.file, call.start_byte)
+                    if site in covered_sites:
+                        continue
+                    covered_sites.add(site)
+                    source_module = clazz.module
+                    if applications:
+                        owners = [app for app in applications if app.scans(clazz) is True]
+                        if len(owners) != 1:
+                            flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
+                                                "detail": f"No unique application for outbound call at {clazz.file}:{found.evidence[0]['line']}"})
+                            continue
+                        source_module = owners[0].module
+                    name = _service_name(source_module, config, compose)
+                    service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", source_module + "_" + name).strip("_")
+                    nodes.setdefault(service_id, {"kind": "service", "name": name,
+                                                  "evidence": [clazz.source_ref()]})
+                    _append_http_edge(found, source_module, service_id,
+                                      [clazz.source_ref(method.node.start_point.row + 1, method.name)],
+                                      None, config, compose, nodes, edges, profile_cache.get(source_module))
+                    if found.library == "java.net.http.HttpClient" and (
+                        edges[-1]["to"] is None or edges[-1]["http_call"]["method"] is None
+                        or edges[-1]["http_call"]["path"] is None
+                    ):
+                        flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
+                                            "detail": f"JDK HTTP request partly unresolved at {clazz.file}:{call.start_point.row + 1}"})
+                    flow_issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
+                                        "detail": f"No Controller path confirmed for call at {clazz.file}:{found.evidence[0]['line']}"})
+    # APIs Spring Boot libraries register at runtime (Actuator, Data REST, API docs, Security pages, /error);
+    # a controller that declares the same route wins.
+    for api, meta in library.generate(applications, {(a["service"]["name"], a["method"], a["path"]) for a in apis}):
+        apis.append(api)
+        openapi_meta.append(meta)
+        api_history_eligible.append(False)
+        api_conditions.append({})
+    inv_issues.extend(library.issues)
+    seen_apis: dict[tuple[str, str | None, str | None], int] = {}
+    for index, api in enumerate(apis):
+        if api["method"] is None or api["path"] is None:
+            continue
+        identity = (api["service"]["name"], api["method"], api["path"])
+        if identity in seen_apis:
+            inv_issues.append({"code": "API_DUPLICATE", "at": f"/apis/{index}",
+                               "detail": f"{api['code']['file']}:{api['code']['line']} conflicts with /apis/{seen_apis[identity]}"})
+        else:
+            seen_apis[identity] = index
+    _gateway_edges(config, compose, nodes, edges, flow_issues)
+    _zuul_edges(config, compose, nodes, edges, flow_issues)
+    _link_http_services(classes, config, compose, apis, api_conditions, nodes, edges, flow_issues,
+                        server_urls, server_issues)
+    routing = analyze_routing(snapshot.files, apis, snapshot.repo.rsplit("/", 1)[-1], nodes, edges, flow_issues,
+                              routing_declaration)
+    privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(
+        classes, gradle_reachable.get(module, {module}), owner, current, call, compiler_calls),
+        _sinks(edges, nodes), sensitive_rules, lambda module: gradle_reachable.get(module, {module}))
+    for index, entry_api, owner, method, route, controller, module in flow_entries:
+        apis[index]["code"]["privacy_taint"] = privacy.run(entry_api, owner, method, module, route, controller)
+    if on_progress:
+        on_progress(1.0)
+    for edge in edges:
+        edge.pop("_address_property_key", None)
+        edge.pop("_service_name_hint", None)
+    definition_sources = {}
+    for definition_name in definitions:
+        candidates = [clazz for clazz in classes.values()
+                      if definition_name == _definition_base(clazz, classes)
+                      or definition_name.startswith(_definition_base(clazz, classes) + "_")]
+        if len(candidates) == 1:
+            definition_sources[definition_name] = candidates[0].source_ref()
+    openapi_constraints = _openapi_constraints(classes, definitions)
+    project_dto_schemas(apis, definitions, openapi_constraints, definition_sources)
+    profile_summary = {module: {"profiles": sorted(pc.profiles), "unknown": pc.unknown,
+                                "sources": pc.sources}
+                       for module, pc in profile_cache.items()}
+    return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
+                    server_urls, server_issues, openapi_meta,
+                    openapi_constraints, definition_sources,
+                    api_history_eligible, routing, graph.output(), privacy.output(), code_declarations, classes,
+                    inactive_apis=inactive_apis, active_profiles=profile_summary)

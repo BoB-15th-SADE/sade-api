@@ -1,0 +1,520 @@
+# Built-in SADE policies (services/policy_engine.py reads this file). English is the original; Korean is in
+# policy_catalog.ko.yaml. Checks that an Akto template covers as published (services/akto/) are not repeated here:
+# the response header checks and the secret patterns in bodies.
+#
+# Checks chosen from akto-api-security/tests-library (MIT) that need no changed request: they judge only what SADE
+# collects. The Akto templates are a reference only; ids and conditions are written anew in SADE's YAML v0.
+# akto_ref names the Akto template(s) a check comes from; null for SADE's own checks.
+# owasp follows the category (OWASP API Security Top 10 2023): auth API2, data API3, inventory API9, exposure and
+# headers API8, availability API4. egress has no matching Top 10 item, so it has no owasp.
+#
+# summary, impact, remediation: what the check looks for, why it matters, what to do (shown on Findings).
+#
+# default_enabled: false and off_reason: weak evidence, off until someone turns it on (11-10); the reason text is
+# in OFF_REASONS (services/policy_engine.py) and policy_catalog.ko.yaml off_reasons.
+#
+# availability
+#   ready       judged from the result tables (GET /apis/{ref}, GET /flow)
+#   needs_data  listed, always off, never evaluated: SADE does not collect what it needs (data_needed)
+
+# Path signatures for the exposure checks: fnmatch patterns on the lowercased path template, `*` matching across `/`.
+# A path matches a group when it matches any of its patterns.
+signatures:
+  actuator_debug: ["/actuator", "/actuator/*", "*/actuator", "*/actuator/*", "/heapdump", "*/heapdump",
+                   "/debug", "/debug/*", "/jolokia", "/jolokia/*", "/trace", "/env", "/_profiler", "/_profiler/*"]
+  config_file: ["*/.env", "*/.git/*", "*/.git", "*/redis.conf", "*/ansible.cfg", "*/.msmtprc", "*/.wgetrc",
+                "*/web-inf/*", "*/.circleci/config.yml", "*/.aws/credentials", "*/.htpasswd", "*/config.php.bak",
+                "*/.ds_store", "*/.svn/*", "*/docker-compose.yml"]
+  admin_console: ["/manager/html", "/manager/html/*", "*/tmui/login.jsp", "*/reportviewer", "*/reportviewer/*",
+                  "/graph/login", "/grafana/login", "/admin", "/admin/*", "/phpmyadmin", "/phpmyadmin/*",
+                  "/console", "/console/*", "/jenkins/login"]
+  server_status: ["/server-status", "*/server-status", "/nginx_status", "*/nginx_status", "/metrics", "*/metrics",
+                  "/status", "/stats", "/prometheus", "*/prometheus"]
+  api_docs: ["*wsdl", "*/swagger-ui", "*/swagger-ui/*", "*/swagger-ui.html", "*/swagger.json", "*/v2/api-docs",
+             "*/v3/api-docs", "*/v3/api-docs/*", "*/openapi.json", "*/api-docs", "*/redoc"]
+
+# Evidence sentences (services/policy_engine.py render_evidence). A finding stores the values its verdict used
+# ("field=value, ..."); the reader gets a sentence. policies: one template per built-in policy, filled with the
+# stored values ({field}), used when the stored fields are the ones the built-in policy uses. akto: the two kinds of
+# Akto template. Otherwise (an edited policy) each field is "<fields label> <value>" after `fallback`.
+evidence:
+  fallback: Values used
+  none: none
+  values: {public: Public, partner: Partner, internal: Internal, "true": "yes", "false": "no"}
+  policies:
+    auth-public-no-auth: "Public API with no authentication declared in the spec or the code."
+    auth-credential-in-url: "The URL path or query string carries these data types: {url_sensitive_types}."
+    auth-unneeded-method: "The API accepts {method} requests."
+    auth-mutation-public-no-auth: "Public {method} API with no authentication declared in the spec or the code."
+    data-sensitive-over-public: "Public API whose response has fields classified as sensitive."
+    data-sensitive-in-url: "The URL path or query string carries these data types: {url_sensitive_types}."
+    data-credential-in-response: "The response has fields of these data types: {response_sensitive_types}."
+    inv-shadow-api: "Seen in traffic logs only; neither the spec nor the code scan has it."
+    inv-zombie-api: "In the spec or code, but not called while service logs were collected."
+    inv-old-version-live: "A newer version of this path exists, and this older version still answered 2xx."
+    inv-undocumented-method: "The logs show this method on a path whose spec lists other methods only."
+    exp-actuator-debug: "The path matches a known Actuator or debug path pattern and answered 2xx."
+    exp-config-file: "The path matches a known config or secret file pattern and answered 2xx."
+    exp-admin-console: "The path matches a known admin console pattern and answered 2xx."
+    exp-server-status: "The path matches a known server status or metrics pattern and answered 2xx."
+    exp-api-docs: "The path matches a known API documentation pattern and answered 2xx."
+    err-5xx-public: "Public API: {error_rate_5xx} of {calls} calls returned 5xx."
+    egress-sensitive-external: "The request to an external destination carries fields classified as sensitive."
+    egress-direct-external: "A service calls an external destination over HTTP directly."
+    egress-gateway-bypass: "External clients called this API without passing the gateway."
+  akto:
+    path_probe: "Requests to {path} answered {response_code}. The template's response body and header conditions were not checked (SADE does not store them)."
+    match: "Requests that meet the template's conditions answered {response_code}."
+  fields:
+    external: exposure
+    exposure: access scope
+    auth: authentication
+    status: status
+    usage_reason: usage
+    path_signature: known path pattern
+    service: service
+    method: method
+    gateway_bypass: gateway bypass
+    reachable: reachable
+    in_code: in code
+    in_spec: in spec
+    in_log: in logs
+    has_2xx: 2xx response
+    older_version_live: older version live
+    undocumented_method: undocumented method
+    calls: calls
+    error_rate_5xx: 5xx rate
+    sensitive: sensitive data
+    sensitive_types: sensitive data types
+    request_sensitive: sensitive request data
+    request_sensitive_types: request data types
+    response_sensitive: sensitive response data
+    response_sensitive_types: response data types
+    url_sensitive_types: URL data types
+    kind: edge kind
+    source_type: caller
+    destination: destination
+    observed: observed
+    path: path
+    response_code: response codes
+  type_names:
+    name: name
+    email: email
+    phone: phone number
+    address: address
+    rrn: resident registration number
+    foreign_id: foreign registration number
+    ci: CI
+    di: DI
+    driver_license: driver license number
+    passport: passport number
+    birth_date: date of birth
+    account_number: account number
+    card_number: card number
+    password: password
+    access_token: access token
+    refresh_token: refresh token
+    api_key: API key
+    session_cookie: session cookie
+    secret: secret
+
+policies:
+  # ---- auth ------------------------------------------------------------------------------------------------------
+  - id: auth-public-no-auth
+    summary: "Flags a public API whose spec and code declare no authentication."
+    impact: "Anyone who can reach the API may call it. If it returns or changes data, that data is open to unknown callers."
+    remediation: "Confirm whether the API must be public. If not, require authentication in the code and declare it in the spec."
+    availability: ready
+    akto_ref: NoAuth (active check turned into a static one)
+    yaml: |
+      id: auth-public-no-auth
+      info:
+        name: Public API without declared authentication
+        severity: high
+        category: auth
+        owasp: API2:2023
+      scope:
+        external: public
+      assert:
+        auth: none
+  - id: auth-credential-in-url
+    summary: "Flags an API that takes a token, key, session ID or password in the URL path or query string."
+    impact: "URLs are written to access logs, browser history, proxies and Referer headers, so a credential in a URL can leak to people who should not see it."
+    remediation: "Send credentials in a request header (for example Authorization) or the request body instead of the URL."
+    availability: ready
+    akto_ref: RefererExposesSessionId
+    yaml: |
+      id: auth-credential-in-url
+      info:
+        name: Credential in URL
+        severity: high
+        category: auth
+        owasp: API2:2023
+      assert:
+        url_sensitive_types: [password, access_token, refresh_token, api_key, session_cookie, secret]
+  - id: auth-weak-scheme-public
+    summary: "Flags a public API that declares a weak authentication scheme such as HTTP Basic."
+    impact: "Weak schemes send reusable secrets with every request and offer little protection if a request is captured."
+    remediation: "Use a token-based scheme with expiry, such as OAuth 2.0 bearer tokens, and serve the API over TLS only."
+    availability: needs_data
+    data_needed: [spec security scheme type]
+    akto_ref: null
+    yaml: |
+      # Needs the security scheme type of each API (basic, bearer, apiKey) from the spec; ApiDetail has only
+      # declared / not_declared.
+      id: auth-weak-scheme-public
+      info:
+        name: Weak authentication scheme on a public API
+        severity: medium
+        category: auth
+        owasp: API2:2023
+  - id: auth-unneeded-method
+    summary: "Flags an API that accepts TRACE, TRACK, CONNECT or DEBUG."
+    impact: "These methods are rarely needed by an application and can expose request details or debugging behavior to callers."
+    remediation: "Disable these methods on the server or gateway unless a documented need exists."
+    availability: ready
+    akto_ref: TraceMethodTest, TrackMethodTest
+    yaml: |
+      id: auth-unneeded-method
+      info:
+        name: Unneeded HTTP method allowed
+        severity: low
+        category: auth
+        owasp: API2:2023
+      assert:
+        method: [TRACE, TRACK, CONNECT, DEBUG]
+  - id: auth-mutation-public-no-auth
+    summary: "Flags a public PUT, PATCH or DELETE API with no declared authentication."
+    impact: "An API that changes or deletes data without authentication can be used by anyone to modify records."
+    remediation: "Require authentication and an authorization check for every method that changes data."
+    availability: ready
+    akto_ref: BFLAwithGETMethod
+    yaml: |
+      id: auth-mutation-public-no-auth
+      info:
+        name: Public write API without declared authentication
+        severity: high
+        category: auth
+        owasp: API2:2023
+      scope:
+        external: public
+        method: [PUT, PATCH, DELETE]
+      assert:
+        auth: none
+
+  # ---- data ------------------------------------------------------------------------------------------------------
+  - id: data-sensitive-over-public
+    summary: "Flags a public API whose response contains fields classified as sensitive data."
+    impact: "Sensitive data returned by a public API can be collected by any caller who reaches it."
+    remediation: "Return only the fields the client needs, mask or remove sensitive ones, and restrict who can call the API."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: data-sensitive-over-public
+      info:
+        name: Sensitive data returned by a public API
+        severity: high
+        category: data
+        owasp: API3:2023
+      scope:
+        external: public
+      assert:
+        response_sensitive: true
+  - id: data-sensitive-in-url
+    summary: "Flags an API that carries personal or financial data in the URL path or query string."
+    impact: "URLs are kept in logs, caches and browser history, so personal data in a URL is stored in places that are hard to control."
+    remediation: "Move personal and financial values to the request body, or use an opaque identifier instead."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: data-sensitive-in-url
+      info:
+        name: Personal data in URL
+        severity: medium
+        category: data
+        owasp: API3:2023
+      assert:
+        url_sensitive_types: [name, email, phone, address, rrn, foreign_id, ci, di, driver_license, passport,
+                              birth_date, account_number, card_number]
+  - id: data-credential-in-response
+    summary: "Flags an API whose response contains password, token, key or secret fields."
+    impact: "Credentials in a response can be read by the client, cached or logged, and reused to access other systems."
+    remediation: "Remove credential fields from responses. Return only what the client needs, and never return stored passwords or secrets."
+    availability: ready
+    akto_ref: GoogleApiKeyDisclosure, HashDisclosure (by field name)
+    yaml: |
+      id: data-credential-in-response
+      info:
+        name: Credential fields in response
+        severity: critical
+        category: data
+        owasp: API3:2023
+      assert:
+        response_sensitive_types: [password, access_token, refresh_token, api_key, session_cookie, secret]
+  - id: inv-shadow-api
+    summary: "Flags an API seen in traffic logs but present in neither the spec nor the code scan."
+    impact: "An undocumented API is not reviewed, tested or monitored like the rest, so its access control and data handling are unknown."
+    remediation: "Find the owner, then document and review the API, or remove it if it is not needed."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: inv-shadow-api
+      info:
+        name: Shadow API seen only in logs
+        severity: medium
+        category: inventory
+        owasp: API9:2023
+      assert:
+        status: shadow
+  - id: inv-zombie-api
+    summary: "Flags an API that is in the spec or code but received no calls while logs were collected for its service."
+    impact: "An unused API still adds attack surface and may not get the maintenance and fixes that active APIs get."
+    remediation: "Confirm whether the API is still needed. If not, remove it from the code and the spec."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: inv-zombie-api
+      info:
+        name: Zombie API with no calls
+        severity: low
+        category: inventory
+        owasp: API9:2023
+      scope:
+        in_log: false
+      assert:
+        usage_reason: not_called
+  - id: inv-old-version-live
+    summary: "Flags an older API version (for example /v1) that still answers with 2xx while a newer version also answers."
+    impact: "Old versions often lack fixes and controls added to the new version, and attackers can call them directly."
+    remediation: "Retire old versions on a schedule, and block or redirect them once clients have moved."
+    availability: ready
+    akto_ref: OldApiVersion, OldApiVersionInactive
+    yaml: |
+      id: inv-old-version-live
+      info:
+        name: Old API version still live
+        severity: medium
+        category: inventory
+        owasp: API9:2023
+      scope:
+        has_2xx: true
+      assert:
+        older_version_live: true
+  - id: inv-undocumented-method
+    summary: "Flags an HTTP method seen in logs for a path whose spec documents other methods only."
+    impact: "An undocumented method may skip the review and access control applied to the documented ones."
+    remediation: "Document the method in the spec and review its access control, or disable it."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: inv-undocumented-method
+      info:
+        name: Undocumented HTTP method
+        severity: low
+        category: inventory
+        owasp: API9:2023
+      assert:
+        undocumented_method: true
+
+  # ---- exposure (path signature + 2xx) ---------------------------------------------------------------------------
+  - id: exp-actuator-debug
+    summary: "Flags a request path matching actuator or debug endpoints that answered with 2xx."
+    impact: "Actuator and debug endpoints can reveal configuration, environment variables, memory dumps or internal state."
+    remediation: "Disable these endpoints in production or restrict them to an internal network with authentication."
+    availability: ready
+    default_enabled: false
+    off_reason: path_2xx
+    akto_ref: SpringBootEnvActuatorExposed
+    yaml: |
+      id: exp-actuator-debug
+      info:
+        name: Actuator or debug endpoint exposed
+        severity: critical
+        category: exposure
+        owasp: API8:2023
+      scope:
+        path_signature: actuator_debug
+      assert:
+        has_2xx: true
+  - id: exp-config-file
+    summary: "Flags a request path matching configuration or secret files (.env, .git, config files) that answered with 2xx."
+    impact: "Configuration files often contain passwords, keys and internal addresses."
+    remediation: "Remove these files from what the server serves, block the paths, and rotate any secret that may have been exposed."
+    availability: ready
+    default_enabled: false
+    off_reason: path_2xx
+    akto_ref: GitConfigExposed, RedisConfigExposed, AnsibleConfigExposed, MsmtpConfigExposed, WgetrcExposed, CircleCIConfigExposed
+    yaml: |
+      id: exp-config-file
+      info:
+        name: Configuration or secret file exposed
+        severity: critical
+        category: exposure
+        owasp: API8:2023
+      scope:
+        path_signature: config_file
+      assert:
+        has_2xx: true
+  - id: exp-admin-console
+    summary: "Flags a request path matching an admin or management console that answered with 2xx."
+    impact: "An exposed admin console invites password guessing and gives broad control if it is entered."
+    remediation: "Restrict admin consoles to an internal network or VPN and require strong authentication."
+    availability: ready
+    default_enabled: false
+    off_reason: path_2xx
+    akto_ref: TomcatManagerExposed, F5TmuiExposed, BirtViewerExposed, GrafanaLoginExposed
+    yaml: |
+      id: exp-admin-console
+      info:
+        name: Admin console exposed
+        severity: high
+        category: exposure
+        owasp: API8:2023
+      scope:
+        path_signature: admin_console
+      assert:
+        has_2xx: true
+  - id: exp-server-status
+    summary: "Flags a request path matching server status or metrics pages that answered with 2xx."
+    impact: "Status and metrics pages can reveal internal hosts, versions, traffic and request details."
+    remediation: "Restrict these pages to internal monitoring networks or require authentication."
+    availability: ready
+    default_enabled: false
+    off_reason: path_2xx
+    akto_ref: ApacheServerStatus, NginxStatusVisible, PrometheusMetricsExposed
+    yaml: |
+      id: exp-server-status
+      info:
+        name: Server status or metrics page exposed
+        severity: medium
+        category: exposure
+        owasp: API8:2023
+      scope:
+        path_signature: server_status
+      assert:
+        has_2xx: true
+  - id: exp-api-docs
+    summary: "Flags a request path matching API documentation (Swagger UI, OpenAPI, WSDL) that answered with 2xx."
+    impact: "Public API documentation gives a full map of endpoints and parameters, including ones not meant for outside use."
+    remediation: "Publish documentation on purpose only, and restrict internal API docs to internal users."
+    availability: ready
+    default_enabled: false
+    off_reason: path_2xx
+    akto_ref: WSDLDetect
+    yaml: |
+      id: exp-api-docs
+      info:
+        name: API documentation exposed
+        severity: low
+        category: exposure
+        owasp: API8:2023
+      scope:
+        path_signature: api_docs
+      assert:
+        has_2xx: true
+  - id: exp-scan-attempt
+    summary: "Would flag one client IP repeatedly requesting known sensitive paths."
+    impact: "Repeated requests to admin, debug or config paths usually come from scanners looking for weak points."
+    remediation: "Block or rate-limit scanning sources. This check needs request counts per client IP, which SADE does not keep yet."
+    availability: needs_data
+    data_needed: [requests per client IP]
+    akto_ref: null
+    yaml: |
+      # Needs per-IP counts of requests to signature paths (any status). The result tables count calls per API,
+      # not per client, and a finding target is an API or a flow edge, not a client.
+      id: exp-scan-attempt
+      info:
+        name: Repeated requests to known sensitive paths
+        severity: medium
+        category: exposure
+        owasp: API8:2023
+
+  - id: rate-burst-no-throttle
+    summary: "Would flag a client IP sending a burst of requests that never receives a 429 response."
+    impact: "An API without rate limits can be overloaded or used for password guessing and data scraping."
+    remediation: "Apply rate limits per client and per API. This check needs request rates per client IP, which SADE does not keep yet."
+    availability: needs_data
+    data_needed: [requests per client IP over time]
+    akto_ref: null
+    yaml: |
+      # Needs per-IP request rates and their status codes from the logs. The result tables count calls per API,
+      # not per client, and a finding target is an API or a flow edge, not a client.
+      id: rate-burst-no-throttle
+      info:
+        name: Request burst without throttling
+        severity: medium
+        category: availability
+        owasp: API4:2023
+  - id: err-5xx-public
+    summary: "Flags a public API where 5% or more of at least 20 observed calls returned a 5xx status."
+    impact: "Frequent server errors can mean unhandled input, and error responses can leak internal details."
+    remediation: "Find the cause of the errors, handle invalid input, and return generic error messages."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: err-5xx-public
+      info:
+        name: High 5xx rate on a public API
+        severity: medium
+        category: availability
+        owasp: API4:2023
+      scope:
+        external: public
+        calls: {gte: 20}
+      assert:
+        error_rate_5xx: {gte: 0.05}
+
+  # ---- egress ----------------------------------------------------------------------------------------------------
+  - id: egress-sensitive-external
+    summary: "Flags a call from a service to an external destination that sends sensitive data."
+    impact: "Sensitive data sent outside the organization leaves your control and may break privacy or contract rules."
+    remediation: "Confirm the destination is approved and needs the data, and send only the fields it needs."
+    availability: ready
+    default_enabled: false
+    off_reason: egress_allowlist
+    akto_ref: null
+    yaml: |
+      id: egress-sensitive-external
+      info:
+        name: Sensitive data sent to an external destination
+        severity: critical
+        category: egress
+      target: flow
+      scope:
+        destination: external
+      assert:
+        request_sensitive: true
+  - id: egress-direct-external
+    summary: "Flags a service that calls an external destination directly."
+    impact: "Direct outbound calls are harder to monitor and control than calls through an egress gateway or proxy."
+    remediation: "Route outbound calls through a gateway or proxy that logs and restricts destinations."
+    availability: ready
+    default_enabled: false
+    off_reason: egress_gateway
+    akto_ref: null
+    yaml: |
+      id: egress-direct-external
+      info:
+        name: Direct call to an external destination
+        severity: low
+        category: egress
+      target: flow
+      scope:
+        destination: external
+        kind: http
+      assert:
+        source_type: service
+  - id: egress-gateway-bypass
+    summary: "Flags an API that external clients reach without going through the gateway."
+    impact: "Controls applied at the gateway, such as authentication and rate limits, do not apply to traffic that bypasses it."
+    remediation: "Allow external traffic only through the gateway, for example with network rules on the service."
+    availability: ready
+    akto_ref: null
+    yaml: |
+      id: egress-gateway-bypass
+      info:
+        name: External access that bypasses the gateway
+        severity: high
+        category: egress
+      assert:
+        gateway_bypass: true

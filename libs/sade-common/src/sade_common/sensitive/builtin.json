@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "about": "The 19 built-in sensitive data types: the one original for code/spec scans, CSV log detection and the syslog/Kafka VRL. Read through sade_common.sensitive; docs/SENSITIVE_RULES.md explains each part. Field names come from code-worker analysis/sensitive/types.py (418e643); value rules from backend services/log_detection.py (66e1c9d).",
+  "normalize": "camel-split+lower+strip-nonalnum",
+  "validators": ["card_luhn", "kr_birth_date"],
+  "types": [
+    {"id": "name", "label": "NAME", "category": "personal", "sensitivity": "high",
+     "fields": ["name", "full_name", "first_name", "last_name", "given_name", "family_name", "person_name", "customer_name", "cust_nm", "rcvr_nm"],
+     "values": [],
+     "code_only": {"context": ["a bare `name` needs a person owner or person peers", "never under a non-person owner (product, file, server …)", "<role>_name such as customer_name, user_name"]}},
+    {"id": "email", "label": "EMAIL", "category": "personal", "sensitivity": "high",
+     "fields": ["email", "e_mail", "email_address", "user_email", "customer_email", "contact_email", "eml_addr"],
+     "values": [
+       {"id": "email", "contains": "@", "not_before": "[\\w.+-]", "not_after": "[\\w-]",
+        "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}"}
+     ],
+     "code_only": {"formats": ["email"]}},
+    {"id": "phone", "label": "PHONE", "category": "personal", "sensitivity": "high",
+     "fields": ["phone", "phone_number", "telephone", "telephone_number", "mobile", "mobile_number", "mobile_no", "tel", "tel_no", "hp_no", "contact_no", "contact_number"],
+     "values": [
+       {"id": "kr-phone", "not_before": "[\\d+]", "not_after": "[\\d]",
+        "pattern": "(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\d{2}-\\d{4})"}
+     ],
+     "code_only": {"context": ["<qualifier>_phone such as home_phone, work_mobile"]}},
+    {"id": "address", "label": "ADDRESS", "category": "personal", "sensitivity": "high",
+     "fields": ["address", "addr", "home_address", "home_addr", "shipping_address", "delivery_address", "postal_address", "road_addr", "detail_addr"],
+     "values": [],
+     "code_only": {"context": ["street/city/zip parts under an address owner or beside postal peers", "never under a non-person owner"]}},
+    {"id": "rrn", "label": "RRN", "category": "personal", "sensitivity": "critical",
+     "fields": ["rrn", "jumin", "jumin_no", "resident_no", "resident_registration_number", "ihidnum"],
+     "values": [
+       {"id": "kr-rrn", "not_before": "[\\d]", "not_after": "[\\d]", "validator": "kr_birth_date",
+        "pattern": "(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[1-4])\\d{6}"}
+     ]},
+    {"id": "foreign_id", "label": "FOREIGN_ID", "category": "personal", "sensitivity": "critical",
+     "fields": ["foreign_id", "frn", "foreigner_no", "alien_reg_no", "fgn_reg_no", "foreign_registration_number", "foreigner_registration_number", "alien_registration_number"],
+     "values": [
+       {"id": "kr-foreign-id", "not_before": "[\\d]", "not_after": "[\\d]", "validator": "kr_birth_date",
+        "pattern": "(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}"}
+     ]},
+    {"id": "ci", "label": "CI", "category": "personal", "sensitivity": "high",
+     "fields": ["ci", "user_ci", "conn_info", "connection_info", "connection_information", "connecting_info", "ci_val"],
+     "values": []},
+    {"id": "di", "label": "DI", "category": "personal", "sensitivity": "high",
+     "fields": ["di", "user_di", "dup_info", "duplication_info", "duplication_information", "di_val"],
+     "values": []},
+    {"id": "driver_license", "label": "DRIVER_LICENSE", "category": "personal", "sensitivity": "critical",
+     "fields": ["driver_license", "driver_license_no", "driver_license_number", "driving_license_number"],
+     "values": []},
+    {"id": "passport", "label": "PASSPORT", "category": "personal", "sensitivity": "critical",
+     "fields": ["passport", "passport_no", "passport_number"],
+     "values": []},
+    {"id": "birth_date", "label": "BIRTH_DATE", "category": "personal", "sensitivity": "high",
+     "fields": ["birth_date", "birthdate", "birthday", "date_of_birth", "dob", "brth_ymd"],
+     "values": [],
+     "code_only": {"formats": ["birth-date"]}},
+    {"id": "account_number", "label": "ACCOUNT_NO", "category": "financial", "sensitivity": "high",
+     "fields": ["account_number", "account_no", "acct_no", "acct_number", "bank_account", "bank_account_number", "from_account", "to_account", "deposit_account", "withdrawal_account"],
+     "values": [],
+     "code_only": {"context": ["`number` under refund/payment/settlement/bank owners or beside bank_code/bank_name/routing_number"]}},
+    {"id": "card_number", "label": "CARD_NO", "category": "financial", "sensitivity": "high",
+     "fields": ["card_number", "card_no", "credit_card_number", "credit_card_no", "pan", "primary_account_number"],
+     "values": [
+       {"id": "card-luhn", "not_before": "[\\d-]", "not_after": "[\\d-]", "validator": "card_luhn",
+        "pattern": "(?P<c>\\d(?:[ -]?\\d){12,18})"}
+     ]},
+    {"id": "password", "label": "PASSWORD", "category": "credential", "sensitivity": "critical",
+     "fields": ["password", "passwd", "pwd", "user_password"],
+     "values": [],
+     "code_only": {"formats": ["password"], "context": ["<modifier>_password such as new_password, confirm_password"]}},
+    {"id": "access_token", "label": "ACCESS_TOKEN", "category": "credential", "sensitivity": "critical",
+     "fields": ["access_token", "bearer_token"],
+     "values": [
+       {"id": "jwt", "contains": "eyJ", "not_before": "[\\w-]", "not_after": "[\\w-]",
+        "pattern": "eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"}
+     ],
+     "code_only": {"context": ["an Authorization header only with a declared bearer scheme"]}},
+    {"id": "refresh_token", "label": "REFRESH_TOKEN", "category": "credential", "sensitivity": "critical",
+     "fields": ["refresh_token", "renewal_token"],
+     "values": []},
+    {"id": "api_key", "label": "API_KEY", "category": "credential", "sensitivity": "critical",
+     "fields": ["api_key", "apikey", "x_api_key", "x_apikey", "client_api_key"],
+     "values": []},
+    {"id": "session_cookie", "label": "SESSION_COOKIE", "category": "credential", "sensitivity": "critical",
+     "fields": ["session_cookie", "session_id", "sessionid", "jsessionid", "phpsessid", "connect_sid", "asp_net_sessionid"],
+     "values": [],
+     "code_only": {"context": ["never the whole Cookie / Set-Cookie header"]}},
+    {"id": "secret", "label": "SECRET", "category": "credential", "sensitivity": "critical",
+     "fields": ["client_secret", "secret_key", "signing_secret", "secret", "signing_key", "private_key"],
+     "values": []}
+  ]
+}

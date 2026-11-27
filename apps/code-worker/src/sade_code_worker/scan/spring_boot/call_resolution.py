@@ -1,0 +1,222 @@
+"""Conservative Java overload selection and optional compiler declarations."""
+
+import json
+import re
+from dataclasses import dataclass
+
+from tree_sitter import Node
+
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.spring_boot.java_mapping import (
+    JavaClass, JavaMethod, _receiver_binding, _receiver_type, _resolve_class, _text,
+)
+
+_PRIMITIVES = {"boolean", "byte", "char", "short", "int", "long", "float", "double"}
+_JAVA_LANG = {"Boolean", "Byte", "Character", "CharSequence", "Double", "Float", "Integer", "Long",
+              "Number", "Object", "Short", "String", "StringBuffer", "StringBuilder"}
+_LITERAL_TYPES = {
+    "string_literal": "java.lang.String",
+    "character_literal": "char",
+    "true": "boolean",
+    "false": "boolean",
+}
+_INJECTION = {"org.springframework.beans.factory.annotation.Autowired",
+              "javax.inject.Inject", "jakarta.inject.Inject"}
+_QUALIFIER = "org.springframework.beans.factory.annotation.Qualifier"
+_PRIMARY = "org.springframework.context.annotation.Primary"
+_STEREOTYPES = {f"org.springframework.stereotype.{name}"
+                for name in ("Component", "Repository", "Service", "Controller")}
+
+
+def _spring_annotations(clazz: JavaClass, annotations: list[tuple[str, str, int]]
+                        ) -> dict[str, tuple[str, int]]:
+    result = {}
+    for name, raw, line in annotations:
+        qualified = raw.split("(", 1)[0].lstrip("@").strip()
+        if "." not in qualified:
+            qualified = clazz.imports.get(name, qualified)
+        result[qualified] = (raw, line)
+    return result
+
+
+def _annotation_string(raw: str) -> str | None:
+    match = re.fullmatch(r'@[^()\s]+\s*\(\s*(?:value\s*=\s*)?("(?:\\.|[^"\\])*")\s*\)', raw)
+    if not match:
+        return None
+    try:
+        return json.loads(match[1])
+    except ValueError:
+        return None
+
+
+def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
+                           candidates: list[JavaClass]) -> tuple[JavaClass | None, list[dict], bool]:
+    """Read direct field injection, literal qualifiers and declared component preference."""
+    _, field_name = _receiver_binding(owner, method, receiver, owner.source)
+    if field_name is None:
+        return None, [], False
+    field = _spring_annotations(owner, owner.field_annotations.get(field_name, []))
+    injected = next((value for name, value in field.items() if name in _INJECTION), None)
+    if injected is None:
+        return None, [], False
+    qualifier = field.get(_QUALIFIER)
+    requested = _annotation_string(qualifier[0]) if qualifier else None
+    if qualifier and requested is None:
+        return None, [], True
+
+    choices: list[tuple[JavaClass, int]] = []
+    for candidate in candidates:
+        annotations = _spring_annotations(candidate, candidate.annotations)
+        stereotypes = [annotations[item] for item in _STEREOTYPES if item in annotations]
+        if len(stereotypes) != 1:
+            continue
+        if requested is not None:
+            tokens = [*stereotypes]
+            if _QUALIFIER in annotations:
+                tokens.append(annotations[_QUALIFIER])
+            matches = [line for raw, line in tokens if _annotation_string(raw) == requested]
+            if matches:
+                choices.append((candidate, matches[0]))
+        elif _PRIMARY in annotations:
+            choices.append((candidate, annotations[_PRIMARY][1]))
+    if len(choices) != 1:
+        return None, [], bool(qualifier)
+    choice, line = choices[0]
+    if any(name == "Profile" or name.startswith("Conditional") for name, _, _ in choice.annotations):
+        return None, [], bool(qualifier)
+    return choice, [owner.source_ref((qualifier or injected)[1], f"injected field {field_name}"),
+                    choice.source_ref(line, f"Spring bean candidate {choice.qualified_name}")], bool(qualifier)
+
+
+def _declared_type(owner: JavaClass, name: str, classes: dict) -> str | None:
+    name = "".join(name.split())
+    if not name or "<" in name:
+        return None
+    base = name.removesuffix("[]")
+    arrays = name[len(base):]
+    while base.endswith("[]"):
+        base = base.removesuffix("[]")
+        arrays += "[]"
+    if base in _PRIMITIVES:
+        return base + arrays
+    if base in owner.imports:
+        return owner.imports[base] + arrays
+    if clazz := _resolve_class(classes, owner, base):
+        return ".".join(filter(None, (clazz.package, clazz.qualified_name))) + arrays
+    if base.startswith("java.lang.") and base.rsplit(".", 1)[-1] in _JAVA_LANG:
+        return base + arrays
+    if base in _JAVA_LANG:
+        return "java.lang." + base + arrays
+    if "." in base and base.split(".", 1)[0].islower():
+        return base + arrays
+    return None
+
+
+def _argument_type(node: Node, owner: JavaClass, method: JavaMethod, classes: dict) -> str | None:
+    if node.type in _LITERAL_TYPES:
+        return _LITERAL_TYPES[node.type]
+    if node.type.endswith("_integer_literal"):
+        return "long" if _text(node, owner.source).endswith(("L", "l")) else "int"
+    if node.type.endswith("_floating_point_literal"):
+        return "float" if _text(node, owner.source).endswith(("F", "f")) else "double"
+    if node.type == "parenthesized_expression" and len(node.named_children) == 1:
+        return _argument_type(node.named_children[0], owner, method, classes)
+    type_name = _receiver_type(owner, method, node, owner.source)
+    return _declared_type(owner, type_name, classes) if type_name else None
+
+
+def invocation_arguments(call: Node) -> list[Node]:
+    args = call.child_by_field_name("arguments")
+    return [node for node in args.named_children if not node.is_extra] if args else []
+
+
+def _method_parameters(owner: JavaClass, method: JavaMethod, classes: dict) -> tuple[str | None, ...]:
+    return tuple(_declared_type(owner, type_name, classes) for _, type_name, _ in method.params)
+
+
+def overload_candidates(call: Node, owner: JavaClass, current: JavaMethod, target: JavaClass,
+                        name: str, classes: dict) -> list[JavaMethod]:
+    """Disambiguate fully known exact parameter types within the existing arity subset."""
+    arguments = invocation_arguments(call)
+    matches = [method for method in target.methods.get(name, []) if len(method.params) == len(arguments)]
+    if len(matches) <= 1:
+        return matches
+    typed_arguments = tuple(_argument_type(node, owner, current, classes) for node in arguments)
+    if None in typed_arguments:
+        return matches
+    signatures = [_method_parameters(target, method, classes) for method in matches]
+    if any(None in signature for signature in signatures):
+        return matches
+    exact = [method for method, signature in zip(matches, signatures, strict=True)
+             if signature == typed_arguments]
+    return exact if len(exact) == 1 else matches
+
+
+@dataclass(frozen=True)
+class CompilerCall:
+    owner: JavaClass
+    method: JavaMethod
+    signature: str
+    parameters: tuple[str, ...]
+
+    def overrides(self, target: JavaClass, classes: dict) -> list[JavaMethod]:
+        return [method for method in target.methods.get(self.method.name, [])
+                if _method_parameters(target, method, classes) == self.parameters]
+
+
+def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaClass], build: dict | None,
+                 ci_input: dict | None, attachments: dict[str, bytes]
+                 ) -> tuple[dict[tuple[str, int, str], CompilerCall], list[dict]]:
+    """Call targets the javac plugin (deploy/integrations/spring/compiler) recorded in the customer's own compile.
+    Only calls verified against this commit, module and source manifest are kept (sade_common.ci_symbols), and only
+    those whose declaration is source in the scan, so the trace can continue into it."""
+    if ci_input is None:
+        return {}, []
+    from sade_common.ci_symbols import verify_compiler_symbols
+    from sade_common.code_evidence import SCHEMA_VERSION
+    from sade_common.spring_path_resolution import canonical_sha256
+    from sade_code_worker.scan.spring_boot.ci_enrichment import _callsite_index, _methods
+    from sade_code_worker.scan.spring_boot.code_declarations import pinned_identity, source_hashes
+
+    identity, mismatch = pinned_identity(snapshot, build)
+    if mismatch:
+        return {}, []
+    artifact = {"schema_version": SCHEMA_VERSION, "kind": "code_artifact",
+                "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
+    anchors, _ = _callsite_index(snapshot, list(_methods(classes)), identity["module"])
+    verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors)
+    issues = []
+    if verified["status"] != "accepted":
+        reasons = verified["reasons"]
+        if reasons == ["incremental_build"] or reasons == ["callsite_uncovered", "incremental_build"]:
+            code = "COMPILER_PLUGIN_EVIDENCE_INCREMENTAL"
+        elif "lombok_project" in reasons:
+            code = "COMPILER_PLUGIN_EVIDENCE_LOMBOK"
+        else:
+            code = "COMPILER_PLUGIN_EVIDENCE_PARTIAL"
+        issues.append({"code": code, "at": "/edges",
+                       "detail": "javac plugin call evidence: " + ", ".join(reasons)})
+    by_name = {".".join(filter(None, (clazz.package, clazz.qualified_name))): clazz for clazz in classes.values()}
+    sources = {clazz.file: clazz.source for clazz in classes.values()}
+    calls: dict[tuple[str, int, str], CompilerCall] = {}
+    for symbol in verified["symbols"]:
+        declaration = symbol["declaration"]
+        if declaration["module"] is None:          # a library method: no source to continue into
+            continue
+        target = by_name.get(declaration["owner"].replace("$", "."))
+        name, _, rest = declaration["signature"].partition("(")
+        parameters = tuple(part for part in rest.partition(")")[0].split(",") if part)
+        candidates = target.methods.get(name, []) if target else []
+        exact = [method for method in candidates if _method_parameters(target, method, classes) == parameters]
+        same_arity = [method for method in candidates if len(method.params) == len(parameters)]
+        chosen = exact if len(exact) == 1 else same_arity      # javac erases generics; our types keep them
+        source = sources.get(symbol["file"])
+        if len(chosen) != 1 or source is None:
+            continue
+        lines = source.split(b"\n")
+        if symbol["line"] > len(lines):
+            continue
+        offset = sum(len(line) + 1 for line in lines[:symbol["line"] - 1]) + symbol["column"] - 1
+        calls[(symbol["file"], offset, name)] = CompilerCall(
+            target, chosen[0], f"{declaration['owner']}#{declaration['signature'].partition(':')[0]}", parameters)
+    return calls, issues

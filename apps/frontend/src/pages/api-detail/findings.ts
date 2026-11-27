@@ -1,0 +1,94 @@
+// What a reviewer should look at first in one API: collected review signals, then what could
+// not be checked. Pure, so API details, the Inventory panel and the tests read the same list.
+import type { ApiDetail, ApiField } from '../../api/types';
+import { ACCESS_SCOPE, AUTH, EXPOSURE_FROM, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
+
+export type FindingTone = 'danger' | 'caution' | 'unknown';
+export interface Finding {
+  key: string;
+  tone: FindingTone;
+  title: string;
+  detail: string;
+  // Filled into {name} slots as they are (labels, field names, counts).
+  vars?: Record<string, string>;
+  // Filled into {name} slots after each item is translated, joined with ", ".
+  lists?: Record<string, string[]>;
+}
+
+// A field as a reviewer reads it: dotted path for nested body fields.
+export const fieldName = (f: Pick<ApiField, 'name' | 'field_path'>) => (f.field_path.length ? f.field_path.join('.') : f.name);
+
+const unique = (xs: string[]) => [...new Set(xs)];
+
+// Declared auth is left out of the screens for now (11-11): no auth findings, and a Public API reads as
+// "reachable from outside" whatever it declares. Turn this on to bring them back.
+export const SHOW_DECLARED_AUTH = false;
+
+export function apiFindings(api: ApiDetail): Finding[] {
+  const out: Finding[] = [];
+  const isPublic = api.external === 'public';
+  const noAuth = SHOW_DECLARED_AUTH && api.access.auth_summary === 'none';
+
+  if (api.status === 'shadow') {
+    out.push({ key: 'shadow', tone: 'danger', title: 'Found only in logs (Shadow)', detail: STATUS.shadow.hint! });
+  }
+  if (isPublic && noAuth) {
+    out.push({
+      key: 'public_no_auth',
+      tone: 'danger',
+      title: 'Reachable from outside with no auth declared',
+      detail: AUTH.none.hint!,
+    });
+  } else if (noAuth) {
+    out.push({ key: 'no_auth', tone: 'danger', title: AUTH.none.text, detail: AUTH.none.hint! });
+  }
+  if (api.sensitive_labels.length) {
+    const fields = api.fields.filter(f => f.sensitive.labels.length);
+    out.push({
+      key: 'sensitive',
+      tone: 'danger',
+      title: 'Sensitive labels recorded: {labels}',
+      vars: { labels: api.sensitive_labels.join(', '), fields: unique(fields.map(fieldName)).join(', ') },
+      detail: fields.length ? 'Fields with classification labels: {fields}' : 'Classification labels are recorded without field attribution. Runtime value transfer is not verified.',
+    });
+  }
+  if (isPublic && !noAuth) {
+    out.push({
+      key: 'public',
+      tone: 'caution',
+      title: 'External access classification',
+      detail: api.exposure_from.length ? 'Based on: {list}' : ACCESS_SCOPE.public.hint!,
+      lists: { list: api.exposure_from.map(e => EXPOSURE_FROM[e]) },
+    });
+  }
+  if (api.gateway_bypass) {
+    out.push({ key: 'bypass', tone: 'caution', title: 'Gateway bypass classification', detail: 'Stored gateway classification may reflect service-level inference. Direct request bypass is not verified.' });
+  }
+  if (SHOW_DECLARED_AUTH && api.access.auth_summary === 'mismatch') {
+    out.push({ key: 'auth_mismatch', tone: 'caution', title: 'Code and spec disagree on auth (Mismatch)', detail: AUTH.mismatch.hint! });
+  }
+  if (api.status === 'not_in_spec') {
+    out.push({ key: 'undocumented', tone: 'caution', title: 'Missing from the spec (Undocumented)', detail: STATUS.not_in_spec.hint! });
+  }
+  if (api.mismatch?.length) {
+    out.push({
+      key: 'field_mismatch',
+      tone: 'caution',
+      title: 'Fields differ between code and spec: {n}',
+      detail: '{n} declaration differences. See Spec Match below. These do not confirm a vulnerability.',
+      vars: { n: api.mismatch.length.toLocaleString('en-US') },
+    });
+  }
+
+  // What could not be checked: a reviewer must not read these as safe.
+  if (api.external === 'unknown') {
+    out.push({ key: 'scope_unknown', tone: 'unknown', title: 'Could not tell if it is reachable from outside', detail: ACCESS_SCOPE.unknown.hint! });
+  }
+  if (SHOW_DECLARED_AUTH && api.access.auth_summary === 'unknown') {
+    out.push({ key: 'auth_unknown', tone: 'unknown', title: 'Could not tell if auth is required', detail: AUTH.unknown.hint! });
+  }
+  if (api.sensitive_state !== 'analyzed') {
+    out.push({ key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data not analyzed', detail: SENSITIVE_EMPTY[api.sensitive_state].hint! });
+  }
+  return out;
+}

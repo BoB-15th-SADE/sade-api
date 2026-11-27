@@ -1,0 +1,1084 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "scan": {
+      "$ref": "#/$defs/scan"
+    },
+    "repo": {
+      "$ref": "#/$defs/repo"
+    },
+    "nodes": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/node_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/edge"
+      }
+    },
+    "routing": {
+      "description": "Gateway configuration facts: gateways, rules left out with the reason, where each rule leads (reachability), the deployment catalog and a sade-routing.yml declaration.",
+      "type": "object"
+    },
+    "call_graph": {
+      "description": "Calls between methods declared in source, from each API handler.",
+      "type": "object",
+      "properties": {
+        "functions": {
+          "type": "array"
+        },
+        "edges": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "functions",
+        "edges"
+      ]
+    },
+    "privacy_flows": {
+      "description": "Sensitive request data followed in source to a log, database or outbound HTTP call.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "flows": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "flows"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "scan",
+    "repo",
+    "nodes",
+    "edges"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "source_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\\\r\\n]+$"
+    },
+    "issue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^(?:/(?:[^~]|~[01])*)*$"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "at",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "scan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "partial",
+            "failed"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/issue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "partial",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "issues": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "repo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "format": "uri",
+          "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:[^\\s]+$"
+        },
+        "scan_root": {
+          "$ref": "#/$defs/source_path"
+        }
+      },
+      "required": [
+        "name",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/source_path"
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "handler": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "file",
+        "line"
+      ],
+      "additionalProperties": false
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Z-]+$"
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\r\\n]*$"
+        }
+      },
+      "required": [
+        "method",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "service"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/source"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "evidence"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "database"
+            },
+            "system": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/source"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "system",
+            "name",
+            "host",
+            "port",
+            "evidence"
+          ],
+          "additionalProperties": false,
+          "anyOf": [
+            {
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "host": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "http_endpoint"
+            },
+            "scheme": {
+              "enum": [
+                "http",
+                "https",
+                null
+              ]
+            },
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/source"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "scheme",
+            "host",
+            "port",
+            "evidence"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "target_candidate": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "$ref": "#/$defs/node_id"
+        },
+        "target_api": {
+          "$ref": "#/$defs/api"
+        },
+        "target_hint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        }
+      },
+      "required": [
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "http_call": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[!#$%&'*+.^_`|~0-9A-Z-]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "library": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "method",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "match": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "exact",
+            "prefix",
+            "segment_prefix",
+            "template"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^/[^\\r\\n]*$"
+        },
+        "methods": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Z-]+$"
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "contains": {
+                      "const": "*"
+                    }
+                  },
+                  "then": {
+                    "maxItems": 1
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tail": {
+          "const": true
+        }
+      },
+      "required": [
+        "kind",
+        "path",
+        "methods"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "tail"
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "template"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "rewrite": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "identity"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "replace_prefix"
+            },
+            "from": {
+              "type": "string",
+              "pattern": "^/[^\\r\\n]*$"
+            },
+            "to": {
+              "type": "string",
+              "pattern": "^(?:/[^\\r\\n]*)?$"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "set_path"
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^/[^\\r\\n]*$"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "route": {
+      "type": "object",
+      "properties": {
+        "gateway_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "env": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stage": {
+          "enum": [
+            "live",
+            "dev"
+          ]
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1
+        },
+        "host_pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "listen": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "tls": {
+          "type": "boolean"
+        },
+        "ingress_class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw_rewrite": {
+          "type": "string",
+          "minLength": 1
+        },
+        "match": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/match"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rewrite": {
+          "$ref": "#/$defs/rewrite"
+        },
+        "payload_passthrough": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "match",
+        "rewrite",
+        "payload_passthrough"
+      ],
+      "additionalProperties": false
+    },
+    "database": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "enum": [
+            "read",
+            "write",
+            "read_write",
+            null
+          ]
+        },
+        "tables": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "schema": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entity_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository_call": {
+          "type": "object",
+          "properties": {
+            "type_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "method_name": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "type_name",
+            "method_name"
+          ],
+          "additionalProperties": false
+        },
+        "query": {
+          "type": "object",
+          "properties": {
+            "language": {
+              "enum": [
+                "sql",
+                "jpql"
+              ]
+            },
+            "statement": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "language",
+            "statement"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "operation",
+        "tables"
+      ],
+      "additionalProperties": false
+    },
+    "edge": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/node_id"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/node_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "http_call",
+            "route",
+            "database_access"
+          ]
+        },
+        "resolution": {
+          "enum": [
+            "resolved",
+            "candidate",
+            "unresolved"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "code_reference",
+            "configured_address",
+            "route_rule",
+            "api_match",
+            "service_name"
+          ]
+        },
+        "entry_api": {
+          "$ref": "#/$defs/api"
+        },
+        "target_api": {
+          "$ref": "#/$defs/api"
+        },
+        "target_hint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_candidates": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/target_candidate"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "via": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/source"
+          }
+        },
+        "http_call": {
+          "$ref": "#/$defs/http_call"
+        },
+        "route": {
+          "$ref": "#/$defs/route"
+        },
+        "database": {
+          "$ref": "#/$defs/database"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "kind",
+        "resolution",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "to": {
+                "type": "null"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "const": "unresolved"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target_api"
+                  ]
+                },
+                {
+                  "required": [
+                    "basis"
+                  ]
+                }
+              ]
+            }
+          },
+          "else": {
+            "properties": {
+              "resolution": {
+                "enum": [
+                  "resolved",
+                  "candidate"
+                ]
+              }
+            },
+            "not": {
+              "required": [
+                "target_candidates"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "basis"
+            ],
+            "properties": {
+              "basis": {
+                "enum": ["api_match", "service_name"]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "const": "candidate"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "http_call"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "http_call"
+            ],
+            "properties": {
+              "basis": {
+                "enum": [
+                  "code_reference",
+                  "configured_address",
+                  "api_match",
+                  "service_name"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "route"
+                  ]
+                },
+                {
+                  "required": [
+                    "database"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "route"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "route"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "http_call"
+                  ]
+                },
+                {
+                  "required": [
+                    "database"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "database_access"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "database"
+            ],
+            "properties": {
+              "basis": {
+                "enum": [
+                  "code_reference",
+                  "configured_address"
+                ]
+              },
+              "target_candidates": {
+                "items": {
+                  "not": {
+                    "required": [
+                      "target_api"
+                    ]
+                  }
+                }
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "http_call"
+                  ]
+                },
+                {
+                  "required": [
+                    "route"
+                  ]
+                },
+                {
+                  "required": [
+                    "target_api"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "node_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "edges": {
+            "contains": {
+              "anyOf": [
+                {
+                  "required": [
+                    "to"
+                  ],
+                  "properties": {
+                    "to": {
+                      "type": "null"
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "route"
+                  ],
+                  "properties": {
+                    "route": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "match"
+                          ],
+                          "properties": {
+                            "match": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "rewrite"
+                          ],
+                          "properties": {
+                            "rewrite": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        {
+                          "required": [
+                            "payload_passthrough"
+                          ],
+                          "properties": {
+                            "payload_passthrough": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scan": {
+            "properties": {
+              "issues": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

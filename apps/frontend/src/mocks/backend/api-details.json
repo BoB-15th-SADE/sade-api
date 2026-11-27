@@ -1,0 +1,960 @@
+[
+  {
+    "api_ref": "YWRtaW4tc2VydmljZTpHRVQ6L2FkbWluL2pvYnM",
+    "api_key": "admin-service:GET:/admin/jobs",
+    "service": "admin-service",
+    "method": "GET",
+    "path_template": "/admin/jobs",
+    "summary": "Batch jobs",
+    "sources": {
+      "code": false,
+      "spec": true,
+      "log": false
+    },
+    "status": "documented",
+    "external_target": false,
+    "hosts": [],
+    "access": {
+      "auth": {
+        "spec": "not_declared",
+        "code": "unknown",
+        "log": "unknown"
+      },
+      "auth_summary": "none",
+      "scope": null
+    },
+    "base_urls": [],
+    "sensitive_labels": [],
+    "sensitive_state": "not_analyzed",
+    "external": "unknown",
+    "exposure": "unknown",
+    "reachable": null,
+    "gateway_bypass": false,
+    "usage": {
+      "calls": 0,
+      "last_seen": null,
+      "reason": "not_called",
+      "first_seen": null,
+      "status_counts": {}
+    },
+    "path_key": "/admin/jobs",
+    "exposure_from": [
+      "code_route",
+      "spec_servers"
+    ],
+    "external_paths": [],
+    "mismatch": null,
+    "fields": [],
+    "code": null,
+    "sensitive_analysis": {},
+    "log_via": [],
+    "history": {
+      "first_found_at": "2026-11-08T01:00:00Z",
+      "last_found_at": "2026-11-08T01:00:00Z",
+      "first_called_at": null,
+      "last_called_at": null,
+      "last_call": "not_called"
+    }
+  },
+  {
+    "api_ref": "b3JkZXItc2VydmljZTpHRVQ6L3Nob3Avb3JkZXJzL3t9",
+    "api_key": "order-service:GET:/shop/orders/{}",
+    "service": "order-service",
+    "method": "GET",
+    "path_template": "/shop/orders/{orderId}",
+    "summary": "Get one order (generated)",
+    "sources": {
+      "code": true,
+      "spec": false,
+      "log": true
+    },
+    "status": "unknown",
+    "external_target": false,
+    "hosts": [
+      "pc1",
+      "pc3"
+    ],
+    "access": {
+      "auth": {
+        "spec": "unknown",
+        "code": "not_declared",
+        "log": "unknown"
+      },
+      "auth_summary": "none",
+      "scope": null
+    },
+    "base_urls": [
+      {
+        "url": "shop.example.com",
+        "from": "settings",
+        "calls": null
+      }
+    ],
+    "sensitive_labels": [
+      "email"
+    ],
+    "sensitive_state": "analyzed",
+    "external": "public",
+    "exposure": "public",
+    "reachable": true,
+    "gateway_bypass": false,
+    "usage": {
+      "calls": 12,
+      "last_seen": "2026-11-01T20:00:00Z",
+      "reason": "ok",
+      "first_seen": "2026-11-01T01:00:00Z",
+      "status_counts": {
+        "200": 11,
+        "500": 1
+      }
+    },
+    "path_key": "/shop/orders/{}",
+    "exposure_from": [
+      "log_service",
+      "code_route"
+    ],
+    "external_paths": [],
+    "mismatch": null,
+    "fields": [
+      {
+        "direction": "request",
+        "part": "path",
+        "field_path": [
+          "orderId"
+        ],
+        "name": "orderId",
+        "type": "str",
+        "status_code": null,
+        "mime_type": null,
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "request",
+        "part": "header",
+        "field_path": [
+          "x-trace-id"
+        ],
+        "name": "x-trace-id",
+        "type": "str",
+        "status_code": null,
+        "mime_type": null,
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "id"
+        ],
+        "name": "id",
+        "type": "str",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "customer"
+        ],
+        "name": "customer",
+        "type": "obj",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "customer",
+          "email"
+        ],
+        "name": "customer.email",
+        "type": "str",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [
+            "email"
+          ],
+          "field_matched": true,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": true,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items"
+        ],
+        "name": "items",
+        "type": "arr",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]"
+        ],
+        "name": "items[]",
+        "type": "obj",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]",
+          "sku"
+        ],
+        "name": "items[].sku",
+        "type": "str",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]",
+          "price"
+        ],
+        "name": "items[].price",
+        "type": "num",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]",
+          "category"
+        ],
+        "name": "items[].category",
+        "type": "obj",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]",
+          "category",
+          "name"
+        ],
+        "name": "items[].category.name",
+        "type": "str",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "items",
+          "[]",
+          "category",
+          "parent"
+        ],
+        "name": "items[].category.parent",
+        "type": "obj",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "meta"
+        ],
+        "name": "meta",
+        "type": "obj",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "meta",
+          "{key}"
+        ],
+        "name": "meta.{key}",
+        "type": "str",
+        "status_code": "200",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": false,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      }
+    ],
+    "code": {
+      "scan_id": "scan-1",
+      "repo": "shop",
+      "commit": "abc1234",
+      "url": "https://git.example.com/shop",
+      "file": "order/OrderController.java",
+      "line": 21,
+      "handler": "OrderController.get",
+      "access": [],
+      "db_access": [
+        {
+          "database": "db:postgresql/orders-db:5432/orders",
+          "system": "postgresql",
+          "operation": "read",
+          "tables": [
+            {
+              "name": "orders",
+              "schema": "public"
+            },
+            {
+              "name": "order_items",
+              "schema": null
+            }
+          ],
+          "entity_type": "Order",
+          "repository_call": {
+            "type_name": "OrderRepository",
+            "method_name": "findById"
+          },
+          "resolution": "resolved",
+          "evidence": [
+            {
+              "file": "order/OrderRepository.java",
+              "line": 15,
+              "handler": "OrderRepository.findById"
+            }
+          ]
+        }
+      ]
+    },
+    "sensitive_analysis": {},
+    "log_via": [],
+    "history": {
+      "first_found_at": "2026-11-08T01:00:00Z",
+      "last_found_at": "2026-11-08T01:00:00Z",
+      "first_called_at": "2026-11-01T01:00:00Z",
+      "last_called_at": "2026-11-01T20:00:00Z",
+      "last_call": "called"
+    }
+  },
+  {
+    "api_ref": "cGF5bWVudC1zZXJ2aWNlOlBPU1Q6L3BheW1lbnRz",
+    "api_key": "payment-service:POST:/payments",
+    "service": "payment-service",
+    "method": "POST",
+    "path_template": "/payments",
+    "summary": "Create a payment",
+    "sources": {
+      "code": true,
+      "spec": true,
+      "log": false
+    },
+    "status": "documented",
+    "external_target": false,
+    "hosts": [
+      "pc2"
+    ],
+    "access": {
+      "auth": {
+        "spec": "declared",
+        "code": "declared",
+        "log": "unknown"
+      },
+      "auth_summary": "required",
+      "scope": null
+    },
+    "base_urls": [
+      {
+        "url": "pay.example.com",
+        "from": "code_route",
+        "calls": null
+      }
+    ],
+    "sensitive_labels": [
+      "card_number",
+      "name",
+      "pan"
+    ],
+    "sensitive_state": "analyzed",
+    "external": "public",
+    "exposure": "unknown",
+    "reachable": true,
+    "gateway_bypass": false,
+    "usage": {
+      "calls": 0,
+      "last_seen": null,
+      "reason": "not_called",
+      "first_seen": null,
+      "status_counts": {}
+    },
+    "path_key": "/payments",
+    "exposure_from": [
+      "code_route"
+    ],
+    "external_paths": [
+      {
+        "path": "/pay/payments",
+        "from": "code_route"
+      }
+    ],
+    "mismatch": [],
+    "fields": [
+      {
+        "direction": "request",
+        "part": "body",
+        "field_path": [
+          "amount"
+        ],
+        "name": "amount",
+        "type": "int",
+        "status_code": null,
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "request",
+        "part": "body",
+        "field_path": [
+          "card"
+        ],
+        "name": "card",
+        "type": "obj",
+        "status_code": null,
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "request",
+        "part": "body",
+        "field_path": [
+          "card",
+          "number"
+        ],
+        "name": "card.number",
+        "type": "str",
+        "status_code": null,
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [
+            "card_number",
+            "pan"
+          ],
+          "field_matched": true,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": true,
+          "spec": true,
+          "log": false
+        }
+      },
+      {
+        "direction": "request",
+        "part": "body",
+        "field_path": [
+          "card",
+          "holder"
+        ],
+        "name": "card.holder",
+        "type": "str",
+        "status_code": null,
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [
+            "name"
+          ],
+          "field_matched": true,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": true,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "header",
+        "field_path": [
+          "location"
+        ],
+        "name": "location",
+        "type": "str",
+        "status_code": "201",
+        "mime_type": null,
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "id"
+        ],
+        "name": "id",
+        "type": "str",
+        "status_code": "201",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "status"
+        ],
+        "name": "status",
+        "type": "str",
+        "status_code": "201",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      },
+      {
+        "direction": "response",
+        "part": "body",
+        "field_path": [
+          "error"
+        ],
+        "name": "error",
+        "type": "str",
+        "status_code": "201",
+        "mime_type": "application/json",
+        "sensitive": {
+          "labels": [],
+          "field_matched": false,
+          "value_matched": false
+        },
+        "in": {
+          "code": true,
+          "spec": true,
+          "log": false
+        },
+        "sensitive_from": {
+          "code": false,
+          "spec": false,
+          "log": false
+        }
+      }
+    ],
+    "code": {
+      "scan_id": "scan-1",
+      "repo": "shop",
+      "commit": "abc1234",
+      "url": "https://git.example.com/shop",
+      "file": "payment/PaymentController.java",
+      "line": 30,
+      "handler": "PaymentController.create",
+      "access": [
+        {
+          "name": "PreAuthorize",
+          "arguments": [
+            "hasRole('USER')"
+          ],
+          "source": {
+            "file": "payment/PaymentController.java",
+            "line": 29
+          }
+        }
+      ],
+      "db_access": [
+        {
+          "database": "db:scan-1/db_payments",
+          "system": "postgresql",
+          "operation": "write",
+          "tables": [
+            {
+              "name": "payments",
+              "schema": null
+            }
+          ],
+          "entity_type": null,
+          "repository_call": {
+            "type_name": "PaymentRepository",
+            "method_name": "save"
+          },
+          "resolution": "resolved",
+          "evidence": [
+            {
+              "file": "payment/PaymentRepository.java",
+              "line": 20,
+              "handler": null
+            }
+          ]
+        }
+      ]
+    },
+    "sensitive_analysis": {},
+    "log_via": [],
+    "history": {
+      "first_found_at": "2026-11-08T01:00:00Z",
+      "last_found_at": "2026-11-08T01:00:00Z",
+      "first_called_at": null,
+      "last_called_at": null,
+      "last_call": "not_called"
+    }
+  },
+  {
+    "api_ref": "dXNlci1zZXJ2aWNlOkdFVDovdjEvdXNlcnMvbWU",
+    "api_key": "user-service:GET:/v1/users/me",
+    "service": "user-service",
+    "method": "GET",
+    "path_template": "/v1/users/me",
+    "summary": "Current user",
+    "sources": {
+      "code": false,
+      "spec": true,
+      "log": true
+    },
+    "status": "documented",
+    "external_target": false,
+    "hosts": [
+      "pc4"
+    ],
+    "access": {
+      "auth": {
+        "spec": "not_declared",
+        "code": "unknown",
+        "log": "unknown"
+      },
+      "auth_summary": "none",
+      "scope": null
+    },
+    "base_urls": [
+      {
+        "url": "https://users.example.com",
+        "from": "spec",
+        "calls": null
+      }
+    ],
+    "sensitive_labels": [],
+    "sensitive_state": "analyzed",
+    "external": "public",
+    "exposure": "partner",
+    "reachable": true,
+    "gateway_bypass": true,
+    "usage": {
+      "calls": 5,
+      "last_seen": "2026-11-01T14:00:00Z",
+      "reason": "ok",
+      "first_seen": "2026-11-01T13:00:00Z",
+      "status_counts": {
+        "200": 5
+      }
+    },
+    "path_key": "/v1/users/me",
+    "exposure_from": [
+      "log_service",
+      "code_route",
+      "settings_gateway",
+      "spec_x_internal"
+    ],
+    "external_paths": [
+      {
+        "path": "/api/users/me",
+        "from": "log"
+      }
+    ],
+    "mismatch": null,
+    "fields": [],
+    "code": null,
+    "sensitive_analysis": {},
+    "log_via": [],
+    "history": {
+      "first_found_at": "2026-11-08T01:00:00Z",
+      "last_found_at": "2026-11-08T01:00:00Z",
+      "first_called_at": "2026-11-01T13:00:00Z",
+      "last_called_at": "2026-11-01T14:00:00Z",
+      "last_call": "called"
+    }
+  }
+]
