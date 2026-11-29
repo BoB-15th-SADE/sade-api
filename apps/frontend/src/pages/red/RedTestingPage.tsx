@@ -6,6 +6,7 @@ import { PageHead } from '../../layout/Shell';
 import { useLang } from '../../i18n/i18n';
 import { detailKey, getRun, getRuns, runsKey, type Verdict, type RedCheckTarget } from './api';
 import { PassiveCheckPanel } from './PassiveCheckPanel';
+import { AktoDastPanel } from './AktoDastPanel';
 import { RedCatalog } from './RedCatalog';
 import { RedCheckPanel } from './RedCheckPanel';
 import { RedCheckResult, ResultBadge } from './RedCheckResult';
@@ -13,7 +14,7 @@ import { useRedWords } from './words';
 
 const pageSize = 15;
 const verdicts: Verdict[] = ['mismatch', 'inconclusive', 'match'];
-type RedTab = 'setup' | 'response' | 'results' | 'catalog';
+type RedTab = 'setup' | 'response' | 'results' | 'catalog' | 'akto';
 
 function RunHistory({ target, showRun, openSetup }: { target: RedCheckTarget | null; showRun: (id: string) => void; openSetup: () => void }) {
   const words = useRedWords();
@@ -103,12 +104,13 @@ export function RedTestingPage() {
   const words = useRedWords();
   const [params, setParams] = useSearchParams();
   const current = params.get('tab');
-  const tab = current === 'results' || current === 'catalog' || current === 'response' ? current : 'setup';
+  const tab = current === 'results' || current === 'catalog' || current === 'response' || current === 'akto' ? current : 'setup';
   const tabs = [
     { id: 'setup', icon: SlidersHorizontal, name: words('점검 설정', 'Test setup') },
     { id: 'response', icon: FileSearch, name: words('응답 점검', 'Response checks') },
     { id: 'results', icon: History, name: words('점검 결과', 'Test results') },
     { id: 'catalog', icon: BookOpen, name: words('점검 카탈로그', 'Check catalog') },
+    { id: 'akto', icon: BookOpen, name: words('Akto DAST 실행', 'Run Akto DAST') },
   ] as const;
   const runId = params.get('runId');
   const method = params.get('method'), path = params.get('path');
@@ -135,6 +137,7 @@ export function RedTestingPage() {
       })}
     </nav>
     {tab === 'catalog' && <RedCatalog openResponse={id => navigate('response', id)} />}
+    {tab === 'akto' && <AktoDastPanel />}
     {tab === 'response' && <PassiveCheckPanel key={params.get('category')} initialCategory={params.get('category') ?? undefined} />}
     {tab === 'results' && (runId ? <Detail id={runId} back={() => navigate('results')} /> :
       <RunHistory target={target} showRun={id => navigate('results', id)} openSetup={() => navigate('setup')} />)}
