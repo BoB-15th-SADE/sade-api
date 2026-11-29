@@ -430,8 +430,8 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
         context[key] = tri_or(contributions[key])
     if signals["S"] is False:
         signals["U"] = False
-    # Use the same scoped decision as the Inventory, without reinterpreting
-    # candidate routes, service-level counts, or legacy IP previews.
+    # Use only confirmed log or gateway evidence for external access. Spec
+    # server addresses, base URLs, and the broader reachable verdict are not evidence here.
     scope = api.get("sade.access_scope")
     if scope in ("public", "partner"):
         for proof in api.get("sade.access_scope_evidence", []):

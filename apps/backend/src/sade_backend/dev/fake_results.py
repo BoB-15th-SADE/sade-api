@@ -38,7 +38,7 @@ SERVICES: dict[str, dict[str, Any]] = {
 _EXPOSURE = {
     "user-service": {"reachable": True, "gateway_bypass": False, "from": ["code_route"]},
     "order-service": {"reachable": False, "gateway_bypass": True, "from": []},
-    "payment-service": {"reachable": True, "gateway_bypass": False, "from": ["code_route", "spec_servers"]},
+    "payment-service": {"reachable": True, "gateway_bypass": False, "from": ["code_route"]},
 }
 
 
@@ -319,9 +319,9 @@ def fake_apis() -> list[dict[str, Any]]:
         api(p, "POST", "/api/payments/{paymentId}/refund", status="not_in_spec", sources="code",
             labels=("account_number",), auth_code="declared", handler="PaymentController.refund",
             fields=[field("request", "body", ["refundAccount"], "str", labels=("account_number",), seen_in="code")]),
-        # `x-internal: true` in the customer spec, and outside the gateway route conditions
+        # Outside the gateway route conditions; x-internal in the spec is not access evidence.
         api(p, "GET", "/api/payments/health", status="documented", sources="spec", sensitive_state="analyzed",
-            auth_spec="not_declared", summary="Health check", reachable=False, exposure_from=["spec_x_internal"],
+            auth_spec="not_declared", summary="Health check", reachable=False, exposure_from=["code_route"],
             base_urls=[]),
     ]
 

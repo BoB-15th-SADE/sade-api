@@ -80,8 +80,7 @@
       "sade.access_scope_evidence": [],
       "sade.external_access_unconfirmed": true,
       "sade.exposure_from": [
-        "code_route",
-        "spec_servers"
+        "code_route"
       ],
       "sade.base_urls": [],
       "sade.external_paths": [],
@@ -132,8 +131,7 @@
       "sade.external_access_unconfirmed": true,
       "sade.exposure_from": [
         "log_ip",
-        "code_route",
-        "spec_servers"
+        "code_route"
       ],
       "sade.base_urls": [],
       "sade.external_paths": [],
@@ -2347,8 +2345,7 @@
       "sade.exposure_from": [
         "log_ip",
         "code_route",
-        "settings_gateway",
-        "spec_servers"
+        "settings_gateway"
       ],
       "sade.base_urls": [
         {
@@ -2419,8 +2416,7 @@
       "sade.exposure_from": [
         "log_service",
         "code_route",
-        "settings_gateway",
-        "spec_x_internal"
+        "settings_gateway"
       ],
       "sade.base_urls": [
         {
@@ -2488,8 +2484,7 @@
       "sade.exposure_from": [
         "log_ip",
         "code_route",
-        "settings_gateway",
-        "spec_servers"
+        "settings_gateway"
       ],
       "sade.base_urls": [
         {
@@ -2826,8 +2821,7 @@
       "sade.external_access_unconfirmed": true,
       "sade.exposure_from": [
         "code_route",
-        "settings_gateway",
-        "spec_servers"
+        "settings_gateway"
       ],
       "sade.base_urls": [
         {

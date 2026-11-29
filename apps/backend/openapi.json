@@ -13051,7 +13051,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -13064,7 +13064,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },
@@ -13580,7 +13580,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -13593,7 +13593,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },

@@ -605,7 +605,7 @@ class ApiListItem(ResponseWithDefaults):
     access_scope: Exposure = Field(default="unknown", validation_alias="sade.access_scope")
     access_scope_evidence: list[ApiAccessScopeEvidence] = Field(default_factory=list, validation_alias="sade.access_scope_evidence")
     external_access_unconfirmed: bool = Field(default=True, validation_alias="sade.external_access_unconfirmed")
-    reachable: bool | None = Field(validation_alias="sade.reachable")  # from gateway routes and spec servers
+    reachable: bool | None = Field(validation_alias="sade.reachable")  # from code and settings gateway routes
     gateway_bypass: bool | None = Field(validation_alias="sade.gateway_bypass")
     usage: UsageSummary = Field(validation_alias="sade.usage")
     # 11-27: an API-looking request a gateway answered itself that no code or spec declares (POST /api/graphql).

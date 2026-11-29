@@ -1325,9 +1325,9 @@ INTERNAL_CALL = (log_api("c", "GET", "/c/x", **{"sade.client_ips": {"ips": ["10.
 
 
 def test_11_none_when_every_gateway_route_is_resolved():
-    # gw routes only to b; c is internal by logs and by its spec server: nothing reaches it
+    # gw routes only to b; c is internal by logs and the resolved gateway routes do not reach it
     got, nodes = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
-    assert exposure_of(got["c:GET:/c/x"]) == ("internal", False, None, ["log_ip", "code_route", "spec_servers"])
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", False, None, ["log_ip", "code_route"])
     assert got["c:GET:/c/x"]["sade.external"] == "none" and nodes["svc:c"]["exposed"] is False
 
 
@@ -1335,7 +1335,7 @@ def test_11_uncertain_route_keeps_reachable_null_over_false():
     # same, plus a route whose target is unknown: it might reach c, so no "not exposed"
     edges = [route_edge({"kind": "segment_prefix", "path": "/b"}), route_edge(None, None, to=None, resolution="unresolved")]
     got, _ = exposure_run(edges, spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
-    assert exposure_of(got["c:GET:/c/x"]) == ("internal", None, None, ["log_ip", "code_route", "spec_servers"])
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", None, None, ["log_ip", "code_route"])
     assert got["c:GET:/c/x"]["sade.external"] == "unknown"
     # an unreadable route condition is uncertain too
     unreadable = [{"from": "gw", "to": "c", "kind": "route", "resolution": "resolved", "route": {"match": None, "rewrite": None}}]
@@ -1344,18 +1344,19 @@ def test_11_uncertain_route_keeps_reachable_null_over_false():
     assert "code_route" in got["c:GET:/c/x"]["sade.exposure_from"]
 
 
-def test_11_uncertain_route_does_not_hide_a_true_basis():
+def test_11_uncertain_route_is_not_resolved_by_a_spec_address():
     edges = [route_edge(None, None, to=None, resolution="unresolved")]
     public = spec({"/c/x": {"get": {"responses": {}}}}, servers=[{"url": "https://api.example.com"}])
     got, _ = exposure_run(edges, spec_uploads=[SpecUpload("c", public)], log_rows=INTERNAL_CALL)
-    assert got["c:GET:/c/x"]["sade.reachable"] is True and got["c:GET:/c/x"]["sade.external"] == "public"
+    assert got["c:GET:/c/x"]["sade.reachable"] is None and got["c:GET:/c/x"]["sade.external"] == "unknown"
+    assert got["c:GET:/c/x"]["sade.exposure_from"] == ["log_ip", "code_route"]
 
 
 def test_11_no_gateway_is_not_uncertain():
-    # no route material at all: the spec alone decides
+    # no route material at all: the spec cannot decide reachability
     got, _ = exposure_run([], spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
-    assert exposure_of(got["c:GET:/c/x"]) == ("internal", False, None, ["log_ip", "spec_servers"])
-    assert got["c:GET:/c/x"]["sade.external"] == "none"
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", None, None, ["log_ip"])
+    assert got["c:GET:/c/x"]["sade.external"] == "unknown"
 
 
 def test_9_node_called_by_clients_without_public_apis_keeps_its_edge():
@@ -1367,17 +1368,46 @@ def test_9_node_called_by_clients_without_public_apis_keeps_its_edge():
     assert any(edge["target"] == "svc:gw" and nodes[edge["source"]]["type"] == "clients" for edge in flow["edges"])
 
 
-def test_11_spec_servers_and_x_internal():
+def test_11_spec_servers_and_x_internal_do_not_override_gateway_routes():
     doc = spec({"/c/x": {"get": {"responses": {}}}, "/c/y": {"get": {"x-internal": True, "responses": {}}}}, servers=[{"url": "https://api.example.com"}])
     local = spec({"/b/items": {"get": {"responses": {}}}}, servers=[{"url": "http://localhost:8080"}, {"url": "http://10.0.0.3"}])
     got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], spec_uploads=[SpecUpload("c", doc), SpecUpload("b", local)])
-    # code says no route, spec says public domain: true wins, both kept
-    assert exposure_of(got["c:GET:/c/x"])[1:] == (True, None, ["code_route", "spec_servers"])
-    assert exposure_of(got["c:GET:/c/y"])[1:] == (False, None, ["code_route", "spec_x_internal"])
-    assert exposure_of(got["b:GET:/b/items"])[1:] == (True, None, ["code_route", "spec_servers"])
+    assert exposure_of(got["c:GET:/c/x"])[1:] == (False, None, ["code_route"])
+    assert exposure_of(got["c:GET:/c/y"])[1:] == (False, None, ["code_route"])
+    assert exposure_of(got["b:GET:/b/items"])[1:] == (True, None, ["code_route"])
     got, _ = exposure_run([], spec_uploads=[SpecUpload("b", local), SpecUpload("c", spec({"/c/x": {"get": {"responses": {}}}}))])
-    assert exposure_of(got["b:GET:/b/items"])[1:] == (False, None, ["spec_servers"])  # localhost and internal IP
+    assert exposure_of(got["b:GET:/b/items"])[1:] == (None, None, [])
     assert exposure_of(got["c:GET:/c/x"])[1:] == (None, None, [])  # no server host to judge
+
+
+def test_11_x_internal_does_not_suppress_public_log_evidence():
+    document = spec({"/c/x": {"get": {"x-internal": True, "responses": {}}}},
+                    servers=[{"url": "http://10.0.0.20"}])
+    rows = (log_api("c", "GET", "/c/x", **{"sade.client_ips": {"ips": ["8.8.8.8"], "truncated": False}}),)
+    got, _ = exposure_run([], spec_uploads=[SpecUpload("c", document)], log_rows=rows)
+    api = got["c:GET:/c/x"]
+    assert exposure_of(api) == ("public", None, None, ["log_ip"])
+    assert api["sade.external"] == "public"
+
+
+@pytest.mark.parametrize(("server", "x_internal", "base_urls"), [
+    ("https://api.example.com/v1", False, [{"url": "https://api.example.com", "from": "spec", "calls": None}]),
+    ("http://10.0.0.20:8080", False, []),
+    ("https://api.example.com/v1", True, [{"url": "https://api.example.com", "from": "spec", "calls": None}]),
+])
+def test_11_spec_only_cannot_establish_external_access(server, x_internal, base_urls):
+    operation = {"security": [], "responses": {}}
+    if x_internal:
+        operation["x-internal"] = True
+    document = spec({"/items": {"get": operation}}, servers=[{"url": server}])
+    inventory_result, _ = run(spec_uploads=[SpecUpload("catalog", document)])
+    api = next(iter(apis(inventory_result).values()))
+    assert exposure_of(api) == ("unknown", None, None, [])
+    assert api["sade.external"] == "unknown"
+    assert api["sade.base_urls"] == base_urls
+    assert api["sade.access"]["auth"]["spec"] == "not_declared"
+    assert api["sade.priority"]["signals"]["E"] is None
+    assert api["sade.priority"]["context"]["public_access"] is None
 
 
 # ---- chapter 12: base URLs and outside paths ---------------------------------------------------

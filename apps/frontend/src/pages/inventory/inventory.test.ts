@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { API_STATUSES, AUTH_SUMMARIES, EXTERNALS, type BaseUrl } from '../../api/types';
 import { API_DETAILS, authSummaryOf } from '../../mocks/data';
-import { ACCESS_SCOPE, AUTH, baseUrlLook, callsLook, DASH, listLook, METHOD_CLASS, pathPieces, sensitiveLook, SENSITIVE_EMPTY, STATUS, type Look } from './display';
+import { ACCESS_SCOPE, AUTH, baseUrlLook, callsLook, DASH, EXPOSURE_FROM, EXPOSURE_TAG, listLook, METHOD_CLASS, pathPieces, sensitiveLook, SENSITIVE_EMPTY, STATUS, type Look } from './display';
 import { nextSort, PAGE_SIZE, readInventoryParams } from './params';
 import { inventoryWords } from './words';
 
@@ -29,6 +29,11 @@ describe('Inventory display rules (api.md 3장 v1.6 화면 표기)', () => {
     expect(AUTH_SUMMARIES.map(v => AUTH[v].text)).toEqual(['Access Rule Found', 'No Auth Declared', 'Mismatch', DASH]);
     expect(API_STATUSES.map(v => STATUS[v].text)).toEqual(['Documented', 'Undocumented', 'Shadow', DASH]);
     expect(SENSITIVE_EMPTY).toMatchObject({ analyzed: { text: DASH }, not_analyzed: { text: DASH }, value_unavailable: { text: DASH } });
+  });
+
+  it('keeps labels for legacy spec evidence in stored results', () => {
+    expect(EXPOSURE_FROM.spec_servers).toBe('server addresses in the spec');
+    expect(EXPOSURE_TAG.spec_x_internal).toBe('x-internal');
   });
 
   it('badges only the values to watch, Shadow and No Auth Declared in red, and never says Unknown', () => {

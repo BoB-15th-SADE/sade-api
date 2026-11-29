@@ -251,7 +251,7 @@ def _api_filters(
         str | None, Query(pattern=_EXPOSURE_PATTERN, description="Verified access scopes, comma separated")
     ] = None,
     reachable: Annotated[
-        bool | None, Query(description="Reachable by gateway route or spec servers. APIs with null match neither")
+        bool | None, Query(description="Reachable by a code or settings gateway route. APIs with null match neither")
     ] = None,
     gateway_bypass: Annotated[bool | None, Query(description="Only `true`: APIs that skip the gateway")] = None,
     auth: Annotated[

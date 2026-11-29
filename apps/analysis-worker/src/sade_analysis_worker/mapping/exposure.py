@@ -1,8 +1,7 @@
 """External exposure per API (mapping_rules.md chapter 11)."""
 
 import ipaddress
-from typing import Any, Iterable, Mapping
-from urllib.parse import urlsplit
+from typing import Iterable
 
 from sade_common.paths import make_path_key
 
@@ -11,7 +10,7 @@ from .names import ServiceNames
 from .paths import GatewayRoute, _key_matches_route, _route_path_match
 
 DEFAULT_INTERNAL = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10")
-EXPOSURE_FROM_ORDER = ("log_ip", "log_service", "code_route", "settings_gateway", "spec_servers", "spec_x_internal")
+EXPOSURE_FROM_ORDER = ("log_ip", "log_service", "code_route", "settings_gateway")
 EXPOSED = {"public", "partner"}
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -243,25 +242,6 @@ class ExposureJudge:
             return None
         return any(route.reaches(method, path_key) is True for route in self.settings_routes if route.target == group)
 
-    def _public_host(self, host: str | None) -> bool | None:
-        if not host:
-            return None
-        ip = _ip(host)
-        if ip is not None:
-            return not _in(ip, self.internal)
-        return "." in host and host.lower() != "localhost"
-
-    def _spec_reachable(self, document: Mapping[str, Any] | None, operation: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
-        if document is None:
-            return None, None
-        if (operation or {}).get("x-internal") is True:
-            return False, "spec_x_internal"
-        hosts = [self._public_host(urlsplit(s.get("url") or "").hostname) for s in document.get("servers") or []]
-        hosts = [h for h in hosts if h is not None]
-        if not hosts:
-            return None, None
-        return any(hosts), "spec_servers"
-
     # ---- result ------------------------------------------------------------------------------
 
     def judge(
@@ -272,8 +252,6 @@ class ExposureJudge:
         *,
         calls: int,
         client_ips: set[str] | None,
-        spec_document: Mapping[str, Any] | None,
-        spec_operation: Mapping[str, Any] | None,
     ) -> Json:
         used = set()
         if client_ips is not None:
@@ -293,10 +271,7 @@ class ExposureJudge:
         settings = self._settings_reachable(group, method, path_key)
         if settings is not None:
             used.add("settings_gateway")
-        spec, spec_from = self._spec_reachable(spec_document, spec_operation)
-        if spec_from:
-            used.add(spec_from)
-        values = [v for v in (code, settings, spec) if v is not None]
+        values = [v for v in (code, settings) if v is not None]
         if True in values:
             reachable = True
         elif uncertain or not values:

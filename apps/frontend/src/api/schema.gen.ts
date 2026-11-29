@@ -4879,7 +4879,7 @@ export interface operations {
         exposure?: string | null;
         /** @description Verified access scopes, comma separated */
         access_scope?: string | null;
-        /** @description Reachable by gateway route or spec servers. APIs with null match neither */
+        /** @description Reachable by a code or settings gateway route. APIs with null match neither */
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
@@ -4973,7 +4973,7 @@ export interface operations {
         exposure?: string | null;
         /** @description Verified access scopes, comma separated */
         access_scope?: string | null;
-        /** @description Reachable by gateway route or spec servers. APIs with null match neither */
+        /** @description Reachable by a code or settings gateway route. APIs with null match neither */
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
