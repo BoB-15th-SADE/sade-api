@@ -1,12 +1,35 @@
 import { fireEvent, screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw/http';
 import { describe, expect, it } from 'vitest';
 import { API_DETAILS } from '../mocks/data';
 import { renderApp } from '../test/render';
+import { server } from '../test/setup';
 import { NAV } from './nav';
 
 const TOP = NAV.flatMap(n => (n.kind === 'divider' ? [] : [n.label]));
 
 describe('sidebar hierarchy', () => {
+  it('opens the selected API’s DAST history without starting a test', async () => {
+    const api = API_DETAILS[0]!;
+    let filter: URLSearchParams | undefined;
+    let runs = 0;
+    server.use(
+      http.get('/api/v1/red-checks/runs', ({ request }) => {
+        filter = new URL(request.url).searchParams;
+        return HttpResponse.json({ items: [], total: 0 });
+      }),
+      http.post('/api/v1/red-checks/runs', () => { runs++; return new HttpResponse(null, { status: 500 }); }),
+    );
+    renderApp('/apis/' + api.api_ref);
+    fireEvent.click(await screen.findByRole('link', { name: 'DAST results' }));
+    expect(await screen.findByRole('heading', { name: 'SADE Red AI' })).toBeVisible();
+    expect(await screen.findByText('No runs recorded for this API.')).toBeVisible();
+    expect(filter?.get('service')).toBe(api.service);
+    expect(filter?.get('method')).toBe(api.method);
+    expect(filter?.get('path')).toBe(api.path_template);
+    expect(runs).toBe(0);
+  });
+
   it('draws the primary items large, each with an icon tile', async () => {
     expect(TOP).toEqual(['Overview', 'Connect', 'APIs', 'Rules', 'SADE AI']);
     renderApp('/flows');

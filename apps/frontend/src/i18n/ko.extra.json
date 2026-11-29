@@ -1,6 +1,7 @@
 {
  "keep": [
   "SADE AI",
+  "SADE Red AI",
   "Assessment",
   "Configuration",
   "Assessments",
@@ -288,6 +289,14 @@
   "What would you like to know?": "무엇이 궁금하세요?",
   "Gemini is answering\u2026": "Gemini가 답변을 작성 중이에요.",
   "Open SADE AI chat": "SADE AI 채팅 열기",
+  "Open SADE tools": "SADE 도구 열기",
+  "SADE tools": "SADE 도구",
+  "DAST testing": "DAST 점검",
+  "DAST tests and results": "DAST 점검 및 결과",
+  "DAST results": "DAST 점검 결과",
+  "Open SADE Red checks": "SADE Red 권한 점검 열기",
+  "Open Red checks for {api}": "{api} 권한 점검 열기",
+  "Could not load this API.": "선택한 API를 불러오지 못했어요.",
   "Reset conversation": "대화 초기화",
   "Model settings": "모델 설정",
   "Needs review": "점검",

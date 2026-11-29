@@ -8,6 +8,11 @@ import { MOCK_AI_CONFIG, mockChats } from '../../mocks/ai';
 import mock from '../../mocks/backend/framework-checks.json';
 import { checkMessage, groupCheckMessage, renumber, shortNumber } from './check-copy';
 
+async function openAIChat() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE tools' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+}
+
 const data = mock as unknown as Omit<FrameworkChecks, 'run'>;
 const all = data.areas.flatMap(a => a.items.flatMap(i => i.checks));
 const shadow = all.find(c => c.id === '3.2.5-1')!;
@@ -162,7 +167,7 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
     } : { answer: 'AI answer ' + posts.length, chat_id, provider: 'gemini', model: 'gemini-3.5-flash-lite', api_links: [] });
   }));
   renderApp('/inventory', { lang: 'en' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await openAIChat();
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled());
   const dialog = await screen.findByRole('complementary', { name: 'SADE AI' });
   expect(posts).toEqual([]);
@@ -222,7 +227,7 @@ it('opens chat outside Assessment, continues a saved conversation, sends the API
 
 it('keeps saved conversations in a list that can be reopened and deleted', async () => {
   renderApp('/inventory', { lang: 'en' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await openAIChat();
   // The panel remounts once the current run is known, so look the box up after that.
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled(), { timeout: 5000 });
   const dialog = screen.getByRole('complementary', { name: 'SADE AI' });
@@ -249,7 +254,7 @@ it('docks the chat at the right, folds it to a rail and back with the conversati
   const before = window.innerWidth;
   setScreen(1600);
   renderApp('/inventory', { lang: 'en' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await openAIChat();
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled(), { timeout: 5000 });
   const question = screen.getByRole('textbox', { name: 'Ask about this analysis' });
   fireEvent.change(question, { target: { value: 'Which APIs are public?' } });
@@ -269,7 +274,7 @@ it('docks the chat at the right, folds it to a rail and back with the conversati
 
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(screen.queryByRole('complementary', { name: 'SADE AI' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Open SADE AI chat' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Open SADE tools' })).toBeVisible();
   setScreen(before);
 }, 20_000);
 
@@ -278,7 +283,7 @@ it('keeps the page beside the chat on a laptop screen by narrowing the chat, and
   try {
     setScreen(1100);
     renderApp('/inventory', { lang: 'en' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+    await openAIChat();
     const handle = await screen.findByRole('separator', { name: 'Resize SADE AI' });
     // 1100 wide, no sidebar width in the test page: 1100 - 24 - 640 leaves 436, so the chosen 400 fits.
     expect(handle).toHaveAttribute('aria-valuenow', '400');
@@ -301,7 +306,7 @@ it('offers a connected local model in free-only mode and says the question stays
   Object.assign(cfg.providers[1]!, { state: 'connected' });
   server.use(http.get('/api/v1/ai/config', () => HttpResponse.json(cfg)));
   renderApp('/inventory', { lang: 'en' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await openAIChat();
   const model = await screen.findByRole('combobox', { name: 'Model' });
   expect(within(model).getAllByRole('option').map(o => o.textContent)).toEqual(['gemini-3.5-flash-lite (Gemini)', 'qwen3:8b (Local)']);
   fireEvent.change(model, { target: { value: 'openai_compatible|qwen3:8b' } });
@@ -320,7 +325,7 @@ it('lets the chat pick any registered model of a connected provider when free-on
     return HttpResponse.json({ answer: 'ok', chat_id: 'chat-' + '9'.padStart(32, '0'), provider: 'openai', model: 'gpt-4.1', api_links: [] });
   }));
   renderApp('/inventory', { lang: 'en' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Open SADE AI chat' }));
+  await openAIChat();
   // The panel remounts once the current run is known; pick the model after that.
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Ask about this analysis' })).toBeEnabled(), { timeout: 5000 });
   const model = screen.getByRole('combobox', { name: 'Model' });

@@ -7,7 +7,8 @@ import psycopg
 from fastapi import FastAPI, HTTPException
 
 from sade_backend import db, problems
-from sade_backend.api import ai, assessment_evidence, logs, policy, results, settings, sensitive
+from sade_backend.api import red_questions
+from sade_backend.api import ai, assessment_evidence, logs, policy, red_checks, results, settings, sensitive
 from sade_backend.services import log_daily
 from sade_common import settings as common_settings
 from sade_backend.code_sources import router as code_router
@@ -67,6 +68,9 @@ app = FastAPI(
 problems.install(app)
 app.include_router(results.router, prefix=API_PREFIX)
 app.include_router(ai.router, prefix=API_PREFIX)
+app.include_router(red_questions.router, prefix=API_PREFIX)
+app.include_router(red_checks.router, prefix=API_PREFIX)
+app.include_router(red_checks.fixture)
 app.include_router(assessment_evidence.router, prefix=API_PREFIX)
 app.include_router(settings.router, prefix=API_PREFIX)
 app.include_router(policy.router, prefix=API_PREFIX)

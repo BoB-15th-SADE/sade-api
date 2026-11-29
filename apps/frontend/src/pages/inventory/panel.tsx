@@ -11,6 +11,7 @@ import { ErrorState, Loading } from '../../components/states';
 import { Method } from '../../components/values';
 import { useInventoryT } from './words';
 import { DETAIL_TABS, DetailFields, DetailManage, DetailOverview, type DetailTab } from '../api-detail/tabs';
+import { redResultsHref } from '../api-detail/red-results';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 
 function Body({ api, runId }: { api: ApiDetail; runId: string }) {
@@ -58,6 +59,7 @@ export function ApiPanel({ runId, apiRef, onClose }: { runId: string; apiRef: st
                 <Method method={api.method} className="text-[13.5px]" />
                 <span className="font-mono">{api.path_template}</span>
               </h3>
+              <Link to={redResultsHref(api)} className="mt-1 inline-block rounded-sm text-[13px] text-primary-text underline-offset-2 hover:underline">{t('DAST results')}</Link>
             </>
           )}
         </div>
