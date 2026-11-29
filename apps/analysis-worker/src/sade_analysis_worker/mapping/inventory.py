@@ -11,6 +11,7 @@ from sade_common.paths import make_path_key
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
+from .hosts import REQUEST_HOST
 from .model import CountCallsByPath, Json, MappingInputs, MappingRetryableError, SpecUpload
 from .names import ServiceNames
 from .paths import (LogPathRewriter, case_insensitive_groups, declared_match, join_path, last_param_takes_rest, log_shaped_path, match_rank,
@@ -430,7 +431,8 @@ class InventoryBuilder:
                 exact.setdefault(log_path, by_key[key])
         try:
             counts = self.count_calls(
-                service=log.row["sade.service"],
+                # A request host's rows carry the gateway's name; the stored log rows still carry the host's.
+                service=log.row.get(REQUEST_HOST) or log.row["sade.service"],
                 method=log.row.get("http.request.method") or log.method,
                 path_key=log.path_key,
                 exact_paths=sorted(exact),
