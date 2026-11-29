@@ -140,12 +140,16 @@ class FlowBuilder:
                 records[key]["conditional_call"] = conditional
         records[key]["count"] += 1
 
-    def _unresolved_rows(self) -> list[Json]:
+    def _unresolved_rows(self, index: ApiIndex) -> list[Json]:
         rows = []
         for (source, kind), count in sorted(self.unresolved.items()):
             row = {"from": source, "kind": kind, "count": count}
             if kind == "database" and source in self.unresolved_db_details:
-                row["evidence"] = list(self.unresolved_db_details[source].values())
+                group = self.nodes[source]["group"]
+                row["evidence"] = [
+                    {**record, "api_key": index.find(group, record)}
+                    for record in self.unresolved_db_details[source].values()
+                ]
             rows.append(row)
         return rows
 
@@ -521,7 +525,7 @@ class FlowBuilder:
             "sade.run_id": self.inputs.run_id,
             "nodes": nodes,
             "edges": edges,
-            "unresolved": self._unresolved_rows(),
+            "unresolved": self._unresolved_rows(index),
             "layers": self._layers(nodes, edges),
         }
 

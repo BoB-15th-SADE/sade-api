@@ -5,11 +5,12 @@ API-to-API calls an edge carries (`apis`) and the APIs a database edge lists (`b
 service does not leak in. Edges that carry no API (a client edge, a log-only external call) are listed apart: they
 belong to the service, and the API may or may not take part.
 """
-from collections import deque
+from collections import defaultdict, deque
 from typing import Any
 
 from sade_backend.services import flow as flows
 from sade_backend.services.framework_checks import LABELS
+from sade_common.paths import make_path_key
 
 MAX_DEPTH = 3
 
@@ -29,6 +30,23 @@ def _names(labels) -> list[str]:
 def _evidence(edge: dict[str, Any], estimated: bool = False) -> dict[str, Any]:
     return {"observed": bool(edge.get("observed")), "count": int(edge.get("count") or 0),
             "code": edge.get("code"), "estimated": estimated}
+
+
+def _unresolved_databases(graph: flows.Graph) -> dict[str, list[dict[str, Any]]]:
+    by_api = defaultdict(list)
+    for row in graph.unresolved:
+        if row.get("kind") != "database" or not row["from"].startswith("svc:"):
+            continue
+        service = row["from"].removeprefix("svc:")
+        for evidence in row.get("evidence") or []:
+            method, path = evidence.get("method"), evidence.get("path")
+            key = evidence.get("api_key")
+            if "api_key" not in evidence and method and path:
+                # Older runs only stored the service and declared route.
+                key = f"{service}:{method.upper()}:{make_path_key(path, 'declared')}"
+            if key:
+                by_api[key].append(evidence)
+    return by_api
 
 
 def impact(graph: flows.Graph, api_key: str, service: str) -> dict[str, Any]:
@@ -71,10 +89,14 @@ def impact(graph: flows.Graph, api_key: str, service: str) -> dict[str, Any]:
                                              "request_labels": [], "response_labels": [], "evidence": _evidence(g)})
 
     # Downstream: what this API calls, and what those call; tables reached by any API on the way.
-    downstream, tables, seen = [], [], {api_key}
+    unresolved_by_api = _unresolved_databases(graph)
+    downstream, tables, unresolved_databases, seen = [], [], [], {api_key}
     queue = deque([(api_key, service, 0)])
     while queue:
         key, svc, depth = queue.popleft()
+        if evidence := unresolved_by_api.get(key):
+            unresolved_databases.append({"parent": key, "count": sum(row["count"] for row in evidence),
+                                         "evidence": evidence})
         source = "svc:" + svc
         for e in graph.edges:
             if e.get("source") != source:
@@ -120,5 +142,6 @@ def impact(graph: flows.Graph, api_key: str, service: str) -> dict[str, Any]:
     sensitive = _names({x for s in [*upstream, *downstream] for x in s["request_labels"] + s["response_labels"]}
                        | {x for t in tables for x in t["labels"]})
     return {"flow_available": bool(graph.nodes), "upstream": upstream, "downstream": downstream, "tables": tables,
-            "service_level": service_level, "external_count": len({s["node"] for s in reached}),
+            "unresolved_databases": unresolved_databases, "service_level": service_level,
+            "external_count": len({s["node"] for s in reached}),
             "sensitive": sensitive}

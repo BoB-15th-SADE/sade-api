@@ -52,5 +52,8 @@ export function apiFlowGraph(graph: { nodes: FlowNode[] }, impact: ApiImpact,
       kicker: { kind: 'table', operations, store: x.table ? x.store : null } });
     line(add(x.parent, false), id, 'database', x.evidence, { tables: [{ name: x.table ?? x.store, schema: x.schema ?? null, operation: x.operation, by_api: [x.parent] }], labels: x.labels, labels_estimated: x.evidence.estimated });
   }
-  return { nodes: [...nodes.values()], edges, unresolved: [] as FlowUnresolved[] };
+  const unresolved: FlowUnresolved[] = (impact.unresolved_databases ?? []).map(row => ({
+    from: add(row.parent, false), kind: 'database', count: row.count, evidence: row.evidence,
+  }));
+  return { nodes: [...nodes.values()], edges, unresolved };
 }

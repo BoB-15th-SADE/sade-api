@@ -581,6 +581,34 @@ describe('Flows panels', () => {
 });
 
 describe('API relations in the current view', () => {
+  it('opens the API-specific unresolved database evidence from its graph node', async () => {
+    const api = API_DETAILS.find(item => item.path_template === '/api/orders' && item.method === 'POST')!;
+    const runId = 'run-20261106-0900';
+    const endpoint = `/apis/${api.api_ref}/impact`;
+    const impact = await apiGet<ApiImpact>(endpoint, { run_id: runId });
+    server.use(http.get('/api/v1' + endpoint, () => HttpResponse.json({
+      ...impact, tables: [],
+      unresolved_databases: [{
+        parent: api.api_key, count: 2, evidence: [{
+          method: 'POST', path: '/api/orders', operation: 'write', tables: ['orders'],
+          file: 'orders.ts', line: 12, reason: 'database_destination_unresolved', count: 2,
+        }],
+      }],
+    }, { headers: { 'SADE-Run-Id': runId } })));
+    renderApp(`/flows?run_id=${runId}&mode=api&api=${api.api_ref}&impact=1`);
+
+    const answers = within(await screen.findByRole('region', { name: 'This API at a glance' }));
+    expect(answers.getByText('2 unresolved code relationships')).toBeVisible();
+    const node = await waitFor(() => {
+      const pending = document.querySelector<HTMLElement>('[data-unresolved-database]');
+      expect(pending).toBeInTheDocument();
+      return pending!;
+    });
+    fireEvent.click(node);
+    expect(await screen.findByText('orders.ts:12')).toBeVisible();
+    expect(screen.getByText('Database destination could not be determined')).toBeVisible();
+  });
+
   it.each([
     ['public', false, 'Public access scope.'],
     ['partner', true, 'Partner access scope.'],

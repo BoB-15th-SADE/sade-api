@@ -50,10 +50,14 @@ export function apiAnswers(api: ApiDetail, impact: ApiImpact, t: T): Answer[] {
     : { question: t('How far does it go?'), answer: t('Calls no other API'), tone: 'plain' };
 
   const tables = impact.tables;
+  const unresolved = (impact.unresolved_databases ?? []).reduce((total, row) => total + row.count, 0);
   const written = tables.filter(x => x.operation === 'write' || x.operation === 'read_write').length;
   const tableLabels = unique(tables.flatMap(x => x.labels));
-  const stores: Answer = tables.length
-    ? { question: t('What data does it reach?'), answer: t('{n} DB tables, {w} written to', { n: tables.length, w: written }), labels: tableLabels, tone: tableLabels.length ? 'danger' : written ? 'warn' : 'plain' }
+  const stores: Answer = tables.length || unresolved
+    ? { question: t('What data does it reach?'), answer: [
+        tables.length ? t('{n} DB tables, {w} written to', { n: tables.length, w: written }) : '',
+        unresolved ? t('{n} unresolved code relationships', { n: unresolved }) : '',
+      ].filter(Boolean).join(' · '), labels: tableLabels, tone: tableLabels.length ? 'danger' : written || unresolved ? 'warn' : 'plain' }
     : { question: t('What data does it reach?'), answer: t('No DB table found on its calls'), tone: 'plain' };
 
   const response = api.fields.filter(f => f.direction === 'response');

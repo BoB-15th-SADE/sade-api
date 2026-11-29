@@ -1317,6 +1317,13 @@
             "title": "Tables",
             "type": "array"
           },
+          "unresolved_databases": {
+            "items": {
+              "$ref": "#/components/schemas/ImpactUnresolvedDatabase"
+            },
+            "title": "Unresolved Databases",
+            "type": "array"
+          },
           "upstream": {
             "items": {
               "$ref": "#/components/schemas/ImpactStep"
@@ -5707,6 +5714,32 @@
           "evidence"
         ],
         "title": "ImpactTable",
+        "type": "object"
+      },
+      "ImpactUnresolvedDatabase": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedDbEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "parent": {
+            "title": "Parent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent",
+          "count",
+          "evidence"
+        ],
+        "title": "ImpactUnresolvedDatabase",
         "type": "object"
       },
       "InputState": {
@@ -11507,6 +11540,17 @@
       },
       "UnresolvedDbEvidence": {
         "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
           "conditional_call": {
             "anyOf": [
               {
