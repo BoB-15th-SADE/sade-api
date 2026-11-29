@@ -124,3 +124,22 @@ it('draws one dashed evidence node per source, opens evidence from a line, and k
   expect(screen.getAllByText('연결할 DB 대상을 확인할 수 없음')).toHaveLength(2);
   expect(screen.getAllByText('src/orders.ts:24')).toHaveLength(2);
 });
+
+it('shows binary response formats in the handler evidence even without body fields', async () => {
+  const result: ApiDetail = { ...api, fields: [], response_evidence: [{
+    basis: 'handler',
+    source: { file: 'src/media.ts', line: 14 },
+    responses: ['image/jpeg', 'image/png', 'image/jpeg'].map(media_type => ({
+      status_code: '200',
+      headers: [],
+      body: { content: [{ media_type, schema: { type: 'string', format: 'binary' } }] },
+    })),
+    conditions: ['!(missing)'],
+  }] };
+  server.use(http.get('/api/v1/apis/:ref', () => HttpResponse.json(result, { headers: { 'SADE-Run-Id': RUN } })));
+  renderApp('/apis/' + api.api_ref + '?run_id=' + RUN + '&tab=fields');
+  const handler = (await screen.findByText('Response found in handler')).closest('li')!;
+  expect(within(handler).getByText('200')).toBeVisible();
+  expect(within(handler).getByText('image/jpeg, image/png')).toBeVisible();
+  expect(within(handler).getByText('!(missing)')).toBeVisible();
+});

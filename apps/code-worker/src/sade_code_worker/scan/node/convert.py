@@ -301,6 +301,8 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
     if evidence := op.get("response_evidence"):
         api["fields"]["response_evidence"] = response_evidence_rows(evidence)
     meta: dict = {"parameters_required": required_flags}
+    if op.get("framework") == "fastify":
+        meta["security"] = op.get("openapi_security")
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])
     conditions = [item.get("condition") for item in op.get("conditional") or [] if item.get("condition")]

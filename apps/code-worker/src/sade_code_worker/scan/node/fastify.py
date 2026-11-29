@@ -25,7 +25,7 @@ from sade_code_worker.scan.node.engine.node_eval import (
 from sade_code_worker.scan.node.engine.node_index import (
     FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text,
 )
-from sade_code_worker.scan.node.fastify_startup import Instance, Startup, literal_branch
+from sade_code_worker.scan.node.fastify_startup import Instance, REQUEST_HOOKS, Startup, literal_branch
 from .fastify_responses import handler_responses
 
 VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "all"}
@@ -108,15 +108,17 @@ class FastifyReader:
         except Exception:
             return None
 
-    def _py(self, value, depth=0):
+    def _py(self, value, depth=0, selected_schema=None):
         """An evaluated literal as plain data (JSON Schema objects); None for anything not static."""
         value = self.ev.deref(value) if value is not None else None
+        if selected_schema is not None and value is selected_schema[0]:
+            value = selected_schema[1]
         if depth > 12:
             return None
         if isinstance(value, Const):
             return value.value
         if isinstance(value, ArrV) and value.complete:
-            return [self._py(item, depth + 1) for item in value.items]
+            return [self._py(item, depth + 1, selected_schema) for item in value.items]
         if isinstance(value, ObjV):
             out = {}
             keys = self.ev.object_keys(value)
@@ -127,7 +129,7 @@ class FastifyReader:
                     more = self.ev.object_keys(known) if isinstance(known, ObjV) else None
                     keys |= more or set()
             for key in sorted(keys, key=lambda k: (k not in value.props, k)):
-                out[key] = self._py(self.ev.obj_get(value, key), depth + 1)
+                out[key] = self._py(self.ev.obj_get(value, key), depth + 1, selected_schema)
             return out
         if isinstance(value, CallV):          # z.object({…}) with fastify-type-provider-zod, Joi, yup
             try:
@@ -663,7 +665,7 @@ class FastifyReader:
             self.ev.assume_present = self.ev.response_alternatives = None
         schema = self.shared(schema) if isinstance(schema, dict) else {}
         hooks = []
-        for hook in ("onRequest", "preParsing", "preValidation", "preHandler"):
+        for hook in REQUEST_HOOKS:
             if options is not None and hook in options.props:
                 raw = options.props[hook]
                 items = raw.named_children if hasattr(raw, "type") and raw.type == "array" else [raw] if hasattr(raw, "type") else []
@@ -688,8 +690,8 @@ class FastifyReader:
         declared_responses = self.responses(schema)
         response_evidence = handler_responses(self.a, handler, wrapper)
         if not declared_responses:
-            for file, line, guard, candidate in alternatives:
-                branch = self._py(candidate)
+            for file, line, guard, candidate, selected_schema in alternatives:
+                branch = self._py(candidate, selected_schema=selected_schema)
                 if not isinstance(branch, dict):
                     continue
                 responses = self.responses(self.shared({"response": branch.get("response", branch)}))
@@ -726,7 +728,10 @@ class FastifyReader:
                                            "evidence": {"file": f.rel, "line": line_of(hook)}, "scope": "route"}
                                           for hook in hooks] + declared}}
             roots = [value for value in [wrapper, handler, *hook_functions] if isinstance(value, FuncV)]
-            op["auth_evidence"] = self.auth_evidence(roots, declared, len(hook_functions) < len(hooks))
+            startup_hooks = self.startup_instance.request_hooks if self.startup_instance is not None else ()
+            op["auth_evidence"], op["openapi_security"] = self.auth_evidence(
+                roots, declared, len(hook_functions) < len(hooks), startup_hooks,
+            )
             if assumed:
                 op["diagnostics"].append({"code": "SCHEMA_ASSUMED", "at": "/fields/responses" if "response" in schema else "",
                                           "file": f.rel, "line": line_of(node), "shared": True,
@@ -835,9 +840,11 @@ class FastifyReader:
                           "scope": "route"})
         return found
 
-    def auth_evidence(self, roots, declarations, unresolved_hooks):
+    def auth_evidence(self, roots, declarations, unresolved_hooks, startup_hooks):
         """Use request data and rejecting control flow, independently of project symbol names."""
         checks, conditions = set(), set()
+        transports = set()
+        bearer_required = False
         inspected = {}
         remaining = 1800
 
@@ -860,21 +867,23 @@ class FastifyReader:
             value = self._value(node, ctx)
             return value.value if isinstance(value, Const) and type(value.value) is bool else None
 
-        def inspect(function, req_indices, reply_index, depth, reachable=True, conditional=False):
-            nonlocal remaining
+        def inspect(function, req_indices, reply_index, depth, reachable=True, conditional=False, arguments=()):
+            nonlocal remaining, bearer_required
             if not function.node or not req_indices or depth > 4 or remaining <= 0:
                 return False, False
-            key = (function.file.rel, function.node.id, req_indices, reply_index, reachable, conditional)
+            key = (function.file.rel, function.node.id, req_indices, reply_index, reachable, conditional, arguments)
             if key in inspected:
                 return inspected[key]
             inspected[key] = False, False
-            ctx = Ctx(function.file, function.env or {}, function.this)
+            ctx = (self.bind(function, [None if item is None else Const(item) for item in arguments], depth)
+                   if arguments else Ctx(function.file, function.env or {}, function.this))
             src = function.file.src
             params = {i: text(pattern, src) for i, pattern, *_ in param_patterns(function.node)
                       if pattern is not None and pattern.type == "identifier"}
             requests = {params[i] for i in req_indices if i in params}
             reply = params.get(reply_index)
             aliases = set()
+            transport_aliases = {}
             used = denied = skipped = False
 
             def credential_source(node):
@@ -882,11 +891,46 @@ class FastifyReader:
                     return None
                 base = text(node.child_by_field_name("object"), src)
                 prop = node.child_by_field_name("property") or node.child_by_field_name("index")
-                name = text(prop, src).strip("'\"").lower()
-                if name == "authorization" and any(base == req + ".headers" for req in requests):
-                    return "authorization_header"
+                value = self._value(prop, ctx) if node.type == "subscript_expression" else None
+                name = (value.value if isinstance(value, Const) and isinstance(value.value, str)
+                        else text(prop, src) if node.type == "member_expression" and prop is not None else None)
+                if name and name.lower() == "authorization" and any(base == req + ".headers" for req in requests):
+                    return "authorization_header", None
                 if any(base == req + ".cookies" for req in requests):
-                    return "request_cookie"
+                    return "request_cookie", name
+                return None
+
+            def transport_of(node, depth=0):
+                node = self._strip(node)
+                if node is None or depth >= 10:
+                    return None
+                if source := credential_source(node):
+                    return source
+                if node.type == "identifier":
+                    return transport_aliases.get(text(node, src))
+                if node.type == "binary_expression" and text(node.child_by_field_name("operator"), src) in {"??", "||"}:
+                    fallback = self._value(node.child_by_field_name("right"), ctx)
+                    if isinstance(fallback, Const) and fallback.value in (None, ""):
+                        return transport_of(node.child_by_field_name("left"), depth + 1)
+                if node.type != "call_expression":
+                    return None
+                member = node.child_by_field_name("function")
+                if member is None or member.type != "member_expression":
+                    return None
+                method = text(member.child_by_field_name("property"), src)
+                base = self._strip(member.child_by_field_name("object"))
+                args = self.ev.args_of(node)
+                if method == "trim" and not args:
+                    return transport_of(base, depth + 1)
+                if method == "startsWith" and len(args) == 1 and string_value(args[0], src) == "Bearer ":
+                    if transport_of(base, depth + 1) == ("authorization_header", None):
+                        return "bearer", None
+                if method in {"exec", "test"} and len(args) == 1 and base is not None and base.type == "regex":
+                    pattern = text(base.child_by_field_name("pattern"), src)
+                    flags = text(base.child_by_field_name("flags"), src)
+                    if (re.match(r"^\^Bearer(?:\\s[+]| +)", pattern) and "|" not in pattern and "m" not in flags
+                            and transport_of(args[0], depth + 1) == ("authorization_header", None)):
+                        return "bearer", None
                 return None
 
             def cred(node, active, conditional):
@@ -897,7 +941,8 @@ class FastifyReader:
                     return text(node, src) in aliases
                 if source := credential_source(node):
                     if active:
-                        conditions.add(source)
+                        conditions.add(source[0])
+                        transports.add(source)
                     return True
                 if node.type == "call_expression":
                     args = node.child_by_field_name("arguments")
@@ -906,30 +951,40 @@ class FastifyReader:
                     if passed:
                         callee = self._value(node.child_by_field_name("function"), ctx)
                         if isinstance(callee, FuncV):
-                            reads, rejects = inspect(callee, passed, None, depth + 1, active, conditional)
+                            values = [None if i in passed else self._value(arg, ctx) for i, arg in enumerate(items)]
+                            literals = tuple(value.value if isinstance(value, Const) and type(value.value) in (str, int, bool)
+                                             else None for value in values)
+                            reads, rejects = inspect(callee, passed, None, depth + 1, active, conditional, literals)
                             denied |= rejects and active
                             if reads:
                                 return True
-                return any(cred(child, active, conditional) for child in node.named_children)
+                # Read every branch to detect competing credential carriers.
+                return any([cred(child, active, conditional) for child in node.named_children])
 
-            def missing_value(predicate):
-                """Truth of this predicate for a request without the inspected credential."""
+            def missing_value(predicate, wrong_scheme=False):
+                """Evaluate credential guards with an absent credential or a non-Bearer authorization header."""
                 if predicate is None:
                     return None
-                if predicate.type == "parenthesized_expression" and predicate.named_children:
-                    return missing_value(predicate.named_children[0])
-                if predicate.type == "identifier" and text(predicate, src) in aliases:
+                predicate = self._strip(predicate)
+                if predicate is None:
+                    return None
+                transport = transport_of(predicate)
+                if transport == ("bearer", None):
                     return False
-                if credential_source(predicate):
+                if wrong_scheme and transport == ("authorization_header", None):
+                    return True
+                if credential_source(predicate) or (predicate.type == "identifier" and text(predicate, src) in aliases):
+                    if wrong_scheme:
+                        return None
                     return False
                 if predicate.type == "unary_expression" and text(predicate.child_by_field_name("operator"), src) == "!":
-                    value = missing_value(predicate.child_by_field_name("argument"))
+                    value = missing_value(predicate.child_by_field_name("argument"), wrong_scheme)
                     return None if value is None else not value
                 if predicate.type == "binary_expression":
                     op = text(predicate.child_by_field_name("operator"), src)
                     if op in {"&&", "||"}:
-                        left = missing_value(predicate.child_by_field_name("left"))
-                        right = missing_value(predicate.child_by_field_name("right"))
+                        left = missing_value(predicate.child_by_field_name("left"), wrong_scheme)
+                        right = missing_value(predicate.child_by_field_name("right"), wrong_scheme)
                         if (op == "&&" and False in (left, right)) or (op == "||" and True in (left, right)):
                             return op == "||"
                         return left if left is right else None
@@ -959,14 +1014,14 @@ class FastifyReader:
                         return value.value
                 return None
 
-            def visit(node, active, credential_guard=False, conditional=False):
-                nonlocal remaining, used, denied, skipped
+            def visit(node, active, credential_guard=False, conditional=False, bearer_guard=False):
+                nonlocal remaining, used, denied, skipped, bearer_required
                 if node is None or node.type in FUNCTION_TYPES or remaining <= 0:
                     return
                 remaining -= 1
                 if node.type in {"statement_block", "else_clause", "lexical_declaration", "variable_declaration"}:
                     for child in node.named_children:
-                        visit(child, active, credential_guard, conditional)
+                        visit(child, active, credential_guard, conditional, bearer_guard)
                         if child.type in {"throw_statement", "return_statement"}:
                             break
                         if child.type == "if_statement":
@@ -989,10 +1044,14 @@ class FastifyReader:
                     # A runtime predicate involving something other than credential presence
                     # may still admit an unauthenticated request.
                     missing = missing_value(predicate) if reads else decision
+                    bearer_failure = (missing_value(predicate, wrong_scheme=True)
+                                      if reads and any(transport_of(part) == ("bearer", None)
+                                                       for part in _walk(predicate)) else None)
                     for branch, branch_value in (("consequence", True), ("alternative", False)):
                         visit(node.child_by_field_name(branch), active and decision is not (not branch_value),
                               credential_guard or reads,
-                              conditional or missing is not branch_value)
+                              conditional or missing is not branch_value,
+                              bearer_guard or bearer_failure is branch_value)
                     return
                 assignment = node.named_children[0] if node.type == "expression_statement" and node.named_children else node
                 if assignment.type == "variable_declarator":
@@ -1008,14 +1067,21 @@ class FastifyReader:
                     if active:
                         checks.add(location(function, node, "credential_read"))
                 if active and name is not None and name.type == "identifier":
+                    name = text(name, src)
                     if reads and expr.type != "unary_expression":
-                        aliases.add(text(name, src))
+                        aliases.add(name)
                     elif not conditional:
-                        aliases.discard(text(name, src))
+                        aliases.discard(name)
+                    # A conditional reassignment cannot establish the transport of the value after the branch.
+                    if not conditional and (transport := transport_of(expr)) is not None:
+                        transport_aliases[name] = transport
+                    else:
+                        transport_aliases.pop(name, None)
                 if credential_guard or reads:
                     status = reject(node)
                     if status is not None:
                         denied |= active and not conditional
+                        bearer_required |= active and not conditional and bearer_guard
                         skipped |= not active
                         if active:
                             checks.add(location(function, node, str(status)))
@@ -1037,10 +1103,27 @@ class FastifyReader:
         if not denied and not unresolved_hooks and remaining > 0 and bypass:
             mode = "optional" if active and not any(kind in {"401", "403"} for _, _, kind in checks) else (
                 "anonymous" if read and not active else "unknown")
-        return {"mode": mode, "conditions": sorted(conditions),
-                "declarations": [{"name": item["name"], "values": item["values"], "source": item["evidence"]}
-                                 for item in declarations],
-                "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in sorted(checks)]}
+        evidence = {"mode": mode, "conditions": sorted(conditions),
+                    "declarations": [{"name": item["name"], "values": item["values"], "source": item["evidence"]}
+                                     for item in declarations],
+                    "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in sorted(checks)]}
+        security = None
+        if unresolved_hooks or remaining <= 0 or mode == "unknown":
+            return evidence, security
+        route_transports = set(transports)
+        transports.clear()
+        if any(not isinstance(hook, FuncV) or not self.instance_names(hook, {0})
+               or any(inspect(hook, (0,), 1, 0)) for hook in startup_hooks) or transports or remaining <= 0:
+            return evidence, security
+        if mode == "anonymous" and not route_transports:
+            security = {"mode": mode}
+        elif len(route_transports) == 1 and mode in {"required", "optional"}:
+            carrier, name = next(iter(route_transports))
+            if carrier == "request_cookie" and name and re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", name):
+                security = {"mode": mode, "scheme": {"type": "apiKey", "in": "cookie", "name": name}}
+            elif carrier == "authorization_header" and mode == "required" and bearer_required:
+                security = {"mode": mode, "scheme": {"type": "http", "scheme": "bearer"}}
+        return evidence, security
 
     @staticmethod
     def parameters(schema: dict) -> list[dict]:

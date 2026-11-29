@@ -1,10 +1,9 @@
 """Fastify response expressions which can be attributed to the registered handler."""
 
-import re
-
-from .engine.node_eval import ACT, Ctx, FuncV, Unknown
+from .engine.node_eval import ACT, Const, Ctx, FuncV, Unknown
 from .engine.node_handler import Frame, HandlerAnalyzer
 from .engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text
+from .fastify_media import response_media_types
 
 
 def _reply_chain(node, names, file):
@@ -117,21 +116,38 @@ def _header_entries(method, args, file):
     return entries
 
 
-def handler_responses(adapter, handler, wrapper=None):
-    if handler is None or getattr(handler, "node", None) is None:
-        return []
-    file, func = handler.file, handler.node
-    body = func.child_by_field_name("body")
-    if body is None:
-        return []
-    params = list(param_patterns(func))
-    reply = params[1][1] if len(params) > 1 else None
-    replies = {text(reply, file.src)} if reply is not None and reply.type == "identifier" else set()
-    if wrapper is not None:
-        replies = _forwarded_reply_names(adapter, wrapper, handler)
-    frame = Frame(file, func, Ctx(file, dict(handler.env or {}), handler.this, 1))
-    infer = HandlerAnalyzer(adapter.ix, adapter.ev, adapter.schemas)
-    evidence = []
+def _response_branches(adapter, node, ctx, conditions=(), depth=0):
+    while node is not None and node.type in {
+        "parenthesized_expression", "await_expression", "as_expression", "satisfies_expression",
+    }:
+        node = next(iter(node.named_children), None)
+    if node is None or depth >= 8:
+        yield None, conditions
+        return
+    if node.type == "ternary_expression":
+        condition = node.child_by_field_name("condition")
+        decision = adapter.ev.truthy(adapter.ev.ev(condition, ctx))
+        guard = text(condition, ctx.file.src)[:160]
+        for arm, positive in (("consequence", True), ("alternative", False)):
+            if decision is not (not positive):
+                branch_conditions = conditions
+                if decision is None:
+                    branch_conditions = (*conditions, guard if positive else f"!({guard})")
+                yield from _response_branches(adapter, node.child_by_field_name(arm), ctx, branch_conditions, depth + 1)
+        return
+    yield node, conditions
+
+
+def _response_statuses(adapter, node, ctx):
+    statuses = []
+    for expression, conditions in _response_branches(adapter, node, ctx):
+        value = adapter.ev.ev(expression, ctx)
+        code = str(value.value) if isinstance(value, Const) and type(value.value) is int and 100 <= value.value <= 599 else None
+        statuses.append((code, conditions))
+    return statuses
+
+
+def _response_sites(adapter, body, ctx):
     stack = [body]
     while stack:
         node = stack.pop()
@@ -148,12 +164,30 @@ def handler_responses(adapter, handler, wrapper=None):
         else:
             stack.extend(reversed(node.named_children))
             continue
-        while expr is not None and expr.type in {"parenthesized_expression", "await_expression", "as_expression"}:
-            expr = next(iter(expr.named_children), None)
-        if expr is None:
-            continue
+        for expression, conditions in _response_branches(adapter, expr, ctx):
+            if expression is not None:
+                yield node, expression, conditions
+
+
+def handler_responses(adapter, handler, wrapper=None):
+    if handler is None or getattr(handler, "node", None) is None:
+        return []
+    file, func = handler.file, handler.node
+    body = func.child_by_field_name("body")
+    if body is None:
+        return []
+    params = list(param_patterns(func))
+    reply = params[1][1] if len(params) > 1 else None
+    replies = {text(reply, file.src)} if reply is not None and reply.type == "identifier" else set()
+    if wrapper is not None:
+        replies = _forwarded_reply_names(adapter, wrapper, handler)
+    frame = Frame(file, func, Ctx(file, dict(handler.env or {}), handler.this, 1))
+    infer = HandlerAnalyzer(adapter.ix, adapter.ev, adapter.schemas)
+    evidence = []
+    for node, expr, conditions in _response_sites(adapter, body, frame.ctx):
         calls = _reply_chain(expr, replies, file)
-        status, media, payload = "200", None, expr
+        statuses, payload = [("200", ())], expr
+        media_types, media_conditions = (None,), ()
         media_set = False
         headers, headers_known = {}, True
         redirect = bool(calls and calls[0][0] == "redirect" and calls[0][1])
@@ -161,7 +195,7 @@ def handler_responses(adapter, handler, wrapper=None):
             if calls[0][1][0].type == "number":
                 continue  # Pre-v5 argument order requires version evidence.
             payload = None
-            status = "302"
+            statuses = [("302", ())]
         elif calls and calls[0][0] == "send":
             payload = next(iter(calls[0][1]), None)
         elif calls:
@@ -174,13 +208,12 @@ def handler_responses(adapter, handler, wrapper=None):
             if not args:
                 continue
             if method in {"status", "code"}:
-                value = text(args[0], file.src) if definite else ""
-                status = value if re.fullmatch(r"[1-5]\d\d", value) else None
+                statuses = _response_statuses(adapter, args[0], frame.ctx) if definite else [(None, ())]
             for name, value in _header_entries(method, args, file):
                 if not name or not definite:
                     headers_known = False
                     if not name or name.lower() == "content-type":
-                        media_set, media = True, None
+                        media_set, media_types, media_conditions = True, (None,), ()
                     continue
                 name = name.lower()
                 if method == "removeHeader":
@@ -190,27 +223,36 @@ def handler_responses(adapter, handler, wrapper=None):
                                      if value is not None and value.type == "array" else {"type": "string"})
                 if name == "content-type":
                     media_set = method != "removeHeader"
-                    media = string_value(value, file.src) if media_set and value is not None else None
+                    media_types, media_conditions = (
+                        response_media_types(adapter.ix, file, value, node, body) if media_set else ((None,), ())
+                    )
         if redirect:
             headers["location"] = {"type": "string"}
             args = calls[0][1]
             if len(args) > 1:
-                value = text(args[1], file.src)
-                status = value if re.fullmatch(r"[1-5]\d\d", value) else None
-        if payload is None:
-            schema = None
-        elif media == "application/octet-stream" or (media or "").startswith(("image/", "audio/", "video/")):
-            schema = {"type": "string", "format": "binary"}
-        elif (media or "").startswith("text/"):
-            schema = {"type": "string"}
-        else:
-            schema = infer.infer(payload, frame) or {"x-sade-unknown": "response payload"}
-        if not calls and (not schema or not any(key in schema for key in ("type", "$ref", "oneOf", "anyOf", "allOf"))):
+                statuses = _response_statuses(adapter, args[1], frame.ctx)
+        variants = []
+        for media in media_types:
+            if payload is None:
+                schema = None
+            elif media == "application/octet-stream" or (media or "").startswith(("image/", "audio/", "video/")):
+                schema = {"type": "string", "format": "binary"}
+            elif (media or "").startswith("text/"):
+                schema = {"type": "string"}
+            else:
+                schema = infer.infer(payload, frame) or {"x-sade-unknown": "response payload"}
+            if not calls and (not schema or not any(key in schema for key in ("type", "$ref", "oneOf", "anyOf", "allOf"))):
+                continue
+            if not media_set:
+                media = "text/plain" if schema and schema.get("type") == "string" else (
+                    "application/json" if schema and schema.get("type") in ("object", "array", "number", "boolean", "integer") else None)
+            variants.append({"schema": schema, "media_type": media, "headers": headers if headers_known else None})
+        if not variants:
             continue
-        if not media_set:
-            media = "text/plain" if schema and schema.get("type") == "string" else (
-                "application/json" if schema and schema.get("type") in ("object", "array", "number", "boolean", "integer") else None)
-        evidence.append({"basis": "handler", "source": {"file": file.rel, "line": line_of(expr)},
-                         "responses": {status: [{"schema": schema, "media_type": media,
-                                                 "headers": headers if headers_known else None}]}})
+        for status, status_conditions in statuses:
+            record = {"basis": "handler", "source": {"file": file.rel, "line": line_of(expr)},
+                      "responses": {status: variants}}
+            if conditions or status_conditions or media_conditions:
+                record["conditions"] = list(dict.fromkeys((*conditions, *status_conditions, *media_conditions)))
+            evidence.append(record)
     return evidence

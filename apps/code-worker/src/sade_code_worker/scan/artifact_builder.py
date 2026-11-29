@@ -240,6 +240,27 @@ def _openapi_operation(api: dict, meta: dict | None = None,
     return operation
 
 
+def _openapi_security(document: dict, operation_security: dict, issues: list[dict]) -> None:
+    schemes: dict = {}
+    for (path, method), (operation_at, security) in operation_security.items():
+        if security is None:
+            issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
+                           "detail": "Security requirements are not confirmed by the scanned source"})
+            continue
+        operation = document["paths"][path][method]
+        if security["mode"] == "anonymous":
+            operation["security"] = []
+            continue
+        scheme = security["scheme"]
+        key = next((name for name, value in schemes.items() if value == scheme), None)
+        if key is None:
+            key = "BearerAuth" if scheme["type"] == "http" else f"CookieAuth{len(schemes) + 1}"
+            schemes[key] = scheme
+        operation["security"] = ([{}, {key: []}] if security["mode"] == "optional" else [{key: []}])
+    if schemes:
+        document.setdefault("components", {})["securitySchemes"] = schemes
+
+
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
                     build_evidence: list[dict] | None = None) -> dict[str, dict]:
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
@@ -341,6 +362,8 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
         if service in analysis.server_urls:
             doc["servers"] = [analysis.server_urls[service]]
         ambiguous_operations: set[tuple[str, str]] = set()
+        operation_security = {}
+        has_fastify_security = False
         for index, api in enumerate(analysis.apis):
             if api["service"]["name"] != service:
                 continue
@@ -360,15 +383,17 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                 issues.append({"code": "OPENAPI_PATH_COLLISION", "at": "/paths",
                                "detail": f"Multiple Inventory APIs map to {method} {openapi_path}; operation omitted"})
                 del doc["paths"][openapi_path][method.lower()]
+                operation_security.pop(operation_key)
                 if not doc["paths"][openapi_path]:
                     del doc["paths"][openapi_path]
                 ambiguous_operations.add(operation_key)
                 continue
-            operation = _openapi_operation(
-                api, analysis.openapi_meta[index] if index < len(analysis.openapi_meta) else None,
-                issues)
+            meta = analysis.openapi_meta[index] if index < len(analysis.openapi_meta) else {}
+            operation = _openapi_operation(api, meta, issues)
             doc["paths"].setdefault(openapi_path, {})[method.lower()] = operation
             operation_at = f"/paths/{openapi_path.replace('~', '~0').replace('/', '~1')}/{method.lower()}"
+            has_fastify_security |= "security" in meta
+            operation_security[operation_key] = (operation_at, meta.get("security"))
             for param_index, param in enumerate(operation.get("parameters", [])):
                 if "required" not in param:
                     issues.append({"code": "REQUIRED_UNRESOLVED",
@@ -378,8 +403,11 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                 issues.append({"code": "REQUIRED_UNRESOLVED", "at": f"{operation_at}/requestBody",
                                "detail": "Request body requiredness is not declared in source"})
         if doc["paths"]:
-            issues.append({"code": "SECURITY_UNRESOLVED", "at": "",
-                           "detail": "Security requirements are not declared in source"})
+            if has_fastify_security:
+                _openapi_security(doc, operation_security, issues)
+            else:
+                issues.append({"code": "SECURITY_UNRESOLVED", "at": "",
+                               "detail": "Security requirements are not declared in source"})
             if "servers" not in doc:
                 issues.append({"code": "SERVERS_UNRESOLVED", "at": "",
                                "detail": "Server origin is not declared in source"})
