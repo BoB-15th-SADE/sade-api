@@ -63,6 +63,31 @@ class Const(Val):
 
 
 SCHEMA_LIBRARIES = {'zod', 'joi', '@hapi/joi', 'yup', '@sinclair/typebox', 'valibot', 'superstruct', 'class-validator'}
+ZOD_V4_FACTORIES = {
+    name: name for name in (
+        'any', 'array', 'bigint', 'boolean', 'custom', 'date', 'enum', 'file', 'intersection', 'lazy', 'literal',
+        'map', 'nan', 'never', 'null', 'nullable', 'number', 'object', 'optional', 'pipe', 'record', 'set',
+        'string', 'symbol', 'transform', 'tuple', 'undefined', 'union', 'unknown', 'void',
+    )
+} | {
+    'strictObject': 'object', 'looseObject': 'object', 'discriminatedUnion': 'union', 'nativeEnum': 'enum',
+    'preprocess': 'pipe', 'codec': 'pipe', 'partialRecord': 'record', 'int': 'number', 'int32': 'number',
+    'email': 'string', 'url': 'string', 'uuid': 'string', 'guid': 'string', 'cuid': 'string', 'cuid2': 'string',
+    'ulid': 'string', 'nanoid': 'string', 'ipv4': 'string', 'ipv6': 'string', 'base64': 'string',
+}
+ZOD_V4_WRAPPERS = {
+    name: name for name in ('array', 'catch', 'default', 'nonoptional', 'nullable', 'optional', 'pipe', 'readonly')
+} | {'and': 'intersection', 'or': 'union', 'transform': 'pipe', 'nullish': 'optional', 'prefault': 'prefault'}
+ZOD_V4_SAME_KIND = {
+    'object': {'extend', 'safeExtend', 'merge', 'pick', 'omit', 'partial', 'required', 'strict', 'strip',
+               'passthrough', 'catchall'},
+    'string': {'min', 'max', 'length', 'regex', 'trim', 'toLowerCase', 'toUpperCase', 'email', 'url', 'uuid',
+               'startsWith', 'endsWith', 'includes', 'nonempty', 'datetime', 'date', 'time', 'duration'},
+    'number': {'min', 'max', 'int', 'gte', 'gt', 'lte', 'lt', 'positive', 'nonnegative', 'negative', 'nonpositive',
+               'multipleOf', 'finite', 'safe', 'step'},
+    'array': {'min', 'max', 'length', 'nonempty'},
+    'enum': {'extract', 'exclude'},
+}
 
 
 class EnvDefault(Const):
@@ -85,6 +110,18 @@ class EnvValue(Const):
 class Unknown(Val):
     reason: str = 'unknown'
     node: object = None
+
+
+@dataclass(eq=False)
+class ZodChoice(Unknown):
+    source: tuple = ()
+    alternatives: tuple = ()
+
+
+@dataclass(eq=False)
+class ZodProbe(Unknown):
+    choice: ZodChoice | None = None
+    results: tuple = ()
 
 
 @dataclass(eq=False)
@@ -532,6 +569,7 @@ class Evaluator:
 
     def sig(self, v):
         if isinstance(v, Const): return ('c', repr(v.value))
+        if isinstance(v, ZodChoice): return ('zod-choice', v.source, id(v))
         if isinstance(v, RouterV): return ('r', v.router.key)
         if isinstance(v, FuncV): return ('f', v.file.rel, v.node.id, this_key(v.this), env_sig(v.env))
         if isinstance(v, ArrV): return ('a', tuple(self.sig(x) for x in v.items[:20]))
@@ -862,6 +900,14 @@ class Evaluator:
             truth = self.truthy(cond)
             if truth is not None:
                 return self.ev(node.child_by_field_name('consequence' if truth else 'alternative'), ctx)
+            if isinstance(cond, ZodProbe) and self.response_alternatives is not None:
+                choice = cond.choice
+                for (guard, schema), selected in zip(choice.alternatives, cond.results):
+                    if selected is not None:
+                        arm = node.child_by_field_name('consequence' if selected else 'alternative')
+                        file, line = choice.source
+                        self.response_alternatives.append((file, line, guard, self.ev(arm, ctx), (choice, schema)))
+                return Unknown('conditional Zod response', node)
             if self.assume_present is not None:
                 # code-worker, schema reading only: `cond ? schema : undefined` with a condition that cannot be
                 # computed keeps the schema, and the caller reports the assumption (never silently)
@@ -879,8 +925,12 @@ class Evaluator:
                 return cons
             if self.response_alternatives is not None:
                 guard = text(node.child_by_field_name('condition'), ctx.file.src)[:160]
-                self.response_alternatives.extend(((ctx.file.rel, line_of(node), guard, cons),
-                                                   (ctx.file.rel, line_of(node), '!(' + guard + ')', alt)))
+                self.response_alternatives.extend(((ctx.file.rel, line_of(node), guard, cons, None),
+                                                   (ctx.file.rel, line_of(node), '!(' + guard + ')', alt, None)))
+            if self.zod_v4_kind(cons) is not None or self.zod_v4_kind(alt) is not None:
+                guard = text(node.child_by_field_name('condition'), ctx.file.src)[:160]
+                return ZodChoice('conditional Zod schema', node, (ctx.file.rel, line_of(node)),
+                                 ((guard, cons), ('!(' + guard + ')', alt)))
             return Unknown('conditional value', node)
         if t == 'member_expression':
             obj = node.child_by_field_name('object')
@@ -1062,13 +1112,48 @@ class Evaluator:
 
     def literal_members(self, v):
         """Values of an array literal or of new Set([...]) built from one, when every member is a literal."""
+        if getattr(v, 'membership_mutated', False):
+            return None
         if isinstance(v, CallV) and v.new and isinstance(self.deref(v.callee), ExtV) and \
-                tuple(self.deref(v.callee).path) == ('Set',) and v.args:
+                self.deref(v.callee).module == 'global' and tuple(self.deref(v.callee).path) == ('Set',) and v.args:
             v = self.deref(self.ev(v.args[0], v.ctx or self.top_ctx(v.file)))
-        if isinstance(v, ArrV) and v.complete:
+        if isinstance(v, ArrV) and v.complete and not getattr(v, 'membership_mutated', False):
             items = [self.deref(item) for item in v.items]
             if all(isinstance(item, Const) for item in items):
                 return {item.value for item in items}
+        return None
+
+    def zod_v4_kind(self, value, depth=0):
+        """The Zod runtime discriminator, independent of the schema's serialized JSON type."""
+        if not isinstance(value, CallV) or value.new or depth >= MAX_DEPTH:
+            return None
+        callee = self.deref(value.callee)
+        if isinstance(callee, ExtV):
+            if callee.module == 'zod':
+                package = self.ix.packages.get(self.ix.package_of(value.file.rel), {})
+                versions = [deps['zod'] for group in ('dependencies', 'devDependencies', 'peerDependencies')
+                            if isinstance(deps := package.get(group), dict) and 'zod' in deps]
+                if not versions or any(not isinstance(v, str) or not re.fullmatch(r'[~^=]?4(?:\.\d+){0,2}', v)
+                                       for v in versions):
+                    return None
+            elif callee.module != 'zod/v4':
+                return None
+            path = callee.path[1:] if callee.path[:1] in (('z',), ('default',)) else callee.path
+            if len(path) == 1:
+                return ZOD_V4_FACTORIES.get(path[0])
+            if path in {('iso', name) for name in ('datetime', 'date', 'time', 'duration')}:
+                return 'string'
+            if len(path) == 2 and path[0] == 'coerce' and path[1] in {'string', 'number', 'bigint', 'boolean', 'date'}:
+                return path[1]
+        if isinstance(callee, MemberV):
+            inner = self.zod_v4_kind(self.deref(callee.base), depth + 1)
+            if inner is not None:
+                if callee.prop in ZOD_V4_WRAPPERS:
+                    return ZOD_V4_WRAPPERS[callee.prop]
+                if callee.prop in ZOD_V4_SAME_KIND.get(inner, ()) or callee.prop in {
+                    'brand', 'check', 'clone', 'describe', 'meta', 'refine', 'superRefine',
+                }:
+                    return inner
         return None
 
     def object_keys(self, v, depth=0):
@@ -1171,6 +1256,15 @@ class Evaluator:
             return self.inst_member(base, prop, node)
         if isinstance(base, ClassV):
             return self.class_static(base, prop, node)
+        if (prop == 'type' and isinstance(base, MemberV) and base.prop == 'def'
+                and isinstance(base.base, MemberV) and base.base.prop == '_zod'):
+            schema = self.deref(base.base.base)
+            if isinstance(schema, ZodChoice):
+                return ZodProbe('conditional Zod kind', node, schema,
+                                tuple(self.zod_v4_kind(value) for _, value in schema.alternatives))
+            kind = self.zod_v4_kind(schema)
+            if kind is not None:
+                return Const(kind)
         return MemberV(base, prop, node)
 
     # ---------- classes ----------
@@ -1353,12 +1447,22 @@ class Evaluator:
             return self.call_func(callee, vals, node, ctx)
         if isinstance(callee, MemberV):
             base = callee.base
+            if ((isinstance(base, CallV) and base.new and isinstance(base.callee, ExtV)
+                 and base.callee.module == 'global' and base.callee.path == ('Set',)
+                 and callee.prop in {'add', 'delete', 'clear'})
+                    or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill', 'copyWithin'})):
+                base.membership_mutated = True
             # code-worker: new Set([...literals]).has(x) / [...literals].includes(x) with a known x
             if callee.prop in ('has', 'includes') and args:
                 members = self.literal_members(self.deref(base))
                 probe = self.deref(self.ev(args[0], ctx))
                 if members is not None and isinstance(probe, Const):
                     return Const(probe.value in members)
+                if members is not None and isinstance(probe, ZodProbe):
+                    results = tuple(kind in members if isinstance(kind, str) else None for kind in probe.results)
+                    if all(result is True for result in results):
+                        return Const(True)  # this branch always skips schema registration
+                    return ZodProbe('conditional Zod membership', node, probe.choice, results)
             # code-worker: new Map([[key, value], …]).get(key) with a known key
             if callee.prop == 'get' and args:
                 pairs = self.map_entries(self.deref(base))

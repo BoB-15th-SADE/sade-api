@@ -50,8 +50,8 @@ FILES["apps/api/src/modules/news/routes.ts"] = REAL["apps/api/src/modules/news/r
     "  route('admin.news.get', async () => ({}));\n  route('files.raw'")
 
 
-def _scan():
-    return scan_snapshot(SourceSnapshot("example/site", "https://github.com/example/site", "c" * 40, None, FILES), "real")
+def _scan(files=FILES):
+    return scan_snapshot(SourceSnapshot("example/site", "https://github.com/example/site", "c" * 40, None, files), "real")
 
 
 def _rows(artifacts):
@@ -62,8 +62,8 @@ def _body(api):
     return api["fields"]["request"]["body"]["content"][0]["schema"]
 
 
-def _conditional_response(api):
-    declaration, = [item for item in api["fields"]["response_evidence"] if item["basis"] == "conditional"]
+def _declared_response(api):
+    declaration, = [item for item in api["fields"]["response_evidence"] if item["basis"] == "declared"]
     return declaration["responses"][0]["body"]["content"][0]["schema"]
 
 
@@ -72,8 +72,8 @@ def test_pick_and_extend_on_a_namespace_member_and_zod_iso_strings():
     rows = _rows(artifacts)
     assert set(_body(rows[("POST", "/api/admin/code")])["properties"]) == {"email"}
     assert set(_body(rows[("POST", "/api/admin/verify")])["properties"]) == {"email", "code"}
-    assert set(_conditional_response(rows[("GET", "/api/admin/news/{id}")])["properties"]) == {"title", "body", "id"}
-    stamp = _conditional_response(rows[("POST", "/api/admin/code")])["properties"]
+    assert set(_declared_response(rows[("GET", "/api/admin/news/{id}")])["properties"]) == {"title", "body", "id"}
+    stamp = _declared_response(rows[("POST", "/api/admin/code")])["properties"]
     assert stamp["createdAt"] == {"type": "string", "format": "date-time"}
     assert stamp["day"] == {"type": "string", "format": "date"}
     validate("inventory", artifacts["code_inventory.json"])
@@ -81,12 +81,16 @@ def test_pick_and_extend_on_a_namespace_member_and_zod_iso_strings():
 
 
 def test_one_issue_per_wrapper_and_per_datasource():
-    artifacts = _scan()
+    files = dict(FILES)
+    path = "apps/api/src/lib/route.ts"
+    files[path] = files[path].replace("RAW_RESPONSE.has(kindOf(e.response))",
+                                      "process.env.WIRE_SCHEMA === 'disabled'")
+    artifacts = _scan(files)
     issues = artifacts["code_inventory.json"]["scan"]["issues"]
-    assumed = [issue for issue in issues if "kindOf" in issue["detail"]]
+    assumed = [issue for issue in issues if "WIRE_SCHEMA" in issue["detail"]]
     assert len(assumed) == 1
     assert f"applies to {len(artifacts['code_inventory.json']['apis'])} APIs" in assumed[0]["detail"]
-    assert not any(re.search(r"\.ts:\d+: .*kindOf", issue["detail"]) and issue is not assumed[0] for issue in issues)
+    assert not any(re.search(r"\.ts:\d+: .*WIRE_SCHEMA", issue["detail"]) and issue is not assumed[0] for issue in issues)
     flow = artifacts["code_flow.json"]
     # code_flow contract: every destination-less edge keeps its own issue at /edges/{index}; the datasource issue
     # says once why (with the count)
@@ -128,7 +132,7 @@ def test_zod_lazy_preprocess_and_pipe_take_the_schema_argument():
         "response: auth.Seo }),")
     artifacts = scan_snapshot(SourceSnapshot("example/site", "https://github.com/example/site", "c" * 40, None, files),
                               "real")
-    seo = _conditional_response(_rows(artifacts)[("GET", "/api/admin/news/{id}")])["properties"]
+    seo = _declared_response(_rows(artifacts)[("GET", "/api/admin/news/{id}")])["properties"]
     assert seo["title"] == {"type": ["string", "null"]}
     assert seo["ogImageUrl"] == {"type": ["string", "null"], "format": "uri"}
     assert set(seo["upstreamKey"]["properties"]) == {"id", "label"} and "null" in seo["upstreamKey"]["type"]
@@ -152,7 +156,7 @@ def test_a_namespace_member_with_a_method_after_it_keeps_its_own_field_names():
         "stamp: auth.Stamp.optional() }) }),")
     artifacts = scan_snapshot(SourceSnapshot("example/site", "https://github.com/example/site", "c" * 40, None, files),
                               "real")
-    body = _conditional_response(_rows(artifacts)[("GET", "/api/admin/news/{id}")])["properties"]
+    body = _declared_response(_rows(artifacts)[("GET", "/api/admin/news/{id}")])["properties"]
     names = {"status", "company", "appliedAt", "rejectReason", "keyIssued"}
     assert set(body["state"]["properties"]) == names and "null" in body["state"]["type"]
     assert set(body["plain"]["properties"]) == names

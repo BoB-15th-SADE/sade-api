@@ -32,7 +32,25 @@ def test_a_gateway_route_brings_in_who_reaches_the_gateway():
 
 def test_an_api_with_no_flow_reaches_nothing():
     r = impact.impact(flows.Graph.from_payload(None), "x:GET:/a", "x")
-    assert not r["flow_available"] and r["upstream"] == r["downstream"] == r["tables"] == []
+    assert not r["flow_available"] and r["upstream"] == r["downstream"] == r["tables"] == r["unresolved_databases"] == []
+
+
+def test_unresolved_db_evidence_only_follows_the_selected_api_and_its_callees():
+    orders = {"method": "POST", "path": "/api/orders", "count": 2}
+    payments = {"method": "POST", "path": "/legacy/payments", "count": 3,
+                "api_key": "payment-service:POST:/api/payments"}
+    sibling = {**orders, "method": "GET"}
+    background = {"count": 5}
+    unrelated = {**orders, "api_key": None}
+    graph = flows.Graph(nodes=GRAPH.nodes, edges=GRAPH.edges, unresolved=[
+        {"from": "svc:order-service", "kind": "database", "evidence": [orders, sibling, background, unrelated]},
+        {"from": "svc:payment-service", "kind": "database", "evidence": [payments]},
+    ])
+    result = impact.impact(graph, "order-service:POST:/api/orders", "order-service")
+    assert result["unresolved_databases"] == [
+        {"parent": "order-service:POST:/api/orders", "count": 2, "evidence": [orders]},
+        {"parent": "payment-service:POST:/api/payments", "count": 3, "evidence": [payments]},
+    ]
 
 
 def test_the_endpoint_reads_the_selected_run(conn, client):

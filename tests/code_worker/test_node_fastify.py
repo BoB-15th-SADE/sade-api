@@ -19,6 +19,84 @@ def _apis(artifacts):
     return {(api["method"], api["path"]): api for api in artifacts["code_inventory.json"]["apis"]}
 
 
+def test_reply_status_choices_keep_their_conditions_and_payloads():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "service", "dependencies": {"fastify": "5"}}),
+        "src/index.ts": """
+            import Fastify from "fastify";
+            const app = Fastify();
+            app.post("/jobs", async (req, reply) => req.query.defer
+                ? reply.code(req.query.accepted ? 202 : req.query.status).send({ jobId: "job" })
+                : reply.code(200).send({ complete: true }));
+            app.listen({ port: 3000 });
+        """,
+    })
+    fields = _apis(artifacts)[("POST", "/jobs")]["fields"]
+    branches = {item["responses"][0]["status_code"]: item["conditions"] for item in fields["response_evidence"]}
+    assert branches == {
+        "202": ["req.query.defer", "req.query.accepted"],
+        None: ["req.query.defer", "!(req.query.accepted)"],
+        "200": ["!(req.query.defer)"],
+    }
+    assert {item["status_code"]: set(item["body"]["content"][0]["schema"]["properties"])
+            for item in fields["responses"]} == {"202": {"jobId"}, None: {"jobId"}, "200": {"complete"}}
+    assert set(artifacts["OpenAPI/service.json"]["paths"]["/jobs"]["post"]["responses"]) == {"202", "default", "200"}
+
+
+def test_fastify_content_type_lookup_requires_a_fixed_table_and_a_guard():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "service", "dependencies": {"fastify": "5"}}),
+        "src/index.ts": """
+            import Fastify from "fastify";
+            const app = Fastify();
+            const formats = { webp: "image/webp", jpg: "image/jpeg", jpeg: "image/jpeg" } as const;
+            const changing = { jpg: "image/jpeg" };
+            const alias = changing;
+            alias.jpg = "image/png";
+            app.get("/assets", async (req, reply) => {
+              const selected = formats[req.params.ext];
+              if (!req.file || !selected) return reply.code(415).send({ invalid: true });
+              return reply.header("Content-Type", selected).send(req.file);
+            });
+            app.get("/fixed", async (req, reply) => {
+              const selected = formats["jpg"];
+              return reply.type(selected).send(req.file);
+            });
+            app.get("/unsupported", async (req, reply) => {
+              const selected = formats["svg"];
+              return reply.type(selected).send(req.file);
+            });
+            app.get("/unguarded", async (req, reply) => {
+              const selected = formats[req.params.ext];
+              if (!req.query.available) return reply.code(404).send({});
+              return reply.type(selected).send(req.file);
+            });
+            app.get("/changing", async (req, reply) => {
+              const selected = changing[req.params.ext];
+              if (selected) return reply.type(selected).send(req.file);
+              return reply.code(404).send();
+            });
+            app.listen({ port: 3000 });
+        """,
+    })
+    apis = _apis(artifacts)
+    spec = artifacts["OpenAPI/service.json"]
+    fields = apis["GET", "/assets"]["fields"]
+    contents = [c for row in fields["responses"] if row["status_code"] == "200" for c in row["body"]["content"]]
+    assert contents == [{"media_type": media, "schema": {"type": "string", "format": "binary"}}
+                        for media in ("image/jpeg", "image/webp")]
+    evidence = [e for e in fields["response_evidence"] if e["responses"][0]["status_code"] == "200"]
+    assert len(evidence) == 1 and "selected" in evidence[0]["conditions"][0]
+    responses = spec["paths"]["/assets"]["get"]["responses"]
+    assert set(responses["200"]["content"]) == {"image/jpeg", "image/webp"}
+    assert set(responses["415"]["content"]) == {"application/json"}
+    assert set(spec["paths"]["/fixed"]["get"]["responses"]["200"]["content"]) == {"image/jpeg"}
+    for path in ("/unsupported", "/unguarded", "/changing"):
+        assert "content" not in spec["paths"][path]["get"]["responses"]["200"]
+        assert any(i["code"] == "MEDIA_TYPE_UNRESOLVED" and i["at"].startswith(f"/apis/{list(apis).index(('GET', path))}/")
+                   for i in artifacts["code_inventory.json"]["scan"]["issues"])
+
+
 MONOREPO = {
     "package.json": json.dumps({"name": "site", "private": True, "workspaces": ["apps/*"]}),
     "apps/admin/package.json": json.dumps({"name": "admin", "dependencies": {"next": "14", "react": "18"}}),

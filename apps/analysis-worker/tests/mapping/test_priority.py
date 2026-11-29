@@ -130,7 +130,8 @@ def test_fastify_auth_and_response_evidence_reach_inventory_and_priority(mode, a
     responses = [{"basis": "conditional", "source": source, "responses": code["fields"]["responses"],
                   "conditions": ["runtimeSelection"]}]
     code["fields"] = {**code["fields"], "response_evidence": responses}
-    scan = inventory(code, status="partial", issues=[{"code": "TYPE_UNRESOLVED"}])
+    scan = inventory(code, status="partial", issues=[{"code": "TYPE_UNRESOLVED"},
+                                                       {"code": "RESPONSE_STATUS_UNRESOLVED"}])
     result, _ = build_results(MappingInputs("r", code_inventory=scan))
     api = result["sade.apis"][0]
     assert api["sade.auth_evidence"] == evidence

@@ -573,7 +573,8 @@
           "file": "payment/PaymentReader.java",
           "line": 14,
           "reason": "database_destination_unresolved",
-          "count": 1
+          "count": 1,
+          "api_key": "payment-service:GET:/payments/{}"
         }
       ]
     }

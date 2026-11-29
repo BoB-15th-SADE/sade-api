@@ -1010,6 +1010,7 @@ def test_9_unknown_db_target_is_counted_and_kept_in_db_access():
     assert flow["unresolved"] == [{
         "from": "svc:a", "kind": "database", "count": 1,
         "evidence": [{"scan_id": "s1", "method": "GET", "path": "/x",
+                      "api_key": "a:GET:/x",
                       "operation": "read", "tables": ["t"], "file": "R.java", "line": 3,
                       "reason": "database_destination_unresolved", "count": 1}],
     }]

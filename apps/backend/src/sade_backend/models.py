@@ -1047,6 +1047,7 @@ class DbEntryOrigin(Model):
 
 class UnresolvedDbEvidence(Model):
     scan_id: str | None = None
+    api_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
     method: str | None = None
     path: str | None = None
     operation: str | None = None
@@ -1402,6 +1403,12 @@ class ImpactServiceEdge(Model):
     evidence: ImpactEvidence
 
 
+class ImpactUnresolvedDatabase(Model):
+    parent: str
+    count: int
+    evidence: list[UnresolvedDbEvidence]
+
+
 class ApiImpact(Model):
     run: RunRef | None
     api_ref: str
@@ -1409,6 +1416,7 @@ class ApiImpact(Model):
     upstream: list[ImpactStep]
     downstream: list[ImpactStep]
     tables: list[ImpactTable]
+    unresolved_databases: list[ImpactUnresolvedDatabase] = Field(default_factory=list)
     # Edges of the API's service that name no API; the API may or may not take part
     service_level: list[ImpactServiceEdge]
     external_count: int

@@ -14,6 +14,7 @@ from sade_code_worker.scan.node.engine.node_index import (
 
 _LAUNCH = re.compile(r"(?:^|[;&|]\s*)(?:node|tsx|ts-node)\s+(?:--[\w-]+(?:=[^\s]+)?\s+)*['\"]?([\w./-]+\.[cm]?[jt]s)(?=['\"\s]|$)")
 _NON_STARTUP = re.compile(r"(?:^|/)(?:tests?|__tests__|scripts|fixtures|examples)(?:/|$)|\.(?:spec|test)\.[cm]?[jt]s$")
+REQUEST_HOOKS = ("onRequest", "preParsing", "preValidation", "preHandler")
 
 
 @dataclass(eq=False)
@@ -23,6 +24,7 @@ class Instance:
     owner_file: str | None = None
     listen: list = field(default_factory=list)
     close: list = field(default_factory=list)
+    request_hooks: list = field(default_factory=list)
     mode: str = "declared"
     handoff: tuple | None = None
 
@@ -229,6 +231,12 @@ class Startup:
                 frame.receivers[node.id] = receiver
                 frame.aliases.setdefault(receiver, set())
                 method = text(fn.child_by_field_name("property"), file.src)
+                if method == "addHook" and args:
+                    event = self.reader._value(args[0], frame.ctx)
+                    event = self.reader._py(event)
+                    if event is None or event in REQUEST_HOOKS:
+                        hook = self.reader._value(args[1], frame.ctx) if event in REQUEST_HOOKS and len(args) > 1 else None
+                        receiver.request_hooks.append(hook)
                 if method == "listen" or method == "close":
                     branch = node.parent
                     while branch is not None and branch != frame.scope and branch.type != "catch_clause":

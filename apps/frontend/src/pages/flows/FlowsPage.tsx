@@ -14,7 +14,7 @@ import { nodeLabel, sameServer } from '../../flow/grouping';
 import { drawnLines, lineEdge } from '../../flow/lines';
 import { serviceName } from '../../flow/panels';
 import { flowSummary, type SummaryRow } from '../../flow/summary';
-import { apiFlowGraph } from '../../flow/api-view';
+import { apiFlowGraph, kickerOf } from '../../flow/api-view';
 import { hasTracePath, pathsOnView, traceKey, tracePath } from '../../flow/trace';
 import { buildView, type ViewNode } from '../../flow/view';
 import { externalHighlight, foldExternals, isExternalGroupId } from '../../flow/external';
@@ -267,8 +267,8 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
     // With no attack path the band says so and nothing is dimmed.
     () =>
       trace ? tracePath(trace.path, originalView) : attack ? (attack.edges.size ? pathsOnView(attack, originalView) : null) : picked?.lights.nodes.size ? pathsOnView(picked.lights, originalView)
-        : apiMode ? { nodes: new Set(graph.nodes.map(n => n.id)), edges: new Set(graph.edges.map(e => e.id)), missing: [] } : null,
-    [trace, attack, picked, originalView, apiMode, graph],
+        : apiMode ? { nodes: new Set(originalView.nodes.map(n => n.id)), edges: new Set(originalView.edges.map(e => e.id)), missing: [] } : null,
+    [trace, attack, picked, originalView, apiMode],
   );
   const highlight = useMemo(() => externalHighlight(originalHighlight, view), [originalHighlight, view]);
   const clear = useCallback(() => {
@@ -334,7 +334,9 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   let panel: ReactNode = null;
   if (unresolvedDb) {
     const source = nodeById.get(unresolvedDb.source);
-    panel = <UnresolvedDatabasePanel source={labelOf(unresolvedDb.source)} service={source ? serviceName(source) ?? undefined : undefined}
+    const kicker = source && kickerOf(source);
+    const service = kicker?.kind === 'api' ? kicker.service : source ? serviceName(source) ?? undefined : undefined;
+    panel = <UnresolvedDatabasePanel source={labelOf(unresolvedDb.source)} service={service}
       runId={runId} count={unresolvedDb.count} evidence={unresolvedDb.evidence}
       partial={graph.edges.some(edge => edge.source === unresolvedDb.source && edge.kind === 'database' && (edge.code === 'resolved' || edge.observed))}
       onClose={() => setSelection(null)} />;

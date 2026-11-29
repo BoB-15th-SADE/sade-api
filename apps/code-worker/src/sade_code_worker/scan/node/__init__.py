@@ -160,7 +160,9 @@ def _registered_operations(operations):
                                                        *record.get("conditions", [])]}
                             for variant in (op, standby) for record in variant.get("response_evidence", [])]
                 yield {**op, "registration": {**op["registration"], "alternates": [alternate]},
-                       "response_evidence": evidence}
+                       "response_evidence": evidence,
+                       "openapi_security": (op.get("openapi_security")
+                                            if op.get("openapi_security") == standby.get("openapi_security") else None)}
             else:
                 yield op
 

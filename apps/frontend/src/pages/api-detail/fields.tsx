@@ -138,11 +138,28 @@ function ResponseEvidence({ entries }: { entries: NonNullable<ApiDetail['respons
       <ul className="m-0 grid list-none gap-2 p-0">
         {entries.map((entry, index) => {
           const statusCodes = [...new Set(entry.responses.flatMap(response => response.status_code == null ? [] : [response.status_code]))];
+          const formats = new Map<string | null, Set<string>>();
+          for (const response of entry.responses) {
+            const content: unknown = response.body?.content;
+            if (!Array.isArray(content)) continue;
+            for (const item of content) {
+              if (typeof item?.media_type !== 'string' || !item.media_type) continue;
+              const types = formats.get(response.status_code) ?? new Set<string>();
+              types.add(item.media_type);
+              formats.set(response.status_code, types);
+            }
+          }
           const source = evidenceLocation(entry.source);
           return <li key={index} className="border-b border-line pb-2 last:border-0 last:pb-0">
             <span className="font-medium">{t(labels[entry.basis])}</span>
             {statusCodes.length > 0 && <code className="ml-2">{statusCodes.join(', ')}</code>}
             {source && <code className="ml-2 text-[13px] text-muted-foreground">{source}</code>}
+            {[...formats].map(([status, types]) => (
+              <div key={status ?? ''} className="text-[13px] text-muted-foreground">
+                <span>{t('Format')}{status && statusCodes.length > 1 ? ` (${status})` : ''}</span>{' '}
+                <code>{[...types].join(', ')}</code>
+              </div>
+            ))}
             {!!entry.conditions?.length && <div className="text-[13px] text-muted-foreground">{t('Conditions')}: <code>{entry.conditions.join(', ')}</code></div>}
           </li>;
         })}

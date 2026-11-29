@@ -969,6 +969,8 @@ export interface components {
       service_level: components["schemas"]["ImpactServiceEdge"][];
       /** Tables */
       tables: components["schemas"]["ImpactTable"][];
+      /** Unresolved Databases */
+      unresolved_databases?: components["schemas"]["ImpactUnresolvedDatabase"][];
       /** Upstream */
       upstream: components["schemas"]["ImpactStep"][];
     };
@@ -2383,6 +2385,15 @@ export interface components {
       store: string;
       /** Table */
       table: string | null;
+    };
+    /** ImpactUnresolvedDatabase */
+    ImpactUnresolvedDatabase: {
+      /** Count */
+      count: number;
+      /** Evidence */
+      evidence: components["schemas"]["UnresolvedDbEvidence"][];
+      /** Parent */
+      parent: string;
     };
     /** InputState */
     InputState: {
@@ -4197,6 +4208,8 @@ export interface components {
     };
     /** UnresolvedDbEvidence */
     UnresolvedDbEvidence: {
+      /** Api Key */
+      api_key?: string | null;
       /** Conditional Call */
       conditional_call?: boolean | null;
       /** Count */

@@ -112,7 +112,8 @@ def code_anonymous(ref):
     if evidence := code.get("auth_evidence"):
         issues = scan.get("issues") or []
         if not complete and not (scan.get("status") == "partial" and issues and all(
-            issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED") for issue in issues
+            issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
+                                  "RESPONSE_STATUS_UNRESOLVED") for issue in issues
         )):
             return None
         mode = evidence.get("mode")

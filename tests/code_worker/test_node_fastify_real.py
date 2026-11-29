@@ -106,7 +106,7 @@ def test_zod_v4_query_body_and_response_fields():
     rows = _rows(artifacts)
     listing = rows[("GET", "/api/news")]["fields"]
     assert {p["name"] for p in listing["request"]["parameters"]} == {"page", "pageSize", "category"}
-    declaration, = [item for item in listing["response_evidence"] if item["basis"] == "conditional"]
+    declaration, = [item for item in listing["response_evidence"] if item["basis"] == "declared"]
     body = declaration["responses"][0]["body"]["content"][0]["schema"]
     assert {"items", "page", "pageSize", "total", "featured"} <= set(body["properties"])
     contact = rows[("POST", "/api/contact")]["fields"]
@@ -116,14 +116,25 @@ def test_zod_v4_query_body_and_response_fields():
     validate_flow(artifacts["code_flow.json"], [])
 
 
-def test_a_response_filter_the_scan_cannot_evaluate_keeps_the_schema_and_says_so():
+def test_a_response_filter_distinguishes_registered_and_unmodelled_schemas():
     artifacts = _scan()
+    assert not any("kindOf" in issue["detail"] for issue in artifacts["code_inventory.json"]["scan"]["issues"])
+    raw = _rows(artifacts)[("GET", "/api/files/{id}")]["fields"]
+    assert all(item["basis"] == "handler" for item in raw["response_evidence"])
+    assert raw["responses"][0]["body"]["content"][0]["schema"]["type"] == "string"
+
+    files = dict(FILES)
+    path = "apps/api/src/lib/route.ts"
+    files[path] = files[path].replace("RAW_RESPONSE.has(kindOf(e.response))",
+                                      "process.env.WIRE_SCHEMA === 'disabled'")
+    artifacts = scan_snapshot(SourceSnapshot("example/site", "https://github.com/example/site", "c" * 40, None, files),
+                              "real")
     issues = artifacts["code_inventory.json"]["scan"]["issues"]
     index = list(_rows(artifacts)).index(("GET", "/api/news"))
-    assert any(issue["at"].startswith(f"/apis/{index}/fields/responses") and "kindOf" in issue["detail"] for issue in issues)
-    # z.string() is one of the RAW kinds the filter names: the scan does not invent a response schema for it either way
-    raw = _rows(artifacts)[("GET", "/api/files/{id}")]["fields"]["responses"]
-    assert raw is None or all(item["body"].get("content", [{}])[0].get("schema", {}).get("type") == "string" for item in raw)
+    listing = _rows(artifacts)[("GET", "/api/news")]["fields"]
+    assert any(issue["at"].startswith(f"/apis/{index}/fields/responses") and "WIRE_SCHEMA" in issue["detail"] for issue in issues)
+    assert any(item["basis"] == "conditional" for item in listing["response_evidence"])
+    assert not any(item["basis"] == "declared" for item in listing["response_evidence"])
 
 
 def test_typed_deps_reach_drizzle_and_redis_from_each_api():
