@@ -190,6 +190,7 @@ class Evidence(Model):
 
 
 class DbAccess(Model):
+    conditional_call: bool | None = Field(default=None, exclude_if=lambda v: v is None)
     database: str | None  # result_flow DB node id; null when the target is unknown (11-06)
     system: str | None
     operation: Literal["read", "write", "read_write"] | None
@@ -288,6 +289,30 @@ class PrivacyTaint(Model):
     unresolved: list[str]
 
 
+class RequestVersion(Model):
+    kind: Literal["header", "media_type"]
+    header: str | None = None
+    key: str | None = None
+    value: str | None = None
+    state: Literal["exact", "neutral", "unresolved"]
+    file: str
+    line: int
+    handler: str
+
+
+class RegistrationSite(Model):
+    kind: Literal["application", "controller", "mount", "declaration", "handler"]
+    file: str
+    line: int
+    condition: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class RegistrationChain(Model):
+    repo: str | None
+    commit: str | None
+    sites: list[RegistrationSite]
+
+
 class ApiCode(ResponseWithDefaults):
     scan_id: str
     repo: str
@@ -301,6 +326,8 @@ class ApiCode(ResponseWithDefaults):
     last_change: CodeChange | None = None
     access: list[CodeAccess] | None  # null = unknown, [] = nothing declared
     db_access: list[DbAccess]
+    request_versions: list[RequestVersion] = Field(default_factory=list)
+    registration_chains: list[RegistrationChain] = Field(default_factory=list)
     library: LibraryMapping | None = None
     # a library API: confirmed or unconfirmed by the build's mapping snapshots, and its state per captured environment
     build_status: Literal["confirmed", "unconfirmed"] | None = None
@@ -1060,11 +1087,26 @@ class UnresolvedDbEvidence(Model):
     conditional_call: bool | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
+class UnresolvedHttpEvidence(Model):
+    scan_id: str | None = None
+    api_key: str | None = None
+    method: str | None = None
+    path: str | None = None
+    library: str | None = None
+    http_method: str | None = None
+    http_path: str | None = None
+    file: str | None = None
+    line: int | None = None
+    conditional_call: bool = False
+    count: int
+
+
 class Unresolved(Model):
     from_: str = Field(alias="from")
     kind: Literal["http", "route", "database"]  # database: a DB access whose target is unknown (11-06)
     count: int
     evidence: list[UnresolvedDbEvidence] = Field(default_factory=list)
+    http_evidence: list[UnresolvedHttpEvidence] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class LayerIds(Model):
@@ -1409,6 +1451,12 @@ class ImpactUnresolvedDatabase(Model):
     evidence: list[UnresolvedDbEvidence]
 
 
+class ImpactUnresolvedHttp(Model):
+    parent: str
+    count: int
+    evidence: list[UnresolvedHttpEvidence]
+
+
 class ApiImpact(Model):
     run: RunRef | None
     api_ref: str
@@ -1417,6 +1465,7 @@ class ApiImpact(Model):
     downstream: list[ImpactStep]
     tables: list[ImpactTable]
     unresolved_databases: list[ImpactUnresolvedDatabase] = Field(default_factory=list)
+    unresolved_http_calls: list[ImpactUnresolvedHttp] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Edges of the API's service that name no API; the API may or may not take part
     service_level: list[ImpactServiceEdge]
     external_count: int

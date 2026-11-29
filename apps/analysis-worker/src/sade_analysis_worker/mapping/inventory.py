@@ -716,6 +716,18 @@ class InventoryBuilder:
         repo = inventory.get("repo") or {}
         api = entry.code.api
         code = api.get("code") or {}
+        request_versions = []
+        registration_chains = []
+        for ref in entry.codes:
+            ref_code = ref.api.get("code") or {}
+            if sites := ref_code.get("registration_chain"):
+                origin = (ref.inputs.code_inventory or {}).get("repo") or {}
+                chain = {"repo": origin.get("name"), "commit": origin.get("commit"), "sites": sites}
+                if chain not in registration_chains:
+                    registration_chains.append(chain)
+            for selector in (ref.api.get("code") or {}).get("request_versions", []):
+                if selector not in request_versions:
+                    request_versions.append(selector)
         return {
             "scan_id": (inventory.get("scan") or {}).get("id"),
             "repo": repo.get("name"),
@@ -724,6 +736,8 @@ class InventoryBuilder:
             "file": code.get("file"),
             "line": code.get("line"),
             "handler": code.get("handler"),
+            **({"request_versions": request_versions} if request_versions else {}),
+            **({"registration_chains": registration_chains} if registration_chains else {}),
             **{name: code[name] for name in ("owner_candidates", "first_change", "last_change",
                                             "privacy_taint", "build_status", "environments")
                if name in code},
@@ -760,6 +774,7 @@ class InventoryBuilder:
             found.append(
                 {
                     "database": self.db_node_id(target, flow) if resolved else None,
+                    **({"conditional_call": True} if edge.get("conditional_call") else {}),
                     "system": (nodes.get(target) or {}).get("system") if resolved else None,
                     "operation": database.get("operation"),
                     "tables": None if tables is None else [{"name": t["name"], "schema": t.get("schema")} for t in tables],

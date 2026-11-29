@@ -9,7 +9,10 @@ useFactory / useValue and string tokens are not followed: the call stays CALL_TA
 classes (one per persistence driver, chosen by configuration) give CALL_TARGET_AMBIGUOUS: never a guess.
 """
 
-from sade_code_worker.scan.node.engine.node_eval import ArrV, ClassV, Ctx, FuncV, InstV, MemberV, ObjV
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+from sade_code_worker.scan.node.engine.node_eval import ArrV, ClassV, Const, Ctx, FuncV, InstV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_index import CLASS_TYPES, text
 from sade_code_worker.scan.node.engine.node_schema import decorator_parts, decorators_of
 
@@ -18,11 +21,20 @@ def _key(cls: ClassV):
     return cls.file.rel, cls.node.start_byte
 
 
+@dataclass
+class Module:
+    bindings: dict = field(default_factory=dict)
+    imports: list = field(default_factory=list)
+    exports: set = field(default_factory=set)
+
+
 class Providers:
     def __init__(self, adapter):
         self.a, self.ev = adapter, adapter.ev
         self._map: dict | None = None
         self._subclasses: dict | None = None
+        self.modules = {}
+        self.owners = defaultdict(set)
 
     def _build(self) -> None:
         self._map, self._subclasses, classes = {}, {}, []
@@ -40,7 +52,7 @@ class Providers:
                 for decorator in decorators_of(node):
                     dname, args = decorator_parts(decorator, f.src)
                     if dname == "Module" and args:
-                        self._module(args[0], f)
+                        self._module(args[0], f, _key(cls))
         for cls in classes:
             heritage = next((child for child in cls.node.children if child.type == "class_heritage"), None)
             clause = heritage.named_children[0] if heritage is not None and heritage.named_children else None
@@ -54,16 +66,66 @@ class Providers:
             if isinstance(parent, ClassV):
                 self._subclasses.setdefault(_key(parent), []).append(cls)
 
-    def _module(self, node, f) -> None:
+    def _refs(self, node, f, conditional=False, depth=0):
+        """Resolve module classes without collapsing two possible branches into a single registration."""
+        if node is None or depth > 12:
+            return
+        if not hasattr(node, "type"):
+            for item in node.items if isinstance(node, ArrV) else [node]:
+                if isinstance(item, ClassV):
+                    yield _key(item), conditional
+            return
+        if node.type in {"array", "spread_element", "parenthesized_expression"}:
+            for child in node.named_children:
+                yield from self._refs(child, f, conditional, depth + 1)
+            return
+        if node.type == "identifier":
+            binding = self.a.ix.lookup(f, node, text(node, f.src))
+            if binding and binding.kind == "var" and not binding.path:
+                rhs = binding.node.child_by_field_name("value")
+                if rhs is not None and binding.node.parent.type == "lexical_declaration" and binding.node.parent.text.startswith(b"const "):
+                    yield from self._refs(rhs, binding.file, conditional, depth + 1)
+                    return
+        if node.type == "ternary_expression":
+            test = self.ev.deref(self.ev.ev(node.child_by_field_name("condition"), Ctx(f, {})))
+            known = self.ev.truthy(test) if isinstance(test, Const) else None
+            for arm, enabled in (("consequence", True), ("alternative", False)):
+                if known is None or known == enabled:
+                    yield from self._refs(node.child_by_field_name(arm), f, conditional or known is None, depth + 1)
+            return
+        if node.type == "call_expression":
+            fn = self.ev.deref(self.ev.ev(node.child_by_field_name("function"), Ctx(f, {})))
+            if getattr(fn, "module", None) == "@nestjs/common" and fn.path == ("forwardRef",):
+                args = self.ev.args_of(node)
+                if args:
+                    yield from self._refs(args[0].child_by_field_name("body"), f, conditional, depth + 1)
+                return
+        value = self.ev.deref(self.ev.ev(node, Ctx(f, {})))
+        items = value.items if isinstance(value, ArrV) else [value]
+        for item in items:
+            if isinstance(item, ClassV):
+                yield _key(item), conditional
+
+    def _module(self, node, f, owner) -> None:
         try:
             metadata = self.ev.deref(self.ev.ev(node, Ctx(f, {})))
         except Exception:
             return
-        if not isinstance(metadata, ObjV) or "providers" not in metadata.props:
+        if not isinstance(metadata, ObjV):
+            return
+        module = self.modules.setdefault(owner, Module())
+        for k, cond in self._refs(metadata.props.get("imports"), f):
+            module.imports.append((k, cond))
+        module.exports.update(k for k, _ in self._refs(metadata.props.get("exports"), f))
+        for k, _ in self._refs(metadata.props.get("controllers"), f):
+            self.owners[k].add(owner)
+        if "providers" not in metadata.props:
             return
         providers = self.ev.deref(self.ev.obj_get(metadata, "providers"))
         for item in providers.items if isinstance(providers, ArrV) else []:
             item = self.ev.deref(item)
+            if isinstance(item, ClassV):
+                self.owners[_key(item)].add(owner)
             if not isinstance(item, ObjV) or "provide" not in item.props:
                 continue
             token = self.ev.deref(self.ev.obj_get(item, "provide"))
@@ -75,12 +137,26 @@ class Providers:
                     implementation = self.ev.deref(self.ev.obj_get(item, key))
             entry = self._map.setdefault(_key(token), [])
             if isinstance(implementation, ClassV):
+                self.owners[_key(implementation)].add(owner)
                 if all(_key(existing) != _key(implementation) for existing in entry if existing is not None):
                     entry.append(implementation)
             else:
                 entry.append(None)              # useFactory / useValue: an object the code builds at runtime
+            module.bindings.setdefault(_key(token), []).append(implementation if isinstance(implementation, ClassV) else None)
 
-    def implementations(self, value) -> list[FuncV] | None:
+    def _visible(self, module_key, token, seen, exported=False, conditional=False):
+        if module_key in seen or module_key not in self.modules:
+            return
+        module = self.modules[module_key]
+        if token in module.bindings and (not exported or token in module.exports):
+            for candidate in module.bindings[token]:
+                yield candidate, conditional
+            return
+        for dep, uncertain in module.imports:
+            if not exported or token in module.exports or dep in module.exports:
+                yield from self._visible(dep, token, seen | {module_key}, True, conditional or uncertain)
+
+    def implementations(self, value, consumer):
         """Methods that answer `receiver.method()` through a provider; None when the receiver is not such a type."""
         if not isinstance(value, MemberV) or not isinstance(value.base, InstV) or not isinstance(value.base.cls, ClassV):
             return None
@@ -88,6 +164,13 @@ class Providers:
             self._build()
         declared = value.base.cls
         candidates = self._map.get(_key(declared))
+        conditional = False
+        owner = consumer.cls or (consumer.this.cls if isinstance(consumer.this, InstV) else None)
+        if candidates is not None and isinstance(owner, ClassV) and _key(owner) in self.owners:
+            reachable = [item for scope in self.owners[_key(owner)]
+                         for item in self._visible(scope, _key(declared), set())]
+            candidates = list({_key(c): c for c, _ in reachable if isinstance(c, ClassV)}.values())
+            conditional = any(uncertain or c is None for c, uncertain in reachable) or len(self.owners[_key(owner)]) > 1
         if candidates is None:
             abstract = declared.node.type == "abstract_class_declaration" or b"abstract " in \
                 declared.file.src[declared.node.start_byte:declared.node.start_byte + 200]
@@ -95,13 +178,13 @@ class Providers:
                 return None
             candidates = self._subclasses.get(_key(declared), [])
         if any(candidate is None for candidate in candidates):
-            return []
+            return [], False
         methods = []
         for cls in candidates:
             method = _method(cls, value.prop)
             if method is not None:
                 methods.append(FuncV(method, cls.file, {}, InstV(cls, cls.node, typed=True), value.prop, cls))
-        return methods
+        return methods, conditional
 
 
 def _method(cls: ClassV, name: str):

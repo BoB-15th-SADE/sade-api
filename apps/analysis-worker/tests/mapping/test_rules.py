@@ -69,6 +69,21 @@ def apis(inventory_result):
     return {api["sade.api_key"]: api for api in inventory_result["sade.apis"]}
 
 
+def test_non_uri_versions_keep_distinct_selectors_on_one_inventory_asset():
+    rows = []
+    for version in ("alpha", "beta"):
+        row = code_api("store", "GET", "/items")
+        row["code"]["request_versions"] = [
+            {"kind": "header", "header": "X-Edition", "key": None, "value": version, "state": "exact",
+             "file": "items.ts", "line": 5, "handler": version}
+        ]
+        rows.append(row)
+    mapped, _ = run(code_inventory=inventory(*rows))
+    assert list(apis(mapped)) == ["store:GET:/items"]
+    versions = mapped["sade.apis"][0]["sade.code"]["request_versions"]
+    assert {selector["value"] for selector in versions} == {"alpha", "beta"}
+
+
 def test_code_provenance_stays_with_its_api():
     payment = code_api("shop", "POST", "/payments")
     payment["code"].update({

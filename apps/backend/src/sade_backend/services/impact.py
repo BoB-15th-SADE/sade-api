@@ -32,13 +32,13 @@ def _evidence(edge: dict[str, Any], estimated: bool = False) -> dict[str, Any]:
             "code": edge.get("code"), "estimated": estimated}
 
 
-def _unresolved_databases(graph: flows.Graph) -> dict[str, list[dict[str, Any]]]:
+def _unresolved_by_api(graph: flows.Graph, kind: str, field: str) -> dict[str, list[dict[str, Any]]]:
     by_api = defaultdict(list)
     for row in graph.unresolved:
-        if row.get("kind") != "database" or not row["from"].startswith("svc:"):
+        if row.get("kind") != kind or not row["from"].startswith("svc:"):
             continue
         service = row["from"].removeprefix("svc:")
-        for evidence in row.get("evidence") or []:
+        for evidence in row.get(field) or []:
             method, path = evidence.get("method"), evidence.get("path")
             key = evidence.get("api_key")
             if "api_key" not in evidence and method and path:
@@ -89,11 +89,16 @@ def impact(graph: flows.Graph, api_key: str, service: str) -> dict[str, Any]:
                                              "request_labels": [], "response_labels": [], "evidence": _evidence(g)})
 
     # Downstream: what this API calls, and what those call; tables reached by any API on the way.
-    unresolved_by_api = _unresolved_databases(graph)
+    unresolved_by_api = _unresolved_by_api(graph, "database", "evidence")
+    http_by_api = _unresolved_by_api(graph, "http", "http_evidence")
+    unresolved_http_calls = []
     downstream, tables, unresolved_databases, seen = [], [], [], {api_key}
     queue = deque([(api_key, service, 0)])
     while queue:
         key, svc, depth = queue.popleft()
+        if evidence := http_by_api.get(key):
+            unresolved_http_calls.append({"parent": key, "count": sum(row["count"] for row in evidence),
+                                          "evidence": evidence})
         if evidence := unresolved_by_api.get(key):
             unresolved_databases.append({"parent": key, "count": sum(row["count"] for row in evidence),
                                          "evidence": evidence})
@@ -143,5 +148,6 @@ def impact(graph: flows.Graph, api_key: str, service: str) -> dict[str, Any]:
                        | {x for t in tables for x in t["labels"]})
     return {"flow_available": bool(graph.nodes), "upstream": upstream, "downstream": downstream, "tables": tables,
             "unresolved_databases": unresolved_databases, "service_level": service_level,
+            **({"unresolved_http_calls": unresolved_http_calls} if unresolved_http_calls else {}),
             "external_count": len({s["node"] for s in reached}),
             "sensitive": sensitive}

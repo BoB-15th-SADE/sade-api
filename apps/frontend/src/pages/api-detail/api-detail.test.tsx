@@ -313,6 +313,20 @@ describe('Inventory side panel', () => {
     expect(within(panel).queryByText('Declared Auth')).toBeNull();
   });
 
+  it('shows a conditional registration and keeps the version selector linked to its handler', async () => {
+    const target = structuredClone(api('/api/members/signup'));
+    target.code!.registration_chains = [{ repo: 'examples/catalog', commit: '123456789',
+      sites: [{ kind: 'application', file: 'src/main.ts', line: 14, condition: 'NODE_ENV=test' }] }];
+    target.code!.request_versions = [{ kind: 'header', header: 'X-Version', key: null, value: '2',
+      state: 'exact', file: 'src/v2.ts', line: 8, handler: 'Catalog.list' }];
+    server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
+    renderApp(`/apis/${target.api_ref}`);
+    const summary = (await screen.findByText('Conditional registration')).closest('summary')!;
+    fireEvent.click(summary);
+    expect(screen.getByText('NODE_ENV=test')).toBeVisible();
+    expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list · src/v2.ts:8');
+  });
+
   it('shows the confirmed owner, where it came from, and the last editor in Basic Info', async () => {
     const source = api('/api/orders', 'POST');
     const first = { author_login: 'alice', commit: 'a'.repeat(40), at: '2024-03-14T00:00:00Z' };

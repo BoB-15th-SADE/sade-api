@@ -132,6 +132,29 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         {code && <KeyValue label={t('File')} className={mono}>{location && fileUrl
           ? <a className="underline decoration-input underline-offset-[3px] hover:decoration-foreground" href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
           : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
+        {!!code?.registration_chains?.length && <KeyValue label={t('Route registration')}>
+          {code.registration_chains.map(chain => <details key={JSON.stringify(chain)}>
+            <summary className="cursor-pointer">{chain.repo} · {chain.commit?.slice(0, 8)}
+              {chain.sites.some(site => site.condition) && <span className="ml-2 text-muted-foreground">{t('Conditional registration')}</span>}
+            </summary>
+            <ol className="my-2 pl-5">{chain.sites.map((site, i) => <li key={i}>
+              {t(({ application: 'Application', controller: 'Controller', mount: 'Mount',
+                declaration: 'Declaration', handler: 'Handler' } as const)[site.kind])}
+              <span className={`ml-2 ${mono}`}>{site.file}:{site.line}</span>
+              {site.condition && <span className="ml-2 text-muted-foreground">{site.condition}</span>}
+            </li>)}</ol>
+          </details>)}
+        </KeyValue>}
+        {!!code?.request_versions?.length && <KeyValue label={t('Request versions')}>
+          <ul className="m-0 grid list-none gap-1 p-0">
+            {code.request_versions.map(v => <li key={JSON.stringify(v)}>
+              <span className={mono}>{v.state === 'neutral' ? t('Version neutral')
+                : v.state === 'unresolved' ? t('Version selector unresolved')
+                : v.kind === 'header' ? `${v.header}: ${v.value}` : `Accept · ${v.key}${v.value}`}</span>
+              <span className="ml-2 text-muted-foreground">{v.handler} · {v.file}:{v.line}</span>
+            </li>)}
+          </ul>
+        </KeyValue>}
         {code?.library && <KeyValue label={t('Library mapping')}>
           <span className={mono}>{code.library.archive}</span>
           <div className="text-sm text-muted-foreground">{t('From the supplied build mapping snapshot')}</div>
@@ -182,6 +205,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             <span className={mono}>{d.database ?? t('Database not identified')}</span>
             {d.operation && <span className="ml-2 text-muted-foreground">{t(OPERATION_WORD[d.operation] ?? d.operation)}</span>}
             {d.tables && d.tables.length > 0 && <span className="ml-2 font-mono text-[13.5px] text-muted-foreground">{d.tables.map(x => (x.schema ? `${x.schema}.${x.name}` : x.name)).join(', ')}</span>}
+            {d.conditional_call && <span className="ml-2 text-muted-foreground">{t('Conditional call candidate')}</span>}
           </li>)}</ul>
         </KeyValue>}
         {code?.last_change && <KeyValue label={t('Last Editor')}>

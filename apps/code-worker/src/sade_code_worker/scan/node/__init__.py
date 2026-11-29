@@ -12,8 +12,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from sade_code_worker.node_sources import extensionless_entries
 from sade_code_worker.scan.compose_config import ComposeIndex
 from sade_code_worker.scan.node import convert
+from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.node.detect import NodePackage, node_packages
 from sade_code_worker.scan.node.settings import ServiceSettings, resolve_services
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
@@ -39,10 +41,10 @@ def service_node_id(directory: str, name: str) -> str:
     return "service_" + _slug(directory + "_" + name)
 
 
-def _materialize(files: dict[str, str], root: Path) -> None:
+def _materialize(files: dict[str, str], root: Path, entry_files: set[str]) -> None:
     """The engine reads a folder: write the snapshot's Node-relevant files (text unchanged, so lines stay valid)."""
     for path, text in files.items():
-        if not SOURCE.search(path) and PurePosixPath(path).name not in {"Dockerfile"}:
+        if path not in entry_files and not SOURCE.search(path) and PurePosixPath(path).name not in {"Dockerfile"}:
             continue
         target = root / PurePosixPath(path)
         if root not in target.resolve().parents:
@@ -52,16 +54,22 @@ def _materialize(files: dict[str, str], root: Path) -> None:
 
 
 @contextmanager
-def _engine(files: dict[str, str], services: dict[str, ServiceSettings]):
+def _engine(files: dict[str, str], services: dict[str, ServiceSettings], dependency_data=None):
     """The static engine over a folder holding the snapshot's files; the folder lives while the caller reads."""
     from sade_code_worker.scan.node.engine.node_adapter import NodeAdapter
+    from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
     limit = sys.getrecursionlimit()
     with tempfile.TemporaryDirectory(prefix="sade-node-") as folder:
         root = Path(folder)
-        _materialize(files, root)
+        entry_files = extensionless_entries(files)
+        _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
-                  "nextjs": False, "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS}
+                  "nextjs": False, "source_startup": True, "entry_files": entry_files,
+                  "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
+        adapter.ev.routing_controller_versions = package_versions(
+            files, 'routing-controllers', lambda value: value if isinstance(value, str) else None)
+        adapter.ev.dependency_data = dependency_data or {}
         from sade_code_worker.scan.node.databases import CONNECTION_MODULES
         adapter.ev.connection_modules = CONNECTION_MODULES
         env_values: dict[str, dict] = {}
@@ -72,17 +80,17 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings]):
                 current = {key: value for key, value in env_values[package].items() if current.get(key) == value}
             env_values[package] = current
         adapter.ev.env_values = env_values
+        from sade_code_worker.scan.node.settings import _parse_env
+        adapter.ev.dotenv_sources = {path: _parse_env(path, source) for path, source in files.items()
+                                     if PurePosixPath(path).name.startswith('.env')}
         if any(b"registerAs" in f.src or b"ConfigService" in f.src for f in adapter.ix.files.values()):
             from sade_code_worker.scan.node.nest_config import ConfigLookup
             adapter.ev.config_lookup = ConfigLookup(adapter)
         report = adapter.scan()
         sys.setrecursionlimit(max(limit, 8000))
         try:
-            from sade_code_worker.scan.node.nest_modules import ModuleGraph, controller_classes
-            nest = any(op.get("framework") == "nestjs" for op in report["operations"])
-            applications = ModuleGraph(adapter).applications() if nest else []
-            controllers = controller_classes(adapter) if nest else set()
-            yield adapter, report, applications, controllers
+            from sade_code_worker.scan.node.nest_modules import controller_classes
+            yield adapter, report, adapter.applications, controller_classes(adapter)
         finally:
             sys.setrecursionlimit(limit)
 
@@ -90,7 +98,8 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings]):
 def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
                  requested_profiles: dict[str, list[str]] | None = None,
                  packages: list[NodePackage] | None = None, sensitive_rules: dict | None = None,
-                 taken_names: set[str] | frozenset = frozenset(), deployment_databases: dict | None = None) -> NodeScan:
+                 taken_names: set[str] | frozenset = frozenset(), deployment_databases: dict | None = None,
+                 dependency_data: dict | None = None) -> NodeScan:
     packages = node_packages(files, scan_root) if packages is None else packages
     services = resolve_services(packages, files, compose, requested_profiles, scan_root, taken_names)
     inventory_issues: list[dict] = []
@@ -103,7 +112,7 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
     supported = [package for package in packages if package.frameworks]
     if not supported:
         return NodeScan(Analysis([], {}, {}, [], inventory_issues, flow_issues), packages, services)
-    with _engine(files, services) as (adapter, report, applications, controllers):
+    with _engine(files, services, dependency_data) as (adapter, report, applications, controllers):
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
                         inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 
@@ -220,8 +229,20 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 verdict = named[0] if len(named) == 1 else None
             if verdict is None or verdict == "excluded":
                 continue
-            conditions = verdict
+            conditions = op.get("application_conditions", verdict)
         api, meta, issues = convert.convert_operation(op, op["service"], language_of.get(op["source"]["file"], "javascript"))
+        if op.get("framework") in ("express", "nestjs"):
+            sites = [*op.get("registration_sites", ())]
+            sites.extend({**evidence, "rule": "mount"} for evidence in reversed(op.get("mounted_by", ())))
+            sites.append({**op["source"], "rule": "declaration"})
+            handler = adapter.handler_funcs.get(op["id"])
+            if handler is not None:
+                sites.append(handler.file.evidence(handler.node, "handler"))
+            api["code"]["registration_chain"] = [
+                {"kind": site["rule"], "file": site["file"], "line": site["line"],
+                 **({"condition": site["condition"]} if site.get("condition") else {})}
+                for site in sites
+            ]
         if "registration" in op:
             api["code"]["registration"] = op["registration"]
         index = len(apis)
@@ -258,7 +279,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     inventory_issues.extend(convert.global_issues(report))
     from sade_code_worker.scan.node.library import library_apis
     declared = {(api["service"]["name"], api["method"], api["path"]) for api in apis}
-    for api in library_apis(adapter, report, packages, services, language_of):
+    for api in library_apis(adapter, report, packages, files, language_of, inventory_issues):
         if (api["service"]["name"], api["method"], api["path"]) in declared:
             continue                     # a handler declared on the same route wins, as for Spring
         apis.append(api)
@@ -270,11 +291,12 @@ def _analyze(files, packages, supported, services, adapter, report, applications
         if api["method"] is None or api["path"] is None:
             continue
         identity = (api["service"]["name"], api["method"], api["path"])
-        if identity in seen_apis:
+        previous = seen_apis.setdefault(identity, [])
+        conflict = next((i for i in previous if not distinct_versions([apis[i], api])), None)
+        if conflict is not None:
             inventory_issues.append({"code": "API_DUPLICATE", "at": f"/apis/{index}",
-                                     "detail": f"{api['code']['file']}:{api['code']['line']} conflicts with /apis/{seen_apis[identity]}"})
-        else:
-            seen_apis[identity] = index
+                                     "detail": f"{api['code']['file']}:{api['code']['line']} conflicts with /apis/{conflict}"})
+        previous.append(index)
     definitions, constraints, sources = {}, {}, {}
     for name, schema in (report.get("components") or {}).items():
         definitions[name] = convert.type_node(schema)
@@ -306,7 +328,8 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 for directory, settings in services.items() if settings.name in by_name}
     from sade_code_worker.scan.node.edges import build_flows
     edges: list[dict] = []
-    call_graph, tracer = build_flows(adapter, [(entry, func, service, wrappers.get(index), hooks.get(index, ()))
+    call_graph, tracer = build_flows(adapter, [(entry, func, service, wrappers.get(index), hooks.get(index, ()),
+                                                apis[index]["code"]["framework"])
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
     from sade_code_worker.scan.node.privacy import NodePrivacy, sink_sites

@@ -9,7 +9,30 @@ from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
+
+
+def _versioned_operation(variants):
+    """OpenAPI has one operation per verb/path. Keep each selector's own contract in its extension."""
+    first = variants[0][1]
+    common = {key: value for key, value in first.items()
+              if all(op.get(key) == value for _, op in variants)}
+    if "responses" not in common:
+        common["responses"] = {status: {"description": "Version-specific response"}
+                               for _, op in variants for status in op["responses"]}
+    if "parameters" not in common:
+        common["parameters"] = [p for p in first.get("parameters", []) if p["in"] == "path"
+                                or all(p in op.get("parameters", []) for _, op in variants)]
+    selectors = [selector for selector, _ in variants]
+    if all(v["kind"] == "header" and v["state"] == "exact" for v in selectors):
+        header = selectors[0]["header"]
+        params = common.get("parameters", [])
+        if not any(p["in"] == "header" and p["name"].lower() == header.lower() for p in params):
+            common["parameters"] = [*params, {"name": header, "in": "header", "required": True,
+                                              "schema": {"type": "string", "enum": [v["value"] for v in selectors]}}]
+    common["x-sade-request-versions"] = [{**selector, "operation": op} for selector, op in variants]
+    return common
 
 
 def _repo(snapshot: SourceSnapshot) -> dict:
@@ -156,6 +179,9 @@ def _openapi_operation(api: dict, meta: dict | None = None,
                        issues: list[dict] | None = None) -> dict:
     meta = meta or {}
     operation: dict[str, Any] = {"responses": {}}
+    conditions = [site for site in (api.get("code") or {}).get("registration_chain", []) if site.get("condition")]
+    if conditions:
+        operation["x-sade-registration-conditions"] = conditions
     parameters = []
     for index, item in enumerate(api["fields"]["request"]["parameters"] or []):
         param = {"in": item["in"], "name": item["name"], "schema": _openapi_schema(item["schema"])}
@@ -364,6 +390,10 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
         ambiguous_operations: set[tuple[str, str]] = set()
         operation_security = {}
         has_fastify_security = False
+        version_groups = {}
+        for i, item in enumerate(analysis.apis):
+            if item["service"]["name"] == service:
+                version_groups.setdefault((item["path"], item["method"]), []).append(i)
         for index, api in enumerate(analysis.apis):
             if api["service"]["name"] != service:
                 continue
@@ -377,6 +407,11 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                                          f"{api['code']['file']}:{api['code']['line']} as OpenAPI operation"})
                 continue
             operation_key = (openapi_path, method.lower())
+            siblings = version_groups[(path, method)]
+            versioned = bool(api["code"].get("request_versions")) and (
+                len(siblings) == 1 or distinct_versions([analysis.apis[i] for i in siblings]))
+            if versioned and index != siblings[0]:
+                continue
             if operation_key in ambiguous_operations:
                 continue
             if method.lower() in doc["paths"].get(openapi_path, {}):
@@ -389,7 +424,14 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                 ambiguous_operations.add(operation_key)
                 continue
             meta = analysis.openapi_meta[index] if index < len(analysis.openapi_meta) else {}
-            operation = _openapi_operation(api, meta, issues)
+            if versioned:
+                variants = [(analysis.apis[i]["code"]["request_versions"][0],
+                             _openapi_operation(analysis.apis[i],
+                                                analysis.openapi_meta[i] if i < len(analysis.openapi_meta) else {}, issues))
+                            for i in siblings]
+                operation = _versioned_operation(variants)
+            else:
+                operation = _openapi_operation(api, meta, issues)
             doc["paths"].setdefault(openapi_path, {})[method.lower()] = operation
             operation_at = f"/paths/{openapi_path.replace('~', '~0').replace('/', '~1')}/{method.lower()}"
             has_fastify_security |= "security" in meta

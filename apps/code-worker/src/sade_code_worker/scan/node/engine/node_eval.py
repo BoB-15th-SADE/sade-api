@@ -7,6 +7,7 @@ Values it cannot determine stay Unknown with a reason; registrations with unknow
 """
 from dataclasses import dataclass, field
 import itertools
+import json
 import posixpath
 import re
 import time
@@ -113,6 +114,13 @@ class Unknown(Val):
 
 
 @dataclass(eq=False)
+class ObjectChoice(Unknown):
+    """A conditional receiver with multiple source-backed objects and no single selected value."""
+    alternatives: tuple = ()
+    source: tuple = ()
+
+
+@dataclass(eq=False)
 class ZodChoice(Unknown):
     source: tuple = ()
     alternatives: tuple = ()
@@ -216,6 +224,21 @@ class RouterV(Val):
 
 
 @dataclass(eq=False)
+class NestAppV(Val):
+    ctx: object
+    node: object
+    module: Val
+    site: str
+    configuration: list = field(default_factory=list)
+    documentation: list = field(default_factory=list)
+
+
+@dataclass(eq=False)
+class HttpServerV(Val):
+    app: RouterV
+
+
+@dataclass(eq=False)
 class BoundV(Val):
     router: Router
     method: str
@@ -294,31 +317,59 @@ class Evaluator:
         self.listings = []            # fs.readdirSync folders listed statically (route auto-loading)
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
         self.env_values = {}
+        self.dotenv_sources = {}
+        self.routing_controller_factories = set()
+        self.routing_controller_versions = {}
         self.config_lookup = None     # code-worker: scan.node.nest_config.ConfigLookup
         self.response_alternatives = None
         self.assume_present = None    # code-worker: list while a route schema is read (see ternary)
         self.env_reads = []           # (file rel, line, NAME, resolved) for MAPPING_CONFIG_UNRESOLVED decisions
         self.connection_modules = frozenset()
         self.connection_calls = {}
+        self.startup_entries = {}
+        self.startup_packages = set()
+        self.evaluated_modules = set()
+        self.nest_apps = []
+        self.started_nest_apps = set()
+        self.listening_apps = set()
+        self.entry_exports = set()
+        self.source_startup = False
+        self.collect_startup = False
+        self.from_entry = False
+        self.entry_directory = None
 
     # ---------- driver ----------
-    def run(self):
-        for rel in sorted(self.ix.files):
-            f = self.ix.files[rel]
-            ctx = Ctx(f, {})
-            for stmt in f.root.named_children:
-                try:
-                    self.run_stmt(stmt, ctx, [])
-                except BudgetExceeded:
-                    self.budget_hit = True
+    def run(self, *, source_startup=False):
+        self.source_startup = source_startup
+        self.collect_startup = source_startup
+        if source_startup:
+            self.startup_entries = self.ix.startup_entries()
+            self.startup_packages = {self.ix.package_of(rel) for rel in self.startup_entries}
+            self.from_entry = True
+            for rel, (is_package_entry, working_directory) in sorted(self.startup_entries.items()):
+                if self.budget_hit:
                     break
-                except RecursionError:
-                    self.diagnostics.append({'code': 'ANALYSIS_RECURSION_LIMIT', 'file': rel, 'line': line_of(stmt),
-                                             'message': 'Evaluation recursion limit reached in this statement.'})
-                except Exception as exc:  # syntax the evaluator does not model must not stop the scan
-                    self.diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'line': line_of(stmt),
-                                             'message': 'Static evaluation failed: ' + type(exc).__name__ + ': ' + str(exc)[:160]})
-            if self.budget_hit: break
+                self.entry_directory = working_directory
+                if self.entry_directory is None and is_package_entry:
+                    pkg = self.ix.package_of(rel)
+                    profile, source = self.env_values.get(pkg, {}).get('NODE_ENV', (None, {}))
+                    if source.get('origin') == 'scan_request' and profile in (self.ix.packages.get(pkg, {}).get('scripts') or {}):
+                        # A package-script profile is evaluated with npm's package-local working directory.
+                        self.entry_directory = pkg
+                self.run_module(rel)
+                if is_package_entry and not self.budget_hit:
+                    try:
+                        self.collect_entry_export(rel)
+                    except BudgetExceeded:
+                        self.budget_hit = True
+            self.from_entry = False
+            self.entry_directory = None
+        for rel in sorted(self.ix.files):
+            if not source_startup or self.ix.package_of(rel) not in self.startup_packages:
+                self.run_module(rel)
+            if self.budget_hit:
+                break
+        self.collect_startup = False
         if not self.budget_hit:
             try:
                 self.run_uncalled()
@@ -328,6 +379,46 @@ class Evaluator:
                 self.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Evaluation of uncalled registration functions failed: ' + type(exc).__name__ + ': ' + str(exc)[:160]})
         if self.budget_hit:
             self.diagnostics.append({'code': 'ANALYSIS_BUDGET_EXCEEDED', 'message': 'Static evaluation step budget exhausted; some registrations may be missing.'})
+
+    def run_module(self, rel):
+        if self.budget_hit or rel in self.evaluated_modules:
+            return
+        f = self.ix.files[rel]
+        self.evaluated_modules.add(rel)
+        ctx = Ctx(f, {})
+        for stmt in f.root.named_children:
+            try:
+                if self.collect_startup and stmt.type in ('import_statement', 'export_statement'):
+                    source = stmt.child_by_field_name('source')
+                    if source is not None and not re.match(r'(?:import|export)\s+type\b', text(stmt, f.src)):
+                        target = self.ix.resolve_module(rel, string_value(source, f.src))
+                        if target is not None:
+                            self.run_module(target)
+                self.run_stmt(stmt, ctx, [])
+            except BudgetExceeded:
+                self.budget_hit = True
+                break
+            except RecursionError:
+                self.diagnostics.append({'code': 'ANALYSIS_RECURSION_LIMIT', 'file': rel, 'line': line_of(stmt),
+                                         'message': 'Evaluation recursion limit reached in this statement.'})
+            except Exception as exc:
+                self.diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'line': line_of(stmt),
+                                         'message': 'Static evaluation failed: ' + type(exc).__name__ + ': ' + str(exc)[:160]})
+
+    def collect_entry_export(self, rel):
+        f = self.ix.files[rel]
+        ctx = Ctx(f, {})
+        exports = [self.export_value(rel, 'default')] if 'default' in f.es_exports else []
+        if f.cjs_whole is not None:
+            exports.append(self.module_value(f))
+        for value in exports:
+            value = self.deref(value)
+            if isinstance(value, FuncV):
+                value = self.deref(self.call_func(value, [], f.root, ctx))
+            if isinstance(value, RouterV) and value.router.kind == 'app':
+                self.entry_exports.add(value.router.key)
+            elif isinstance(value, NestAppV):
+                self.started_nest_apps.add(value)
 
     def begin_unit(self, steps=UNIT_STEPS):
         """Fresh step allowance for one analysis unit (an operation) after the registration pass."""
@@ -348,6 +439,8 @@ class Evaluator:
                              rb'[(,]\s*(router|app|server|api)\s*[,)]')
         self.steps, self.max_steps = 0, max(MAX_STEPS, 600 * len(self.ix.files))
         for rel in sorted(self.ix.files):
+            if self.source_startup and self.ix.package_of(rel) in self.startup_packages:
+                continue
             f = self.ix.files[rel]
             if not pattern.search(f.src): continue
             stack = [f.root]
@@ -560,17 +653,22 @@ class Evaluator:
         return RouterV(r)
 
     def record(self, router, kind, method, path_vals, call, args, ctx, chain=None):
+        if self.source_startup and not self.from_entry and self.ix.package_of(router.site or router.file.rel) in self.startup_packages:
+            return
         key = (kind, method, call.id, ctx.file.rel, tuple(self.sig(v) for v in path_vals),
                tuple(self.sig(v) for _, v in args))
         if key in router.keys: return
         router.keys.add(key)
         router.events.append({'kind': kind, 'method': method, 'paths': path_vals, 'args': args, 'node': call,
                               'file': ctx.file, 'ctx': ctx, 'conditions': ctx.conditions, 'chain': chain})
+        return router.events[-1]
 
     def sig(self, v):
         if isinstance(v, Const): return ('c', repr(v.value))
         if isinstance(v, ZodChoice): return ('zod-choice', v.source, id(v))
+        if isinstance(v, ObjectChoice): return ('object-choice', v.source, tuple(self.sig(x) for x in v.alternatives))
         if isinstance(v, RouterV): return ('r', v.router.key)
+        if isinstance(v, NestAppV): return ('nest-app', id(v))
         if isinstance(v, FuncV): return ('f', v.file.rel, v.node.id, this_key(v.this), env_sig(v.env))
         if isinstance(v, ArrV): return ('a', tuple(self.sig(x) for x in v.items[:20]))
         if isinstance(v, ModuleV): return ('m', v.file.rel)
@@ -586,6 +684,8 @@ class Evaluator:
         rets = []
         for s in block.named_children:
             self.run_stmt(s, ctx, rets)
+            if self.from_entry and s.type in ('return_statement', 'throw_statement'):
+                break
         return rets
 
     def run_stmt(self, s, ctx, rets):
@@ -607,6 +707,12 @@ class Evaluator:
             rets.append(self.ev(c, ctx) if c is not None else Const(None))
         elif t == 'if_statement':
             cond = s.child_by_field_name('condition')
+            result = self.deref(self.ev(cond, ctx)) if self.from_entry else None
+            if isinstance(result, Const):
+                branch = s.child_by_field_name('consequence' if result.value else 'alternative')
+                if branch is not None:
+                    self.run_stmt(branch, ctx, rets)
+                return
             cctx = Ctx(ctx.file, ctx.env, ctx.this, ctx.depth, ctx.conditions + (text(cond, ctx.file.src)[:160],))
             cons = s.child_by_field_name('consequence')
             if cons is not None: self.run_stmt(cons, cctx, rets)
@@ -653,6 +759,8 @@ class Evaluator:
         items = None
         if isinstance(coll, ArrV) and coll.complete and text(op, f.src) == 'of':
             items = coll.items
+        elif text(op, f.src) == 'of' and (pairs := self.map_entries(coll)) is not None:
+            items = [ArrV([key, value], right) for key, value in pairs]
         elif isinstance(coll, ObjV) and text(op, f.src) == 'in':
             items = [Const(k) for k in coll.props]
         if items is None:
@@ -771,8 +879,12 @@ class Evaluator:
         return obj
 
     def import_value(self, f, b):
-        target = self.ix.resolve_module(f.rel, b.spec)
+        mode = 'require' if b.imported == 'cjs' else 'import'
+        target = self.ix.resolve_module(f.rel, b.spec, mode)
         if target is None:
+            pinned = self.pinned_value(f, b.spec, mode, b.imported)
+            if pinned is not None:
+                return pinned
             data = self.ix.json_module(f.rel, b.spec)
             if data is not None:
                 v = self.json_value(data[1], f)
@@ -781,6 +893,15 @@ class Evaluator:
             return ExtV(b.spec or '?', (b.imported,))
         if b.imported == 'cjs': return self.module_value(self.ix.files[target])
         return self.export_value(target, b.imported)
+
+    def pinned_value(self, f, spec, mode, binding):
+        record = getattr(self, 'dependency_data', {}).get((f.rel, spec, mode))
+        if not record:
+            return None
+        value = self.json_value(record.value, f)
+        if binding in ('*', 'cjs') or (record.kind == 'commonjs' and binding == 'default'):
+            return value
+        return self.member(value, binding)
 
     def export_value(self, rel, name, seen=None):
         seen = seen or set()
@@ -882,6 +1003,8 @@ class Evaluator:
                 return self.global_value(name)
             return self.binding_value(b, name, ctx)
         if t == 'this': return ctx.this if ctx.this is not None else Unknown('this outside a class')
+        if t == 'member_expression' and text(node, src) == 'import.meta.url':
+            return Const(ROOT_MARK + '/' + f.rel)
         if t in ('parenthesized_expression', 'await_expression', 'non_null_expression', 'as_expression',
                  'satisfies_expression', 'type_assertion', 'spread_element'):
             inner = [c for c in node.named_children if c.type not in ('type_identifier', 'type_arguments', 'generic_type', 'predefined_type',
@@ -931,6 +1054,8 @@ class Evaluator:
                 guard = text(node.child_by_field_name('condition'), ctx.file.src)[:160]
                 return ZodChoice('conditional Zod schema', node, (ctx.file.rel, line_of(node)),
                                  ((guard, cons), ('!(' + guard + ')', alt)))
+            if isinstance(cons, (ObjV, InstV)) and isinstance(alt, (ObjV, InstV)):
+                return ObjectChoice('conditional object', node, (cons, alt), (f.rel, line_of(node)))
             return Unknown('conditional value', node)
         if t == 'member_expression':
             obj = node.child_by_field_name('object')
@@ -990,7 +1115,11 @@ class Evaluator:
             return Unknown('augmented assignment')
         if t == 'unary_expression':
             operator = node.child_by_field_name('operator')
-            if operator is not None and text(operator, src) == '!':
+            op = text(operator, src)
+            if op == 'void':
+                self.ev(node.child_by_field_name('argument'), ctx)
+                return Const(None)
+            if op == '!':
                 truth = self.truthy(self.ev(node.child_by_field_name('argument'), ctx))
                 if truth is not None: return Const(not truth)
             return Unknown('unary')
@@ -1042,6 +1171,8 @@ class Evaluator:
         op = text(op, ctx.file.src) if op is not None else ''
         left = self.ev(node.child_by_field_name('left'), ctx)
         if op in ('||', '??'):
+            if self.truthy(left) is True:
+                return left
             if isinstance(left, Const) and left.value not in (None, '', False, 0): return left
             if isinstance(left, Const) and op == '??' and left.value is not None: return left
             right = self.ev(node.child_by_field_name('right'), ctx)
@@ -1447,9 +1578,28 @@ class Evaluator:
             return self.call_func(callee, vals, node, ctx)
         if isinstance(callee, MemberV):
             base = callee.base
+            if isinstance(base, NestAppV):
+                if callee.prop == 'then' and args:
+                    callback = self.ev(args[0], ctx)
+                    if isinstance(callback, FuncV):
+                        return self.call_func(callback, [base], node, ctx)
+                if self.collect_startup and callee.prop in {'setGlobalPrefix', 'enableVersioning', 'useGlobalGuards',
+                                                          'useGlobalPipes', 'useGlobalInterceptors'}:
+                    base.configuration.append((callee.prop, node, ctx, self.arg_values(args, ctx)))
+                    return base
+                if callee.prop in {'listen', 'init'}:
+                    if self.collect_startup:
+                        self.started_nest_apps.add(base)
+                    return base
+                return self.external_call(node, ctx, callee, args)
+            if isinstance(base, HttpServerV) and callee.prop == 'listen':
+                if self.collect_startup:
+                    self.listening_apps.add(base.app.router.key)
+                return base
             if ((isinstance(base, CallV) and base.new and isinstance(base.callee, ExtV)
-                 and base.callee.module == 'global' and base.callee.path == ('Set',)
-                 and callee.prop in {'add', 'delete', 'clear'})
+                 and base.callee.module == 'global'
+                 and ((base.callee.path == ('Set',) and callee.prop in {'add', 'delete', 'clear'})
+                      or (base.callee.path == ('Map',) and callee.prop in {'set', 'delete', 'clear'})))
                     or (isinstance(base, ArrV) and callee.prop in {'pop', 'push', 'shift', 'splice', 'unshift', 'fill', 'copyWithin'})):
                 base.membership_mutated = True
             # code-worker: new Set([...literals]).has(x) / [...literals].includes(x) with a known x
@@ -1468,7 +1618,8 @@ class Evaluator:
                 pairs = self.map_entries(self.deref(base))
                 probe = self.deref(self.ev(args[0], ctx))
                 if pairs is not None and isinstance(probe, Const):
-                    hit = next((value for key, value in pairs if isinstance(key, Const) and key.value == probe.value), None)
+                    hit = next((value for key, value in pairs if key.value == probe.value
+                                and isinstance(key.value, bool) == isinstance(probe.value, bool)), None)
                     return hit if hit is not None else Const(None)
             if isinstance(base, Const) and isinstance(base.value, str):
                 v = self.string_method(base.value, callee.prop, self.arg_values(args, ctx))
@@ -1516,6 +1667,8 @@ class Evaluator:
         if not all(isinstance(v, Const) for v in vals): return None
         a = [v.value for v in vals]
         strs = all(isinstance(x, str) for x in a)
+        if prop == 'split' and len(a) == 1 and strs:
+            return ArrV([Const(part) for part in (s.split(a[0]) if a[0] else list(s))], None)
         if prop in ('endsWith', 'startsWith', 'includes') and len(a) == 1 and strs:
             return Const(getattr(s, {'endsWith': 'endswith', 'startsWith': 'startswith'}.get(prop, '__contains__'))(a[0]))
         if prop == 'replace' and len(a) == 2 and strs: return Const(s.replace(a[0], a[1], 1))
@@ -1534,7 +1687,9 @@ class Evaluator:
         if fname == 'join': return Const(posixpath.normpath(posixpath.join(*a)) if any(a) else '.')
         if fname == 'resolve':
             start = max((i for i, x in enumerate(a) if x.startswith('/')), default=None)
-            if start is None: return None              # relative to the process working directory
+            if start is None:
+                if self.entry_directory is None: return None
+                return Const(posixpath.normpath(posixpath.join(ROOT_MARK, self.entry_directory, *a)))
             return Const(posixpath.normpath(posixpath.join(*a[start:])))
         if fname == 'basename' and len(a) <= 2:
             b = posixpath.basename(a[0].rstrip('/'))
@@ -1583,6 +1738,8 @@ class Evaluator:
         nested calls so registrations inside them (`.then(() => app.use(...))`, `start(createApp())`) are seen."""
         for a in args:
             if a.type in ('arrow_function', 'function_expression', 'function'):
+                if self.from_entry and not (isinstance(callee, MemberV) and callee.prop in ('then', 'catch', 'finally')):
+                    continue
                 key = (ctx.file.rel, a.id)
                 if key in self.callbacks_run or ctx.depth > MAX_DEPTH: continue
                 self.callbacks_run.add(key)
@@ -1621,12 +1778,18 @@ class Evaluator:
         spec = v.value
         if spec == ROOT_MARK or spec.startswith(ROOT_MARK + '/'):
             spec = '/' + spec[len(ROOT_MARK):].strip('/')        # require(path.join(__dirname, file)): scanned-root relative
-        target = self.ix.resolve_module(ctx.file.rel, spec)
-        if target is None and spec != v.value: return Unknown('module path outside the scanned source', node)
+        mode = 'import' if node.child_by_field_name('function').type == 'import' else 'require'
+        target = self.ix.resolve_module(ctx.file.rel, spec, mode)
         if target is None:
-            data = self.ix.json_module(ctx.file.rel, v.value)
+            pinned = self.pinned_value(ctx.file, spec, mode, 'cjs' if mode == 'require' else '*')
+            if pinned is not None:
+                return pinned
+            data = self.ix.json_module(ctx.file.rel, spec)
             if data is not None: return self.json_value(data[1], ctx.file)
+            if spec != v.value: return Unknown('module path outside the scanned source', node)
             return ExtV(v.value, ())
+        if self.collect_startup:
+            self.run_module(target)
         return ModuleV(self.ix.files[target])
 
     def json_value(self, data, f, depth=0):
@@ -1645,7 +1808,8 @@ class Evaluator:
         if ctx.depth > MAX_DEPTH: return Unknown('call depth limit')
         caller = self.ix.package_of(ctx.file.rel) if ctx.file is not None else None
         key = (fv.file.rel, fv.node.id, this_key(fv.this), env_sig(fv.env), tuple(self.sig(v) for v in vals),
-               caller if caller != self.ix.package_of(fv.file.rel) else None)
+               caller if caller != self.ix.package_of(fv.file.rel) else None,
+               (ctx.file.rel, node.id) if self.collect_startup and node is not None else None)
         if memo and key in self.call_memo: return self.call_memo[key]
         if key in self.active: return Unknown('recursive call')
         self.active.add(key)
@@ -1702,9 +1866,8 @@ class Evaluator:
         return None
 
     def map_entries(self, v):
-        """[(key, value)] of new Map([[k, v], …]) built from a literal array (a Map changed later is not tracked: only
-        the pairs it was built with). None for anything else."""
-        if not (isinstance(v, CallV) and getattr(v, 'new', False)):
+        """Entries of an unmodified Map with literal keys, in JavaScript insertion order."""
+        if not (isinstance(v, CallV) and v.new) or getattr(v, 'membership_mutated', False):
             return None
         callee = self.deref(v.callee) if v.callee is not None else None
         if not (isinstance(callee, ExtV) and callee.module == 'global' and tuple(callee.path) == ('Map',)) or not v.args:
@@ -1712,17 +1875,26 @@ class Evaluator:
         entries = self.deref(self.ev(v.args[0], v.ctx or Ctx(v.file, {})))
         if not isinstance(entries, ArrV) or not entries.complete:
             return None
-        pairs = []
+        pairs = {}
         for entry in entries.items:
             entry = self.deref(entry)
             if not isinstance(entry, ArrV) or len(entry.items) != 2:
                 return None
-            pairs.append((self.deref(entry.items[0]), self.deref(entry.items[1])))
-        return pairs
+            key = self.deref(entry.items[0])
+            if not isinstance(key, Const) or not isinstance(key.value, (str, bool, int, float)):
+                return None
+            # Map#set replaces a duplicate's value without moving the original key.
+            kind = 'number' if type(key.value) in (int, float) else type(key.value)
+            pairs[(kind, key.value)] = (key, self.deref(entry.items[1]))
+        return list(pairs.values())
 
     def new(self, node, ctx):
         ctor = node.child_by_field_name('constructor')
         args = self.args_of(node)
+        if len(args) == 2 and text(ctor, ctx.file.src) == 'URL' and text(args[1], ctx.file.src) == 'import.meta.url':
+            spec = string_value(args[0], ctx.file.src)
+            if spec and spec.startswith(('./', '../')) and self.ix.lookup(ctx.file, ctor, 'URL') is None:
+                return Const(posixpath.normpath(posixpath.join(ROOT_MARK, posixpath.dirname(ctx.file.rel), spec)))
         cv = self.ev(ctor, ctx)
         cv = self.deref(cv)
         if isinstance(cv, ClassV):
@@ -1784,6 +1956,74 @@ class Evaluator:
     # ---------- framework calls ----------
     def ext_call(self, callee, node, args, ctx):
         mod, path = callee.module, callee.path
+        if mod == 'global' and path == ('process', 'cwd') and self.entry_directory is not None:
+            return Const(posixpath.normpath(posixpath.join(ROOT_MARK, self.entry_directory)))
+        if mod == 'dotenv' and path == ('config',) and args and self.from_entry:
+            options = self.deref(self.ev(args[0], ctx))
+            if isinstance(options, ObjV):
+                ref = self.obj_get(options, 'path')
+                if isinstance(ref, Const) and isinstance(ref.value, str):
+                    rel = ref.value.removeprefix(ROOT_MARK + '/') if ref.value.startswith(ROOT_MARK + '/') else (
+                        posixpath.normpath(posixpath.join(self.entry_directory, ref.value)) if self.entry_directory is not None else None)
+                    values = self.env_values.setdefault(self.ix.package_of(ctx.file.rel), {})
+                    for key, item in self.dotenv_sources.get(rel, {}).items():
+                        values.setdefault(key, item)
+        if mod == 'microframework-w3tec' and path == ('bootstrapMicroframework',) and args:
+            options = self.deref(self.ev(args[0], ctx))
+            loaders = self.obj_get(options, 'loaders') if isinstance(options, ObjV) else options
+            if isinstance(loaders, ArrV):
+                settings = ObjV(node, ctx.file, ctx, props={'setData': ExtV(mod, ('MicroframeworkSettings', 'setData'))})
+                for loader in loaders.items:
+                    loader = self.deref(loader)
+                    if isinstance(loader, FuncV):
+                        self.call_func(loader, [settings], node, ctx)
+            return self.external_call(node, ctx, callee, args)
+        if mod == 'microframework-w3tec' and path == ('MicroframeworkSettings', 'setData') and len(args) == 2:
+            stored = self.deref(self.ev(args[1], ctx))
+            if self.collect_startup and isinstance(stored, RouterV) and stored.router.kind == 'app':
+                self.entry_exports.add(stored.router.key)
+            return Const(None)
+        if args and mod in ('fs', 'node:fs') and path == ('readFileSync',):
+            reference = self.deref(self.ev(args[0], ctx))
+            if isinstance(reference, Const) and isinstance(reference.value, str):
+                spec = reference.value
+                if spec.startswith(ROOT_MARK + '/'):
+                    source = spec[len(ROOT_MARK):]
+                elif self.entry_directory is not None and not spec.startswith(('/', '\\')) and ':' not in spec and '\\' not in spec:
+                    source = '/' + posixpath.normpath(posixpath.join(self.entry_directory, spec))
+                else:
+                    source = None
+                data = self.ix.repository_data(ctx.file.rel, source)
+                if data is not None:
+                    return Const(data[1])
+        parsers = {('global', ('JSON', 'parse')): 'json', ('yaml', ('parse',)): 'yaml',
+                   ('js-yaml', ('load',)): 'yaml', ('js-yaml', ('safeLoad',)): 'yaml'}
+        syntax = parsers.get((mod, path))
+        if syntax is not None and len(args) == 1:
+            value = self.deref(self.ev(args[0], ctx))
+            if isinstance(value, Const) and isinstance(value.value, str):
+                try:
+                    return self.json_value(self.parse_data(value.value, syntax), ctx.file)
+                except (ValueError, RecursionError):
+                    return Unknown('repository data is not valid ' + syntax, node)
+        if self.collect_startup and mod == '@nestjs/core' and path == ('NestFactory', 'create'):
+            module = self.deref(self.ev(args[0], ctx)) if args else Unknown('NestFactory.create root module')
+            site = next((file for file in self.call_sites if file is not None), ctx.file.rel)
+            app = NestAppV(ctx, node, module, site)
+            self.nest_apps.append(app)
+            return app
+        if self.collect_startup and mod == '@nestjs/swagger' and path == ('SwaggerModule', 'setup') and len(args) >= 3:
+            app = self.deref(self.ev(args[1], ctx))
+            if isinstance(app, NestAppV):
+                options = self.deref(self.ev(args[3], ctx)) if len(args) > 3 else Const(None)
+                base = self.deref(self.ev(args[0], ctx))
+                app.documentation.append((node, ctx, base, options, tuple(app.configuration)))
+            return Const(None)
+        if self.collect_startup and mod in ('http', 'node:http', 'https', 'node:https') and path == ('createServer',):
+            for arg in args:
+                target = self.deref(self.ev(arg, ctx))
+                if isinstance(target, RouterV) and target.router.kind == 'app':
+                    return HttpServerV(target)
         if mod == 'global' and path[:1] == ('Object',) and len(path) == 2 and path[1] in ('keys', 'values', 'entries') and args:
             o = self.deref(self.ev(args[0], ctx))
             if isinstance(o, ObjV) and o.complete and not o.spreads:
@@ -1802,13 +2042,17 @@ class Evaluator:
             v = self.deref(self.ev(args[0], ctx))
             if isinstance(v, ArrV): return v
         if mod == 'routing-controllers' and path in (('createExpressServer',), ('useExpressServer',)):
-            # routing-controllers builds / extends a plain Express app: routes added on it directly with app.get(...) are
-            # Express routes. Its decorated controllers are not modelled (FRAMEWORK_NOT_MODELLED).
-            if path == ('useExpressServer',) and args:
-                target = self.deref(self.ev(args[0], ctx))
-                if isinstance(target, RouterV): return target
-            self.side_effect_args(args, ctx, callee)
-            return self.new_router('app', node, ctx)
+            from .routing_controllers import register_controllers
+            if path == ('useExpressServer',):
+                target = self.deref(self.ev(args[0], ctx)) if args else None
+                args = args[1:]
+            else:
+                target = self.new_router('app', node, ctx)
+            if isinstance(target, RouterV):
+                options = self.deref(self.ev(args[0], ctx)) if args else None
+                register_controllers(self, target, options, node, ctx)
+                return target
+            return Unknown('routing-controllers target app unresolved', node)
         if mod in EXPRESS_MODULES:
             if path == ():
                 return self.new_router('router' if mod != 'express' else 'app', node, ctx)
@@ -1818,6 +2062,18 @@ class Evaluator:
                 return self.new_router('app', node, ctx)
         self.side_effect_args(args, ctx, callee)
         return CallV(node, ctx.file, ctx, callee, args)
+
+    @staticmethod
+    def parse_data(source, syntax):
+        if syntax == 'json':
+            return json.loads(source)
+        import yaml
+        try:
+            if any(isinstance(token, yaml.AliasToken) for token in yaml.scan(source)):
+                raise ValueError('YAML aliases are not statically expanded')
+            return yaml.safe_load(source)
+        except yaml.YAMLError as exc:
+            raise ValueError('invalid YAML') from exc
 
     def router_call(self, bound, node, args, ctx):
         router, method = bound.router, bound.method
@@ -1851,6 +2107,8 @@ class Evaluator:
         if method == 'param':
             return RouterV(router)
         if method in ('listen', 'set', 'enable', 'disable', 'engine', 'disable'):
+            if method == 'listen' and self.collect_startup:
+                self.listening_apps.add(router.key)
             self.side_effect_args(args, ctx, None)
             return RouterV(router) if method != 'listen' else Unknown('server')
         return MemberV(RouterV(router), method, node)

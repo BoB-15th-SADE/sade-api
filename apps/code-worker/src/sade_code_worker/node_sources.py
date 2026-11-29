@@ -11,6 +11,7 @@ A frontend package (React, Vue, Angular ...) without a server framework is not r
 import json
 import posixpath
 import re
+import shlex
 from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
 
@@ -18,10 +19,11 @@ EXCLUDED_DIRS = {"node_modules", "dist", "build", "coverage", ".next", ".nuxt", 
                  "__tests__", "__mocks__", "e2e", "target", ".gradle"}
 TEST_FILE = re.compile(r"[.-](?:spec|test|e2e-spec|e2e-test)\.[cm]?[jt]sx?$")
 SOURCE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")
-MANIFESTS = {"package.json", "jsconfig.json", "nest-cli.json", "pnpm-workspace.yaml", "lerna.json"}
+MANIFESTS = {"package.json", "jsconfig.json", "nest-cli.json", "pnpm-workspace.yaml", "lerna.json", "project.json"}
 TSCONFIG = re.compile(r"tsconfig(?:\.[^/]+)?\.json$")
 LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}
 CONFIG_EXT = (".json", ".json5", ".js", ".cjs", ".mjs", ".ts", ".yml", ".yaml", ".toml")
+DATA_EXT = (".json", ".yaml", ".yml")
 
 # packages that serve HTTP (or route it): a package depending on one of them is a backend
 BACKEND_PACKAGES = {
@@ -63,6 +65,57 @@ def _deps(manifest: dict, *keys: str) -> set[str]:
         if isinstance(value, dict):
             names.update(name for name in value if isinstance(name, str))
     return names
+
+
+def launch_targets(manifest: dict) -> set[str]:
+    """Direct Node launches from package scripts, with the package directory as the working directory."""
+    scripts = manifest.get("scripts")
+    targets = set()
+    if not isinstance(scripts, dict):
+        return targets
+    for key, value in scripts.items():
+        if not (key == "start" or key.startswith("start:") or key in {"serve", "dev"}) or not isinstance(value, str):
+            continue
+        try:
+            lexer = shlex.shlex(value, posix=True, punctuation_chars=";&|<>")
+            lexer.whitespace_split = True
+            lexer.commenters = ""
+            words = list(lexer)
+        except ValueError:
+            continue
+        if words and words[0] in {"cross-env", "env"}:
+            words.pop(0)
+        while words and re.match(r"^[A-Za-z_]\w*=", words[0]):
+            words.pop(0)
+        if not words or words.pop(0) not in {"node", "tsx", "ts-node", "ts-node-dev", "nodemon"}:
+            continue
+        while words:
+            flag = words[0]
+            if flag in {"--watch", "--enable-source-maps"} or flag.startswith(("--require=", "--import=")):
+                words.pop(0)
+            elif flag in {"-r", "--require", "--import"} and len(words) >= 2 and not words[1].startswith("-"):
+                del words[:2]
+            else:
+                break
+        if words and re.fullmatch(r"[\w./ @-]+", words[0]) and words[0][0] not in "-/":
+            targets.add(words[0])
+    return targets
+
+
+def extensionless_entries(manifests: dict[str, str]) -> set[str]:
+    result = set()
+    for path, source in manifests.items():
+        if PurePosixPath(path).name != "package.json":
+            continue
+        try:
+            manifest = json.loads(source)
+        except ValueError:
+            continue
+        if isinstance(manifest, dict):
+            for target in launch_targets(manifest):
+                if not PurePosixPath(target).suffix:
+                    result.add(posixpath.normpath(posixpath.join(_package_dir(path), target)))
+    return result
 
 
 def backend_package(manifest: dict) -> bool:
@@ -145,19 +198,67 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
         if not _within(path, scan_root) or _excluded(path):
             continue
         name = PurePosixPath(path).name
+        if name in LOCKFILES:
+            directory = _package_dir(path)
+            if chosen and (directory == "." or any(_within(root, directory) for root in chosen)):
+                lockfiles.append(path)
+            continue
         package = owner(path)
         if package not in chosen:
             continue
         relative = path[len(package) + 1:] if package != "." else path
-        if name in LOCKFILES:
-            lockfiles.append(path)
-        elif name.endswith(SOURCE_EXT):
+        if name.endswith(SOURCE_EXT):
             sources.append(path)
         elif relative.startswith("config/") and name.endswith(CONFIG_EXT):
             sources.append(path)
         elif name == ".env" or name.startswith(".env."):
             sources.append(path)
     return sorted(sources) + sorted(lockfiles)
+
+
+def data_references(path: str, source: str, working_directory: str | None = None) -> set[str]:
+    """Literal data dependencies, anchored to the referencing source file."""
+    if not re.search(r"\.(?:json|ya?ml)\b", source):
+        return set()
+    from tree_sitter import Parser
+    from sade_code_worker.scan.node.engine.node_index import LANGUAGES, SOURCE_EXT, string_value, text
+
+    raw = source.encode("utf-8")
+    lang = SOURCE_EXT.get(PurePosixPath(path).suffix, "js")
+    stack = [Parser(LANGUAGES[lang]).parse(raw).root_node]
+    found = set()
+    cwd_relative = set()
+    while stack:
+        node = stack.pop()
+        stack.extend(node.named_children)
+        if node.type in {"import_statement", "export_statement"}:
+            value = string_value(node.child_by_field_name("source"), raw)
+            if value and value.startswith(("./", "../")) and value.endswith(DATA_EXT):
+                found.add(value)
+        if node.type not in {"call_expression", "new_expression"}:
+            continue
+        args = node.child_by_field_name("arguments")
+        params = [child for child in args.named_children if child.type != "comment"] if args is not None else []
+        callee = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+        if not params or callee is None:
+            continue
+        name = text(callee, raw).rsplit(".", 1)[-1]
+        value = string_value(params[0], raw)
+        if name in {"require", "import"} and value and value.startswith(("./", "../")) and value.endswith(DATA_EXT):
+            found.add(value)
+        if name == "readFileSync" and working_directory is not None and value and value.endswith(DATA_EXT):
+            if not value.startswith(("/", "\\")) and ":" not in value and "\\" not in value:
+                cwd_relative.add(posixpath.normpath(posixpath.join(working_directory, value)))
+        if name == "URL" and len(params) == 2 and text(params[1], raw) == "import.meta.url":
+            if value and value.startswith(("./", "../")) and value.endswith(DATA_EXT):
+                found.add(value)
+        if name in {"join", "resolve"} and text(params[0], raw) == "__dirname":
+            parts = [string_value(param, raw) for param in params[1:]]
+            if parts and all(part is not None and not part.startswith(("/", "\\")) for part in parts):
+                value = posixpath.join(*parts)
+                if value.endswith(DATA_EXT):
+                    found.add(value)
+    return cwd_relative | {posixpath.normpath(posixpath.join(posixpath.dirname(path), spec)) for spec in found}
 
 
 def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bool | None]) -> None:
@@ -172,9 +273,37 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
             manifests[path] = text
     chosen, packages = backend_dirs(manifests)
     nexts = next_dirs(manifests) - chosen
-    for path in source_paths(paths, scan_root, chosen, packages) if chosen else []:
-        if read(path) is None:
+    allowed_data = {path for path in paths if path.endswith(DATA_EXT) and _within(path, scan_root) and not _excluded(path)}
+    read_paths = set(manifests)
+    backend_manifests = {path: text for path, text in manifests.items() if _package_dir(path) in chosen}
+    entry_files = {path for path in extensionless_entries(backend_manifests)
+                   if path in paths and _within(path, scan_root) and not _excluded(path)}
+    ordinary = source_paths(paths, scan_root, chosen, packages) if chosen else []
+    working_directories = set()
+    for directory in chosen:
+        try:
+            path = posixpath.normpath(posixpath.join(directory, "package.json"))
+            manifest = json.loads(manifests.get(path, "{}"))
+        except ValueError:
+            continue
+        if isinstance(manifest, dict) and launch_targets(manifest):
+            working_directories.add(directory)
+    for path in sorted(entry_files) + ordinary:
+        if path in read_paths:
+            continue
+        value = read(path)
+        if value is None:
             return
+        read_paths.add(path)
+        if (path in entry_files or path.endswith(SOURCE_EXT)) and isinstance(value, str):
+            package = _package_dir(path)
+            while package not in packages and package != ".":
+                package = _package_dir(package)
+            cwd = package if package in working_directories else None
+            for referenced in sorted((data_references(path, value, cwd) & allowed_data) - read_paths):
+                if read(referenced) is None:
+                    return
+                read_paths.add(referenced)
     for path in sorted(paths):
         directory = next((d for d in sorted(nexts, key=len, reverse=True) if d == "." or path.startswith(d + "/")), None)
         if directory is None or not _within(path, scan_root) or _excluded(path):

@@ -25,7 +25,7 @@ WRAPPER_NAMES = re.compile(r'async|catch|wrap|handler|try|safe|errorBoundary|wit
 EV_FUNCS = {'body', 'check', 'param', 'query', 'header', 'cookie', 'checkSchema', 'oneOf', 'checkBody', 'checkQuery', 'checkParams'}
 
 
-def express_path(raw):
+def express_path(raw, major=None):
     """Express 4/5 path pattern -> (template, patterns, optional names, wildcard, reason)."""
     out, patterns, optional, wildcard = [], {}, [], None
     i, n, unnamed, group = 0, len(raw), 0, False
@@ -38,6 +38,7 @@ def express_path(raw):
             if not m: return None, {}, [], None, 'unsupported path syntax'
             name = m.group(1); i += len(m.group(0))
             if i < n and raw[i] == '(':
+                if major == 5: return None, {}, [], None, 'Express 5 disallows inline parameter patterns: ' + raw
                 depth, j = 0, i
                 while j < n:
                     if raw[j] == '\\': j += 2; continue
@@ -53,13 +54,15 @@ def express_path(raw):
                 patterns[name] = star
                 i = j + 1
             mod = raw[i] if i < n and raw[i] in '?*+' else ''
+            if mod and major == 5: return None, {}, [], None, 'Express 5 disallows legacy parameter modifiers: ' + raw
             if mod: i += 1
             out.append('{' + name + '}')
             if mod == '?' or group: optional.append(name)
             if mod in ('*', '+'): wildcard = {'parameter': name, 'syntax': ':' + name + mod}
             continue
         if c == '*':
-            m = re.match(r'\*([A-Za-z_$][\w$]*)', raw[i:])
+            m = re.match(r'\*([A-Za-z_$][\w$]*)', raw[i:]) if major != 4 else None
+            if major == 5 and not m: return None, {}, [], None, 'Express 5 requires a named wildcard: ' + raw
             if m:
                 name = m.group(1); i += len(m.group(0))
             else:
@@ -67,6 +70,8 @@ def express_path(raw):
             out.append('{' + name + '}')
             wildcard = {'parameter': name, 'syntax': '*' + (name if m else '')}
             continue
+        if c in '{}' and major == 4:
+            return None, {}, [], None, 'Express 4 literal braces cannot be represented as template parameters: ' + raw
         if c == '{': group = True; i += 1; continue
         if c == '}': group = False; i += 1; continue
         if c in '()?+[]': return None, {}, [], None, 'path uses regular-expression operators: ' + raw
@@ -78,10 +83,22 @@ def express_path(raw):
     return path, patterns, optional, wildcard, None
 
 
-def optional_variants(path, optional):
+def optional_variants(path, optional, *, middle=False):
     """Trailing optional segments (/:a/:b?/:c?) -> the full template plus each shorter reachable template."""
     out = [(path, list(optional), [])]
     segs = path.split('/')
+    if middle:
+        for i in range(len(segs) - 1, 0, -1):
+            name = segs[i][1:-1]
+            if not segs[i].startswith('{') or segs[i] != '{' + name + '}' or name not in optional:
+                continue
+            for original, remaining, removed in list(out):
+                segments = original.split('/')
+                out.append(('/'.join(segments[:i] + segments[i+1:]) or '/',
+                            [n for n in remaining if n != name], [name, *removed]))
+                if len(out) >= 200:
+                    return out
+        return out
     dropped = []
     while len(segs) > 1 and re.fullmatch(r'\{([^{}]+)\}', segs[-1] or '') and segs[-1][1:-1] in optional:
         dropped.insert(0, segs[-1][1:-1])
@@ -171,13 +188,19 @@ class ExpressBuilder:
     def build(self):
         ops = []
         routers = [r for r in self.ev.routers.values() if r.framework == 'express']
-        mounts = {}
         for r in routers:
             for e in r.events:
                 for _, v in e['args']:
                     for x in self.flatten(v):
                         if isinstance(x, RouterV): self.mounted.add(x.router.key)
-        roots = [r for r in routers if r.kind in ('app', 'assumed-app') and r.key not in self.mounted]
+        bound = self.ev.listening_apps | self.ev.entry_exports
+        roots = [r for r in routers if r.kind in ('app', 'assumed-app')
+                 and (r.key not in self.mounted or r.key in bound)]
+        if self.ev.source_startup:
+            anchored_packages = self.ev.startup_packages | {
+                self.ix.package_of(r.site or r.file.rel) for r in roots if r.key in bound
+            }
+            roots = [r for r in roots if r.key in bound or self.ix.package_of(r.site or r.file.rel) not in anchored_packages]
         orphans = [r for r in routers if r.kind not in ('app', 'assumed-app') and r.key not in self.mounted and r.events]
         for r in sorted(roots + orphans, key=lambda r: (r.site or r.file.rel, r.file.rel, line_of(r.node))):
             service = self.a.service_of(r.site or r.file.rel)
@@ -306,6 +329,7 @@ class ExpressBuilder:
                             conds = list(e['conditions'])
                             sub = self.walk(v.router, join_path(prefix, p), mws, errs, stack, service, note, root, filt)
                             for op in sub:
+                                op.setdefault('mounted_by', []).append(e['file'].evidence(e['node'], 'router-mount'))
                                 if conds: op.setdefault('conditional', []).extend({'condition': c, **e['file'].evidence(e['node'], 'conditional-mount')} for c in conds)
                             ops += sub
                     else:
@@ -735,7 +759,8 @@ class ExpressBuilder:
             raw = join_path(prefix, raw_rel)
             verb0 = 'ALL' if method == 'all' else method.upper()
             if filt is not None and not filt(raw, '*' if verb0 == 'ALL' else verb0): continue
-            path, patterns, optional, wildcard, reason = express_path(raw)
+            major = self.a.config.get('express_versions', {}).get(self.ix.package_of(f.rel))
+            path, patterns, optional, wildcard, reason = express_path(raw, major)
             if reason:
                 self.unresolved.append({'service': service, 'file': f.rel, 'line': line_of(e['node']), 'reason': reason,
                                         'expression': text(e['node'], f.src)[:160]})
@@ -756,10 +781,10 @@ class ExpressBuilder:
             verb = 'ALL' if method == 'all' else method.upper()
             seen = set()
             for graw, gdropped in group_variants(raw):
-                gpath, gpatterns, goptional, gwildcard, greason = express_path(graw) if gdropped else (path, patterns, optional, wildcard, reason)
+                gpath, gpatterns, goptional, gwildcard, greason = express_path(graw, major) if graw != raw else (path, patterns, optional, wildcard, reason)
                 if greason: continue
                 if gdropped: goptional = [o for o in goptional if o not in gdropped]
-                for vpath, vopt, dropped in optional_variants(gpath, goptional):
+                for vpath, vopt, dropped in optional_variants(gpath, goptional, middle=major == 4):
                     if vpath in seen: continue
                     seen.add(vpath)
                     dropped = gdropped + dropped
@@ -817,6 +842,10 @@ class ExpressBuilder:
               'framework': 'express', 'tags': [], 'tag_origin': '', 'parameters': [], 'request_bodies': {}, 'request_schema': None,
               'responses': {}, 'diagnostics': [], 'scope': 'source-declared-not-runtime-verified'}
         if fv is not None: self.a.handler_funcs[oid] = fv     # code-worker: the handler, where flows and privacy start
+        middleware = [d['func'] for d in mws if isinstance(d.get('func'), FuncV)]
+        if middleware:
+            self.a.hook_funcs[oid] = middleware
+        if 'registration_sites' in e: op['registration_sites'] = e['registration_sites']
         if raw != path: op['raw_path'] = raw
         if patterns: op['path_patterns'] = patterns
         if optional: op['optional_segments'] = optional
