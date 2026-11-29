@@ -27,6 +27,7 @@ from sade_code_worker.scan.node.engine.node_index import (
 )
 from sade_code_worker.scan.node.fastify_startup import Instance, REQUEST_HOOKS, Startup, literal_branch
 from .fastify_responses import handler_responses
+from .fastify_signatures import SignatureChecks
 
 VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "all"}
 # methods that return the same instance (or a typed view of it): const typed = app.withTypeProvider<…>()
@@ -100,6 +101,8 @@ class FastifyReader:
         self.startup_instance = None
         self.startup_frame = None
         self.invocations = ()
+        self.signatures = SignatureChecks(self)
+        self.signature_hooks = ()
 
     # ---------- values ----------
     def _value(self, node, ctx):
@@ -191,12 +194,14 @@ class FastifyReader:
                 self.startup_instance = instance
                 self.startup_frame = frame
                 self.invocations = frame.chain
+                self.signature_hooks = ()
                 self.ev.begin_unit()
                 self.visit(frame.scope, frame.ctx.file, names, "", frame.ctx, len(frame.chain))
         self.startup_frame = None
         for function in self.cli_roots(packages):
             self.startup_instance = Instance(function.file.rel, line_of(function.node), mode="cli")
             self.invocations = ((function.file.rel, function.node.start_byte),)
+            self.signature_hooks = ()
             self.visit_function(function, "", 0, {0}, [self.instance])
         self.startup_instance = None
         self.invocations = ()
@@ -322,6 +327,15 @@ class FastifyReader:
                     self.with_registration(node, f, self.route, args[0], prefix, ctx)
                 elif method == "register" and args:
                     self.with_invocation(node, f, self.register, node, f, args, prefix, ctx, depth)
+                elif method == "addHook" and len(args) == 2:
+                    statement = node.parent
+                    if statement.type == "await_expression":
+                        statement = statement.parent
+                    if (statement.type == "expression_statement" and statement.parent == scope
+                            and string_value(args[0], f.src) in REQUEST_HOOKS):
+                        hook = self._value(args[1], ctx)
+                        if isinstance(hook, FuncV):
+                            self.signature_hooks = (*self.signature_hooks, hook)
                 elif method == "addSchema" and args:
                     shared = self._py(self._value(args[0], ctx))
                     if isinstance(shared, dict) and isinstance(shared.get("$id"), str):
@@ -539,8 +553,12 @@ class FastifyReader:
             self.issues.append({"code": "PATH_PREFIX_UNRESOLVED", "at": "/apis",
                                 "detail": f"{f.rel}:{line_of(node)}: register() prefix is not static; routes are listed without it"})
             own = None
-        self.visit_function(function, prefix if wrapped or not own else _path(prefix, own), depth + 1, {0},
-                            [self.instance])
+        parent_hooks = self.signature_hooks
+        try:
+            self.visit_function(function, prefix if wrapped or not own else _path(prefix, own), depth + 1, {0},
+                                [self.instance])
+        finally:
+            self.signature_hooks = parent_hooks
 
     def autoload(self, node, f, options, prefix, ctx, depth) -> None:
         directory = None
@@ -867,11 +885,13 @@ class FastifyReader:
             value = self._value(node, ctx)
             return value.value if isinstance(value, Const) and type(value.value) is bool else None
 
-        def inspect(function, req_indices, reply_index, depth, reachable=True, conditional=False, arguments=()):
+        def inspect(function, req_indices, reply_index, depth, reachable=True, conditional=False, arguments=(),
+                    signature_only=False):
             nonlocal remaining, bearer_required
             if not function.node or not req_indices or depth > 4 or remaining <= 0:
                 return False, False
-            key = (function.file.rel, function.node.id, req_indices, reply_index, reachable, conditional, arguments)
+            key = (function.file.rel, function.node.id, req_indices, reply_index, reachable, conditional, arguments,
+                   signature_only)
             if key in inspected:
                 return inspected[key]
             inspected[key] = False, False
@@ -1086,7 +1106,16 @@ class FastifyReader:
                         if active:
                             checks.add(location(function, node, str(status)))
 
-            visit(function.node.child_by_field_name("body"), reachable, conditional=conditional)
+            if not signature_only:
+                visit(function.node.child_by_field_name("body"), reachable, conditional=conditional)
+            if depth == 0 and reachable and not conditional and not denied:
+                signature = self.signatures.rejected_guard(function, ctx, params.get(0), reject)
+                if signature is not None:
+                    predicate, statement, status = signature
+                    conditions.add("request_signature")
+                    checks.add(location(function, predicate, "credential_check"))
+                    checks.add(location(function, statement, str(status)))
+                    used = denied = True
             if skipped:
                 conditions.add("credential_branch_skipped")
             inspected[key] = used or skipped, denied
@@ -1097,6 +1126,12 @@ class FastifyReader:
             used, rejects = inspect(root, (0,), 1, 0)
             read |= used
             denied |= rejects
+        if not denied and not unresolved_hooks:
+            for hook in self.signature_hooks:
+                if isinstance(hook, FuncV) and self.instance_names(hook, {0}):
+                    used, rejects = inspect(hook, (0,), 1, 0, signature_only=True)
+                    read |= used
+                    denied |= rejects
         active = bool(checks)
         bypass = bool(declarations and "credential_branch_skipped" in conditions)
         mode = "required" if denied else "unknown"
@@ -1108,7 +1143,7 @@ class FastifyReader:
                                      for item in declarations],
                     "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in sorted(checks)]}
         security = None
-        if unresolved_hooks or remaining <= 0 or mode == "unknown":
+        if unresolved_hooks or remaining <= 0 or mode == "unknown" or "request_signature" in conditions:
             return evidence, security
         route_transports = set(transports)
         transports.clear()

@@ -174,6 +174,7 @@
     "Authentication evidence": "인증 근거",
     "Authorization header read": "Authorization 헤더 읽기",
     "Request cookie read": "요청 쿠키 읽기",
+    "Invalid request signatures are rejected in code": "코드에서 유효하지 않은 요청 서명 거부",
     "Code skips a credential handling branch": "코드에서 인증 정보 처리 분기를 건너뜀",
     "Only internal access was observed. External access is unconfirmed.": "내부 접근만 관측되었습니다. 외부 접근은 미확인입니다.",
     "External access is unconfirmed.": "외부 접근은 미확인입니다.",
