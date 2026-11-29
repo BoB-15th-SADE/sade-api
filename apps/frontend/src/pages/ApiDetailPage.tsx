@@ -10,7 +10,7 @@ import { SourceBadges } from './inventory/look';
 import { useInventoryT } from './inventory/words';
 import { PageHead } from '../layout/Shell';
 import { DETAIL_TABS, DetailFields, DetailManage, DetailOverview, type DetailTab } from './api-detail/tabs';
-import { redResultsHref } from './api-detail/red-results';
+import { dastHref } from './dast/href';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 
@@ -66,10 +66,10 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
     <>
       <PageHead
         back={back}
-        actions={<div className="flex flex-wrap justify-end gap-2">
-          <Button variant="outline" asChild><Link to={redResultsHref(api)}>{t('DAST results')}</Link></Button>
+        actions={<>
+          {api.method === 'GET' && <Button variant="outline" asChild><Link to={dastHref(runId, apiRef)}>{t('DAST testing')}</Link></Button>}
           <Button variant="outline" asChild><Link to={`/flows?run_id=${encodeURIComponent(runId)}&mode=api&api=${encodeURIComponent(apiRef)}&impact=1`}>{t('View in Flows')}</Link></Button>
-        </div>}
+        </>}
         title={
           <span className="flex items-baseline gap-2.5 [overflow-wrap:anywhere]">
             <Method method={api.method} className="text-[16px]" />

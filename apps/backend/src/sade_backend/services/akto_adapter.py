@@ -198,7 +198,6 @@ class Template:
     text: str  # the original file, unchanged
     kind: str = "passive"  # passive | path_probe
     paths: list[str] = field(default_factory=list)  # path_probe: path suffixes the template requests
-    absolute_paths: set[str] = field(default_factory=set)  # paths rooted at the QA origin, not the API path
     data_needed: list[str] = field(default_factory=list)
     unsupported: str | None = None
 
@@ -217,9 +216,9 @@ class Template:
         return "needs_data" if self.data_needed else "ready"
 
 
-def _probe_paths(doc: dict) -> tuple[list[str], set[str]]:
-    """Path suffixes a modify_url template requests. ${urlVar} is the original URL; other ${name} come from
-    wordLists (static lists only); regex_replace applies to the URL built so far."""
+def probe_urls(doc: dict) -> list[str]:
+    """URLs a modify_url template requests. ${urlVar} is the original URL; other ${name} come from wordLists
+    (static lists only); regex_replace applies to the URL built so far."""
     words = doc.get("wordLists") or {}
     current = ["${urlVar}"]
     for request in (doc.get("execute") or {}).get("requests") or []:
@@ -242,15 +241,18 @@ def _probe_paths(doc: dict) -> tuple[list[str], set[str]]:
                     raise Unsupported(f"variable ${{{name}}} without a static word list")
                 expanded = [e.replace(f"${{{name}}}", v) for e in expanded for v in values]
             current = expanded
+    return current
+
+
+def _probe_paths(doc: dict) -> list[str]:
+    """Path suffixes a modify_url template requests, as SADE matches them to observed paths."""
     paths = []
-    absolute_paths = set()
-    for c in current:
+    for c in probe_urls(doc):
         if c.startswith("${urlVar}"):
             suffix = c[len("${urlVar}"):]
             path = suffix if suffix.startswith("/") else "/" + suffix
         elif c.startswith("/"):
             path = c  # an absolute path on the same host
-            absolute_paths.add(path)
         else:
             continue  # another host (http://${hostVal}...): not something SADE observes for this API
         if "${" in path:
@@ -259,7 +261,7 @@ def _probe_paths(doc: dict) -> tuple[list[str], set[str]]:
     paths = sorted(set(paths) - {"", "/"})  # the site root alone tells nothing without the body
     if not paths:
         raise Unsupported("no probed path SADE can observe (site root, another host, or a variable)")
-    return paths, absolute_paths & set(paths)
+    return paths
 
 
 def analyze(file: str, text: str) -> Template:
@@ -274,7 +276,7 @@ def analyze(file: str, text: str) -> Template:
         validate = doc.get("validate") or {}
         if "modify_url" in actions:
             t.kind = "path_probe"
-            t.paths, t.absolute_paths = _probe_paths(doc)
+            t.paths = _probe_paths(doc)
             if "response_code" not in validate:
                 raise Unsupported("the verdict depends only on the response body or headers")
             _walk(validate, keys, ops, strings)

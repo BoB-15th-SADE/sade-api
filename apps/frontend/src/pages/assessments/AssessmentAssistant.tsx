@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
-import { ArrowUp, ChevronRight, ChevronUp, History, LoaderCircle, PanelRightClose, PanelRightOpen, ShieldCheck, SquarePen, Settings2, Trash2, X } from 'lucide-react';
-import { Popover } from 'radix-ui';
+import { Link, useLocation, useSearchParams } from 'react-router';
+import { ArrowUp, History, LoaderCircle, PanelRightClose, PanelRightOpen, SquarePen, Settings2, Trash2, X } from 'lucide-react';
 import { useApiDetail } from '../../api/hooks';
 import { Method } from '../../components/values';
 import { Button } from '@/components/ui/button';
@@ -23,8 +22,7 @@ function UserMessage({ children }: { children: string }) {
   return <p className="m-0 ml-auto w-fit max-w-[88%] whitespace-pre-wrap rounded-xl bg-primary-soft px-3.5 py-2.5 text-sm [overflow-wrap:anywhere]">{children}</p>;
 }
 
-function LinkedAnswer({ turn, runId, onCheck }: { turn: DisplayTurn; runId: string | null; onCheck: (ref: string) => void }) {
-  const t = useT();
+function LinkedAnswer({ turn, runId }: { turn: DisplayTurn; runId: string | null }) {
   if (!runId || !turn.apiLinks.length) return turn.answer;
   // The server indexes Unicode code points rather than JavaScript UTF-16 code units.
   const chars = Array.from(turn.answer);
@@ -38,11 +36,6 @@ function LinkedAnswer({ turn, runId, onCheck }: { turn: DisplayTurn; runId: stri
       return <span key={link.start}>{before}
         <Link to={'/apis/' + encodeURIComponent(link.api_ref) + '?run_id=' + encodeURIComponent(runId)}
           className="font-medium text-primary-text underline underline-offset-2 hover:text-foreground">{path}</Link>
-        <button type="button" onClick={() => onCheck(link.api_ref)} title={t('Open Red checks for {api}', { api: path })}
-          aria-label={t('Open Red checks for {api}', { api: path })}
-          className="ml-1 inline-flex rounded p-1 align-middle text-rose-700 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-950">
-          <ShieldCheck className="size-3.5" />
-        </button>
       </span>;
     })}
     {chars.slice(end).join('')}
@@ -70,47 +63,7 @@ const remember = (next: Remembered) => {
   try { localStorage.setItem(REMEMBER_KEY, JSON.stringify({ ...remembered(), ...next })); } catch { /* a convenience only */ }
 };
 
-function AssistantLauncher({ onChat, onCheck }: { onChat: () => void; onCheck: () => void }) {
-  const t = useT();
-  const action = 'group flex w-full items-center gap-3 rounded-md px-2.5 py-2 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-ring';
-  return <Popover.Root>
-    <Popover.Trigger asChild>
-      <Button aria-label={t('Open SADE tools')} title={t('Open SADE tools')}
-        className="fixed right-4 bottom-4 z-30 h-11 gap-1.5 rounded-full border border-line bg-card px-3 text-foreground shadow-card hover:bg-muted sm:right-6 sm:bottom-5">
-        <img src="/logo-white.svg" alt="" width={20} height={25} className="h-6 w-5 object-contain invert dark:invert-0" />
-        <ChevronUp className="size-3.5 text-muted-foreground" />
-      </Button>
-    </Popover.Trigger>
-    <Popover.Portal>
-      <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={8} aria-label={t('SADE tools')}
-        className="z-50 w-64 max-w-[calc(100vw-24px)] rounded-lg border border-line bg-card p-1.5 text-foreground shadow-card">
-        <Popover.Close asChild>
-          <button type="button" onClick={onChat} aria-label={t('Open SADE AI chat')} className={action}>
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-[#405bb0]">
-              <img src="/logo-white.svg" alt="" className="h-5 w-4 object-contain" />
-            </span>
-            <span className="flex-1"><span className="block text-sm font-semibold">{t('SADE AI')}</span>
-              <span className="block text-xs text-muted-foreground">{t('Ask about this analysis')}</span></span>
-            <ChevronRight className="size-4 text-muted-foreground" />
-          </button>
-        </Popover.Close>
-        <Popover.Close asChild>
-          <button type="button" onClick={onCheck} aria-label={t('Open SADE Red checks')} className={action}>
-            <span className="grid size-8 shrink-0 place-items-center rounded-md bg-[#ad3446]">
-              <img src="/logo-white.svg" alt="" className="h-5 w-4 object-contain" />
-            </span>
-            <span className="flex-1"><span className="block text-sm font-semibold">SADE Red AI</span>
-              <span className="block text-xs text-muted-foreground">{t('DAST tests and results')}</span></span>
-            <ChevronRight className="size-4 text-muted-foreground" />
-          </button>
-        </Popover.Close>
-      </Popover.Content>
-    </Popover.Portal>
-  </Popover.Root>;
-}
-
 export function AssessmentAssistant() {
-  const navigate = useNavigate();
   const { run } = useRun();
   const [params] = useSearchParams();
   const [open, setOpenState] = useState(() => remembered().open === true);
@@ -119,16 +72,7 @@ export function AssessmentAssistant() {
   const screenApi = useScreenApi();
   const { pathname } = useLocation();
   const page = pathname.startsWith('/apis/') ? '/apis' : pathname;
-  function openChecks(ref: string | null) {
-    setOpen(false);
-    const search = ref && runId ? '?' + new URLSearchParams({ api: ref, run_id: runId }) : '';
-    void navigate('/red-testing' + search);
-  }
-  return <>
-    {!open && <AssistantLauncher onChat={() => setOpen(true)} onCheck={() => openChecks(screenApi)} />}
-    <AssistantPanel key={runId ?? ''} runId={runId} screenApi={screenApi} page={page} open={open} onOpenChange={setOpen}
-      onCheck={openChecks} />
-  </>;
+  return <AssistantPanel key={runId ?? ''} runId={runId} screenApi={screenApi} page={page} open={open} onOpenChange={setOpen} />;
 }
 
 // The panel sits at the right and the page makes room for it, keeping at least MIN_PAGE for the page.
@@ -172,13 +116,12 @@ function ScreenApi({ runId, apiRef, onRemove }: { runId: string; apiRef: string;
   </div>;
 }
 
-function AssistantPanel({ runId, screenApi, page, open, onOpenChange, onCheck }: {
+function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   runId: string | null;
   screenApi: string | null;
   page: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCheck: (ref: string | null) => void;
 }) {
   const t = useT(), { lang } = useLang(), cache = useQueryClient();
   const config = useAIConfig(open);
@@ -321,11 +264,9 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange, onCheck }:
   };
   const where = provider ? t(isLocalModel(provider) ? 'Your question and analysis summary go only to your own model server.'
     : 'Your question and analysis summary are sent to {name}.', { name: PROVIDER_NAMES[provider.provider] }) : null;
-  if (!open) return null;
-  const redButton = <Button type="button" variant="ghost" size="icon" onClick={() => onCheck(screenApi)}
-    aria-label={t('Open SADE Red checks')} title={t('Open SADE Red checks')}
-    className="text-rose-700 dark:text-rose-300">
-    <ShieldCheck />
+  if (!open) return <Button size="icon" aria-label={t('Open SADE AI chat')} title={t('SADE AI')} onClick={() => onOpenChange(true)}
+    className="fixed right-5 bottom-5 z-30 size-12 rounded-full bg-[#405bb0] shadow-lg hover:bg-[#344f9d] sm:right-8 sm:bottom-7">
+    <img src="/logo-white.svg" alt="" width={22} height={27} className="h-[27px] w-[22px] object-contain" />
   </Button>;
   // A panel of its own: a lighter surface and a border set it apart from the page; over the page it also casts a shadow.
   const frame = 'fixed top-(--sade-shell-inset) right-(--sade-shell-inset) bottom-(--sade-shell-inset) z-[45] flex rounded-xl border border-line bg-card '
@@ -335,7 +276,6 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange, onCheck }:
       <PanelRightOpen />
     </Button>
     <img src="/logo-white.svg" alt="" width={20} height={25} className="h-[25px] w-5 object-contain invert dark:invert-0" />
-    {redButton}
     {turns.length > 0 && <span className="text-xs text-muted-foreground tabular-nums" title={t('{n} questions', { n: turns.length })}>{turns.length}</span>}
   </aside>;
   return <aside data-ui aria-label={t('SADE AI')} className={frame + ' max-w-[calc(100vw-16px)] flex-col overflow-hidden'} style={{ width: shown }}>
@@ -352,7 +292,6 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange, onCheck }:
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            {redButton}
             <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
               aria-label={t('Previous conversations')} title={t('Previous conversations')} onClick={() => setView(view === 'history' ? 'chat' : 'history')}>
               <History />
@@ -397,7 +336,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange, onCheck }:
           {turns.map((turn, index) => <div key={index} className="space-y-3">
             <UserMessage>{turn.question}</UserMessage>
             <p className="m-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
-              <LinkedAnswer turn={turn} runId={runId} onCheck={onCheck} />
+              <LinkedAnswer turn={turn} runId={runId} />
             </p>
           </div>)}
           {chat.isPending && <div className="space-y-3">

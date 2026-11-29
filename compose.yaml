@@ -65,11 +65,14 @@ services:
       # Exact HTML directory URLs for batch import. The public list requires HTTPS and public DNS addresses.
       SADE_SPEC_FETCH_ALLOWED_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_DIRECTORIES:-}
       SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES:-}
+      # QA addresses DAST may send GET requests to (scheme://host[:port][/prefix], comma-separated). Empty: DAST off.
+      SADE_DAST_ALLOWED_ORIGINS: ${SADE_DAST_ALLOWED_ORIGINS:-}
+      # Authorization header value DAST sends to those addresses (a QA test account). Never stored or shown.
+      SADE_DAST_AUTHORIZATION: ${SADE_DAST_AUTHORIZATION:-}
       # Zone of log times without one for a Kafka or syslog source that sets none (same value vector reads).
       SADE_LOG_TIMEZONE: ${SADE_LOG_TIMEZONE:-Asia/Seoul}
       # AI execution is opt-in from the dashboard. No key is required to browse stored results.
       SADE_AI_FREE_ONLY: ${SADE_AI_FREE_ONLY:-1}
-      SADE_RED_AI_FREE_PROJECT_CONFIRMED: ${SADE_RED_AI_FREE_PROJECT_CONFIRMED:-0}
       SADE_AI_GEMINI_KEY: ${SADE_AI_GEMINI_KEY:-}
       SADE_EVIDENCE_REVIEWERS: ${SADE_EVIDENCE_REVIEWERS:-}
     build:

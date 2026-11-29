@@ -214,6 +214,36 @@ export interface paths {
      */
     get: operations["calls_timeline_api_v1_calls_timeline_get"];
   };
+  "/api/v1/dast/origins": {
+    /**
+     * List Origins
+     * @description Addresses runs may send to, from SADE_DAST_ALLOWED_ORIGINS. Empty: DAST is off.
+     */
+    get: operations["list_origins_api_v1_dast_origins_get"];
+  };
+  "/api/v1/dast/runs": {
+    /**
+     * List Runs
+     * @description Recent runs, newest first; only one API's with api_ref.
+     */
+    get: operations["list_runs_api_v1_dast_runs_get"];
+    /**
+     * Start Run
+     * @description Send the API's GET and the selected templates' requests, then return the verdicts. Takes up to a minute.
+     */
+    post: operations["start_run_api_v1_dast_runs_post"];
+  };
+  "/api/v1/dast/runs/{run_id}": {
+    /** Get Run */
+    get: operations["get_run_api_v1_dast_runs__run_id__get"];
+  };
+  "/api/v1/dast/templates": {
+    /**
+     * List Templates
+     * @description Every bundled template, with the reason it cannot run when it cannot.
+     */
+    get: operations["list_templates_api_v1_dast_templates_get"];
+  };
   "/api/v1/findings": {
     /**
      * Get Findings
@@ -360,27 +390,6 @@ export interface paths {
      * built-in YAML; sending `default_yaml` back restores it. Policies that cannot run (needs_data, unsupported): 422.
      */
     put: operations["put_policy_api_v1_policies__policy_id__put"];
-  };
-  "/api/v1/red-checks/catalog": {
-    /** List Contracts */
-    get: operations["list_contracts_api_v1_red_checks_catalog_get"];
-  };
-  "/api/v1/red-checks/runs": {
-    /** List Runs */
-    get: operations["list_runs_api_v1_red_checks_runs_get"];
-    /** Run Contract */
-    post: operations["run_contract_api_v1_red_checks_runs_post"];
-  };
-  "/api/v1/red-checks/runs/{run_id}": {
-    /** Get Run */
-    get: operations["get_run_api_v1_red_checks_runs__run_id__get"];
-  };
-  "/api/v1/red-checks/runs/{run_id}/questions": {
-    /**
-     * Ask
-     * @description Answer a question using the server's saved result for this run.
-     */
-    post: operations["ask_api_v1_red_checks_runs__run_id__questions_post"];
   };
   "/api/v1/rules/sensitive": {
     /**
@@ -1761,6 +1770,148 @@ export interface components {
       pattern?: string | null;
       /** Type Id */
       type_id: string;
+    };
+    /** DastOrigins */
+    DastOrigins: {
+      /**
+       * Authorization
+       * @description Whether SADE_DAST_AUTHORIZATION is set (the value is never returned)
+       */
+      authorization: boolean;
+      /**
+       * Origins
+       * @description Addresses DAST may send to (SADE_DAST_ALLOWED_ORIGINS)
+       */
+      origins: string[];
+    };
+    /** DastRequest */
+    DastRequest: {
+      /**
+       * Outcome
+       * @enum {string}
+       */
+      outcome: "fail" | "pass" | "not_applicable" | "inconclusive";
+      /** Path */
+      path: string;
+      /** Status Code */
+      status_code: number | null;
+    };
+    /** DastRun */
+    DastRun: {
+      /** Api Ref */
+      api_ref: string;
+      /** Base Status */
+      base_status?: number | null;
+      /** Checked At */
+      checked_at?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Method */
+      method: string;
+      /** Origin */
+      origin: string;
+      /**
+       * Path
+       * @description The path sent, with the parameters filled in
+       */
+      path: string;
+      /** Path Template */
+      path_template: string;
+      /**
+       * Requests
+       * @description Requests sent
+       * @default 0
+       */
+      requests?: number;
+      /** Results */
+      results?: components["schemas"]["DastTemplateResult"][];
+      /** Service */
+      service: string;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "running" | "done" | "interrupted";
+      /**
+       * Summary
+       * @description Templates by verdict
+       */
+      summary?: {
+        [key: string]: number;
+      };
+    };
+    /** DastRunInput */
+    DastRunInput: {
+      /** Api Ref */
+      api_ref: string;
+      /** Origin */
+      origin: string;
+      /**
+       * Path Params
+       * @description A value for each {name} in the path, one path segment each
+       */
+      path_params?: {
+        [key: string]: string;
+      };
+      /**
+       * Request Id
+       * @description Sending the same request_id again returns the saved run
+       */
+      request_id?: string | null;
+      /**
+       * Run Id
+       * @description Result run the API is read from. Default: latest completed run
+       */
+      run_id?: string | null;
+      /** Template Ids */
+      template_ids: string[];
+    };
+    /** DastRuns */
+    DastRuns: {
+      /** Items */
+      items: components["schemas"]["DastRun"][];
+    };
+    /** DastTemplate */
+    DastTemplate: {
+      /** Category */
+      category: string;
+      /** Executable */
+      executable: boolean;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /** Reason */
+      reason: string | null;
+      /**
+       * Requests
+       * @description Requests it adds to a run, at most
+       */
+      requests: number;
+    };
+    /** DastTemplateResult */
+    DastTemplateResult: {
+      /** Category */
+      category: string;
+      /** Name */
+      name: string;
+      /** Requests */
+      requests: components["schemas"]["DastRequest"][];
+      /** Template Id */
+      template_id: string;
+      /**
+       * Verdict
+       * @enum {string}
+       */
+      verdict: "fail" | "pass" | "not_applicable" | "inconclusive";
     };
     /** DataTypeCount */
     DataTypeCount: {
@@ -3177,17 +3328,6 @@ export interface components {
       /** Session Token */
       session_token?: string | null;
     };
-    /** Question */
-    Question: {
-      /**
-       * Language
-       * @default ko
-       * @enum {string}
-       */
-      language?: "ko" | "en";
-      /** Question */
-      question: string;
-    };
     /** ReachApi */
     ReachApi: {
       /** Api Ref */
@@ -3233,97 +3373,6 @@ export interface components {
       schema: string | null;
       /** Unidentified Apis */
       unidentified_apis: number;
-    };
-    /** RedCheckCatalog */
-    RedCheckCatalog: {
-      /** Environments */
-      environments: components["schemas"]["TestEnvironment"][];
-    };
-    /** RedCheckHistory */
-    RedCheckHistory: {
-      /** Items */
-      items: components["schemas"]["RedCheckRun"][];
-      /** Total */
-      total: number;
-    };
-    /** RedCheckRun */
-    RedCheckRun: {
-      /** Api Id */
-      api_id: string;
-      /**
-       * Checked At
-       * Format: date-time
-       */
-      checked_at: string;
-      /** Environment */
-      environment: string;
-      /** Environment En */
-      environment_en: string;
-      /** Environment Id */
-      environment_id: string;
-      /** Expected */
-      expected: string;
-      /**
-       * Expected Access
-       * @enum {string}
-       */
-      expected_access: "allow" | "login_required" | "forbidden";
-      /** Expected En */
-      expected_en: string;
-      /**
-       * Id
-       * Format: uuid
-       */
-      id: string;
-      /**
-       * Method
-       * @constant
-       */
-      method: "GET";
-      /**
-       * Observation
-       * @enum {string}
-       */
-      observation: "fixture_returned" | "login_required" | "forbidden" | "conflicting_evidence" | "unknown_response" | "unreachable" | "credential_unavailable" | "interrupted";
-      /** Observed */
-      observed: string;
-      /** Observed En */
-      observed_en: string;
-      /** Path */
-      path: string;
-      /** Role */
-      role: string;
-      /** Role En */
-      role_en: string;
-      /** Role Id */
-      role_id: string;
-      /** Scenario */
-      scenario: string;
-      /** Scenario En */
-      scenario_en: string;
-      /** Scenario Id */
-      scenario_id: string;
-      /** Service */
-      service?: string | null;
-      /** Status Code */
-      status_code: number | null;
-      /**
-       * Verdict
-       * @enum {string}
-       */
-      verdict: "match" | "mismatch" | "inconclusive";
-    };
-    /** Reply */
-    Reply: {
-      /** Answer */
-      answer: string;
-      /** Notice */
-      notice?: string | null;
-      /**
-       * Source
-       * @enum {string}
-       */
-      source: "local" | "gemini";
     };
     /** RepoView */
     RepoView: {
@@ -3509,19 +3558,6 @@ export interface components {
       types: components["schemas"]["SensitiveType"][];
       /** Version */
       version: number;
-    };
-    /** RunInput */
-    RunInput: {
-      /** Api Id */
-      api_id: string;
-      /** Environment Id */
-      environment_id: string;
-      /** Request Id */
-      request_id?: string | null;
-      /** Role Id */
-      role_id: string;
-      /** Scenario Id */
-      scenario_id: string;
     };
     /** RunRef */
     RunRef: {
@@ -4171,62 +4207,6 @@ export interface components {
       node: string;
       /** Tables */
       tables: components["schemas"]["ReachTable"][];
-    };
-    /** TestAPI */
-    TestAPI: {
-      /** Id */
-      id: string;
-      /**
-       * Method
-       * @constant
-       */
-      method: "GET";
-      /** Path */
-      path: string;
-      /** Scenarios */
-      scenarios: components["schemas"]["TestScenario"][];
-      /** Service */
-      service: string;
-    };
-    /** TestEnvironment */
-    TestEnvironment: {
-      /** Apis */
-      apis: components["schemas"]["TestAPI"][];
-      /** Id */
-      id: string;
-      /** Label */
-      label: string;
-      /** Label En */
-      label_en: string;
-    };
-    /** TestRole */
-    TestRole: {
-      /** Expected */
-      expected: string;
-      /** Expected En */
-      expected_en: string;
-      /** Id */
-      id: string;
-      /** Label */
-      label: string;
-      /** Label En */
-      label_en: string;
-    };
-    /** TestScenario */
-    TestScenario: {
-      /**
-       * Category
-       * @enum {string}
-       */
-      category: "authentication" | "authorization";
-      /** Id */
-      id: string;
-      /** Label */
-      label: string;
-      /** Label En */
-      label_en: string;
-      /** Roles */
-      roles: components["schemas"]["TestRole"][];
     };
     /** Timeline */
     Timeline: {
@@ -5650,6 +5630,137 @@ export interface operations {
     };
   };
   /**
+   * List Origins
+   * @description Addresses runs may send to, from SADE_DAST_ALLOWED_ORIGINS. Empty: DAST is off.
+   */
+  list_origins_api_v1_dast_origins_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DastOrigins"];
+        };
+      };
+    };
+  };
+  /**
+   * List Runs
+   * @description Recent runs, newest first; only one API's with api_ref.
+   */
+  list_runs_api_v1_dast_runs_get: {
+    parameters: {
+      query?: {
+        api_ref?: string | null;
+        limit?: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DastRuns"];
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Start Run
+   * @description Send the API's GET and the selected templates' requests, then return the verdicts. Takes up to a minute.
+   */
+  start_run_api_v1_dast_runs_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DastRunInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DastRun"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /** Get Run */
+  get_run_api_v1_dast_runs__run_id__get: {
+    parameters: {
+      path: {
+        run_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DastRun"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * List Templates
+   * @description Every bundled template, with the reason it cannot run when it cannot.
+   */
+  list_templates_api_v1_dast_templates_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DastTemplate"][];
+        };
+      };
+    };
+  };
+  /**
    * Get Findings
    * @description Stored legacy findings of enabled policies, without evaluating or refreshing them. Default order:
    * severity (most severe first), then newest first_seen. `total` and `counts` follow every filter.
@@ -6282,133 +6393,6 @@ export interface operations {
       };
       /** @description Not Found */
       404: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Unprocessable Content */
-      422: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-    };
-  };
-  /** List Contracts */
-  list_contracts_api_v1_red_checks_catalog_get: {
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["RedCheckCatalog"];
-        };
-      };
-    };
-  };
-  /** List Runs */
-  list_runs_api_v1_red_checks_runs_get: {
-    parameters: {
-      query?: {
-        limit?: number;
-        offset?: number;
-        verdict?: ("match" | "mismatch" | "inconclusive") | null;
-        service?: string | null;
-        method?: string | null;
-        path?: string | null;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["RedCheckHistory"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Run Contract */
-  run_contract_api_v1_red_checks_runs_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RunInput"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["RedCheckRun"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Get Run */
-  get_run_api_v1_red_checks_runs__run_id__get: {
-    parameters: {
-      path: {
-        run_id: string;
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["RedCheckRun"];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /**
-   * Ask
-   * @description Answer a question using the server's saved result for this run.
-   */
-  ask_api_v1_red_checks_runs__run_id__questions_post: {
-    parameters: {
-      path: {
-        run_id: string;
-      };
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["Question"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["Reply"];
-        };
-      };
-      /** @description Not Found */
-      404: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Conflict */
-      409: {
         content: {
           "application/json": components["schemas"]["Problem"];
           "application/problem+json": unknown;

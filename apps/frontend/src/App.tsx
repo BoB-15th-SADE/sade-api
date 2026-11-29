@@ -1,7 +1,6 @@
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { HashRouter, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router';
-import { useApiDetail } from './api/hooks';
+import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { isClientError } from './api/client';
 import { RunProvider } from './api/run';
 import { ErrorState, Loading } from './components/states';
@@ -24,8 +23,8 @@ const DataTypesPage = lazy(() => import('./pages/management/DataTypesPage').then
 const AccessScopePage = lazy(() => import('./pages/policy/AccessScopePage').then(m => ({ default: m.AccessScopePage })));
 const SettingsPage = lazy(() => import('./pages/policy/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const PoliciesPage = lazy(() => import('./pages/policy/PoliciesPage').then(m => ({ default: m.PoliciesPage })));
+const DastPage = lazy(() => import('./pages/dast/DastPage').then(m => ({ default: m.DastPage })));
 const FindingsPage = lazy(() => import('./pages/policy/FindingsPage').then(m => ({ default: m.FindingsPage })));
-const RedTestingPage = lazy(() => import('./pages/red/RedTestingPage').then(m => ({ default: m.RedTestingPage })));
 
 // Flows pulls in React Flow and ELK; load it only when the screen opens.
 const FlowsPage = lazy(() => import('./pages/flows/FlowsPage'));
@@ -74,20 +73,6 @@ function AIConfigurationRedirect() {
   return <Navigate to={`/ai-configuration${search}`} replace />;
 }
 
-function RedTestingRoute() {
-  const [params] = useSearchParams();
-  const ref = params.get('api');
-  const run = params.get('run_id');
-  const detail = useApiDetail(run ?? '', ref ?? '', Boolean(run && ref));
-  if (run && ref) {
-    if (detail.isError) return <ErrorState error={detail.error} what="API details" onRetry={() => void detail.refetch()} />;
-    if (!detail.data) return <Loading />;
-    const { method, path_template: path, service } = detail.data;
-    return <Navigate to={'/red-testing?' + new URLSearchParams({ method, path, service })} replace />;
-  }
-  return <Suspense fallback={<Loading />}><RedTestingPage /></Suspense>;
-}
-
 function LegacyPolicyNotice({ children }: { children: ReactNode }) {
   const t = useT();
   return <><p role="note" className="m-0 rounded-lg border bg-sunk px-4 py-2.5 text-[13.5px] text-muted-foreground">
@@ -125,7 +110,7 @@ export function AppRoutes() {
           <Route path="/kafka" element={<StreamPage source="kafka" />} />
           <Route path="/apis/:apiRef" element={<ApiDetailPage />} />
           <Route path="/assessments" element={<AssessmentsPage />} />
-          <Route path="/red-testing" element={<RedTestingRoute />} />
+          <Route path="/dast" element={<Suspense fallback={<Loading />}><DastPage /></Suspense>} />
           <Route path="/ai-configuration" element={<AISettingsPage />} />
           <Route path="/ai-settings" element={<AIConfigurationRedirect />} />
           <Route
