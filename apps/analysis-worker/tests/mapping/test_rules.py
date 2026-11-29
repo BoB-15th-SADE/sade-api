@@ -1957,3 +1957,27 @@ def test_3_split_counts_of_a_request_host_query_the_name_the_log_stored():
     found = apis(inv)
     assert found["nginx:GET:/reports/2024"]["sade.usage"]["calls"] == 2
     assert found["nginx:GET:/reports/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_2_a_domain_a_person_merged_for_its_spec_is_still_the_gateway_s_entry():
+    # 8765 after PR #3: specs uploaded under their domains were merged into `api`, and nginx (a code service) wrote the
+    # log rows under the same domain. The domain stays where requests came in: clients -> host -> nginx -> api, with
+    # no client line straight into api and no api -> api loop.
+    name = "admin.example.com"
+    rows = [log_api(name, "GET", "/api/items"), log_api("api-1", "GET", "/api/items")]
+    log_flow = {"sade.window": WINDOW,
+                "sade.services": [{"sade.service": name, "hosts": ["nginx"]}, {"sade.service": "api-1", "hosts": ["c1", "c2"]}],
+                "sade.calls": [{"from": "clients", "to": name, "to_type": "service", "count": 5},
+                               {"from": name, "to": "api-1", "to_type": "service", "count": 5}]}
+    code_flow = {"nodes": {"service_nginx": {"kind": "service", "name": "nginx", "evidence": [{"file": "n.conf", "line": 1}]},
+                           "service_api": {"kind": "service", "name": "api", "evidence": [{"file": "a", "line": 1}]}},
+                 "edges": []}
+    inv, flow = run(code_inventory=inventory(code_api("api", "GET", "/api/items")), code_flow=code_flow,
+                    spec_uploads=[SpecUpload(name, spec({"/api/items": {"get": {}}}), None)],
+                    log_inventory=logs(*rows), log_flow=log_flow,
+                    settings={"service_aliases": [{"alias": name, "service": "api"}, {"alias": "api-1", "service": "api"}]})
+    pairs = {(e["source"], e["target"]) for e in flow["edges"]}
+    assert (f"host:{name}", "svc:nginx") in pairs and ("svc:nginx", "svc:api") in pairs
+    assert ("svc:api", "svc:api") not in pairs
+    assert not any(src.startswith("client:") and dst == "svc:api" for src, dst in pairs)
+    assert set(apis(inv)) == {"api:GET:/api/items"}

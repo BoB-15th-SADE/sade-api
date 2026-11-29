@@ -8,8 +8,10 @@ not a program. A log name is read as a request host when ALL hold:
 - every row of it was written by one machine (log_flow `sade.services[].hosts` has exactly one entry): the gateway
   that received the requests,
 - nothing says it is a program. A dotted name can be a program's own name, so these keep it a service:
-  - code declares it: a code service name or a name a code scan read for one (`aliases`), or a person merged it
-    into a service (`service_aliases`). A spec's upload label does not count: people name a spec after its domain.
+  - code declares it: a code service name or a name a code scan read for one (`aliases`).
+  - a person merged it into a service (`service_aliases`), unless another program the code knows (a gateway such as
+    nginx) wrote its rows: people merge a spec uploaded under its domain, and that domain is still where requests came
+    in. A spec's upload label alone does not count either.
   - its form is a service-discovery name: Kubernetes `<service>.<namespace>.svc[.<cluster domain>]`, Consul
     `<service>.service.consul`; or a reverse-DNS program name whose first label is a top-level domain
     (`com.acme.orders`, `org.acme.orders`). These two forms are narrow guesses, not a general rule.
@@ -57,30 +59,42 @@ def is_ip(name: str) -> bool:
         return False
 
 
-def declared_names(inputs: MappingInputs) -> set[str]:
-    """Names code or a person declared as a service (both sides of a merge rule)."""
-    names: set[str] = set()
+def declared_names(inputs: MappingInputs) -> tuple[set[str], set[str], dict[str, str]]:
+    """(names code declares for a service, code service names, {name a person merged: the service it went into})."""
+    declared: set[str] = set()
+    services: set[str] = set()
     for code in inputs.codes():
-        names.update(api["service"]["name"] for api in (code.code_inventory or {}).get("apis") or [])
+        services.update(api["service"]["name"] for api in (code.code_inventory or {}).get("apis") or [])
         for node in ((code.code_flow or {}).get("nodes") or {}).values():
             if node.get("kind") == "service":
-                names.add(node["name"])
-                names.update(other["name"] for other in node.get("aliases") or [])
-    for alias in inputs.settings.get("service_aliases") or []:
-        names.update((alias["alias"], alias["service"]))
-    return names
+                services.add(node["name"])
+                declared.update(other["name"] for other in node.get("aliases") or [])
+    declared |= services
+    merged = {alias["alias"]: alias["service"] for alias in inputs.settings.get("service_aliases") or []}
+    declared |= set(merged.values())
+    return declared, services, merged
 
 
-def entry_hosts(log_flow: Json | None, declared: set[str] = frozenset()) -> dict[str, str]:
-    """{request host: the one machine that wrote its rows}."""
+def entry_hosts(log_flow: Json | None, declared: set[str] = frozenset(), code_services: set[str] = frozenset(),
+                merged: dict[str, str] | None = None) -> dict[str, str]:
+    """{request host: the one machine that wrote its rows}.
+
+    A name a person merged into a service stays that service, unless another program the code knows (a gateway such
+    as nginx) wrote its rows: then the rule was about a spec uploaded under the domain, and the log rows are still the
+    requests that gateway received."""
+    merged = merged or {}
     found = {}
     for service in (log_flow or {}).get("sade.services") or []:
         name, writers = service.get("sade.service"), service.get("hosts") or []
         if not (isinstance(name, str) and is_address(name) and len(set(writers)) == 1 and writers[0] != name):
             continue
-        if not is_ip(name) and (is_program_name(name) or name in declared):
-            continue
-        found[name] = writers[0]
+        writer = writers[0]
+        if not is_ip(name):
+            if is_program_name(name) or name in declared:
+                continue
+            if name in merged and not (writer in code_services and writer != merged[name]):
+                continue
+        found[name] = writer
     return found
 
 
@@ -90,7 +104,8 @@ def with_entry_hosts(inputs: MappingInputs) -> tuple[MappingInputs, dict[str, st
     Calls from clients keep the host as their target (client origins are counted per exact target), and so do the
     client rows of `sade.clients`; FlowBuilder draws them through a host node.
     """
-    hosts = entry_hosts(inputs.log_flow, declared_names(inputs))
+    declared, services, merged = declared_names(inputs)
+    hosts = entry_hosts(inputs.log_flow, declared, services, merged)
     if not hosts:
         return inputs, hosts
     owner = lambda name: hosts.get(name, name)  # noqa: E731
