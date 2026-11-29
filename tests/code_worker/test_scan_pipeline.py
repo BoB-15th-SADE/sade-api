@@ -80,10 +80,10 @@ def test_spring_compose_scan_builds_three_contract_artifacts():
 
     inventory = artifacts["code_inventory.json"]
     flow = artifacts["code_flow.json"]
-    openapi = artifacts["OpenAPI/orders-service.json"]
+    openapi = artifacts["OpenAPI/orders.json"]
     api = inventory["apis"][0]
     assert (api["service"]["name"], api["method"], api["path"]) == (
-        "orders-service", "GET", "/orders/{id}"
+        "orders", "GET", "/orders/{id}"
     )
     assert api["fields"]["request"]["parameters"][0]["name"] == "id"
     assert api["code"]["file"] == "orders/src/main/java/shop/OrderController.java"
@@ -686,8 +686,8 @@ def _feign_url_flow(annotation: str, *, caller_config: str = "", compose_env: st
 def test_feign_annotation_url_resolves_default_and_compose_override():
     annotation = '@FeignClient(name="target-service", url="${TARGET_URL:http://router:8765}")'
     for compose_env, expected in (
-        ("", "router-service"),
-        ("    environment:\n      TARGET_URL: http://target:8081\n", "target-service"),
+        ("", "router"),
+        ("    environment:\n      TARGET_URL: http://target:8081\n", "target"),
     ):
         flow = _feign_url_flow(annotation, compose_env=compose_env)
         edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
@@ -707,7 +707,7 @@ def test_feign_configured_url_takes_precedence_over_name():
         ),
     )
     edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
-    assert flow["nodes"][edge["to"]]["name"] == "router-service"
+    assert flow["nodes"][edge["to"]]["name"] == "router"
     assert edge["basis"] == "configured_address"
     assert {source["file"] for source in edge["evidence"]} >= {
         "caller/src/main/resources/application.yml",
@@ -728,7 +728,7 @@ def test_feign_configured_url_uses_active_profile_override():
         compose_env="    environment:\n      SPRING_PROFILES_ACTIVE: ide\n",
     )
     edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
-    assert flow["nodes"][edge["to"]]["name"] == "target-service"
+    assert flow["nodes"][edge["to"]]["name"] == "target"
 
 
 def test_feign_annotation_url_takes_precedence_over_configured_url():
@@ -740,7 +740,7 @@ def test_feign_annotation_url_takes_precedence_over_configured_url():
         ),
     )
     edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
-    assert flow["nodes"][edge["to"]]["name"] == "router-service"
+    assert flow["nodes"][edge["to"]]["name"] == "router"
 
 
 @pytest.mark.parametrize("annotation,caller_config", [

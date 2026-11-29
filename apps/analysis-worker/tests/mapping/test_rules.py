@@ -1778,3 +1778,43 @@ def test_4_rows_the_inventory_hides_are_still_stored_with_their_marks():
     edge = {e["id"]: e for e in flow["edges"]}["svc:customer->ext:files.example.net#http"]
     assert [a["to_api"] for a in edge["apis"]] == [key]
     assert "sade.gateway_probe" not in json.loads(inventory_row("run-1", apis(inv)["customer:GET:/me"])[-1])
+
+
+def _service_of(inv, name):
+    return next((s for s in inv["sade.services"] if s["sade.service"] == name), None)
+
+
+
+
+# ---- names the code scan read (Compose key, container_name, OTEL_SERVICE_NAME, app name) ----------------
+
+def _named_flow(service, *names, kind="container_name"):
+    node = {"kind": "service", "name": service, "evidence": [{"file": "docker-compose.yml", "line": 1}],
+            "aliases": [{"name": n, "kind": kind} for n in names]}
+    return {"nodes": {"service_" + service: node}, "edges": []}
+
+
+def test_2_a_log_under_a_declared_container_name_joins_with_only_two_apis():
+    # Too few shared APIs for the automatic merge by APIs; the Compose file says the container is this service.
+    code = inventory(code_api("payment", "POST", "/payments"), code_api("payment", "GET", "/payments/{id}"))
+    inv, flow = run(code_inventory=code, code_flow=_named_flow("payment", "shop-payment-1"),
+                    log_inventory=logs(log_api("shop-payment-1", "POST", "/payments")))
+    assert _service_of(inv, "shop-payment-1") is None
+    assert apis(inv)["payment:POST:/payments"]["sade.usage"]["calls"] == 1
+    assert _service_of(inv, "payment")["sade.auto_aliases"] == [
+        {"alias": "shop-payment-1", "source": "code", "kind": "container_name"}]
+    assert {n["id"] for n in flow["nodes"] if n["id"].startswith("svc:")} == {"svc:payment"}
+
+
+def test_2_a_name_two_code_services_declare_joins_neither():
+    code = inventory(code_api("orders", "GET", "/orders"), code_api("users", "GET", "/users"))
+    flow = {"nodes": {**_named_flow("orders", "app")["nodes"], **_named_flow("users", "app")["nodes"]}, "edges": []}
+    inv, _ = run(code_inventory=code, code_flow=flow, log_inventory=logs(log_api("app", "GET", "/orders")))
+    assert _service_of(inv, "app") is not None
+    assert all("sade.auto_aliases" not in s for s in inv["sade.services"])
+
+
+def test_2_a_declared_name_unused_by_specs_and_logs_is_not_listed():
+    code = inventory(code_api("payment", "POST", "/payments"))
+    inv, _ = run(code_inventory=code, code_flow=_named_flow("payment", "payment-1"))
+    assert "sade.auto_aliases" not in _service_of(inv, "payment")

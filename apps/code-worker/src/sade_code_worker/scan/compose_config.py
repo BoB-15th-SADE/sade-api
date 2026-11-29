@@ -26,6 +26,8 @@ class ComposeService:
     ports: list[tuple[int | None, int]]
     depends_on: set[str]
     profiles: set[str]
+    container_name: str | None = None
+    hostname: str | None = None
 
 
 @dataclass
@@ -158,5 +160,7 @@ def analyze_compose(files: dict[str, str]) -> ComposeIndex:
                     ports=_ports(spec.get("ports")),
                     depends_on=set(spec.get("depends_on") or []),
                     profiles=set(_as_list(spec.get("profiles"))),
+                    container_name=spec.get("container_name") if isinstance(spec.get("container_name"), str) else None,
+                    hostname=spec.get("hostname") if isinstance(spec.get("hostname"), str) else None,
                 )
     return index

@@ -1,5 +1,7 @@
 """Entry point: team-schema inputs in, result_inventory and result_flow out. No DB, no network."""
 
+import dataclasses
+
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .flow import FlowBuilder
@@ -67,6 +69,38 @@ def _service_names(inputs: MappingInputs) -> tuple[ServiceNames, set[str]]:
     return names, external
 
 
+def _with_aliases(inputs: MappingInputs, extra: list[Json]) -> MappingInputs:
+    if not extra:
+        return inputs
+    settings = {**inputs.settings, "service_aliases": [*(inputs.settings.get("service_aliases") or []), *extra]}
+    return dataclasses.replace(inputs, settings=settings)
+
+
+def _code_aliases(inputs: MappingInputs) -> list[Json]:
+    """Names a code scan read for one of its services (Compose key, container_name, OTEL_SERVICE_NAME, app name):
+    a spec or log under such a name is that service. A name two code services claim, a name that is itself a code
+    service, and names in a person's merge rule are left alone. APIs that look alike are never a reason to merge:
+    they stay a suggestion (`sade.alias_suggestions`)."""
+    settled = {name for a in inputs.settings.get("service_aliases") or [] for name in (a["alias"], a["service"])}
+    services, claims = set(), {}
+    for code in inputs.codes():
+        for node in ((code.code_flow or {}).get("nodes") or {}).values():
+            if node.get("kind") != "service":
+                continue
+            services.add(node["name"])
+            for other in node.get("aliases") or []:
+                claims.setdefault(other["name"], {}).setdefault(node["name"], other["kind"])
+    found = []
+    for alias, owners in sorted(claims.items()):
+        if len(owners) != 1 or alias in services or alias in settled:
+            continue
+        (service, kind), = owners.items()
+        if service in settled:
+            continue
+        found.append({"alias": alias, "service": service, "kind": kind})
+    return found
+
+
 def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath | None = None,
                   *, origin_address_sink: OriginAddressSink | None = None) -> tuple[Json, Json]:
     """Returns (result_inventory, result_flow) as dicts.
@@ -78,6 +112,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     `origin_address_sink` receives classified address counts outside the graph JSON.
     Discard its run-local rows if building fails; no database writes belong in this callback.
     """
+    declared = _code_aliases(inputs)
+    inputs = _with_aliases(inputs, [{"alias": a["alias"], "service": a["service"]} for a in declared])
     names, external = _service_names(inputs)
     rewrites = [LogPathRewriter.build(inputs.settings, code.code_flow, names.group) for code in inputs.codes()]
     rewriter = LogPathRewriter.build(inputs.settings, None, names.group)
@@ -97,6 +133,14 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
                                external_targets=external)
     log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     inventory = builder.build()
+    merged: dict[str, list[Json]] = {}
+    for item in declared:
+        if names.written(item["alias"], "spec") or names.written(item["alias"], "log"):
+            merged.setdefault(names.display(item["service"]), []).append(
+                {"alias": item["alias"], "source": "code", "kind": item["kind"]})
+    for service in inventory["sade.services"]:
+        if service["sade.service"] in merged:
+            service["sade.auto_aliases"] = merged[service["sade.service"]]
     from .priority import normalize_priority
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
