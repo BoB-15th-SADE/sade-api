@@ -6,7 +6,7 @@ The **Run Akto DAST** tab executes the supported YAML files bundled under
 definitions are not treated as tests.
 
 The backend lists all 48 bundled YAML files at `GET /api/v1/red-checks/akto/catalog`.
-Currently 36 can execute. The other 12 report why they cannot run (unsupported
+Currently 39 can execute. The other 9 report why they cannot run (unsupported
 operators, variables, request shapes, or redirect-following). The test page
 selects one executable template, one registered local QA environment and API,
 and a test role. `POST /api/v1/red-checks/akto/runs` takes
