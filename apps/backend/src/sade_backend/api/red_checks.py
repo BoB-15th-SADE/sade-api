@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from sade_backend.services import red_checks
+from sade_backend.services import akto_dast, red_checks
 
 router = APIRouter(prefix="/red-checks", tags=["red-checks"])
 fixture = APIRouter(include_in_schema=False)
@@ -83,6 +83,30 @@ class RedCheckHistory(BaseModel):
 def list_contracts(response: Response):
     response.headers.update(NO_STORE)
     return red_checks.catalog()
+
+
+@router.get("/akto/catalog", include_in_schema=False)
+def list_akto_templates(response: Response):
+    response.headers.update(NO_STORE)
+    return akto_dast.catalog()
+
+
+@router.post("/akto/runs", include_in_schema=False)
+def run_akto_template(body: akto_dast.AktoRunInput, response: Response):
+    response.headers.update(NO_STORE)
+    return akto_dast.run(body)
+
+
+@router.get("/akto/runs", include_in_schema=False)
+def list_akto_runs(response: Response, limit: Annotated[int, Query(ge=1, le=100)] = 20):
+    response.headers.update(NO_STORE)
+    return akto_dast.list_runs(limit)
+
+
+@router.get("/akto/runs/{run_id}", include_in_schema=False)
+def get_akto_run(run_id: UUID, response: Response):
+    response.headers.update(NO_STORE)
+    return akto_dast.get_run(run_id)
 
 
 @router.post("/runs", response_model=RedCheckRun)
