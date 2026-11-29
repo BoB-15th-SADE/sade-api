@@ -54,9 +54,18 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
         return services[owner].name if owner is not None else next(iter(by_name), "service")
 
     tracer = _DatabaseFlowTracer(adapter)
-    for entry, func, service, wrapper, hooks in starts:
+    # A handler can serve a literal collection route and another mount which supplies parent parameters.
+    params_by_handler = {}
+    for entry, func, service, _, _, framework in starts:
+        if framework == "express" and func is not None:
+            params_by_handler.setdefault((service, func.file.rel, func.node.id), set()).update(
+                re.findall(r"\{(\w+)\}", entry["path"]))
+    for entry, func, service, wrapper, hooks, framework in starts:
         if func is not None:
-            tracer.trace(entry, func, service, wrapper, hooks)
+            absent = ()
+            if framework == "express" and re.fullmatch(r"/[\w./-]*", entry["path"]):
+                absent = params_by_handler[(service, func.file.rel, func.node.id)]
+            tracer.trace(entry, func, service, wrapper, hooks, absent)
     tracer.orphan_sites(files, service_of)
     # Function diagnostics refer to source locations shared by all API callers.
     seen_issues = set()

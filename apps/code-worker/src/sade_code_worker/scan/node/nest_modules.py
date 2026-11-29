@@ -11,7 +11,7 @@ that cannot be read, controllers it does not reach are APPLICATION_SCAN_UNRESOLV
 
 from dataclasses import dataclass, field
 
-from sade_code_worker.scan.node.engine.node_eval import ArrV, ClassV, Ctx, ObjV
+from sade_code_worker.scan.node.engine.node_eval import ArrV, ClassV, Ctx, ExtV, NestAppV, ObjV
 from sade_code_worker.scan.node.engine.node_index import CLASS_TYPES, line_of, text
 from sade_code_worker.scan.node.engine.node_schema import decorator_parts, decorators_of
 
@@ -26,6 +26,8 @@ class Application:
     controllers: dict[tuple[str, str], list[str]] = field(default_factory=dict)  # (file, class) -> conditions
     complete: bool = True
     problems: list[str] = field(default_factory=list)
+    instance: NestAppV | None = None
+    module_files: set[str] = field(default_factory=set)
 
 
 class ModuleGraph:
@@ -39,29 +41,20 @@ class ModuleGraph:
 
     def applications(self) -> list[Application]:
         result = []
-        for rel in sorted(self.ix.files):
-            f = self.ix.files[rel]
-            if b"NestFactory" not in f.src:
+        started_packages = {self.ix.package_of(app.site) for app in self.ev.started_nest_apps}
+        for instance in self.ev.nest_apps:
+            rel, line = instance.ctx.file.rel, line_of(instance.node)
+            if self.ix.package_of(instance.site) in started_packages and instance not in self.ev.started_nest_apps:
                 continue
-            stack = [f.root]
-            while stack:
-                node = stack.pop()
-                stack.extend(node.named_children)
-                if node.type != "call_expression":
-                    continue
-                fn = node.child_by_field_name("function")
-                if fn is None or text(fn, f.src).replace(" ", "") not in {"NestFactory.create"}:
-                    continue
-                args = self.ev.args_of(node)
-                app = Application(rel, line_of(node), None)
-                root = self._val(args[0], f) if args else None
-                if isinstance(root, ClassV):
-                    app.module = root.name
-                    self._walk(root, [], app, set())
-                else:
-                    app.complete = False
-                    app.problems.append(f"{rel}:{line_of(node)}: root module of NestFactory.create is not statically known")
-                result.append(app)
+            app = Application(rel, line, None, instance=instance)
+            if isinstance(instance.module, ClassV):
+                app.module = instance.module.name
+                self.ev.begin_unit()
+                self._walk(instance.module, list(instance.ctx.conditions), app, set())
+            else:
+                app.complete = False
+                app.problems.append(f"{rel}:{line}: root module of NestFactory.create is not statically known")
+            result.append(app)
         return result
 
     def _module_object(self, cls: ClassV):
@@ -76,6 +69,7 @@ class ModuleGraph:
         if key in seen or len(seen) > 2000:
             return
         seen.add(key)
+        app.module_files.add(cls.file.rel)
         obj, node = self._module_object(cls)
         if obj is None:
             if node is not None:
@@ -190,18 +184,28 @@ class ModuleGraph:
 
 
 def controller_classes(adapter) -> set[tuple[str, str]]:
-    """Every class decorated @Controller in the scanned sources: (file, class name)."""
+    """Classes decorated by the Controller imported from @nestjs/common."""
     found = set()
     for rel in sorted(adapter.ix.files):
         f = adapter.ix.files[rel]
-        if b"@Controller" not in f.src:
+        if b"@" not in f.src:
             continue
         stack = [f.root]
         while stack:
             node = stack.pop()
             stack.extend(node.named_children)
-            if node.type in CLASS_TYPES and any(decorator_parts(d, f.src)[0] == "Controller" for d in decorators_of(node)):
-                name = node.child_by_field_name("name")
-                if name is not None:
+            if node.type not in CLASS_TYPES or (name := node.child_by_field_name("name")) is None:
+                continue
+            for decorator in decorators_of(node):
+                expr = next(iter(decorator.named_children), None)
+                if expr is None or expr.type != "call_expression":
+                    continue
+                callee = expr.child_by_field_name("function")
+                if callee is None or callee.type not in ("identifier", "member_expression"):
+                    continue
+                adapter.ev.begin_unit()
+                binding = adapter.ev.deref(adapter.ev.ev(callee, Ctx(f, {})))
+                if isinstance(binding, ExtV) and binding.module == "@nestjs/common" and binding.path == ("Controller",):
                     found.add((rel, text(name, f.src)))
+                    break
     return found

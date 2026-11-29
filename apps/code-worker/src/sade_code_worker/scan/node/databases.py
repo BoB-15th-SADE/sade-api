@@ -29,7 +29,7 @@ TYPEORM_TYPES = {"postgres": "postgresql", "mysql": "mysql", "mariadb": "mariadb
 KNEX_CLIENTS = {"pg": "postgresql", "postgres": "postgresql", "postgresql": "postgresql", "mysql": "mysql",
                 "mysql2": "mysql", "sqlite3": "sqlite", "better-sqlite3": "sqlite", "mssql": "sqlserver",
                 "oracledb": "oracle"}
-CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"),
+CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"), "mongodb": ("mongodb", "mongodb"),
            "typeorm": ("typeorm", None), "@nestjs/typeorm": ("typeorm", None),
            "sequelize": ("sequelize", None), "sequelize-typescript": ("sequelize", None),
            "knex": ("knex", None), "pg": ("pg", "postgresql"), "mysql2": ("mysql2", "mysql"),
@@ -37,7 +37,7 @@ CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose",
            "postgres": ("postgres", "postgresql"), "ioredis": ("redis", "redis"), "redis": ("redis", "redis")}
 CONNECTION_MODULES = frozenset(CLIENTS)
 CONSTRUCTORS = {"connect", "forRoot", "DataSource", "createConnection", "Sequelize", "knex", "Knex", "Pool",
-                "Client", "createPool", "initialize", "postgres", "sql", "Redis", "createClient"}
+                "Client", "createPool", "initialize", "postgres", "sql", "Redis", "createClient", "MongoClient"}
 
 
 @dataclass
@@ -192,6 +192,8 @@ class DatabaseFinder:
         except Exception:
             first = None
         library, system = CLIENTS[module]
+        if library == "mongodb" and last != "MongoClient":
+            return None
         if library == "mongoose" and last not in ("connect", "forRoot", "createConnection"):
             return None
         if library == "typeorm" and last not in ("forRoot", "DataSource", "createConnection"):

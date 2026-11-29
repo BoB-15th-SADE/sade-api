@@ -296,6 +296,11 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
                     "access": confirmed,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
                     "language": language, "framework": op.get("framework") or "express"}}
+    if op.get("request_versions"):
+        api["code"]["request_versions"] = op["request_versions"]
+        if any(v["state"] == "unresolved" for v in op["request_versions"]):
+            issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/code/request_versions",
+                           "detail": "Nest request version or selector cannot be established from source"})
     if auth_evidence := op.get("auth_evidence"):
         api["code"]["auth_evidence"] = auth_evidence
     if evidence := op.get("response_evidence"):

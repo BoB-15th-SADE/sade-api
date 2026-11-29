@@ -789,8 +789,12 @@ export interface components {
       /** Owner Candidates */
       owner_candidates: components["schemas"]["CodeOwnerCandidate"][];
       privacy_taint: components["schemas"]["PrivacyTaint"] | null;
+      /** Registration Chains */
+      registration_chains: components["schemas"]["RegistrationChain"][];
       /** Repo */
       repo: string;
+      /** Request Versions */
+      request_versions: components["schemas"]["RequestVersion"][];
       /** Scan Id */
       scan_id: string;
       /** Url */
@@ -974,6 +978,8 @@ export interface components {
       tables: components["schemas"]["ImpactTable"][];
       /** Unresolved Databases */
       unresolved_databases?: components["schemas"]["ImpactUnresolvedDatabase"][];
+      /** Unresolved Http Calls */
+      unresolved_http_calls?: components["schemas"]["ImpactUnresolvedHttp"][];
       /** Upstream */
       upstream: components["schemas"]["ImpactStep"][];
     };
@@ -1762,6 +1768,8 @@ export interface components {
     };
     /** DbAccess */
     DbAccess: {
+      /** Conditional Call */
+      conditional_call?: boolean | null;
       /** Database */
       database: string | null;
       /** Entity Type */
@@ -2395,6 +2403,15 @@ export interface components {
       count: number;
       /** Evidence */
       evidence: components["schemas"]["UnresolvedDbEvidence"][];
+      /** Parent */
+      parent: string;
+    };
+    /** ImpactUnresolvedHttp */
+    ImpactUnresolvedHttp: {
+      /** Count */
+      count: number;
+      /** Evidence */
+      evidence: components["schemas"]["UnresolvedHttpEvidence"][];
       /** Parent */
       parent: string;
     };
@@ -3205,6 +3222,29 @@ export interface components {
       /** Unidentified Apis */
       unidentified_apis: number;
     };
+    /** RegistrationChain */
+    RegistrationChain: {
+      /** Commit */
+      commit: string | null;
+      /** Repo */
+      repo: string | null;
+      /** Sites */
+      sites: components["schemas"]["RegistrationSite"][];
+    };
+    /** RegistrationSite */
+    RegistrationSite: {
+      /** Condition */
+      condition?: string | null;
+      /** File */
+      file: string;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "application" | "controller" | "mount" | "declaration" | "handler";
+      /** Line */
+      line: number;
+    };
     /** RepoView */
     RepoView: {
       /** Commit */
@@ -3239,6 +3279,31 @@ export interface components {
       name: string;
       /** Private */
       private?: boolean | null;
+    };
+    /** RequestVersion */
+    RequestVersion: {
+      /** File */
+      file: string;
+      /** Handler */
+      handler: string;
+      /** Header */
+      header?: string | null;
+      /** Key */
+      key?: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "header" | "media_type";
+      /** Line */
+      line: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "exact" | "neutral" | "unresolved";
+      /** Value */
+      value?: string | null;
     };
     /** ReviewView */
     ReviewView: {
@@ -4203,6 +4268,8 @@ export interface components {
       evidence?: components["schemas"]["UnresolvedDbEvidence"][];
       /** From */
       from: string;
+      /** Http Evidence */
+      http_evidence?: components["schemas"]["UnresolvedHttpEvidence"][];
       /**
        * Kind
        * @enum {string}
@@ -4234,6 +4301,34 @@ export interface components {
       scan_id?: string | null;
       /** Tables */
       tables: string[];
+    };
+    /** UnresolvedHttpEvidence */
+    UnresolvedHttpEvidence: {
+      /** Api Key */
+      api_key?: string | null;
+      /**
+       * Conditional Call
+       * @default false
+       */
+      conditional_call?: boolean;
+      /** Count */
+      count: number;
+      /** File */
+      file?: string | null;
+      /** Http Method */
+      http_method?: string | null;
+      /** Http Path */
+      http_path?: string | null;
+      /** Library */
+      library?: string | null;
+      /** Line */
+      line?: number | null;
+      /** Method */
+      method?: string | null;
+      /** Path */
+      path?: string | null;
+      /** Scan Id */
+      scan_id?: string | null;
     };
     /** Usage */
     Usage: {

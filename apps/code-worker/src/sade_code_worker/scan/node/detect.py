@@ -14,12 +14,12 @@ from pathlib import PurePosixPath
 
 from sade_code_worker import node_sources
 
-SUPPORTED = {"express": "express", "@nestjs/core": "nestjs", "@nestjs/common": "nestjs", "fastify": "fastify"}
+SUPPORTED = {"express": "express", "routing-controllers": "express", "@nestjs/core": "nestjs", "@nestjs/common": "nestjs", "fastify": "fastify"}
 UNSUPPORTED = {
     "koa": "Koa", "@koa/router": "Koa", "koa-router": "Koa", "@hapi/hapi": "hapi",
     "hapi": "hapi", "restify": "restify", "hono": "Hono", "polka": "Polka", "micro": "micro", "elysia": "Elysia",
     "h3": "h3", "@feathersjs/feathers": "Feathers", "@loopback/rest": "LoopBack", "sails": "Sails",
-    "@adonisjs/core": "AdonisJS", "routing-controllers": "routing-controllers", "tsoa": "tsoa",
+    "@adonisjs/core": "AdonisJS", "tsoa": "tsoa",
     "@apollo/server": "GraphQL (Apollo)", "apollo-server": "GraphQL (Apollo)",
     "apollo-server-express": "GraphQL (Apollo)", "graphql-yoga": "GraphQL (Yoga)", "@nestjs/graphql": "NestJS GraphQL",
     "@nestjs/microservices": "NestJS microservices (@MessagePattern / @EventPattern)",

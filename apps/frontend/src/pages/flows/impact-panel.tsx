@@ -55,13 +55,19 @@ function step(s: ImpactStep, t: T) {
 export function ImpactSummary({ data, title, onClose, wide = false }: { data: ApiImpact; title: string; onClose?: () => void; wide?: boolean }) {
   const t = useT(), [extra, setExtra] = useState(false);
   const pending = data.unresolved_databases ?? [];
-  const root = data.upstream.find(s => s.depth === 1)?.parent ?? data.downstream.find(s => s.depth === 1)?.parent ?? data.tables[0]?.parent ?? pending[0]?.parent ?? '';
+  const pendingHttp = data.unresolved_http_calls ?? [];
+  const root = data.upstream.find(s => s.depth === 1)?.parent ?? data.downstream.find(s => s.depth === 1)?.parent ?? data.tables[0]?.parent ?? pending[0]?.parent ?? pendingHttp[0]?.parent ?? '';
   const name = (s: { node: string; node_kind: string }) => s.node_kind === 'clients' ? t(KIND.clients) : s.node;
   const tables = (parent: string, level: number) => data.tables.filter(x => x.parent === parent).map((x: Table) =>
     <Row key={'t' + x.edge + x.table} level={level} name={x.table ?? x.store} sub={x.store + (x.operation ? ', ' + t(OPERATION[x.operation]) : '')} labels={x.labels} tag={source(x.evidence, t)} />);
   const unresolved = (parent: string, level: number) => pending.filter(row => row.parent === parent).map(row =>
     <Row key={'db-unresolved:' + parent} level={level} name={t('Unresolved database')}
       sub={t('{n} unresolved code relationships', { n: row.count })} labels={[]} tag={t('In source code')} />);
+  const httpCalls = (parent: string, level: number) => pendingHttp.filter(row => row.parent === parent).flatMap(row =>
+    row.evidence.map((e, index) => <Row key={`http:${parent}:${index}`} level={level}
+      name={[e.library, e.http_method, e.http_path].filter(Boolean).join(' ') || 'HTTP'}
+      sub={[t('HTTP destination unconfirmed'), e.file && [e.file, e.line].filter(Boolean).join(':')].filter(Boolean).join(' · ')}
+      labels={[]} tag={e.conditional_call ? t('Conditional call candidate') : t('In source code')} />));
   const stats = [
     { label: 'Incoming paths', n: data.upstream.length },
     { label: 'Outgoing paths', n: data.downstream.length },
@@ -85,12 +91,13 @@ export function ImpactSummary({ data, title, onClose, wide = false }: { data: Ap
     </section>
     <section className={wide ? 'px-5 py-3' : 'border-t px-5 py-3'}>
       <h4 className="m-0 mb-1 font-semibold">{t('Outgoing paths')}</h4>
-      {data.downstream.length || data.tables.length || pending.length ? <ul className="m-0 list-none p-0">
+      {data.downstream.length || data.tables.length || pending.length || pendingHttp.length ? <ul className="m-0 list-none p-0">
         {ordered(data.downstream, root).flatMap(({ item: s, level }) => [
           <Row key={'d' + s.edge + s.key} level={level} name={name(s)} sub={step(s, t)} labels={s.request_labels} tag={source(s.evidence, t)} />,
-          ...tables(s.key, level + 1), ...unresolved(s.key, level + 1)])}
+          ...tables(s.key, level + 1), ...unresolved(s.key, level + 1), ...httpCalls(s.key, level + 1)])}
         {tables(root, 0)}
         {unresolved(root, 0)}
+        {httpCalls(root, 0)}
       </ul> : <p className="m-0 text-[13px] text-muted-foreground">{t('No call or data store found')}</p>}
     </section>
     {data.service_level.length > 0 && <section className={wide ? 'col-span-full border-t px-5 py-3' : 'border-t px-5 py-3'}>

@@ -742,9 +742,23 @@
               }
             ]
           },
+          "registration_chains": {
+            "items": {
+              "$ref": "#/components/schemas/RegistrationChain"
+            },
+            "title": "Registration Chains",
+            "type": "array"
+          },
           "repo": {
             "title": "Repo",
             "type": "string"
+          },
+          "request_versions": {
+            "items": {
+              "$ref": "#/components/schemas/RequestVersion"
+            },
+            "title": "Request Versions",
+            "type": "array"
           },
           "scan_id": {
             "title": "Scan Id",
@@ -775,6 +789,8 @@
           "last_change",
           "access",
           "db_access",
+          "request_versions",
+          "registration_chains",
           "library",
           "build_status",
           "environments",
@@ -1339,6 +1355,13 @@
               "$ref": "#/components/schemas/ImpactUnresolvedDatabase"
             },
             "title": "Unresolved Databases",
+            "type": "array"
+          },
+          "unresolved_http_calls": {
+            "items": {
+              "$ref": "#/components/schemas/ImpactUnresolvedHttp"
+            },
+            "title": "Unresolved Http Calls",
             "type": "array"
           },
           "upstream": {
@@ -3717,6 +3740,17 @@
       },
       "DbAccess": {
         "properties": {
+          "conditional_call": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditional Call"
+          },
           "database": {
             "anyOf": [
               {
@@ -5760,6 +5794,32 @@
           "evidence"
         ],
         "title": "ImpactUnresolvedDatabase",
+        "type": "object"
+      },
+      "ImpactUnresolvedHttp": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedHttpEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "parent": {
+            "title": "Parent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent",
+          "count",
+          "evidence"
+        ],
+        "title": "ImpactUnresolvedHttp",
         "type": "object"
       },
       "InputState": {
@@ -8306,6 +8366,87 @@
         "title": "ReachTable",
         "type": "object"
       },
+      "RegistrationChain": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/RegistrationSite"
+            },
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "repo",
+          "commit",
+          "sites"
+        ],
+        "title": "RegistrationChain",
+        "type": "object"
+      },
+      "RegistrationSite": {
+        "properties": {
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "application",
+              "controller",
+              "mount",
+              "declaration",
+              "handler"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "file",
+          "line"
+        ],
+        "title": "RegistrationSite",
+        "type": "object"
+      },
       "RepoView": {
         "additionalProperties": true,
         "properties": {
@@ -8425,6 +8566,81 @@
           "branches_truncated"
         ],
         "title": "RepositoryView",
+        "type": "object"
+      },
+      "RequestVersion": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "handler": {
+            "title": "Handler",
+            "type": "string"
+          },
+          "header": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "kind": {
+            "enum": [
+              "header",
+              "media_type"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "exact",
+              "neutral",
+              "unresolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "state",
+          "file",
+          "line",
+          "handler"
+        ],
+        "title": "RequestVersion",
         "type": "object"
       },
       "ReviewView": {
@@ -11540,6 +11756,13 @@
             "title": "From",
             "type": "string"
           },
+          "http_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedHttpEvidence"
+            },
+            "title": "Http Evidence",
+            "type": "array"
+          },
           "kind": {
             "enum": [
               "http",
@@ -11680,6 +11903,123 @@
           "count"
         ],
         "title": "UnresolvedDbEvidence",
+        "type": "object"
+      },
+      "UnresolvedHttpEvidence": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "conditional_call": {
+            "default": false,
+            "title": "Conditional Call",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "http_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Method"
+          },
+          "http_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Path"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "UnresolvedHttpEvidence",
         "type": "object"
       },
       "Usage": {

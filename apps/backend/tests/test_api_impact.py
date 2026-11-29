@@ -53,6 +53,23 @@ def test_unresolved_db_evidence_only_follows_the_selected_api_and_its_callees():
     ]
 
 
+def test_unresolved_http_exposes_only_calls_owned_by_the_selected_api_and_its_callees():
+    orders = {"api_key": "order-service:POST:/api/orders", "count": 2, "library": "contentful",
+              "file": "catalogue.ts", "line": 21, "conditional_call": True}
+    sibling = {**orders, "api_key": "order-service:GET:/api/orders"}
+    payments = {**orders, "api_key": "payment-service:POST:/api/payments", "count": 1}
+    graph = flows.Graph(nodes=GRAPH.nodes, edges=GRAPH.edges, unresolved=[
+        {"from": "svc:order-service", "kind": "http", "http_evidence": [orders, sibling]},
+        {"from": "svc:payment-service", "kind": "http", "http_evidence": [payments]},
+        {"from": "svc:order-service", "kind": "http", "count": 7},
+    ])
+    result = impact.impact(graph, orders["api_key"], "order-service")
+    assert result["unresolved_http_calls"] == [
+        {"parent": orders["api_key"], "count": 2, "evidence": [orders]},
+        {"parent": payments["api_key"], "count": 1, "evidence": [payments]},
+    ]
+
+
 def test_the_endpoint_reads_the_selected_run(conn, client):
     run = "impact-test-" + uuid4().hex
     insert_run(conn, run, fake_apis(), fake_services(), latest=False, flow=fake_flow())

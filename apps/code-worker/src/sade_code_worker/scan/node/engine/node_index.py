@@ -7,11 +7,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import hashlib
 import json
+import posixpath
 import re
 
 import tree_sitter as ts
 import tree_sitter_javascript as tsjs
 import tree_sitter_typescript as tsts
+from sade_code_worker.node_sources import launch_targets
 from .source_io import read_bytes, to_utf8
 
 LANGUAGES = {'js': ts.Language(tsjs.language()), 'ts': ts.Language(tsts.language_typescript()),
@@ -229,10 +231,11 @@ def pattern_names(pattern, src, path=()):
 
 
 class NodeIndex:
-    def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None):
+    def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None, entry_files=()):
         self.root = Path(root).resolve()
         self.include_tests = include_tests
         self.source_encoding = source_encoding    # --source-encoding: forced decoding of JS/TS sources
+        self.entry_files = set(entry_files)
         self.excluded = set(EXCLUDED_DIRS) | set(exclude_dirs or [])
         self.files = {}               # rel -> NodeFile
         self.manifest = {}
@@ -240,6 +243,7 @@ class NodeIndex:
         self.packages = {}            # dir rel ('.' for root) -> package.json dict
         self.tsconfigs = {}           # dir rel -> {'baseUrl': dir rel, 'paths': {...}}
         self.nest_projects = {}       # root rel -> {'name', 'type', 'sourceRoot'}
+        self.nest_cli = {}
         self.other_files = {}         # rel -> bytes (schema.prisma, serverless.yml, ...)
         self._scope_cache = {}
         self._parsers = {k: ts.Parser(v) for k, v in LANGUAGES.items()}
@@ -288,11 +292,14 @@ class NodeIndex:
                     if data is None: continue
                     cfg = load_jsonc(p) or {}
                     base = Path(rel).parent.as_posix()
+                    self.nest_cli[base] = cfg
                     for pname, proj in (cfg.get('projects') or {}).items():
                         if isinstance(proj, dict) and proj.get('root'):
                             root_rel = (Path(base) / proj['root']).as_posix().lstrip('./') if base != '.' else proj['root'].strip('./')
                             self.nest_projects[root_rel.rstrip('/')] = {'name': pname, 'type': proj.get('type', 'application'),
-                                                                       'sourceRoot': proj.get('sourceRoot')}
+                                                                       'sourceRoot': proj.get('sourceRoot'),
+                                                                       'entryFile': proj.get('entryFile'),
+                                                                       'compilerOptions': proj.get('compilerOptions')}
                 elif name == 'project.json':
                     # Nx workspace project: an application root is a deployable service
                     rel, data = self._read(p)
@@ -302,13 +309,18 @@ class NodeIndex:
                     except ValueError:
                         cfg = {}
                     base = Path(rel).parent.as_posix()
-                    if isinstance(cfg, dict) and base != '.' and cfg.get('projectType') in ('application', 'library'):
+                    if isinstance(cfg, dict) and cfg.get('projectType') in ('application', 'library'):
+                        targets = cfg.get('targets')
+                        build = targets.get('build') if isinstance(targets, dict) else None
+                        options = build.get('options') if isinstance(build, dict) else None
                         self.nest_projects.setdefault(base, {'name': cfg.get('name') or base.rsplit('/', 1)[-1],
-                                                             'type': cfg['projectType'], 'sourceRoot': cfg.get('sourceRoot')})
+                                                             'type': cfg['projectType'], 'sourceRoot': cfg.get('sourceRoot'),
+                                                             'entryFile': options.get('main') if isinstance(options, dict) else None,
+                                                             'entryAtPackageRoot': True})
                 elif name.endswith('.prisma') or name in ('serverless.yml', 'serverless.yaml', 'template.yaml', 'template.yml'):
                     rel, data = self._read(p)
                     if data is not None: self.other_files[rel] = data
-                elif p.suffix in SOURCE_EXT or name.endswith('.d.ts'):
+                elif p.suffix in SOURCE_EXT or p.relative_to(self.root).as_posix() in self.entry_files:
                     if not self.include_tests and TEST_FILE.search(name): continue
                     if CONFIG_FILE.match(name): continue
                     sources.append(p)
@@ -328,7 +340,7 @@ class NodeIndex:
             if len(data) > 40_000 and data.count(b'\n') < len(data) / 600:
                 self.diagnostics.append({'code': 'FILE_SKIPPED_MINIFIED', 'file': rel, 'message': 'Minified source was not parsed.'})
                 continue
-            lang = 'ts' if p.name.endswith('.d.ts') else SOURCE_EXT.get(p.suffix, 'ts')
+            lang = SOURCE_EXT.get(p.suffix, 'js')
             tree = self._parsers[lang].parse(data)
             f = NodeFile(rel, p, data, lang, tree)
             if tree.root_node.has_error and lang == 'js':
@@ -500,6 +512,21 @@ class NodeIndex:
         if isinstance(opts.get('paths'), dict):
             out['paths'] = opts['paths']
             out['pathsBase'] = out.get('baseUrl') or path.parent.resolve()
+        for option in ('rootDir', 'outDir'):
+            if isinstance(opts.get(option), str):
+                out[option] = (path.parent / opts[option]).resolve()
+        if 'outDir' in out and 'rootDir' not in out and not opts.get('composite') and 'files' not in data:
+            include = data.get('include')
+            # Infer the compiler's common source directory only for a single complete source tree.
+            if isinstance(include, list) and len(include) == 1 and isinstance(include[0], str):
+                match = re.fullmatch(r'([\w./ -]+)/\*\*/\*', include[0])
+                if match:
+                    tree = (path.parent / match[1]).resolve()
+                    sources = [(self.root / rel).parent for rel in self.files
+                               if self.package_of(rel) == self.package_of(path.relative_to(self.root).as_posix())
+                               and rel.endswith(('.ts', '.tsx', '.cts', '.mts')) and not rel.endswith('.d.ts')]
+                    if sources and all(directory.is_relative_to(tree) for directory in sources) and tree in sources:
+                        out['rootDir'] = tree
         return out
 
     def manifest_paths(self):
@@ -513,16 +540,111 @@ class NodeIndex:
         return {}
 
     # ---------- module resolution ----------
-    def resolve_module(self, from_rel, spec):
+    def source_entry(self, directory, target, config=None):
+        if not isinstance(target, str) or not target or target.startswith(('-', '/', '~')) or '$' in target:
+            return None
+        base = self.root / directory / target
+        found = self._try_file(base)
+        if found:
+            return found
+        cfg = config if config is not None else self.tsconfig_for(posixpath.join(directory, 'package.json'))
+        if 'outDir' in cfg:
+            try:
+                within = base.resolve().relative_to(cfg['outDir'])
+            except ValueError:
+                return None
+            return self._try_file(cfg.get('rootDir', self.root / directory) / within)
+        # The standard Nest CLI build (without a project-specific rootDir/outDir).
+        if '@nestjs/core' in self.dependencies(directory):
+            rel = target.removeprefix('./')
+            if rel.startswith('dist/'):
+                src = (self.nest_cli.get(directory) or {}).get('sourceRoot', 'src')
+                if isinstance(src, str):
+                    return self._try_file(self.root / directory / src / rel.removeprefix('dist/'))
+        return None
+
+    def startup_entries(self):
+        """Return resolved executable entries and package entry modules for the supported Node frameworks."""
+        entries = {}
+        for directory, package in self.packages.items():
+            if not isinstance(package, dict):
+                continue
+            deps = self.dependencies(directory)
+            if not deps.intersection({'express', 'routing-controllers', '@nestjs/core'}):
+                continue
+            direct = {entry for target in launch_targets(package)
+                      if (entry := self.source_entry(directory, target))}
+            found = set(direct)
+            projects = [info for root, info in self.nest_projects.items()
+                        if self.package_of(posixpath.join(root, 'package.json')) == directory
+                        and info.get('type') == 'application']
+            if not projects and '@nestjs/core' in deps:
+                projects = [self.nest_cli.get(directory) or {}]
+            for project in projects:
+                src = project.get('sourceRoot') or 'src'
+                target = project.get('entryFile') or 'main'
+                if isinstance(src, str) and isinstance(target, str) and not project.get('entryAtPackageRoot'):
+                    target = posixpath.join(src, target)
+                entry = self.source_entry(directory, target)
+                if entry:
+                    found.add(entry)
+            if not found:
+                exported = package.get('exports')
+                target = self._package_target(exported, '.', 'import') if exported is not None else package.get('main')
+                entry = self.source_entry(directory, target)
+                if entry:
+                    entries[entry] = (True, None)         # package export without a known command working directory
+            entries.update({entry: (False, directory if entry in direct else None) for entry in found})
+        return entries
+
+    @staticmethod
+    def _package_target(mapping, key, mode):
+        if isinstance(mapping, dict) and any(k.startswith(('.', '#')) for k in mapping):
+            if key in mapping:
+                return NodeIndex._package_target(mapping[key], '.', mode)
+            matches = []
+            for pattern, value in mapping.items():
+                before, star, after = pattern.partition('*')
+                if star and key.startswith(before) and key.endswith(after) and len(key) >= len(before) + len(after):
+                    matches.append((len(before), len(pattern), pattern, value, key[len(before):len(key)-len(after) if after else None]))
+            if not matches:
+                return None
+            _, _, _, value, wildcard = max(matches, key=lambda match: match[:3])
+            result = NodeIndex._package_target(value, '.', mode)
+            return result.replace('*', wildcard) if isinstance(result, str) else None
+        if key != '.':
+            return None
+        if isinstance(mapping, str):
+            return mapping
+        if isinstance(mapping, dict):
+            for condition, value in mapping.items():
+                if condition in {'node', mode, 'default'}:
+                    return NodeIndex._package_target(value, '.', mode)
+        return None
+
+    def resolve_module(self, from_rel, spec, mode='import', _visited=()):
         """Import specifier -> rel path of a scanned source file, or None (external / unresolved)."""
         if not spec or spec.startswith(('node:', 'http:', 'https:')): return None
-        key = (from_rel, spec)
+        if spec in _visited or len(_visited) >= 20:
+            return None
+        key = (from_rel, spec, mode)
         cache = self.__dict__.setdefault('_resolve_cache', {})
         if key in cache: return cache[key]
         out = None
         if spec.startswith('.') or spec.startswith('/'):
             base = (self.root / from_rel).parent / spec if spec.startswith('.') else self.root / spec.lstrip('/')
             out = self._try_file(base)
+            if out is None and spec.startswith('.'):
+                cfg = self.tsconfig_for(from_rel)
+                if 'rootDir' in cfg and 'outDir' in cfg and base.resolve().is_relative_to(cfg['outDir']):
+                    out = self._try_file(cfg['rootDir'] / base.resolve().relative_to(cfg['outDir']))
+        elif spec.startswith('#'):
+            directory = self.package_of(from_rel)
+            data = self.packages.get(directory) or {}
+            target = self._package_target(data.get('imports'), spec, mode)
+            if isinstance(target, str):
+                out = (self.source_entry(directory, target) if target.startswith('./')
+                       else self.resolve_module(from_rel, target, mode, (*_visited, spec)))
         else:
             cfg = self.tsconfig_for(from_rel)
             for pattern, targets in (cfg.get('paths') or {}).items():
@@ -547,10 +669,14 @@ class NodeIndex:
                     if spec == name or spec.startswith(name + '/'):
                         base = self.root / d
                         sub = spec[len(name):].lstrip('/')
-                        if sub:
+                        pkg = self.packages.get(d) or {}
+                        if 'exports' in pkg:
+                            target = self._package_target(pkg['exports'], './' + sub if sub else '.', mode)
+                            if isinstance(target, str) and target.startswith('./'):
+                                out = self.source_entry(d, target)
+                        elif sub:
                             out = self._try_file(base / sub) or self._try_file(base / 'src' / sub)
                         else:
-                            pkg = self.packages.get(d) or {}
                             for entry in (pkg.get('types'), pkg.get('main'), pkg.get('module'), 'src/index', 'index'):
                                 if isinstance(entry, str):
                                     out = self._try_file(base / entry)
@@ -561,32 +687,41 @@ class NodeIndex:
         cache[key] = out
         return out
 
-    def json_module(self, from_rel, spec):
-        """`require('./x.json')` / `import data from './x.json'` -> parsed JSON (read-only data, recorded in the manifest)."""
-        if not spec or not spec.endswith('.json') or not spec.startswith('.'): return None
-        cache = self.__dict__.setdefault('_json_cache', {})
+    def repository_data(self, from_rel, spec):
+        """Read only a data file inside the materialized Git snapshot."""
+        if not spec or not spec.endswith(('.json', '.yaml', '.yml')) or not spec.startswith(('.', '/')):
+            return None
+        cache = self.__dict__.setdefault('_data_cache', {})
         try:
-            path = ((self.root / from_rel).parent / spec).resolve()
+            base = self.root if spec.startswith('/') else (self.root / from_rel).parent
+            path = (base / spec.lstrip('/')).resolve()
             rel = path.relative_to(self.root).as_posix()
         except (ValueError, OSError):
             return None
-        if rel in cache: return cache[rel]
-        data = None
-        if path.is_file() and path.stat().st_size < 2_000_000 and not any(p in self.excluded for p in Path(rel).parts[:-1]):
-            raw = read_bytes(path, rel, self.diagnostics)
+        if rel not in cache:
+            raw = None
+            if path.is_file() and path.stat().st_size <= MAX_BYTES and not any(p in self.excluded for p in Path(rel).parts[:-1]):
+                raw = read_bytes(path, rel, self.diagnostics)
             if raw is not None:
                 self.manifest[rel] = hashlib.sha256(raw).hexdigest()
-                try: data = (rel, json.loads(raw.decode('utf-8', 'replace')))
-                except ValueError: data = None
-        cache[rel] = data
-        return data
+            cache[rel] = (rel, raw.decode('utf-8', 'replace')) if raw is not None else None
+        return cache[rel]
+
+    def json_module(self, from_rel, spec):
+        data = self.repository_data(from_rel, spec) if spec and spec.endswith('.json') else None
+        if data is not None:
+            try:
+                return data[0], json.loads(data[1])
+            except (ValueError, RecursionError):
+                return None
+        return None
 
     def _try_file(self, base):
         try:
             base = Path(base)
         except TypeError:
             return None
-        cands = []
+        cands = [base] if not base.suffix else []
         s = str(base)
         if base.suffix in SOURCE_EXT:
             cands.append(base)

@@ -290,13 +290,11 @@ class ExpressFixes(unittest.TestCase):
 
 
 class RoutingControllers(unittest.TestCase):       # N11
-    def test_plain_routes_listed_controllers_warned(self):
+    def test_plain_route_and_explicit_controller_share_the_app(self):
         report = scan('routing_controllers')
-        self.assertEqual(set(ops(report)), {('GET', '/plain')})
+        self.assertEqual(set(ops(report)), {('GET', '/plain'), ('GET', '/api/users/{id}')})
         diag = [d for d in report['diagnostics'] if d['code'] == 'FRAMEWORK_NOT_MODELLED']
-        self.assertEqual([d['framework'] for d in diag], ['routing-controllers'])
-        self.assertIn('createExpressServer', diag[0]['message'])
-        self.assertEqual(report['coverage']['status'], 'incomplete')
+        self.assertEqual(diag, [])
 
 
 if __name__ == '__main__':
