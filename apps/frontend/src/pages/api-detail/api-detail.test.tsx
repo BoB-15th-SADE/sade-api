@@ -324,7 +324,7 @@ describe('Inventory side panel', () => {
     const summary = (await screen.findByText('Conditional registration')).closest('summary')!;
     fireEvent.click(summary);
     expect(screen.getByText('NODE_ENV=test')).toBeVisible();
-    expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list · src/v2.ts:8');
+    expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list (src/v2.ts:8)');
   });
 
   it('shows the confirmed owner, where it came from, and the last editor in Basic Info', async () => {

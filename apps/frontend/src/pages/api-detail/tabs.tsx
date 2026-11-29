@@ -134,7 +134,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
           : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
         {!!code?.registration_chains?.length && <KeyValue label={t('Route registration')}>
           {code.registration_chains.map(chain => <details key={JSON.stringify(chain)}>
-            <summary className="cursor-pointer">{chain.repo} · {chain.commit?.slice(0, 8)}
+            <summary className="cursor-pointer">{chain.repo}{chain.commit && `@${chain.commit.slice(0, 8)}`}
               {chain.sites.some(site => site.condition) && <span className="ml-2 text-muted-foreground">{t('Conditional registration')}</span>}
             </summary>
             <ol className="my-2 pl-5">{chain.sites.map((site, i) => <li key={i}>
@@ -150,8 +150,8 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             {code.request_versions.map(v => <li key={JSON.stringify(v)}>
               <span className={mono}>{v.state === 'neutral' ? t('Version neutral')
                 : v.state === 'unresolved' ? t('Version selector unresolved')
-                : v.kind === 'header' ? `${v.header}: ${v.value}` : `Accept · ${v.key}${v.value}`}</span>
-              <span className="ml-2 text-muted-foreground">{v.handler} · {v.file}:{v.line}</span>
+                : v.kind === 'header' ? `${v.header}: ${v.value}` : `Accept: ${v.key}${v.value}`}</span>
+              <span className="ml-2 text-muted-foreground">{v.handler} ({v.file}:{v.line})</span>
             </li>)}
           </ul>
         </KeyValue>}

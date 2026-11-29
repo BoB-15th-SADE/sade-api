@@ -439,7 +439,8 @@ def test_every_api_detail_is_200_and_keeps_nulls(client, nullable_run):
         expected_code = payload["sade.code"]
         if expected_code is not None:
             expected_code = {"owner_candidates": [], "first_change": None, "last_change": None, "build_status": None,
-                             "environments": None, "library": None, "privacy_taint": None, **expected_code}
+                             "environments": None, "library": None, "privacy_taint": None,
+                             "registration_chains": [], "request_versions": [], **expected_code}
         assert body["code"] == expected_code
         assert body["mismatch"] == payload["sade.mismatch"]
     code_apis = [a for a in nullable_run["apis"] if a["sade.code"]]
