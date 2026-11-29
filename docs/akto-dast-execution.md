@@ -1,18 +1,21 @@
 # Executable Akto DAST checks
 
-The **Run Akto DAST** tab executes the supported YAML files bundled under
+In **DAST testing → Test setup**, choose **Akto DAST** under Test selection,
+then select a template and role for the environment and API already chosen
+above. The supported YAML files are bundled under
 `apps/backend/src/sade_backend/services/akto/`. This is distinct from the
 20-category, 185-title reference catalog: titles without bundled executable
 definitions are not treated as tests.
 
 The backend lists all 48 bundled YAML files at `GET /api/v1/red-checks/akto/catalog`.
 Currently 39 can execute. The other 9 report why they cannot run (unsupported
-operators, variables, request shapes, or redirect-following). The test page
+operators, variables, request shapes, or redirect-following). Test setup
 selects one executable template, one registered local QA environment and API,
 and a test role. `POST /api/v1/red-checks/akto/runs` takes
 `environment_id`, `api_id`, `role_id`, `template_id` and an optional UUID
 `request_id`. `GET /api/v1/red-checks/akto/runs` and
-`GET /api/v1/red-checks/akto/runs/{id}` return saved verdicts.
+`GET /api/v1/red-checks/akto/runs/{id}` return saved verdicts. Recent Akto
+runs also appear under **Test results**.
 
 The operator registers the origin, exact GET endpoint and test credentials in
 the existing `/etc/sade/red-checks.json` and `SADE_RED_QA_*` configuration.
@@ -42,6 +45,9 @@ From the repository root, run:
 ```powershell
 .venv/Scripts/python.exe -m pytest apps/backend/tests/test_akto_dast.py apps/backend/tests/test_akto_adapter.py -q
 ```
+
+The front-end integration test is `RedCheckPanel.test.tsx`; run it with
+`npx vitest run src/pages/red/RedCheckPanel.test.tsx` from `apps/frontend`.
 
 The transport tests cover a positive Redis config probe, missing file,
 passive CORS check, all executable YAML templates, missing credentials and

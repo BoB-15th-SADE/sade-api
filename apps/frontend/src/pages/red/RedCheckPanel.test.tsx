@@ -54,6 +54,32 @@ function showPanel(target: RedCheckTarget | null, results = false) {
 }
 
 describe('Red testing workspace', () => {
+  it('runs an Akto template from Test setup using the same environment and API', async () => {
+    const aktoRuns = vi.fn();
+    server.use(
+      http.get('*/api/v1/red-checks/akto/catalog', () => HttpResponse.json({ templates: [
+        { id: 'content-type', name: 'Content Type Header Missing', category: 'Misconfigured HTTP Headers',
+          kind: 'passive', executable: true, reason: null, requests: 1 },
+      ] })),
+      http.get('*/api/v1/red-checks/akto/runs', () => HttpResponse.json({ items: [] })),
+      http.post('*/api/v1/red-checks/akto/runs', async ({ request }) => {
+        aktoRuns(await request.json());
+        return HttpResponse.json({ id: 'akto-1', template_id: 'content-type', template_name: 'Content Type Header Missing',
+          service: 'demo', path: '/orders/{id}', verdict: 'pass', observation: 'Template validation did not match.',
+          requests: [{ path: '/orders/1', status_code: 200, outcome: 'pass' }], checked: 1 });
+      }),
+    );
+    const { runs } = showPanel(null);
+    fireEvent.click(await screen.findByRole('radio', { name: 'Akto DAST' }));
+    expect(screen.queryByRole('button', { name: 'Run Akto DAST' })).toBeNull();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Akto template' }), { target: { value: 'content-type' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Test role' }), { target: { value: 'member' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run once' }));
+    expect(await screen.findByText('Content Type Header Missing: pass')).toBeInTheDocument();
+    expect(aktoRuns).toHaveBeenCalledExactlyOnceWith({ environment_id: 'local', api_id: 'orders',
+      role_id: 'member', template_id: 'content-type', request_id: expect.stringMatching(/^[a-f0-9-]{36}$/) });
+    expect(runs).not.toHaveBeenCalled();
+  });
   it('requires a new target selection when the inventory service differs, even for the same path', async () => {
     const { runs } = showPanel({ method: 'GET', path: '/orders/{id}', service: 'live-orders' });
     expect(await screen.findByText('No registered QA environment')).toBeInTheDocument();
