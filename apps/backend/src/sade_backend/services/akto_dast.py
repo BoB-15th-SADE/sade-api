@@ -10,9 +10,11 @@ status, path and verdict of each request (ops.dast_run); response bodies and hea
 stored.
 """
 
+import json
 import os
 import re
 import time
+import zlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
@@ -25,24 +27,58 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from sade_backend import api_ref as api_refs, db
 from sade_backend.problems import ProblemException
-from sade_backend.services import akto_adapter, results
+from sade_backend.services import akto_adapter, log_detection, results
 
 ORIGINS_ENV = "SADE_DAST_ALLOWED_ORIGINS"
 AUTHORIZATION_ENV = "SADE_DAST_AUTHORIZATION"
 MAX_REQUESTS = 200       # per run, the API's own GET included
 MAX_SECONDS = 60         # per run
 REQUEST_SECONDS = 4      # per request
-MAX_BODY = 32 * 1024     # bytes read from one response; a longer body leaves that check inconclusive
+MAX_BODY = 32 * 1024     # bytes read from one response; a longer body leaves body checks inconclusive
+MAX_WIRE_BODY = MAX_BODY * 2
+MAX_JSON_NODES = 500
+MAX_JSON_DEPTH = 12
 RUNS_PER_MINUTE = 6      # per origin, and one run at a time
 STALE_AGE = timedelta(minutes=3)
 
 Verdict = Literal["fail", "pass", "not_applicable", "inconclusive"]
+TemplateScope = Literal["passive", "api_probe", "host"]
+TemplateSeverity = Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 _PARAM = re.compile(r"\{([^{}/]+)\}")
 _SEGMENT_VALUE = re.compile(r"[A-Za-z0-9._~-]{1,200}")
 _PATH_CHARS = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]+")
+_SAFE_FIELD_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,63}$")
+_SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
+_BODY_NOTES = {
+    "body_truncated": "Response body exceeded 32 KiB; body checks could not be judged.",
+    "unsupported_encoding": "Response used an unsupported Content-Encoding; body checks could not be judged.",
+    "unreadable": "The QA response could not be read before timeout.",
+}
 
 
 # ---- templates ------------------------------------------------------------------------------------------------
+
+def _scope(targets: tuple[tuple[str, bool], ...], reason: str | None) -> TemplateScope | None:
+    if reason is not None:
+        return None
+    if targets == (("", False),):
+        return "passive"
+    if targets and all(rooted for _, rooted in targets):
+        return "host"
+    return "api_probe"
+
+
+def _severity(info: dict) -> TemplateSeverity:
+    sev = str(info.get("severity") or "").strip().upper()
+    return sev if sev in _SEVERITIES else "MEDIUM"  # type: ignore[return-value]
+
+
+def _description(info: dict) -> str | None:
+    text = " ".join(str(info.get("description") or "").split())
+    if not text:
+        return None
+    return text[:397].rstrip() + "..." if len(text) > 400 else text
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -57,6 +93,22 @@ class Plan:
     @property
     def category(self) -> str:
         return str((self.template.info.get("category") or {}).get("displayName") or "Other")
+
+    @property
+    def scope(self) -> TemplateScope | None:
+        return _scope(self.targets, self.reason)
+
+    @property
+    def severity(self) -> TemplateSeverity:
+        return _severity(self.template.info)
+
+    @property
+    def description(self) -> str | None:
+        return _description(self.template.info)
+
+    @property
+    def remediation(self) -> str | None:
+        return akto_adapter.remediation(self.template)
 
 
 def _conditions(node):
@@ -120,11 +172,17 @@ class DastTemplate(BaseModel):
     executable: bool
     reason: str | None
     requests: int = Field(description="Requests it adds to a run, at most")
+    scope: TemplateScope | None = None
+    severity: TemplateSeverity = "MEDIUM"
+    description: str | None = None
+    remediation: str | None = None
 
 
 def templates() -> list[DastTemplate]:
     return [DastTemplate(id=p.template.id, name=p.name, category=p.category, executable=p.reason is None,
-                         reason=p.reason, requests=len(p.targets)) for p in PLANS.values()]
+                         reason=p.reason, requests=len(p.targets), scope=p.scope, severity=p.severity,
+                         description=p.description, remediation=p.remediation)
+            for p in PLANS.values()]
 
 
 # ---- where requests may go ------------------------------------------------------------------------------------
@@ -190,8 +248,21 @@ class DastTemplateResult(BaseModel):
     template_id: str
     name: str
     category: str
+    severity: TemplateSeverity | None = None
+    description: str | None = None
+    remediation: str | None = None
     verdict: Verdict
+    note: str | None = None
     requests: list[DastRequest]
+
+
+class DastResponseObservation(BaseModel):
+    body_truncated: bool = False
+    encoding_unsupported: bool = False
+    observed_field_count: int = 0
+    undocumented_fields: list[str] = Field(default_factory=list)
+    sensitive_types_observed: list[str] = Field(default_factory=list)
+    undeclared_sensitive_types: list[str] = Field(default_factory=list)
 
 
 class DastRun(BaseModel):
@@ -206,6 +277,7 @@ class DastRun(BaseModel):
     base_status: int | None = None
     summary: dict[Verdict, int] = Field(default_factory=dict, description="Templates by verdict")
     results: list[DastTemplateResult] = Field(default_factory=list)
+    observation: DastResponseObservation | None = None
     requests: int = Field(0, description="Requests sent")
     created_at: datetime
     checked_at: datetime | None = None
@@ -264,27 +336,153 @@ def _api(conn, run_id: str | None, api_ref: str) -> dict:
     return row["payload"]
 
 
-def _read(client: httpx.Client, url: str, headers: dict, deadline: float) -> tuple[int | None, dict | None]:
-    """(status, record for the Akto conditions). The record is None when the response was not read in full."""
+def _read(client: httpx.Client, url: str, headers: dict, deadline: float) -> tuple[int | None, dict | None, str | None]:
+    """(status, record for the Akto conditions, body_note). Never keeps response bodies beyond execution."""
     left = deadline - time.monotonic()
     if left <= 0:
-        return None, None
+        return None, None, "unreadable"
     try:
         with client.stream("GET", url, headers=headers, timeout=min(REQUEST_SECONDS, left)) as response:
-            record = {"method": "GET", "url": urlsplit(url).path, "response_code": response.status_code,
-                      "request_headers": {k.lower(): v for k, v in headers.items()}, "request_payload": "",
-                      "response_headers": {k.lower(): v for k, v in response.headers.items()}}
-            if response.headers.get("content-encoding", "identity").lower() != "identity":
-                return response.status_code, None
-            body = bytearray()
-            for chunk in response.iter_raw():
-                if len(body) + len(chunk) > MAX_BODY or time.monotonic() >= deadline:
-                    return response.status_code, None
-                body.extend(chunk)
-            record["response_payload"] = body.decode("utf-8", errors="replace")
-            return response.status_code, record
+            record: dict = {
+                "method": "GET",
+                "url": urlsplit(url).path,
+                "response_code": response.status_code,
+                "request_headers": {k.lower(): v for k, v in headers.items()},
+                "request_payload": "",
+                "response_headers": {k.lower(): v for k, v in response.headers.items()},
+                "response_payload": None,
+            }
+            encoding = (response.headers.get("content-encoding") or "identity").strip().lower() or "identity"
+            if encoding == "identity":
+                body = bytearray()
+                for chunk in response.iter_raw():
+                    if time.monotonic() >= deadline:
+                        return response.status_code, record, "unreadable"
+                    if len(body) + len(chunk) > MAX_BODY:
+                        return response.status_code, record, "body_truncated"
+                    body.extend(chunk)
+                record["response_payload"] = body.decode("utf-8", errors="replace")
+                return response.status_code, record, None
+
+            if encoding in ("gzip", "x-gzip", "deflate"):
+                wbits = 16 + zlib.MAX_WBITS if "gzip" in encoding else zlib.MAX_WBITS
+                decompressor = zlib.decompressobj(wbits)
+                body = bytearray()
+                raw_bytes = 0
+                try:
+                    for chunk in response.iter_raw():
+                        if time.monotonic() >= deadline:
+                            return response.status_code, record, "unreadable"
+                        raw_bytes += len(chunk)
+                        if raw_bytes > MAX_WIRE_BODY:
+                            return response.status_code, record, "body_truncated"
+                        limit = MAX_BODY - len(body) + 1
+                        plain = decompressor.decompress(chunk, max_length=limit)
+                        if len(body) + len(plain) > MAX_BODY or decompressor.unconsumed_tail:
+                            return response.status_code, record, "body_truncated"
+                        body.extend(plain)
+                    tail = decompressor.flush(MAX_BODY - len(body) + 1)
+                    if len(body) + len(tail) > MAX_BODY or decompressor.unconsumed_tail:
+                        return response.status_code, record, "body_truncated"
+                    body.extend(tail)
+                except zlib.error:
+                    return response.status_code, record, "unreadable"
+                record["response_payload"] = body.decode("utf-8", errors="replace")
+                return response.status_code, record, None
+
+            return response.status_code, record, "unsupported_encoding"
     except httpx.HTTPError:
-        return None, None
+        return None, None, "unreadable"
+
+
+def _json_field_paths(parsed) -> list[str]:
+    """Collect normalized schema paths (`a.b`, `items.[].email`), skipping non-identifier keys."""
+    paths: set[str] = set()
+    stack: list[tuple[object, tuple[str, ...], int]] = [(parsed, (), 0)]
+    visited = 0
+    while stack and visited < MAX_JSON_NODES:
+        node, prefix, depth = stack.pop()
+        visited += 1
+        if isinstance(node, dict):
+            if not node and prefix:
+                paths.add(".".join(prefix))
+                continue
+            for key, value in node.items():
+                if not isinstance(key, str) or not _SAFE_FIELD_KEY.fullmatch(key):
+                    continue
+                next_prefix = (*prefix, key)
+                if isinstance(value, (dict, list)) and value and depth + 1 <= MAX_JSON_DEPTH:
+                    stack.append((value, next_prefix, depth + 1))
+                else:
+                    paths.add(".".join(next_prefix))
+        elif isinstance(node, list):
+            if not node and prefix:
+                paths.add(".".join(prefix))
+                continue
+            if depth + 1 <= MAX_JSON_DEPTH:
+                for item in node:
+                    if isinstance(item, (dict, list)) and item:
+                        stack.append((item, (*prefix, "[]"), depth + 1))
+                    elif prefix:
+                        paths.add(".".join((*prefix, "[]")))
+    return sorted(paths)
+
+
+def _known_response_paths(api: dict | None) -> set[str]:
+    if not api:
+        return set()
+    known: set[str] = set()
+    for field in api.get("sade.fields") or []:
+        if field.get("direction") != "response" or field.get("part") not in ("body", None):
+            continue
+        path = ".".join(str(p) for p in (field.get("field_path") or [])) or str(field.get("name") or "")
+        if not path:
+            continue
+        lower = path.lower()
+        known.add(lower)
+        known.add(lower.removesuffix(".[]"))
+        known.add(lower + ".[]")
+    return known
+
+
+def _observe_base(base_record: dict | None, body_note: str | None, api: dict | None) -> dict | None:
+    if base_record is None:
+        return None
+    obs = {
+        "body_truncated": body_note == "body_truncated",
+        "encoding_unsupported": body_note == "unsupported_encoding",
+        "observed_field_count": 0,
+        "undocumented_fields": [],
+        "sensitive_types_observed": [],
+        "undeclared_sensitive_types": [],
+    }
+    payload = base_record.get("response_payload")
+    if not isinstance(payload, str) or not payload.strip():
+        return obs
+
+    detected = sorted(log_detection.detect(payload))
+    obs["sensitive_types_observed"] = detected
+    try:
+        parsed = json.loads(payload)
+    except ValueError:
+        parsed = None
+
+    if isinstance(parsed, (dict, list)):
+        observed_paths = _json_field_paths(parsed)
+        obs["observed_field_count"] = len(observed_paths)
+        if api is not None:
+            known_paths = _known_response_paths(api)
+            if known_paths:
+                obs["undocumented_fields"] = [
+                    p for p in observed_paths if p.lower() not in known_paths
+                ][:30]
+
+    if api is not None:
+        known_sensitive = {str(label).lower() for label in (api.get("sade.sensitive_labels") or [])}
+        obs["undeclared_sensitive_types"] = [
+            label for label in detected if label.lower() not in known_sensitive
+        ]
+    return obs
 
 
 def _outcome(conditions, record: dict | None) -> Verdict:
@@ -294,14 +492,14 @@ def _outcome(conditions, record: dict | None) -> Verdict:
     return "fail" if matched is True else "pass" if matched is False else "inconclusive"
 
 
-def execute(origin: str, api_path: str, plans: list[Plan]) -> dict:
-    """Send the requests and judge each template. Returns base_status, results and requests sent."""
+def execute(origin: str, api_path: str, plans: list[Plan], *, api: dict | None = None) -> dict:
+    """Send the requests and judge each template. Returns base_status, results, observation and requests sent."""
     host_root = "{0.scheme}://{0.netloc}".format(urlsplit(origin))
     headers = {"Accept": "*/*", "Accept-Encoding": "identity"}
     if authorization := _authorization():
         headers["Authorization"] = authorization
     deadline = time.monotonic() + MAX_SECONDS
-    seen: dict[str, tuple[int | None, dict | None]] = {}
+    seen: dict[str, tuple[int | None, dict | None, str | None]] = {}
     with httpx.Client(follow_redirects=False, trust_env=False) as client:
         def read(path: str, rooted: bool = False):
             url = (host_root if rooted else origin) + path
@@ -309,26 +507,47 @@ def execute(origin: str, api_path: str, plans: list[Plan]) -> dict:
                 seen[url] = _read(client, url, headers, deadline)
             return seen[url]
 
-        base_status, base = read(api_path)
+        base_status, base, base_note = read(api_path)
         out = []
         for plan in plans:
             doc = plan.template.doc
-            result = {"template_id": plan.template.id, "name": plan.name, "category": plan.category, "requests": []}
+            result = {
+                "template_id": plan.template.id,
+                "name": plan.name,
+                "category": plan.category,
+                "severity": plan.severity,
+                "description": plan.description,
+                "remediation": plan.remediation,
+                "note": None,
+                "requests": [],
+            }
             selected = akto_adapter.evaluate(_conditions(doc.get("api_selection_filters")), base) if base else None
             if selected is not True:
                 result["verdict"] = "not_applicable" if selected is False else "inconclusive"
+                if result["verdict"] == "inconclusive":
+                    result["note"] = _BODY_NOTES.get(base_note or "unreadable")
                 out.append(result)
                 continue
+            notes = []
             for target in plan.targets:
                 path = _request_path(api_path, target)
                 _check_path(path)
-                status, record = read(path, rooted=target[1])
-                result["requests"].append({"path": path, "status_code": status,
-                                           "outcome": _outcome(doc.get("validate"), record)})
+                status, record, req_note = read(path, rooted=target[1])
+                outcome = _outcome(doc.get("validate"), record)
+                result["requests"].append({"path": path, "status_code": status, "outcome": outcome})
+                if outcome == "inconclusive" and req_note:
+                    notes.append(_BODY_NOTES.get(req_note))
             outcomes = {r["outcome"] for r in result["requests"]}
             result["verdict"] = "fail" if "fail" in outcomes else "inconclusive" if "inconclusive" in outcomes else "pass"
+            if result["verdict"] == "inconclusive" and notes:
+                result["note"] = notes[0]
             out.append(result)
-    return {"base_status": base_status, "results": out, "requests": len(seen)}
+    return {
+        "base_status": base_status,
+        "results": out,
+        "observation": _observe_base(base, base_note, api),
+        "requests": len(seen),
+    }
 
 
 def _summary(items: list[dict]) -> dict:
@@ -340,7 +559,24 @@ def _summary(items: list[dict]) -> dict:
 
 def _stored(row: dict) -> DastRun:
     if row["result"] is not None:
-        return DastRun.model_validate({**row["selection"], **row["result"], "state": "done", "created_at": row["created_at"]})
+        result = dict(row["result"])
+        if result.get("interrupted"):
+            return DastRun.model_validate({
+                **row["selection"],
+                "state": "interrupted",
+                "requests": result.get("requests", 0),
+                "created_at": row["created_at"],
+            })
+        enriched = []
+        for item in result.get("results") or []:
+            entry = dict(item)
+            if plan := PLANS.get(entry.get("template_id", "")):
+                entry.setdefault("severity", plan.severity)
+                entry.setdefault("description", plan.description)
+                entry.setdefault("remediation", plan.remediation)
+            enriched.append(entry)
+        result["results"] = enriched
+        return DastRun.model_validate({**row["selection"], **result, "state": "done", "created_at": row["created_at"]})
     stale = row["created_at"] < datetime.now(timezone.utc) - STALE_AGE
     return DastRun.model_validate({**row["selection"], "state": "interrupted" if stale else "running",
                                "created_at": row["created_at"]})
@@ -386,7 +622,14 @@ def run(body: DastRunInput) -> DastRun:
     if api.get("http.request.method") != "GET":
         raise ProblemException(422, "DAST sends GET requests only; this API is " + str(api.get("http.request.method")))
     path = _fill(api["sade.path_template"], body.path_params)
-    if 1 + sum(len(p.targets) for p in plans) > MAX_REQUESTS:
+    host_root = "{0.scheme}://{0.netloc}".format(urlsplit(origin))
+    planned_urls = {origin + path}
+    for plan in plans:
+        for target in plan.targets:
+            req_path = _request_path(path, target)
+            _check_path(req_path)
+            planned_urls.add((host_root if target[1] else origin) + req_path)
+    if len(planned_urls) > MAX_REQUESTS:
         raise ProblemException(422, f"These templates send more than {MAX_REQUESTS} requests. Select fewer.")
     run_id = body.request_id or uuid4()
     selection = {"id": str(run_id), "api_ref": body.api_ref, "service": api["sade.service"], "method": "GET",
@@ -409,7 +652,15 @@ def run(body: DastRunInput) -> DastRun:
         if previous.model_dump(include={"api_ref", "origin", "path"}) != {k: selection[k] for k in ("api_ref", "origin", "path")}:
             raise ProblemException(409, "This request_id belongs to another run.")
         return previous
-    done = execute(origin, path, plans)
+    try:
+        done = execute(origin, path, plans, api=api)
+    except Exception:
+        with db.connection() as conn:
+            conn.execute(
+                "UPDATE ops.dast_run SET result = %s WHERE id = %s AND result IS NULL",
+                (Jsonb({"interrupted": True, "requests": 0, "results": [], "summary": _summary([])}), run_id),
+            )
+        raise
     result = {**done, "summary": _summary(done["results"]), "checked_at": datetime.now(timezone.utc).isoformat()}
     with db.connection() as conn:
         conn.execute("UPDATE ops.dast_run SET result = %s WHERE id = %s", (Jsonb(result), run_id))

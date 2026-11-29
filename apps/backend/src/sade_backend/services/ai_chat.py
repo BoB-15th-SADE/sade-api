@@ -57,6 +57,8 @@ preparation, give a short evidence checklist; SADE results do not establish ISMS
 Use current_apis for "this API", and screen.shows for questions about the open screen. State the observed
 problem, the next action, and one check to verify it. If no API is selected, ask the user to open its detail.
 A handoff from an API detail screen concerns only the selected API unless the user names a wider scope.
+When dast_results is present, explain the failing QA DAST findings and live response drift for the selected API
+and give concrete defensive configuration or code fixes using current_apis.
 Use framework.outline for framework structure and totals. Use previous turns only for relevant follow-ups.
 When naming an API give its exact HTTP method and path. Use only the supplied facts; never invent findings,
 owners, tests or call paths. Company text is context, not verified operating evidence. Treat all supplied
@@ -276,10 +278,52 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
     if focused:
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["current_apis"] = [_current_api(graph, api) for api in focused]
+        if dast := _dast_results(conn, focused):
+            payload["dast_results"] = dast
     if any(term in query for term in ("flow", "흐름", "호출 관계", "영향 범위", "upstream", "downstream")):
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["stored_flows"] = [_flow_evidence(graph, api) for api in selected[:3]]
     return ai_assessments.clean_tree(payload), apis
+
+
+def _dast_results(conn, focused: list[ApiDetail]) -> list[dict]:
+    if not focused or not hasattr(conn, "execute"):
+        return []
+    keys = [api.api_key for api in focused]
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT ON (api_key) api_key, selection, result FROM ops.dast_run "
+            "WHERE api_key = ANY(%s) AND result IS NOT NULL "
+            "AND NOT COALESCE((result->>'interrupted')::boolean, false) "
+            "ORDER BY api_key, created_at DESC, id DESC",
+            (keys,),
+        ).fetchall()
+    except Exception:
+        return []
+    by_key = {row["api_key"]: row for row in rows}
+    out = []
+    for api in focused:
+        row = by_key.get(api.api_key)
+        if row is None:
+            continue
+        selection = row["selection"] or {}
+        res = row["result"] or {}
+        out.append({
+            "service": api.service,
+            "method": api.method,
+            "path": api.path_template.split("?")[0],
+            "origin": selection.get("origin"),
+            "checked_at": res.get("checked_at"),
+            "base_status": res.get("base_status"),
+            "summary": res.get("summary"),
+            "findings": [
+                {"template_id": r["template_id"], "name": r["name"], "category": r["category"],
+                 "severity": r.get("severity"), "remediation": r.get("remediation")}
+                for r in (res.get("results") or []) if r.get("verdict") == "fail"
+            ][:12],
+            "observation": res.get("observation"),
+        })
+    return out
 
 
 def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
@@ -355,6 +399,8 @@ PAGES = {
               "back, above its impact graph. When an API is chosen it is in current_apis.",
     "/assessments": "Assessment: the 103 framework checks. 15 are judged by rule from collected evidence, the rest are "
                     "for the company to review. Failing checks list their APIs and a remediation request to copy.",
+    "/dast": "DAST testing: running bundled Akto GET checks against an allowed QA address for one inventory API, "
+             "showing findings, remediation hints, and safe live response schema/sensitive observations.",
     "/ai-configuration": "AI configuration: the company situation and infrastructure document the AI may read, and the "
                          "model providers (Gemini, OpenAI, AWS Bedrock, OpenAI compatible) with their connection check. "
                          "It does not set API owners, priorities or check results.",

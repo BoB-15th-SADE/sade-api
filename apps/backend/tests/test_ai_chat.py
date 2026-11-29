@@ -163,3 +163,41 @@ def test_the_chat_answers_with_another_registered_model_of_the_provider_only(mon
     with pytest.raises(ProblemException) as error:
         ai_assessments.can_execute(gemini, "gemini-3.5-pro")
     assert error.value.status_code == 409
+
+
+def test_dast_page_and_results_flow_into_chat_context_without_raw_values(monkeypatch, no_run_evidence):
+    raw = api("order-service", "GET", "/orders/{id}", sources="code+spec", status="documented")
+    record = ApiDetail.model_validate({**raw, "api_ref": api_ref.encode(raw["sade.api_key"])})
+    monkeypatch.setattr(framework_checks, "load_apis", lambda conn, run_id: [record])
+    monkeypatch.setattr(ai_assessments, "context", lambda conn: {"business_context": "", "infrastructure_md": ""})
+    monkeypatch.setattr(ai_chat.results, "get_flow", lambda conn, run_id: {"nodes": [], "edges": []})
+
+    class FakeConn:
+        def execute(self, sql, params=None):
+            row = {
+                "api_key": record.api_key,
+                "selection": {"origin": "http://qa.test:8080"},
+                "result": {
+                    "checked_at": "2026-11-29T10:00:00Z",
+                    "base_status": 200,
+                    "summary": {"fail": 1, "pass": 0, "not_applicable": 0, "inconclusive": 0},
+                    "results": [{"template_id": "UNWANTED_RESPONSE_HEADERS", "name": "Unwanted response headers",
+                                 "category": "Misconfigured HTTP Headers (MHH)", "severity": "MEDIUM",
+                                 "verdict": "fail", "remediation": "Remove Server header."}],
+                    "observation": {"body_truncated": False, "encoding_unsupported": False, "observed_field_count": 2,
+                                    "undocumented_fields": ["secretNote"], "sensitive_types_observed": ["email"],
+                                    "undeclared_sensitive_types": ["email"]},
+                },
+            }
+            return SimpleNamespace(fetchall=lambda: [row])
+
+    page = ai_chat._page(object(), "/dast")
+    assert page is not None and page["route"] == "/dast"
+    body = m.AssessmentChatInput(run_id="run-1", question="DAST 결과 설명해줘 Bearer RAW-SECRET",
+                                 api_refs=[record.api_ref], page="/dast")
+    payload, _ = ai_chat._context_payload(FakeConn(), "run-1", body, [])
+    assert payload["screen"]["route"] == "/dast"
+    assert len(payload["dast_results"]) == 1
+    assert payload["dast_results"][0]["findings"][0]["template_id"] == "UNWANTED_RESPONSE_HEADERS"
+    assert payload["dast_results"][0]["observation"]["undocumented_fields"] == ["secretNote"]
+    assert "RAW-SECRET" not in str(payload)

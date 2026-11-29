@@ -1796,6 +1796,30 @@ export interface components {
       /** Status Code */
       status_code: number | null;
     };
+    /** DastResponseObservation */
+    DastResponseObservation: {
+      /**
+       * Body Truncated
+       * @default false
+       */
+      body_truncated?: boolean;
+      /**
+       * Encoding Unsupported
+       * @default false
+       */
+      encoding_unsupported?: boolean;
+      /**
+       * Observed Field Count
+       * @default 0
+       */
+      observed_field_count?: number;
+      /** Sensitive Types Observed */
+      sensitive_types_observed?: string[];
+      /** Undeclared Sensitive Types */
+      undeclared_sensitive_types?: string[];
+      /** Undocumented Fields */
+      undocumented_fields?: string[];
+    };
     /** DastRun */
     DastRun: {
       /** Api Ref */
@@ -1816,6 +1840,7 @@ export interface components {
       id: string;
       /** Method */
       method: string;
+      observation?: components["schemas"]["DastResponseObservation"] | null;
       /** Origin */
       origin: string;
       /**
@@ -1883,6 +1908,8 @@ export interface components {
     DastTemplate: {
       /** Category */
       category: string;
+      /** Description */
+      description?: string | null;
       /** Executable */
       executable: boolean;
       /** Id */
@@ -1891,20 +1918,38 @@ export interface components {
       name: string;
       /** Reason */
       reason: string | null;
+      /** Remediation */
+      remediation?: string | null;
       /**
        * Requests
        * @description Requests it adds to a run, at most
        */
       requests: number;
+      /** Scope */
+      scope?: ("passive" | "api_probe" | "host") | null;
+      /**
+       * Severity
+       * @default MEDIUM
+       * @enum {string}
+       */
+      severity?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO";
     };
     /** DastTemplateResult */
     DastTemplateResult: {
       /** Category */
       category: string;
+      /** Description */
+      description?: string | null;
       /** Name */
       name: string;
+      /** Note */
+      note?: string | null;
+      /** Remediation */
+      remediation?: string | null;
       /** Requests */
       requests: components["schemas"]["DastRequest"][];
+      /** Severity */
+      severity?: ("CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "INFO") | null;
       /** Template Id */
       template_id: string;
       /**

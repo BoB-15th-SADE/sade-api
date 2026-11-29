@@ -50,7 +50,7 @@ function useScreenApi(): string | null {
   if (detail) {
     try { return decodeURIComponent(detail[1]!); } catch { return null; }
   }
-  return pathname === '/inventory' || pathname === '/flows' ? params.get('api') : null;
+  return pathname === '/inventory' || pathname === '/flows' || pathname === '/dast' ? params.get('api') : null;
 }
 
 // What the panel showed, kept in this browser so a page reload brings it back as it was.

@@ -3714,6 +3714,48 @@
         "title": "DastRequest",
         "type": "object"
       },
+      "DastResponseObservation": {
+        "properties": {
+          "body_truncated": {
+            "default": false,
+            "title": "Body Truncated",
+            "type": "boolean"
+          },
+          "encoding_unsupported": {
+            "default": false,
+            "title": "Encoding Unsupported",
+            "type": "boolean"
+          },
+          "observed_field_count": {
+            "default": 0,
+            "title": "Observed Field Count",
+            "type": "integer"
+          },
+          "sensitive_types_observed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sensitive Types Observed",
+            "type": "array"
+          },
+          "undeclared_sensitive_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Undeclared Sensitive Types",
+            "type": "array"
+          },
+          "undocumented_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Undocumented Fields",
+            "type": "array"
+          }
+        },
+        "title": "DastResponseObservation",
+        "type": "object"
+      },
       "DastRun": {
         "properties": {
           "api_ref": {
@@ -3756,6 +3798,16 @@
           "method": {
             "title": "Method",
             "type": "string"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DastResponseObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "origin": {
             "title": "Origin",
@@ -3925,6 +3977,17 @@
             "title": "Category",
             "type": "string"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "executable": {
             "title": "Executable",
             "type": "boolean"
@@ -3948,10 +4011,49 @@
             ],
             "title": "Reason"
           },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
+          },
           "requests": {
             "description": "Requests it adds to a run, at most",
             "title": "Requests",
             "type": "integer"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "passive",
+                  "api_probe",
+                  "host"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "severity": {
+            "default": "MEDIUM",
+            "enum": [
+              "CRITICAL",
+              "HIGH",
+              "MEDIUM",
+              "LOW",
+              "INFO"
+            ],
+            "title": "Severity",
+            "type": "string"
           }
         },
         "required": [
@@ -3971,9 +4073,42 @@
             "title": "Category",
             "type": "string"
           },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "remediation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remediation"
           },
           "requests": {
             "items": {
@@ -3981,6 +4116,24 @@
             },
             "title": "Requests",
             "type": "array"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CRITICAL",
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW",
+                  "INFO"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
           },
           "template_id": {
             "title": "Template Id",

@@ -1,5 +1,7 @@
 """DAST runs the bundled Akto templates on one inventory API at an allowed QA address (synthetic responses only)."""
 
+import gzip
+import json
 from uuid import uuid4
 
 import httpx
@@ -25,6 +27,9 @@ def qa(monkeypatch):
         sent.append(request)
         if request.url.path in pages:
             page = pages[request.url.path]
+            if isinstance(page, tuple):
+                status, headers, raw = page
+                return httpx.Response(status, headers=headers, stream=httpx.ByteStream(raw))
             return httpx.Response(page.status_code, headers=page.headers, stream=httpx.ByteStream(page.content))
         if request.url.path == "/shop" + ORDER:
             return httpx.Response(200, headers={"Content-Type": "application/json", "Server": "nginx"},
@@ -154,3 +159,126 @@ def test_a_run_through_the_api_is_saved_and_idempotent(conn, client, qa):
         conn.execute("DELETE FROM ops.dast_run WHERE selection->>'api_ref' = ANY(%s)", (list(refs.values()),))
         conn.execute("DELETE FROM result.inventory WHERE run_id=%s", (run,))
         conn.execute("DELETE FROM result.run WHERE run_id=%s", (run,))
+
+
+def test_catalog_exposes_scopes_severities_and_remediation():
+    items = akto_dast.templates()
+    executable = [t for t in items if t.executable]
+    assert sum(t.scope == "passive" for t in executable) == 12
+    assert sum(t.scope == "api_probe" for t in executable) == 20
+    assert sum(t.scope == "host" for t in executable) == 7
+    assert all(t.scope is None for t in items if not t.executable)
+    assert all(t.severity in {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"} for t in executable)
+    assert all(t.description for t in executable)
+    assert any(t.remediation for t in executable)
+
+
+def test_gzip_response_and_oversized_body_preserve_header_checks(qa):
+    _, pages = qa
+    pages["/shop" + ORDER] = (
+        200,
+        {"Content-Type": "application/json", "Content-Encoding": "gzip", "Server": "nginx"},
+        gzip.compress(json.dumps({"id": 42, "email": "alice@example.com"}).encode("utf-8")),
+    )
+    out = _run("UNWANTED_RESPONSE_HEADERS")
+    assert out["results"][0]["verdict"] == "fail"
+    assert out["observation"]["observed_field_count"] == 2
+    assert out["observation"]["sensitive_types_observed"] == ["email"]
+    assert "alice@example.com" not in repr(out)
+
+    # Oversized compressed bomb stops safely at MAX_BODY while preserving header checks.
+    pages["/shop" + ORDER] = (
+        200,
+        {"Content-Type": "application/json", "Content-Encoding": "gzip", "Server": "nginx"},
+        gzip.compress(b"A" * (akto_dast.MAX_BODY + 16_384)),
+    )
+    oversized_gz = _run("UNWANTED_RESPONSE_HEADERS", "GOOGLE_API_KEY_DISCLOSURE")
+    verdicts = {r["template_id"]: r for r in oversized_gz["results"]}
+    assert verdicts["UNWANTED_RESPONSE_HEADERS"]["verdict"] == "fail"
+    assert verdicts["GOOGLE_API_KEY_DISCLOSURE"]["verdict"] == "inconclusive"
+    assert verdicts["GOOGLE_API_KEY_DISCLOSURE"]["note"] == akto_dast._BODY_NOTES["body_truncated"]
+    assert oversized_gz["observation"]["body_truncated"] is True
+
+    # Plain oversized body also preserves header checks.
+    pages["/shop" + ORDER] = httpx.Response(
+        200,
+        headers={"Content-Type": "application/json", "Server": "nginx"},
+        content=b"B" * (akto_dast.MAX_BODY + 512),
+    )
+    oversized_plain = _run("UNWANTED_RESPONSE_HEADERS", "GOOGLE_API_KEY_DISCLOSURE")
+    verdicts_plain = {r["template_id"]: r for r in oversized_plain["results"]}
+    assert verdicts_plain["UNWANTED_RESPONSE_HEADERS"]["verdict"] == "fail"
+    assert verdicts_plain["GOOGLE_API_KEY_DISCLOSURE"]["verdict"] == "inconclusive"
+    assert oversized_plain["observation"]["body_truncated"] is True
+
+
+def test_live_response_observation_detects_drift_and_drops_dynamic_keys(qa):
+    _, pages = qa
+    pages["/shop" + ORDER] = httpx.Response(
+        200,
+        headers={"Content-Type": "application/json", "Server": "nginx"},
+        content=json.dumps({
+            "id": 42,
+            "email": "alice@example.com",
+            "secretNote": "internal-only",
+            "alice@example.com": "dynamic-pii-key",
+        }).encode("utf-8"),
+    )
+    sample_api = {
+        "sade.api_key": "order-service:GET:/orders/{id}",
+        "sade.service": "order-service",
+        "sade.path_template": "/orders/{id}",
+        "sade.sensitive_labels": [],
+        "sade.fields": [
+            {"direction": "response", "part": "body", "field_path": ["id"], "name": "id"},
+        ],
+    }
+    out = akto_dast.execute(ORIGIN, ORDER, [akto_dast.PLANS["UNWANTED_RESPONSE_HEADERS"]], api=sample_api)
+    obs = out["observation"]
+    assert obs["undocumented_fields"] == ["email", "secretNote"]
+    assert obs["sensitive_types_observed"] == ["email"]
+    assert obs["undeclared_sensitive_types"] == ["email"]
+    assert "alice@example.com" not in repr(out)
+    assert "internal-only" not in repr(out)
+
+
+def test_execute_failure_marks_run_interrupted_instead_of_locking_origin(monkeypatch):
+    updates = []
+
+    class FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, sql, params=None):
+            if "INSERT INTO ops.dast_run" in sql:
+                return type("R", (), {"fetchone": staticmethod(lambda: {"id": "run-1"})})()
+            if "count(*)" in sql:
+                return type("R", (), {"fetchone": staticmethod(lambda: {"active": 1, "recent": 1})})()
+            if "UPDATE ops.dast_run" in sql:
+                updates.append((sql, params))
+            return type("R", (), {"fetchone": staticmethod(lambda: None)})()
+
+    monkeypatch.setattr(akto_dast.db, "connection", lambda: FakeConn())
+    monkeypatch.setenv(akto_dast.ORIGINS_ENV, ORIGIN)
+    monkeypatch.setattr(akto_dast, "_api", lambda conn, run_id, api_ref_val: {
+        "sade.api_key": "order-service:GET:/orders/{id}",
+        "sade.service": "order-service",
+        "http.request.method": "GET",
+        "sade.path_template": "/orders/{id}",
+    })
+    monkeypatch.setattr(akto_dast, "execute", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("qa boom")))
+
+    body = akto_dast.DastRunInput(
+        api_ref=api_ref.encode("order-service:GET:/orders/{id}"),
+        origin=ORIGIN,
+        path_params={"id": "42"},
+        template_ids=["UNWANTED_RESPONSE_HEADERS"],
+    )
+    with pytest.raises(RuntimeError, match="qa boom"):
+        akto_dast.run(body)
+
+    assert len(updates) == 1
+    assert updates[0][1][0].obj["interrupted"] is True

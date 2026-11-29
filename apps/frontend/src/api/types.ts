@@ -195,3 +195,5 @@ export type DastOrigins = Ok<'/api/v1/dast/origins'>;
 export type DastRun = Ok<'/api/v1/dast/runs/{run_id}'>;
 export type DastVerdict = Schemas['DastTemplateResult']['verdict'];
 export type DastRunInput = Schemas['DastRunInput'];
+export type DastObservation = NonNullable<DastRun['observation']>;
+export type DastScope = NonNullable<DastTemplate['scope']>;
