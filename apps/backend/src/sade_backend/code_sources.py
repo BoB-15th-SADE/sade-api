@@ -17,7 +17,7 @@ from sade_backend.management_models import (CodeInventoriesView, ConnectionsView
 from sade_backend import problems
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
-from sade_common import db, jobs, mapping_jobs, routing_declaration
+from sade_common import db, jobs, mapping_jobs, routing_declaration, make_path_key
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
@@ -404,7 +404,7 @@ def _api_change_counts(current: dict, previous: dict | None) -> tuple[int | None
         return None, None
 
     def keys(inventory: dict) -> set[tuple[str, str, str]]:
-        return {(api["service"]["name"], api["method"].upper(), api["path"])
+        return {(api["service"]["name"], api["method"].upper(), make_path_key(api["path"], "declared"))
                 for api in inventory["apis"] if api.get("method") is not None and api.get("path") is not None}
 
     current_keys, previous_keys = keys(current), keys(previous)
