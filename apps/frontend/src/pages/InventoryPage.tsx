@@ -367,7 +367,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
     if (!isPinned(f)) setAdded(a => a.filter(k => k !== f.key));
     update(Object.fromEntries(f.clear.map(k => [k, null])));
   };
-  const filtered = all.some(hasValues) || !!query.scan_id || !!query.q;
+  const filtered = all.some(hasValues) || !!query.scan_id || !!query.added_since_run_id || !!query.q;
   // Rows left out of the list and its counts, shown on the bar while no kind is picked. A click lists them.
   const hidden = HIDDEN_KINDS.filter(k => (counts?.hidden?.[k] ?? 0) > 0);
   // APIs matching the filters, across every page.
@@ -432,11 +432,17 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
         {query.scan_id && (
           <span className="inline-flex items-center gap-1 rounded-sm border bg-card py-0.5 pr-1 pl-2.5 text-[13.5px]">
             {t('Code scan')}: {query.scan_id}
-            <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ scan_id: null, run_id: null })} aria-label={t('Remove filter {name}', { name: t('Code scan') })}>
+            <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ scan_id: null, run_id: null, added_since_run_id: null, added_since_scan_id: null })} aria-label={t('Remove filter {name}', { name: t('Code scan') })}>
               <Icon name="close" className="size-3" />
             </button>
           </span>
         )}
+        {query.added_since_run_id && <span className="inline-flex items-center gap-1 rounded-sm border bg-card py-0.5 pr-1 pl-2.5 text-[13.5px]">
+          {t('Added APIs')}
+          <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ added_since_run_id: null, added_since_scan_id: null })} aria-label={t('Remove filter {name}', { name: t('Added APIs') })}>
+            <Icon name="close" className="size-3" />
+          </button>
+        </span>}
         {!filters.kind.length && hidden.length > 0 && (
           <button type="button" data-hidden-rows="" className="text-[13.5px] text-muted-foreground hover:text-foreground hover:underline"
             title={t('Requests that never reached an app, and calls to hosts outside our services. They are kept, not listed.')}

@@ -3289,6 +3289,17 @@
       },
       "CodeInventoryView": {
         "properties": {
+          "added_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added Apis"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3324,6 +3335,39 @@
             "title": "Operation Count",
             "type": "integer"
           },
+          "previous_mapped_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Mapped Run Id"
+          },
+          "previous_scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Scan Id"
+          },
+          "removed_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Apis"
+          },
           "repo": {
             "$ref": "#/components/schemas/RepoView"
           },
@@ -3356,7 +3400,11 @@
           "repo",
           "services",
           "operation_count",
-          "unbound_handlers"
+          "unbound_handlers",
+          "added_apis",
+          "removed_apis",
+          "previous_scan_id",
+          "previous_mapped_run_id"
         ],
         "title": "CodeInventoryView",
         "type": "object"
@@ -12850,6 +12898,44 @@
             }
           },
           {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
+            }
+          },
+          {
             "description": "HTTP methods or *, comma separated",
             "in": "query",
             "name": "method",
@@ -13376,6 +13462,44 @@
               ],
               "description": "Code scan ID of APIs in this run",
               "title": "Scan Id"
+            }
+          },
+          {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
             }
           },
           {

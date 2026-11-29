@@ -234,6 +234,8 @@ def _api_filters(
     request: Request,
     service: Annotated[str | None, Query(max_length=2000, description="Service names, comma separated")] = None,
     scan_id: Annotated[str | None, Query(max_length=200, description="Code scan ID of APIs in this run")] = None,
+    added_since_run_id: Annotated[str | None, Query(max_length=200, description="Previous mapped run for added code APIs")] = None,
+    added_since_scan_id: Annotated[str | None, Query(max_length=200, description="Previous code scan for added code APIs")] = None,
     method: Annotated[str | None, Query(pattern=_METHOD_PATTERN, description="HTTP methods or *, comma separated")] = None,
     status: Annotated[str | None, Query(pattern=_STATUS_PATTERN, description="API statuses, comma separated")] = None,
     sensitive: Annotated[bool | None, Query(description="true: APIs with sensitive labels")] = None,
@@ -276,9 +278,13 @@ def _api_filters(
         if len(request.query_params.getlist(key)) > 1:
             msg = f"use one comma-separated {key} filter"
             raise ProblemException(422, msg, errors=[{"loc": ["query", key], "msg": msg}])
+    if bool(added_since_run_id) != bool(added_since_scan_id) or (added_since_run_id and not scan_id):
+        raise ProblemException(422, "added API filter needs a current scan and both previous IDs")
     filters = ApiFilters(
         service=_split(service),
         scan_id=scan_id,
+        added_since_run_id=added_since_run_id,
+        added_since_scan_id=added_since_scan_id,
         method=_split(method, upper=True),
         status=_split(status),
         source=_split(source),

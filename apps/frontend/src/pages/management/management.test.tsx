@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/setup';
 import { choose, recordRequests, renderApp } from '../../test/render';
+import { API_DETAILS, toListItem } from '../../mocks/data';
 // Keep lazy route compilation outside the scan-to-Inventory interaction test.
 import './SourceCodePage';
 
@@ -12,7 +13,9 @@ function serveScanWithRoutes() {
     http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
     http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [{ id: 'inventory',
       scan_id: 'scan-1', job_id: 'job-1', mapped_run_id: 'mapped-run', created_at: '2026-11-08T00:00:00Z', status: 'partial',
-      repo: { name: 'BoB-15th-SADE/shop', commit: null }, services: ['orders', 'payments'], operation_count: 4, unbound_handlers: 1 }],
+      repo: { name: 'BoB-15th-SADE/shop', commit: null }, services: ['orders', 'payments'], operation_count: 4,
+      unbound_handlers: 1, added_apis: 2, removed_apis: 1,
+      previous_scan_id: 'scan-0', previous_mapped_run_id: 'previous-run' }],
       routes: [{ id: 'flow', scan_id: 'scan-1', job_id: 'job-1', count: 2, created_at: '2026-11-08T00:00:00Z' }] })),
     http.get('/api/v1/sources/code/scans/scan-1/artifacts/code_flow', () => HttpResponse.json({
       repo: { name: 'BoB-15th-SADE/shop', url: 'https://github.com/BoB-15th-SADE/shop', commit: 'abcdef1234567' },
@@ -57,9 +60,11 @@ describe('Management dashboard', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     const row = (await screen.findByText('shop')).closest('tr')!;
     expect(within(row.closest('table')!).getAllByRole('columnheader').slice(1).map(header => header.textContent)).toEqual([
-      'Organization', 'Repository name', 'Services', 'Endpoints', 'Unresolved handlers', 'Scan result', 'Code scan time', 'Details',
+      'Organization', 'Repository name', 'Services', 'Endpoints', 'Changed APIs', 'Scan result', 'Code scan time', 'Details',
     ]);
-    expect([...row.cells].slice(1, 7).map(cell => cell.textContent)).toEqual(['BoB-15th-SADE', 'shop', '2', '4', '1', 'partial']);
+    expect([...row.cells].slice(1, 7).map(cell => cell.textContent)).toEqual(['BoB-15th-SADE', 'shop', '2', '4', '+2 / −1', 'partial']);
+    expect(within(row).getByText('+2')).toHaveClass('text-ok');
+    expect(within(row).getByText('−1')).toHaveClass('text-danger');
     expect(row.cells[7].querySelector('time')).toHaveAttribute('datetime', '2026-11-08T00:00:00Z');
     fireEvent.focus(row.cells[3].querySelector('span')!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('orders, payments');
@@ -72,6 +77,26 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(requests().some(url => url.pathname === '/api/v1/apis' &&
       url.searchParams.get('run_id') === 'mapped-run' && url.searchParams.get('scan_id') === 'scan-1')).toBe(true));
     expect(screen.queryByLabelText('Asset Counts')).not.toBeInTheDocument();
+  });
+
+  it('opens only added APIs in the mapped inventory when the positive count is clicked', async () => {
+    serveScanWithRoutes();
+    server.use(http.get('/api/v1/apis', ({ request }) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get('added_since_run_id') !== 'previous-run') return HttpResponse.json({ items: [], next_cursor: null, total: 0 });
+      return HttpResponse.json({ items: API_DETAILS.slice(0, 2).map(toListItem), next_cursor: null, total: 2 });
+    }));
+    renderApp('/code');
+    await screen.findByLabelText(/Access token/);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
+    const added = await screen.findByRole('link', { name: 'Show 2 added APIs' });
+    expect(added).toHaveAttribute('href', '/inventory?run_id=mapped-run&scan_id=scan-1&added_since_run_id=previous-run&added_since_scan_id=scan-0');
+    const requests = recordRequests();
+    fireEvent.click(added);
+    await waitFor(() => expect(requests().some(url => url.pathname === '/api/v1/apis' &&
+      url.searchParams.get('run_id') === 'mapped-run' && url.searchParams.get('scan_id') === 'scan-1' &&
+      url.searchParams.get('added_since_run_id') === 'previous-run' && url.searchParams.get('added_since_scan_id') === 'scan-0')).toBe(true));
+    expect(await screen.findByRole('link', { name: API_DETAILS[0].path_template })).toBeInTheDocument();
   });
 
   it('keeps routing downloads separate and shows route evidence without claiming unresolved behavior', async () => {
@@ -142,7 +167,7 @@ describe('Management dashboard', () => {
   it('deletes only selected code inventory bundles after confirmation', async () => {
     const inventory = (id: string) => ({ id, scan_id: `scan-${id}`, job_id: `job-${id}`, mapped_run_id: null,
       created_at: '2026-11-08T00:00:00Z', status: 'completed', repo: { name: `acme/${id}`, commit: null },
-      services: [], operation_count: 0, unbound_handlers: 0 });
+      services: [], operation_count: 0, unbound_handlers: 0, added_apis: null, removed_apis: null });
     let items = [inventory('first'), inventory('second')];
     let deleted: string[] = [];
     server.use(

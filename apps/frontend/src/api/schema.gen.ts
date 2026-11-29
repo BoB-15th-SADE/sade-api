@@ -1599,6 +1599,8 @@ export interface components {
     };
     /** CodeInventoryView */
     CodeInventoryView: {
+      /** Added Apis */
+      added_apis: number | null;
       /**
        * Created At
        * Format: date-time
@@ -1612,6 +1614,12 @@ export interface components {
       mapped_run_id?: string | null;
       /** Operation Count */
       operation_count: number;
+      /** Previous Mapped Run Id */
+      previous_mapped_run_id: string | null;
+      /** Previous Scan Id */
+      previous_scan_id: string | null;
+      /** Removed Apis */
+      removed_apis: number | null;
       repo: components["schemas"]["RepoView"];
       /** Scan Id */
       scan_id: string;
@@ -4849,6 +4857,10 @@ export interface operations {
         service?: string | null;
         /** @description Code scan ID of APIs in this run */
         scan_id?: string | null;
+        /** @description Previous mapped run for added code APIs */
+        added_since_run_id?: string | null;
+        /** @description Previous code scan for added code APIs */
+        added_since_scan_id?: string | null;
         /** @description HTTP methods or *, comma separated */
         method?: string | null;
         /** @description API statuses, comma separated */
@@ -4943,6 +4955,10 @@ export interface operations {
         service?: string | null;
         /** @description Code scan ID of APIs in this run */
         scan_id?: string | null;
+        /** @description Previous mapped run for added code APIs */
+        added_since_run_id?: string | null;
+        /** @description Previous code scan for added code APIs */
+        added_since_scan_id?: string | null;
         /** @description HTTP methods or *, comma separated */
         method?: string | null;
         /** @description API statuses, comma separated */
