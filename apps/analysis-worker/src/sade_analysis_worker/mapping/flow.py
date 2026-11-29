@@ -33,6 +33,7 @@ class FlowBuilder:
         self.code_edges: dict[tuple, list[Json]] = {}  # code_flow edges behind each result edge
         self.unresolved: dict[tuple, int] = {}
         self.unresolved_db_details: dict[str, dict[tuple, Json]] = {}
+        self.unresolved_http_details: dict[str, dict[tuple, Json]] = {}
         self._outside_apis: dict[str, list[Json]] = {}  # outside target label -> its Inventory APIs (#154)
 
     # ---- node ids -----------------------------------------------------------------------------
@@ -111,6 +112,8 @@ class FlowBuilder:
                 self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
                 if kind == "database":
                     self._record_unresolved_db(source, edge)
+                elif kind == "http" and edge.get("entry_api"):
+                    self._record_unresolved_http(source, edge)
                 continue
             target = self._code_node(edge["to"])
             if target is None:
@@ -149,6 +152,20 @@ class FlowBuilder:
                 records[key]["conditional_call"] = conditional
         records[key]["count"] += 1
 
+    def _record_unresolved_http(self, source: str, edge: Json) -> None:
+        entry, call = edge["entry_api"], edge.get("http_call") or {}
+        site = next(iter(edge.get("evidence") or []), {})
+        record = {
+            "scan_id": (self.code_flow.get("scan") or {}).get("id"),
+            "method": entry.get("method"), "path": entry.get("path"),
+            "library": call.get("library"), "http_method": call.get("method"), "http_path": call.get("path"),
+            "file": site.get("file"), "line": site.get("line"),
+            "conditional_call": bool(edge.get("conditional_call")),
+        }
+        key = tuple(record.values())
+        records = self.unresolved_http_details.setdefault(source, {})
+        records.setdefault(key, {**record, "count": 0})["count"] += 1
+
     def _unresolved_rows(self, index: ApiIndex) -> list[Json]:
         rows = []
         for (source, kind), count in sorted(self.unresolved.items()):
@@ -159,6 +176,10 @@ class FlowBuilder:
                     {**record, "api_key": index.find(group, record)}
                     for record in self.unresolved_db_details[source].values()
                 ]
+            if kind == "http" and source in self.unresolved_http_details:
+                group = self.nodes[source]["group"]
+                row["http_evidence"] = [{**record, "api_key": index.find(group, record)}
+                                        for record in self.unresolved_http_details[source].values()]
             rows.append(row)
         return rows
 

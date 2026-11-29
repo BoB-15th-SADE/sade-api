@@ -8,7 +8,7 @@ import posixpath
 import re
 import tarfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from urllib.parse import quote, urlparse
 
@@ -52,6 +52,7 @@ class SourceSnapshot:
     # Node.js backend leaves both out, so its input is exactly what the Spring file selection reads
     node_paths: frozenset[str] = frozenset()
     node_issues: list[dict[str, str]] = field(default_factory=list)
+    node_dependency_data: dict = field(default_factory=dict)
 
 
 class GitHubSourceReader:
@@ -64,6 +65,7 @@ class GitHubSourceReader:
         max_files: int = 2000,
         max_bytes: int = 20_000_000,
         max_tree_requests: int = 1000,
+        dependency_transport: httpx.BaseTransport | None = None,
     ) -> None:
         parsed = urlparse(api_base_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -75,6 +77,14 @@ class GitHubSourceReader:
         self.max_files = max_files
         self.max_bytes = max_bytes
         self.max_tree_requests = max_tree_requests
+        self.dependency_transport = dependency_transport
+
+    def _node_dependencies(self, snapshot: SourceSnapshot) -> SourceSnapshot:
+        if self.base != "https://api.github.com" or not snapshot.node_paths:
+            return snapshot
+        from sade_code_worker.node_dependency_sources import collect
+        records = collect(snapshot.files, snapshot.blob_shas, self.dependency_transport)
+        return replace(snapshot, node_dependency_data=records) if records else snapshot
 
     def close(self) -> None:
         if self._owns_client:
@@ -357,7 +367,7 @@ class GitHubSourceReader:
         if not self.token and self.base == "https://api.github.com":
             archived = self._public_archive(repo, commit, scan_root, on_progress, declaration)
             if archived is not None:
-                return archived
+                return self._node_dependencies(archived)
         prefix = self._repo_path(repo)
         tree_sha = self._get(f"{prefix}/git/commits/{commit}")["tree"]["sha"]
         tree = self._get(f"{prefix}/git/trees/{tree_sha}?recursive=1")
@@ -463,5 +473,5 @@ class GitHubSourceReader:
             repo_url = f"https://github.com/{repo}"
         elif parsed.hostname and parsed.hostname.startswith("api.") and parsed.hostname.endswith(".ghe.com"):
             repo_url = f"https://{parsed.hostname[4:]}/{repo}"
-        return SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
-                              node_paths, node_issues)
+        return self._node_dependencies(SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
+                                                      node_paths, node_issues))

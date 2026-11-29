@@ -9,7 +9,30 @@ from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
+
+
+def _versioned_operation(variants):
+    """OpenAPI has one operation per verb/path. Keep each selector's own contract in its extension."""
+    first = variants[0][1]
+    common = {key: value for key, value in first.items()
+              if all(op.get(key) == value for _, op in variants)}
+    if "responses" not in common:
+        common["responses"] = {status: {"description": "Version-specific response"}
+                               for _, op in variants for status in op["responses"]}
+    if "parameters" not in common:
+        common["parameters"] = [p for p in first.get("parameters", []) if p["in"] == "path"
+                                or all(p in op.get("parameters", []) for _, op in variants)]
+    selectors = [selector for selector, _ in variants]
+    if all(v["kind"] == "header" and v["state"] == "exact" for v in selectors):
+        header = selectors[0]["header"]
+        params = common.get("parameters", [])
+        if not any(p["in"] == "header" and p["name"].lower() == header.lower() for p in params):
+            common["parameters"] = [*params, {"name": header, "in": "header", "required": True,
+                                              "schema": {"type": "string", "enum": [v["value"] for v in selectors]}}]
+    common["x-sade-request-versions"] = [{**selector, "operation": op} for selector, op in variants]
+    return common
 
 
 def _repo(snapshot: SourceSnapshot) -> dict:
@@ -152,10 +175,44 @@ def _openapi_path(path: str) -> str | None:
         parts.append("{" + match[1] + "}")
 
 
-def _openapi_operation(api: dict, meta: dict | None = None,
+_TEMPLATE_PARAM = re.compile(r"\{([^{}]+)\}")
+_OAS_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
+
+
+def _service_paths(version_groups):
+    """Choose one stable Path Item per template shape within this service."""
+    projected = {}
+    groups = {}
+    for path, method in version_groups:
+        if method not in _OAS_METHODS or path in projected or not path or not path.startswith("/") or "${" in path:
+            continue
+        template = _openapi_path(path)
+        if template is not None:
+            projected[path] = template
+            groups.setdefault(_TEMPLATE_PARAM.sub("{}", template), set()).add(template)
+    canonical = {}
+    for shape, templates in groups.items():
+        # Distinct names let each position retain an independent parameter schema.
+        template = min(templates, key=lambda t: (-len(set(_TEMPLATE_PARAM.findall(t))), t))
+        names = _TEMPLATE_PARAM.findall(template)
+        if len(templates) > 1 and len(set(names)) < len(names):
+            # None of the source templates names every position independently.
+            positions = iter(range(1, len(names) + 1))
+            template = _TEMPLATE_PARAM.sub(lambda _: f"{{param{next(positions)}}}", template)
+        canonical[shape] = template
+    return {path: (template, canonical[_TEMPLATE_PARAM.sub("{}", template)])
+            for path, template in projected.items()}
+
+
+def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | None = None,
                        issues: list[dict] | None = None) -> dict:
     meta = meta or {}
     operation: dict[str, Any] = {"responses": {}}
+    if api["path"] != canonical:
+        operation["x-sade-inventory-path"] = api["path"]
+    conditions = [site for site in (api.get("code") or {}).get("registration_chain", []) if site.get("condition")]
+    if conditions:
+        operation["x-sade-registration-conditions"] = conditions
     parameters = []
     for index, item in enumerate(api["fields"]["request"]["parameters"] or []):
         param = {"in": item["in"], "name": item["name"], "schema": _openapi_schema(item["schema"])}
@@ -163,7 +220,7 @@ def _openapi_operation(api: dict, meta: dict | None = None,
         if item["in"] == "path" or index < len(required_flags):
             param["required"] = item["in"] == "path" or required_flags[index]
         parameters.append(param)
-    template_names = [match[1] for match in _PATH_VAR.finditer(_openapi_path(api["path"] or "") or "")]
+    template_names = _TEMPLATE_PARAM.findall(template)
     # A path parameter the route template does not declare (e.g. {stationId} vs @PathVariable stationName) makes
     # the OpenAPI document invalid. It stays in the inventory fields; only the OpenAPI operation leaves it out.
     for param in [p for p in parameters if p["in"] == "path" and p["name"] not in template_names]:
@@ -178,6 +235,14 @@ def _openapi_operation(api: dict, meta: dict | None = None,
             parameters.append({"in": "path", "name": name, "required": True,
                                "schema": {"type": "string", "x-sade-unknown": "unresolved"}})
             declared_path_names.add(name)
+    if template != canonical:
+        path_params = {param["name"]: param for param in parameters if param["in"] == "path"}
+        parameters = [param for param in parameters if param["in"] != "path"]
+        for source, target in dict.fromkeys(zip(template_names, _TEMPLATE_PARAM.findall(canonical))):
+            param = path_params[source]
+            if source != target:
+                param = {**param, "name": target, "x-sade-original-name": source}
+            parameters.append(param)
     if parameters:
         operation["parameters"] = parameters
     body = api["fields"]["request"]["body"]
@@ -364,19 +429,27 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
         ambiguous_operations: set[tuple[str, str]] = set()
         operation_security = {}
         has_fastify_security = False
+        version_groups = {}
+        for i, item in enumerate(analysis.apis):
+            if item["service"]["name"] == service:
+                version_groups.setdefault((item["path"], item["method"]), []).append(i)
+        service_paths = _service_paths(version_groups)
         for index, api in enumerate(analysis.apis):
             if api["service"]["name"] != service:
                 continue
             path, method = api["path"], api["method"]
-            # {id:\d{3}}: a regex constraint may hold braces; _openapi_path reads it to its closing brace
-            openapi_path = _openapi_path(path) if path and path.startswith("/") and "${" not in path else None
-            if (openapi_path is None or
-                    method not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}):
+            if path not in service_paths or method not in _OAS_METHODS:
                 issues.append({"code": "OPENAPI_MAPPING_UNRESOLVED", "at": "/paths",
                                "detail": f"Cannot represent Inventory API {index} at "
                                          f"{api['code']['file']}:{api['code']['line']} as OpenAPI operation"})
                 continue
+            template, openapi_path = service_paths[path]
             operation_key = (openapi_path, method.lower())
+            siblings = version_groups[(path, method)]
+            versioned = bool(api["code"].get("request_versions")) and (
+                len(siblings) == 1 or distinct_versions([analysis.apis[i] for i in siblings]))
+            if versioned and index != siblings[0]:
+                continue
             if operation_key in ambiguous_operations:
                 continue
             if method.lower() in doc["paths"].get(openapi_path, {}):
@@ -389,7 +462,14 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                 ambiguous_operations.add(operation_key)
                 continue
             meta = analysis.openapi_meta[index] if index < len(analysis.openapi_meta) else {}
-            operation = _openapi_operation(api, meta, issues)
+            if versioned:
+                variants = [(analysis.apis[i]["code"]["request_versions"][0],
+                             _openapi_operation(analysis.apis[i], template, openapi_path,
+                                                analysis.openapi_meta[i] if i < len(analysis.openapi_meta) else {}, issues))
+                            for i in siblings]
+                operation = _versioned_operation(variants)
+            else:
+                operation = _openapi_operation(api, template, openapi_path, meta, issues)
             doc["paths"].setdefault(openapi_path, {})[method.lower()] = operation
             operation_at = f"/paths/{openapi_path.replace('~', '~0').replace('/', '~1')}/{method.lower()}"
             has_fastify_security |= "security" in meta

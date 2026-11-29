@@ -174,18 +174,24 @@ def _code_loaded_env(settings: ServiceSettings, package: NodePackage, files: dic
                      scan_root: str | None) -> None:
     """.env files the package's code loads itself; only inside the scan root (an outside .env is never used)."""
     base = package.directory
-    loads, explicit = False, []
+    candidates = []
     for path, text in files.items():
         if not (base == "." or path.startswith(base + "/")) or not path.endswith((".js", ".ts", ".mjs", ".cjs")):
             continue
-        if DOTENV_LOAD.search(text):
-            loads = True
-            for match in ENV_FILE_PATH.finditer(text):
-                if ".env" in match.group(1):
-                    explicit.append(posixpath.normpath(posixpath.join(base, match.group(1))))
-    if not loads:
-        return
-    for candidate in [*explicit, posixpath.join(base, ".env") if base != "." else ".env"]:
+        for load in DOTENV_LOAD.finditer(text):
+            tail = text[load.end():].lstrip()
+            if "forRoot" in load.group():
+                tail = tail.removeprefix("(").lstrip()
+            if tail.startswith("{"):
+                options = tail.split("}", 1)[0]
+                if re.search(r"\b(?:envFilePath|path)\s*:", options):
+                    # The evaluator resolves computed paths against the selected environment.
+                    # Never supply an unrelated default .env when an explicit path is set.
+                    if match := ENV_FILE_PATH.search(options):
+                        candidates.append(posixpath.normpath(posixpath.join(base, match.group(1))))
+                    continue
+            candidates.append(posixpath.normpath(posixpath.join(base, ".env")))
+    for candidate in candidates:
         within = not scan_root or candidate == scan_root or candidate.startswith(scan_root.rstrip("/") + "/")
         if candidate in files and within:
             for key, item in _parse_env(candidate, files[candidate]).items():

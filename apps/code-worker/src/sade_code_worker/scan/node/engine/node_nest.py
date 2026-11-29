@@ -16,6 +16,8 @@ from .node_express import express_path, join_path, parse_doc, name_words
 HTTP_DECORATORS = {'Get': 'GET', 'Post': 'POST', 'Put': 'PUT', 'Patch': 'PATCH', 'Delete': 'DELETE', 'Options': 'OPTIONS',
                    'Head': 'HEAD', 'All': '*', 'Sse': 'GET'}
 REQUEST_METHODS = ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'ALL', 'OPTIONS', 'HEAD', 'SEARCH')     # @nestjs/common RequestMethod order
+NEUTRAL_VERSION = object()
+UNKNOWN_VERSION = object()
 IGNORED_PARAM_DECORATORS = {'Req', 'Request', 'Res', 'Response', 'Next', 'Session', 'Ip', 'HostParam'}
 PIPES = {'ParseIntPipe': {'type': 'integer'}, 'ParseFloatPipe': {'type': 'number'}, 'ParseBoolPipe': {'type': 'boolean'},
          'ParseUUIDPipe': {'type': 'string', 'format': 'uuid'}, 'ParseArrayPipe': {'type': 'array', 'items': {'type': 'string'}},
@@ -124,7 +126,21 @@ class NestBuilder:
         ops = []
         for f, cls, decs in self.controllers():
             try:
-                ops += self.controller_ops(f, cls, decs)
+                if self.a.applications is None:
+                    ops += self.controller_ops(f, cls, decs)
+                    continue
+                key = (f.rel, text(cls.child_by_field_name('name'), f.src))
+                for app in self.a.applications:
+                    if key in app.controllers:
+                        service = self.a.service_of(app.instance.site)
+                        cfg = self.service_config(service, app)
+                        for op in self.controller_ops(f, cls, decs, service, cfg):
+                            op['application_conditions'] = app.controllers[key]
+                            op['registration_sites'] = [
+                                {'file': app.root_file, 'line': app.root_line, 'rule': 'application'},
+                                f.evidence(cls, 'controller'),
+                            ]
+                            ops.append(op)
             except RecursionError:
                 self.diagnostics.append({'code': 'ANALYSIS_RECURSION_LIMIT', 'file': f.rel, 'line': line_of(cls), 'message': 'Controller analysis recursion limit reached.'})
             except Exception as exc:
@@ -133,77 +149,113 @@ class NestBuilder:
         return ops
 
     # ---------- application configuration ----------
-    def service_config(self, service):
-        if service in self._service_cfg: return self._service_cfg[service]
-        cfg = {'prefix': None, 'exclude': [], 'versioning': None, 'default_version': None, 'version_prefix': 'v', 'global_guards': [],
-               'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
-        for rel in sorted(self.ix.files):
-            if self.a.service_of(rel) != service: continue
-            f = self.ix.files[rel]
-            if not re.search(rb'setGlobalPrefix|enableVersioning|useGlobalGuards|APP_GUARD|useGlobalPipes|APP_PIPE|useGlobalInterceptors', f.src): continue
+    def configuration_calls(self, service, app):
+        if app is not None:
+            for prop, node, ctx, values in app.instance.configuration:
+                inherited = app.instance.ctx.conditions
+                conditions = ctx.conditions[len(inherited):] if ctx.conditions[:len(inherited)] == inherited else ctx.conditions
+                yield prop, node, ctx.file, values, conditions
+            return
+        for rel, f in sorted(self.ix.files.items()):
+            if self.a.service_of(rel) != service:
+                continue
+            if not re.search(rb'setGlobalPrefix|enableVersioning|useGlobalGuards|useGlobalPipes|useGlobalInterceptors', f.src):
+                continue
             stack = [f.root]
             while stack:
-                n = stack.pop()
-                stack.extend(n.named_children)
-                if n.type != 'call_expression': continue
-                fn = n.child_by_field_name('function')
-                if fn is None or fn.type != 'member_expression': continue
+                node = stack.pop()
+                stack.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                fn = node.child_by_field_name('function')
+                if fn is None or fn.type != 'member_expression':
+                    continue
                 prop = text(fn.child_by_field_name('property'), f.src)
-                args = self.ev.args_of(n)
-                if prop == 'setGlobalPrefix' and args:
-                    v = self.ev.ev(args[0], self.ctx(f))
-                    if isinstance(v, Const) and isinstance(v.value, str):
-                        cfg['prefix'] = v.value
-                        cfg['evidence']['prefix'] = f.evidence(n, 'nest-global-prefix')
-                        if getattr(v, 'env', None):
-                            self.diagnostics.append({'code': 'PREFIX_FROM_ENV_DEFAULT', 'file': f.rel, 'line': line_of(n),
-                                                     'message': 'Global prefix uses the source default of an environment variable: ' + v.value})
-                    else:
-                        cfg['prefix_unknown'] = f.evidence(n, 'nest-global-prefix')
-                        self.diagnostics.append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'file': f.rel, 'line': line_of(n),
-                                                 'message': 'setGlobalPrefix argument is not static; paths are listed without it.'})
-                    if len(args) > 1:
-                        o = self.val(args[1], f)
-                        if isinstance(o, ObjV) and 'exclude' in o.props:
-                            ex = self.ev.deref(self.ev.obj_get(o, 'exclude'))
-                            for item in (ex.items if isinstance(ex, ArrV) else []):
-                                item = self.ev.deref(item)
-                                if isinstance(item, Const) and isinstance(item.value, str): cfg['exclude'].append((item.value, None))
-                                elif isinstance(item, ObjV) and 'path' in item.props:
-                                    p = self.ev.obj_get(item, 'path')
-                                    m = text(item.props.get('method'), f.src) if hasattr(item.props.get('method'), 'type') else ''
-                                    meth = m.rsplit('.', 1)[-1] if m else None
-                                    if isinstance(p, Const): cfg['exclude'].append((p.value, None if meth in (None, 'ALL') else meth))
-                elif prop == 'enableVersioning':
-                    o = self.val(args[0], f) if args else None
-                    vtype = 'URI'
-                    if isinstance(o, ObjV):
-                        tnode = o.props.get('type')
-                        if hasattr(tnode, 'type'): vtype = text(tnode, f.src).rsplit('.', 1)[-1].upper()
-                        if 'defaultVersion' in o.props:
-                            dv = self.ev.deref(self.ev.obj_get(o, 'defaultVersion'))
-                            cfg['default_version'] = self.version_values(dv, o.props['defaultVersion'], f)
-                        if 'prefix' in o.props:
-                            pv = self.ev.obj_get(o, 'prefix')
-                            if isinstance(pv, Const): cfg['version_prefix'] = pv.value if pv.value not in (False, None) else ''
-                    cfg['versioning'] = vtype
-                    cfg['evidence']['versioning'] = f.evidence(n, 'nest-enable-versioning')
-                elif prop == 'useGlobalGuards':
-                    for a in args: cfg['global_guards'].append((a, f, f.evidence(n, 'nest-global-guard')))
-                elif prop == 'useGlobalPipes':
-                    if 'ValidationPipe' in text(n, f.src): cfg['validation_pipe'] = True
-                elif prop == 'useGlobalInterceptors' and args:
-                    unknown_ones = []
-                    for a in args:
-                        wrap = self.interceptor_wrap(a, f)
-                        if wrap is not None: cfg['response_wraps'].append(wrap)
-                        elif not re.match(r'\s*new\s+ClassSerializerInterceptor\b', text(a, f.src)):
-                            unknown_ones.append(re.sub(r'\s+', ' ', text(a, f.src))[:80])
-                    if unknown_ones:
-                        self.diagnostics.append({'code': 'RESPONSE_INTERCEPTOR', 'file': f.rel, 'line': line_of(n), 'service': service,
-                                                 'interceptors': unknown_ones,
-                                                 'message': 'Global interceptor(s) ' + ', '.join(unknown_ones) + ' may wrap or transform response '
-                                                            'bodies; response schemas show handler return values.'})
+                values = ([self.val(arg, f) for arg in self.ev.args_of(node)]
+                          if prop in {'setGlobalPrefix', 'enableVersioning'} else [])
+                yield prop, node, f, values, ()
+
+    def service_config(self, service, app=None):
+        key = (service, id(app)) if app is not None else service
+        if key in self._service_cfg:
+            return self._service_cfg[key]
+        cfg = {'prefix': None, 'exclude': [], 'versioning': None, 'default_version': None, 'version_prefix': 'v',
+               'global_guards': [], 'validation_pipe': False, 'evidence': {}, 'response_wraps': []}
+        for prop, n, f, values, conditions in self.configuration_calls(service, app):
+            args = self.ev.args_of(n)
+            if prop == 'setGlobalPrefix' and args:
+                v = values[0]
+                if isinstance(v, Const) and isinstance(v.value, str) and not conditions:
+                    cfg.pop('prefix_unknown', None)
+                    cfg['prefix'] = v.value
+                    cfg['exclude'] = []
+                    cfg['evidence']['prefix'] = f.evidence(n, 'nest-global-prefix')
+                    if getattr(v, 'env', None):
+                        self.diagnostics.append({'code': 'PREFIX_FROM_ENV_DEFAULT', 'file': f.rel, 'line': line_of(n),
+                                                 'message': 'Global prefix uses the source default of an environment variable: ' + v.value})
+                else:
+                    cfg['prefix'] = None
+                    cfg['prefix_unknown'] = f.evidence(n, 'nest-global-prefix')
+                    self.diagnostics.append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'file': f.rel, 'line': line_of(n),
+                                             'message': 'setGlobalPrefix argument or its activation is not static.'})
+                if len(args) > 1:
+                    o = values[1]
+                    if isinstance(o, ObjV) and 'exclude' in o.props:
+                        ex = self.ev.deref(self.ev.obj_get(o, 'exclude'))
+                        for item in (ex.items if isinstance(ex, ArrV) else []):
+                            item = self.ev.deref(item)
+                            if isinstance(item, Const) and isinstance(item.value, str): cfg['exclude'].append((item.value, None))
+                            elif isinstance(item, ObjV) and 'path' in item.props:
+                                p = self.ev.obj_get(item, 'path')
+                                m = text(item.props.get('method'), f.src) if hasattr(item.props.get('method'), 'type') else ''
+                                meth = m.rsplit('.', 1)[-1] if m else None
+                                if isinstance(p, Const): cfg['exclude'].append((p.value, None if meth in (None, 'ALL') else meth))
+            elif prop == 'enableVersioning':
+                if conditions:
+                    cfg['prefix_unknown'] = f.evidence(n, 'nest-enable-versioning')
+                    continue
+                o = values[0] if values else None
+                vtype = 'URI'
+                cfg['default_version'] = cfg['version_selector'] = None
+                if isinstance(o, ObjV):
+                    if 'type' in o.props:
+                        kind = self.ev.deref(self.ev.obj_get(o, 'type'))
+                        vtype = kind.path[-1] if (isinstance(kind, ExtV) and kind.module == '@nestjs/common'
+                                                  and kind.path[:-1] == ('VersioningType',)) else 'UNKNOWN'
+                    selector = {'HEADER': 'header', 'MEDIA_TYPE': 'key'}.get(vtype)
+                    if selector and selector in o.props:
+                        value = self.ev.deref(self.ev.obj_get(o, selector))
+                        if isinstance(value, Const) and isinstance(value.value, str) and value.value:
+                            cfg['version_selector'] = value.value
+                    if 'defaultVersion' in o.props:
+                        dv = self.ev.deref(self.ev.obj_get(o, 'defaultVersion'))
+                        cfg['default_version'] = self.version_values(dv, o.props['defaultVersion'], f)
+                    if 'prefix' in o.props:
+                        pv = self.ev.obj_get(o, 'prefix')
+                        if isinstance(pv, Const): cfg['version_prefix'] = pv.value if pv.value not in (False, None) else ''
+                cfg['versioning'] = vtype
+                cfg['evidence']['versioning'] = f.evidence(n, 'nest-enable-versioning')
+            elif prop == 'useGlobalGuards':
+                for a in args: cfg['global_guards'].append((a, f, f.evidence(n, 'nest-global-guard')))
+            elif prop == 'useGlobalPipes':
+                if 'ValidationPipe' in text(n, f.src): cfg['validation_pipe'] = True
+            elif prop == 'useGlobalInterceptors' and args:
+                unknown_ones = []
+                for a in args:
+                    wrap = self.interceptor_wrap(a, f)
+                    if wrap is not None: cfg['response_wraps'].append(wrap)
+                    elif not re.match(r'\s*new\s+ClassSerializerInterceptor\b', text(a, f.src)):
+                        unknown_ones.append(re.sub(r'\s+', ' ', text(a, f.src))[:80])
+                if unknown_ones:
+                    self.diagnostics.append({'code': 'RESPONSE_INTERCEPTOR', 'file': f.rel, 'line': line_of(n), 'service': service,
+                                             'interceptors': unknown_ones,
+                                             'message': 'Global interceptor(s) ' + ', '.join(unknown_ones) + ' may wrap or transform response '
+                                                        'bodies; response schemas show handler return values.'})
+        files = app.module_files if app is not None else {
+            rel for rel in self.ix.files if self.a.service_of(rel) == service
+        }
+        for rel in sorted(files):
+            f = self.ix.files[rel]
             # APP_GUARD / APP_PIPE providers
             for m in re.finditer(rb'provide\s*:\s*APP_GUARD\s*,\s*(useClass|useExisting)\s*:\s*([A-Za-z_$][\w$]*)', f.src):
                 name = m.group(2).decode()
@@ -211,7 +263,7 @@ class NestBuilder:
                 cfg['global_guards'].append((name, f, {'file': f.rel, 'line': line, 'rule': 'nest-app-guard'}))
             if re.search(rb'provide\s*:\s*APP_PIPE\s*,\s*useClass\s*:\s*ValidationPipe|provide\s*:\s*APP_PIPE[^}]*ValidationPipe', f.src):
                 cfg['validation_pipe'] = True
-        self._service_cfg[service] = cfg
+        self._service_cfg[key] = cfg
         return cfg
 
     def interceptor_wrap(self, arg, f):
@@ -277,17 +329,18 @@ class NestBuilder:
                 'x-sade-origin': 'global interceptor ' + cname + ' (' + wf.rel + ':' + str(line_of(obj)) + ')'}
 
     def version_values(self, v, node, f):
-        if isinstance(v, Const) and isinstance(v.value, str): return [v.value]
-        if isinstance(v, ArrV):
-            out = []
-            for x in v.items:
-                if isinstance(x, Const) and isinstance(x.value, str): out.append(x.value)
-                elif isinstance(x, (ExtV, MemberV)) and (x.path[-1] if isinstance(x, ExtV) and x.path else getattr(x, 'prop', '')) == 'VERSION_NEUTRAL':
-                    out.append('NEUTRAL')
-            return out or None
-        if node is not None and hasattr(node, 'type') and 'VERSION_NEUTRAL' in text(node, f.src): return ['NEUTRAL']
-        if isinstance(v, ExtV) and v.path and v.path[-1] == 'VERSION_NEUTRAL': return ['NEUTRAL']
-        return None
+        versions = []
+        for item in (v.items if isinstance(v, ArrV) else [v]):
+            item = self.ev.deref(item)
+            if isinstance(item, Const) and isinstance(item.value, str):
+                versions.append(item.value)
+            elif isinstance(item, ExtV) and item.module == '@nestjs/common' and item.path == ('VERSION_NEUTRAL',):
+                versions.append(NEUTRAL_VERSION)
+            else:
+                versions.append(UNKNOWN_VERSION)
+        if isinstance(v, ArrV) and not v.complete:
+            versions.append(UNKNOWN_VERSION)
+        return list(dict.fromkeys(versions))
 
     # ---------- modules / RouterModule ----------
     def module_maps(self):
@@ -448,10 +501,10 @@ class NestBuilder:
         if name == 'ALL': return '*', pv
         return (name if name in ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS', 'HEAD') else None), pv
 
-    def controller_ops(self, f, cls, decs):
+    def controller_ops(self, f, cls, decs, service=None, cfg=None):
         src = f.src
-        service = self.a.service_of(f.rel)
-        cfg = self.service_config(service)
+        service = service if service is not None else self.a.service_of(f.rel)
+        cfg = cfg if cfg is not None else self.service_config(service)
         name = text(cls.child_by_field_name('name'), src)
         ctrl = next(((p, d) for p, d in decs if p[0] == 'Controller'), None)
         (cname, cargs), cnode = ctrl
@@ -568,7 +621,7 @@ class NestBuilder:
                 excluded = True
         base = ''
         if cfg['prefix'] and not excluded: base = '/' + cfg['prefix'].strip('/')
-        if cfg['versioning'] == 'URI' and version and version != 'NEUTRAL':
+        if cfg['versioning'] == 'URI' and isinstance(version, str) and version:
             base = join_path(base, (cfg['version_prefix'] or '') + version)
         return join_path(base, tail), excluded
 
@@ -579,11 +632,30 @@ class NestBuilder:
         mf = cur.get('mf') or f                 # file declaring the method (a base class file for inherited routes)
         raw, excluded = self.full_path(cfg, version, mprefix, cp, p, verb)
         path, patterns, optional, wildcard, reason = express_path(raw)
+        if self.a.applications is not None and cfg.get('prefix_unknown'):
+            path = None
         if reason:
             self.unresolved.append({'service': service, 'file': mf.rel, 'line': line_of(vdec), 'reason': reason, 'nest_method': cname + '.' + mname})
             return None
         handler = re.sub(r'\.[cm]?tsx?$', '', f.rel) + '.' + cname + '.' + mname
-        oid = hashlib.sha256(f'{service}|{verb}|{path}|{handler}'.encode()).hexdigest()[:20]
+        identity = f'{service}|{verb}|{path}|{handler}'
+        selector = cfg.get('version_selector')
+        version_kind = cfg.get('versioning')
+        request_version = None
+        if version_kind in ('HEADER', 'MEDIA_TYPE'):
+            state = 'neutral' if version is NEUTRAL_VERSION else 'exact' if isinstance(version, str) and selector else 'unresolved'
+            request_version = {'kind': version_kind.lower(), 'state': state,
+                               'file': mf.rel, 'line': line_of(vdec), 'handler': handler}
+            if version_kind == 'MEDIA_TYPE':
+                request_version['header'] = 'Accept'
+                if selector: request_version['key'] = selector
+            elif selector:
+                request_version['header'] = selector
+            if isinstance(version, str): request_version['value'] = version
+            identity += repr((version_kind, selector, state, request_version.get('value')))
+        if version is UNKNOWN_VERSION and version_kind == 'URI':
+            path = None
+        oid = hashlib.sha256(identity.encode()).hexdigest()[:20]
         op = {'id': oid, 'service': service, 'method': verb, 'path': path, 'source': mf.evidence(vdec, 'nest-route-decorator'),
               'handler': handler, 'operation_name': mname, 'framework': 'nestjs', 'tags': list(tags), 'tag_origin': tag_origin,
               'parameters': [], 'request_bodies': {}, 'request_schema': None, 'responses': {}, 'diagnostics': [],
@@ -603,12 +675,16 @@ class NestBuilder:
         if patterns: op['path_patterns'] = patterns
         if optional: op['optional_segments'] = optional
         if wildcard: op['wildcard'] = wildcard
-        if version: op['nest']['version'] = version
-        if cfg.get('versioning') and cfg['versioning'] != 'URI':
-            op['diagnostics'].append({'code': 'NON_URI_VERSIONING', 'message': 'Versioning type ' + cfg['versioning'] + ' selects versions by header/media type, not by path.'})
+        if isinstance(version, str): op['nest']['version'] = version
+        elif version is NEUTRAL_VERSION: op['nest']['version'] = 'NEUTRAL'
+        if request_version: op['request_versions'] = [request_version]
+        if version_kind and version_kind != 'URI' and request_version is None:
+            op['diagnostics'].append({'code': 'NON_URI_VERSIONING', 'message': 'Request matching for versioning type '
+                                      + version_kind + ' could not be resolved.'})
         if host: op['nest']['host'] = host
         if verb == '*': op['diagnostics'].append({'code': 'ALL_METHODS_ROUTE', 'message': '@All() matches every HTTP method.'})
-        if cfg.get('prefix_unknown'): op['diagnostics'].append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'message': 'setGlobalPrefix argument is not static; path is listed without it.'})
+        if cfg.get('prefix_unknown'):
+            op['diagnostics'].append({'code': 'DYNAMIC_GLOBAL_PREFIX', 'message': 'Global path configuration is not statically known.'})
         if excluded: op['nest']['global_prefix_excluded'] = True
         mtags = mdict.get('ApiTags')
         if mtags and mtags[0]:
@@ -634,7 +710,7 @@ class NestBuilder:
         facts = HandlerFacts()
         res_param = self.params(op, m, mf, mdict, facts, path)
         self.request_body(op, facts, mdict, mf)
-        self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts)
+        self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts, cfg)
         self.documentation(op, m, mf, mdict)
         self.access(op, f, cls, mdecs, decs, cfg, service, mf)
         if cfg.get('validation_pipe') or mdict.get('UsePipes') or class_decs.get('UsePipes'):
@@ -873,7 +949,7 @@ class NestBuilder:
             op['request_schema'] = op['request_bodies'].get('application/json') or next(iter(op['request_bodies'].values()))
 
     # ---------- responses ----------
-    def responses(self, op, m, f, fv, mdict, class_decs, verb, res_param, facts):
+    def responses(self, op, m, f, fv, mdict, class_decs, verb, res_param, facts, cfg):
         src = f.src
         ev = f.evidence(m, 'nest-handler-return')
         status = 201 if verb == 'POST' else 200
@@ -928,7 +1004,7 @@ class NestBuilder:
                 if status in (204, 304): op['responses'].setdefault(str(status), []).append({'media_type': None, 'schema': None, 'evidence': [ev], 'origin': origin + ' (@HttpCode ' + str(status) + ')'})
                 else: op['responses'].setdefault(str(status), []).append({'media_type': media, 'schema': schema, 'evidence': [ev], 'origin': origin})
         if res_param is None or res_param[1]:
-            for wrap in reversed(self.service_config(op['service']).get('response_wraps') or []):
+            for wrap in reversed(cfg.get('response_wraps') or []):
                 for code, items in op['responses'].items():
                     if not code.startswith('2') or code == '204': continue
                     for i in items:

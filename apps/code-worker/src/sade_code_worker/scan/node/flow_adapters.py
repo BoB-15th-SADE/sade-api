@@ -1,5 +1,5 @@
 """Candidate method implementations from dependency objects constructed by the program at startup."""
-from .engine.node_eval import Const, Ctx, FuncV, InstV, ObjV
+from .engine.node_eval import Const, Ctx, FuncV, InstV, ObjectChoice, ObjV
 from .engine.node_index import FUNCTION_TYPES, text
 
 
@@ -80,6 +80,13 @@ class InjectedMethods:
                 yield value
 
     def candidates(self, fn, ctx):
+        if fn.type == "member_expression":
+            receiver = self.tracer._value(fn.child_by_field_name("object"), ctx)
+            if isinstance(receiver, ObjectChoice):
+                prop = text(fn.child_by_field_name("property"), ctx.file.src)
+                allocation = {"file": receiver.source[0], "line": receiver.source[1]}
+                methods = [self.tracer.ev.deref(self.tracer.ev.member(obj, prop)) for obj in receiver.alternatives]
+                return [(method, allocation) for method in methods if isinstance(method, FuncV) and method.node is not None]
         root, names = self.tracer.types.root_chain(fn, ctx.file.src)
         if root is None or root.type != "identifier" or len(names) != 2:
             return []

@@ -20,8 +20,143 @@ def _apis(artifacts):
             for api in artifacts["code_inventory.json"]["apis"]}
 
 
+def test_mongoose_flow_and_openapi_keep_each_methods_inventory_identity():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "records", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "mongoose": "8"}}),
+        "app.js": """
+const app = require('express')();
+const mongoose = require('mongoose');
+const Record = mongoose.model('Record', new mongoose.Schema({slug: String}));
+app.get('/records/:slug', async (req, res) => res.json(await Record.findOne({slug: req.params.slug})));
+app.patch('/records/:id', async (req, res) => res.json(await Record.findByIdAndUpdate(req.params.id, req.body)));
+app.delete('/records/:id', async (req, res) => res.json(await Record.deleteOne({_id: req.params.id}).exec()));
+app.listen(3000);
+""",
+    })
+    operations = artifacts["OpenAPI/records.json"]["paths"]
+    assert set(operations) == {"/records/{id}"}
+    item = operations["/records/{id}"]
+    assert set(item) == {"get", "patch", "delete"}
+    assert item["get"]["x-sade-inventory-path"] == "/records/{slug}"
+    param, = item["get"]["parameters"]
+    assert (param["name"], param["x-sade-original-name"]) == ("id", "slug")
+    assert {(e["entry_api"]["method"], e["entry_api"]["path"], e["database"]["operation"])
+            for e in artifacts["code_flow.json"]["edges"] if e["kind"] == "database_access" and e.get("entry_api")} == {
+        ("GET", "/records/{slug}", "read"), ("PATCH", "/records/{id}", "write"), ("DELETE", "/records/{id}", "write"),
+    }
+
+
 def _codes(artifacts):
     return [issue["code"] for issue in artifacts["code_inventory.json"]["scan"]["issues"]]
+
+
+def test_node_preload_arguments_do_not_replace_controller_application_entry():
+    commands = [
+        "node -r tracing --require='./setup/nearby.js' --import=register-esm build/main.js",
+        "node --import register-esm --require tracing -r ./setup/nearby.js build/main.js",
+    ]
+    files = {
+        "tsconfig.json": json.dumps({"compilerOptions": {"outDir": "build", "rootDir": "source"}}),
+        "source/main.ts": "import {start} from './service'; start();",
+        "source/service.ts": """import {createExpressServer} from 'routing-controllers';
+import {catalog} from './catalog';
+export const start = () => createExpressServer({controllers:catalog}).listen(8080);""",
+        "source/catalog.ts": """import {Controller, Get} from 'routing-controllers';
+@Controller('/notes') export class Visible { @Get() list() {} }
+@Controller('/unregistered') export class Unselected { @Get() list() {} }
+export const catalog = [Visible];""",
+        "source/nearby.ts": "import express from 'express'; const app=express(); app.get('/other',()=>{}); app.listen(9);",
+        "setup/nearby.js": "module.exports = 'trace';",
+    }
+    package = {"name": "preload-check", "dependencies": {"express": "4", "routing-controllers": "0.11"}}
+    for command in commands:
+        package["scripts"] = {"start": command}
+        assert node_sources.launch_targets(package) == {"build/main.js"}
+        files["package.json"] = json.dumps(package)
+        assert set(_apis(_scan(files))) == {("preload-check", "GET", "/notes")}
+    package["scripts"] = {"start": "node -r ./setup/nearby.js build/idle.js"}
+    files["source/idle.ts"] = "export const idle = true;"
+    files["package.json"] = json.dumps(package)
+    assert not _apis(_scan(files))
+    assert not node_sources.launch_targets({"scripts": {"start": "node -r ./setup/nearby.js"}})
+
+
+def test_routing_controllers_selects_only_mounted_classes_in_the_requested_profile():
+    files = {
+        "package.json": json.dumps({"name": "store", "dependencies": {"routing-controllers": "0.11", "express": "4"},
+                                    "scripts": {"start": "ts-node src/start.ts"}}),
+        "src/start.ts": """
+import express from 'express';
+import * as dotenv from 'dotenv';
+import { useExpressServer as install } from 'routing-controllers';
+import { join } from 'path';
+dotenv.config({path:join(process.cwd(), `.env.${process.env.NODE_ENV}`)});
+const host = express();
+const child = express();
+install(child, {controllers:[process.env.PATTERN], routePrefix:process.env.PREFIX});
+host.use('/portal', child);
+host.listen(8080);
+""",
+        ".env": "PATTERN=features/off.ts\nPREFIX=/wrong\n",
+        ".env.test": "PATTERN=features/**/actions.{js,ts}\nPREFIX=/configured\n",
+        "features/deep/actions.ts": """
+import {Controller as Group, Patch as Change} from 'routing-controllers';
+import {Get} from 'another-library';
+@Group('/records') export class Records {
+    @Change('/:key') update() {}
+    @Get('/decoy') unrelated() {}
+}
+""",
+        "features/off.ts": "import {Controller,Get} from 'routing-controllers'; @Controller('/off') export class Off { @Get() list() {} }",
+    }
+    apis = _apis(_scan(files, profiles={"store": ["test"]}))
+    assert set(apis) == {("store", "PATCH", "/portal/configured/records/{key}")}
+    assert {site["kind"] for site in next(iter(apis.values()))["code"]["registration_chain"]} == {
+        "application", "controller", "mount", "declaration", "handler"}
+    default = _scan(files)
+    assert not _apis(default)
+    assert "API_MAPPING_UNRESOLVED" in _codes(default)
+
+
+def test_legacy_controller_dirs_respects_locked_loader_and_compilation_boundaries():
+    files = {
+        "package.json": json.dumps({"name": "legacy-check", "dependencies": {"routing-controllers": "^0.6.0-beta.1"},
+                                    "scripts": {"start": "node loader.js"}}),
+        "loader.js": "require('./compiled/main.js');",
+        "tsconfig.json": json.dumps({"compilerOptions": {"outDir": "compiled"}, "include": ["library/**/*"]}),
+        "library/main.ts": """import {createExpressServer} from 'routing-controllers';
+import {resolve} from 'path';
+createExpressServer({controllerDirs:[resolve('compiled', 'handlers')]}).listen(8080);""",
+        "library/handlers/deep/entry.ts": """import {Controller, Get} from 'routing-controllers';
+@Controller('/ledger') export class Ledger { @Get('/latest') latest() {} }""",
+        "library/decoy.ts": """import {Controller, Get} from 'routing-controllers';
+@Controller('/other') export class Other { @Get() list() {} }""",
+    }
+    key = ("legacy-check", "GET", "/ledger/latest")
+    ranged = _scan(files)
+    assert set(_apis(ranged)) == {key}
+    assert "0.6.0-beta.1" in _apis(ranged)[key]["code"]["registration_chain"][0]["condition"]
+    assert ranged["OpenAPI/legacy-check.json"]["paths"][key[2]]["get"]["x-sade-registration-conditions"] == [
+        _apis(ranged)[key]["code"]["registration_chain"][0]]
+    assert "API_CONDITIONAL" in _codes(ranged)
+    assert "CONTROLLER_NOT_IN_APPLICATION" not in _codes(ranged)
+    def lock(version):
+        files["package-lock.json"] = json.dumps({"packages": {"node_modules/routing-controllers": {"version": version}}})
+    lock("0.6.0-beta.1")
+    exact = _scan(files)
+    assert set(_apis(exact)) == {key}
+    assert "condition" not in _apis(exact)[key]["code"]["registration_chain"][0]
+    assert "x-sade-registration-conditions" not in exact["OpenAPI/legacy-check.json"]["paths"][key[2]]["get"]
+    lock("0.6.12")
+    assert not _apis(_scan(files))
+    files["library/main.ts"] = files["library/main.ts"].replace("'handlers'", "'handlers/**/*.js'")
+    assert set(_apis(_scan(files))) == {key}
+    lock("0.7.0")
+    assert not _apis(_scan(files))
+    lock("0.6.12")
+    files["library/main.ts"] = files["library/main.ts"].replace("'compiled'", "'../outside'")
+    assert not _apis(_scan(files))
 
 
 EXPRESS = {
@@ -148,6 +283,74 @@ def test_nest_module_graph_decides_registered_controllers():
     cats = apis[("catalog", "GET", "/api/cats/{id}")]["code"]
     assert cats["framework"] == "nestjs" and cats["language"] == "typescript"
     assert [item["name"] for item in cats["access"]] == ["AuthGuard('jwt')"]
+
+
+def test_nest_entrypoint_binds_prefixes_to_their_own_application_instances():
+    files = {**NEST,
+             "nest-cli.json": '{"sourceRoot":"boot","entryFile":"launch"}',
+             "boot/launch.ts": (
+                 "import { NestFactory as Factory } from '@nestjs/core';\n"
+                 "import { CatsModule } from '../src/cats/cats.module';\n"
+                 "import { DebugModule } from '../src/debug/debug.module';\n"
+                 "async function configure(app, prefix) { app.setGlobalPrefix(prefix); }\n"
+                 "async function run() {\n"
+                 "  const cats = await Factory.create(CatsModule);\n"
+                 "  const metrics = await Factory.create(DebugModule);\n"
+                 "  await configure(cats, 'private'); await configure(metrics, 'monitor');\n"
+                 "  await cats.listen(3000); await metrics.listen(3001);\n"
+                 "}\nvoid run();\n"
+                 "function unused(app) { app.setGlobalPrefix('wrong'); }\n"
+             )}
+    assert set(_apis(_scan(files))) == {
+        ("catalog", "GET", "/private/cats/{id}"), ("catalog", "GET", "/monitor/debug"),
+    }
+
+
+def test_express_served_application_and_repository_route_data():
+    repository = {
+        "package.json": json.dumps({"name": "sample", "dependencies": {"express": "5", "yaml": "2"},
+                                    "scripts": {"start": "node boot/start"},
+                                    "imports": {"#handler": "./source/handler.ts"}}),
+        "boot/start": (
+            "import express from 'express';\n"
+            "import * as http from 'node:http';\n"
+            "import { readFileSync } from 'node:fs';\n"
+            "import { parse } from 'yaml';\n"
+            "import contract from '../data/contract.json' with { type: 'json' };\n"
+            "import { handle } from '#handler';\n"
+            "const table = parse(readFileSync(new URL('../data/mount.yaml', import.meta.url), 'utf8'));\n"
+            "const other = JSON.parse(readFileSync('data/paths.json', 'utf8'));\n"
+            "const app = express(), dormant = express();\n"
+            "const router = express.Router();\n"
+            "router.get(contract.path, handle);\n"
+            "router.get(other.health, handle);\n"
+            "app.use(table.prefix, router);\n"
+            "dormant.get('/dormant', handle);\n"
+            "function uncalled() { app.get('/uncalled', handle); }\n"
+            "http.createServer(app).listen(3000);\n"
+        ),
+        "source/handler.ts": (
+            "export async function handle(req, res) {\n"
+            "  await fetch('https://example.org/items'); res.json({ total: 2 });\n"
+            "}\n"
+        ),
+        "data/contract.json": '{"path":"/orders"}',
+        "data/mount.yaml": "prefix: /v1\n",
+        "data/paths.json": '{"health":"/health"}',
+        "data/unreferenced.yaml": "prefix: /wrong\n",
+    }
+    files = {}
+
+    def read(path):
+        files[path] = repository[path]
+        return repository[path]
+
+    node_sources.plan(list(repository), None, read)
+    assert set(files) == set(repository) - {"data/unreferenced.yaml"}
+    artifacts = _scan(files)
+    assert set(_apis(artifacts)) == {("sample", "GET", "/v1/orders"), ("sample", "GET", "/v1/health")}
+    assert any(edge.get("entry_api", {}).get("path") == "/v1/orders"
+               for edge in artifacts["code_flow.json"]["edges"])
 
 
 def test_unsupported_framework_is_reported_not_silent():
@@ -432,3 +635,97 @@ def test_a_route_registered_inside_a_condition_is_api_conditional():
     index = list(_apis(artifacts)).index(("c", "GET", "/debug"))
     assert any(issue["code"] == "API_CONDITIONAL" and issue["at"] == f"/apis/{index}" and "DEBUG_ROUTES" in issue["detail"]
                for issue in artifacts["code_inventory.json"]["scan"]["issues"])
+
+
+def test_nest_health_probe_traces_injected_prisma_but_not_other_callback_consumers():
+    files = _nest_app()
+    files['src/items.controller.ts'] = """
+import { Controller, Get } from '@nestjs/common';
+import { PrismaService as Store } from 'nestjs-prisma';
+import { HealthCheckService as Checks } from '@nestjs/terminus';
+import { Queue } from 'other-library';
+@Controller('items')
+export class ItemsController {
+    constructor(private db: Store, private health: Checks, private queue: Queue) {}
+    @Get() list() {
+        this.queue.check([() => this.db.privateItem.deleteMany()]);
+        this.db.onModuleInit();
+        return this.health.check([() => this.db.item.findMany()]);
+    }
+}
+"""
+    edges = _scan(files)['code_flow.json']['edges']
+    attached = [e for e in edges if e.get('entry_api') and e['kind'] == 'database_access']
+    assert [(e['entry_api']['path'], e['database']['operation'], e['database']['tables']) for e in attached] == [
+        ('/api/items', 'read', [{'name': 'item'}])
+    ]
+
+
+def test_flow_marks_conditional_calls_through_helpers_without_marking_sibling_calls():
+    files = {'package.json': json.dumps({'name': 'store', 'dependencies': {'express': '4'}}),
+             'app.js': """
+const app = require('express')();
+function optionalRead() { return fetch('https://api.example.org/optional'); }
+app.get('/search', (req, res) => {
+    if (req.query.details) optionalRead();
+    return fetch('https://api.example.org/always');
+});
+app.listen(3000);
+"""}
+    edges = _scan(files)['code_flow.json']['edges']
+    assert {e['http_call']['path']: e.get('conditional_call', False) for e in edges if e.get('entry_api')} == {
+        '/optional': True, '/always': False
+    }
+
+
+def test_express_registers_map_entries_in_order_and_keeps_mutated_map_unresolved():
+    files = {'package.json': json.dumps({'name': 'catalog', 'dependencies': {'express': '4'}}),
+             'app.js': """
+const app = require('express')();
+const routes = new Map([['a', '/old'], ['b', '/active'], ['a', '/new']]);
+for (const [key, path] of routes) app.get(path, (req, res) => res.end());
+const altered = new Map([['stale', '/removed']]);
+altered.clear();
+for (const [key, path] of altered) app.post(path, (req, res) => res.end());
+app.listen(3000);
+"""}
+    routes = _apis(_scan(files))
+    assert {(verb, path) for _, verb, path in routes if path} == {('GET', '/active'), ('GET', '/new')}
+
+
+def test_promise_continuations_do_not_create_extra_flow_edges():
+    files = {'package.json': json.dumps({'name': 'library', 'dependencies': {'express': '4', 'sequelize': '6'}}),
+             'app.js': """
+const app = require('express')();
+const { Sequelize } = require('sequelize');
+const db = new Sequelize('sqlite::memory:');
+const Book = db.define('Book', {});
+app.get('/books', (req, res) => Book.findAll().then(books => res.json(books)).catch(err => res.end()));
+app.listen(3000);
+"""}
+    edges = _scan(files)['code_flow.json']['edges']
+    assert [e['database']['repository_call']['method_name'] for e in edges if e.get('entry_api')] == ['findAll']
+
+
+def test_shared_express_handler_distinguishes_mount_parameters_and_middleware_calls():
+    script = """
+const app = require('express')();
+const router = require('express').Router({mergeParams:true});
+function load(req, res, next) { fetch('https://data.example/catalog'); next(); }
+function list(req, res) {
+    if (req.params.tenant) fetch('https://data.example/tenant');
+    res.end();
+}
+router.get('/items', load, list);
+app.use('/tenants/:tenant', router);
+app.use('/', router);
+app.listen(3000);
+"""
+    files = {'package.json': json.dumps({'name': 'shared', 'dependencies': {'express': '4'}}), 'app.js': script}
+    def paths():
+        return {(e['entry_api']['path'], e['http_call']['path'])
+                for e in _scan(files)['code_flow.json']['edges'] if e.get('entry_api')}
+    assert paths() == {('/items', '/catalog'), ('/tenants/{tenant}/items', '/catalog'),
+                       ('/tenants/{tenant}/items', '/tenant')}
+    files['app.js'] = script.replace('next();', "req.params.tenant = 'default'; next();")
+    assert ('/items', '/tenant') in paths()

@@ -53,7 +53,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
             value["name"] for value in spring.nodes.values() if value.get("kind") == "service"}
     node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
                         packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
-                        deployment_databases=read_database_deployments(snapshot))
+                        deployment_databases=read_database_deployments(snapshot), dependency_data=snapshot.node_dependency_data)
     if on_progress:
         on_progress(0.8)
     analysis = merge(spring, node.analysis)
@@ -68,6 +68,13 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         on_progress(0.9)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues])
     artifacts = build_artifacts(full, scan_id, analysis, build_evidence=build_evidence)
+    if snapshot.node_dependency_data:
+        imports = [{"importer": importer, "specifier": spec, "mode": mode, "repository": record.repo,
+                    "commit": record.commit, "file": record.path, "blob_sha": record.blob}
+                   for (importer, spec, mode), record in sorted(snapshot.node_dependency_data.items())]
+        for name, document in artifacts.items():
+            if name.startswith("OpenAPI/"):
+                document["x-sade-snapshot-dependency-imports"] = imports
     artifacts["code_evidence.json"] = evidence = build_code_artifact(full, scan_id, analysis, build)
     if problem:
         evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], problem})

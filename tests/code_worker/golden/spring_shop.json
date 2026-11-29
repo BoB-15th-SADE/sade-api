@@ -894,6 +894,7 @@
        "description": ""
       }
      },
+     "x-sade-inventory-path": "/api/v1/orders/{id:[0-9a-f-]+}",
      "parameters": [
       {
        "in": "path",

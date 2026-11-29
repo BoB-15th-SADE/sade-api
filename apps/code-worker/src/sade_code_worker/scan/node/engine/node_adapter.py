@@ -42,9 +42,7 @@ DOC_SCHEMA_KEYS = ('type', 'format', 'enum', 'default', 'minimum', 'maximum', 'm
 # diagnostics meaning that APIs the source serves are missing from the inventory
 INCOMPLETE_CODES = {'FRAMEWORK_NOT_MODELLED', 'ROUTE_RECEIVER_FRAMEWORK_UNKNOWN', 'DECORATOR_ROUTES_NOT_MODELLED', 'DYNAMIC_ROUTE_LOADING'}
 
-FRAMEWORK_NOTES = {'routing-controllers': ' Routes registered directly on the Express app it creates (createExpressServer / '
-                                          'useExpressServer + app.get(...)) are listed as Express routes; @Controller / '
-                                          '@JsonController classes are not.',
+FRAMEWORK_NOTES = {'routing-controllers': ' No createExpressServer / useExpressServer registration was resolved for this package.',
                    'tsoa': ' tsoa controllers (@Route) are served through generated RegisterRoutes(app); they are not listed.'}
 
 
@@ -73,7 +71,7 @@ class NodeAdapter:
         self.config = config or {}
         self.root = Path(root).resolve()
         self.ix = NodeIndex(self.root, self.config.get('exclude_dirs'), include_tests=self.config.get('include_tests', False),
-                            source_encoding=self.config.get('source_encoding'))
+                            source_encoding=self.config.get('source_encoding'), entry_files=self.config.get('entry_files', ()))
         timeout = self.config.get('analysis_timeout_seconds', DEFAULT_TIMEOUT_SECONDS)   # same default as the other languages
         self.ev = Evaluator(self.ix, time.monotonic() + float(timeout) * 0.7 if timeout else None)
         self.schemas = NodeSchemas(self.ix, self.ev)
@@ -116,7 +114,12 @@ class NodeAdapter:
             sys.setrecursionlimit(limit)
 
     def _scan(self):
-        self.ev.run()
+        self.ev.run(source_startup=self.config.get('source_startup', False))
+        self.applications = None
+        if self.ev.source_startup:
+            from sade_code_worker.scan.node.nest_modules import ModuleGraph
+            self.ev.begin_unit()
+            self.applications = ModuleGraph(self).applications()
         express = ExpressBuilder(self)
         self._express = express
         nest = NestBuilder(self)
@@ -944,6 +947,7 @@ class NodeAdapter:
             for mod in sorted(mods):
                 name = framework_of(mod)
                 if name is None: continue
+                if name == 'routing-controllers' and self.ix.package_of(rel) in self.ev.routing_controller_factories: continue
                 if name == 'Fastify' and self.ix.package_of(rel) in nest_fastify and not self.creates_fastify(f): continue
                 if rel not in frameworks.setdefault(name, []): frameworks[name].append(rel)
             s = f.src
@@ -984,6 +988,7 @@ class NodeAdapter:
             if not isinstance(deps, dict): continue
             for dep in sorted(deps):
                 name = framework_of(dep)
+                if name == 'routing-controllers' and d in self.ev.routing_controller_factories: continue
                 if name is None or name in frameworks or (name == 'Fastify' and d in nest_fastify): continue
                 frameworks[name] = []
                 manifest = 'package.json' if d == '.' else d + '/package.json'

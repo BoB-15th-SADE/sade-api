@@ -366,6 +366,8 @@ function codeFor(row: Row): ApiCode | null {
     environments: null,
     access,
     db_access: [],
+    request_versions: [],
+    registration_chains: [],
     library: null,
     privacy_taint: null,
     ...row.code,

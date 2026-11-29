@@ -1033,6 +1033,40 @@
                 }
               ]
             },
+              "registration_chain": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "file", "line"],
+                  "properties": {
+                    "kind": {"enum": ["application", "controller", "mount", "declaration", "handler"]},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1},
+                    "condition": {"type": "string", "minLength": 1}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "request_versions": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "state", "file", "line", "handler"],
+                  "properties": {
+                    "kind": {"enum": ["header", "media_type"]},
+                    "header": {"type": "string"},
+                    "key": {"type": "string"},
+                    "value": {"type": "string"},
+                    "state": {"enum": ["exact", "neutral", "unresolved"]},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1},
+                    "handler": {"type": "string"}
+                  },
+                  "additionalProperties": false
+                }
+              },
               "registration": {
                 "description": "Set when a library, not a controller in this repository, registers the API at runtime (library-generated: Actuator, Spring Data REST, API docs, Security pages, /error), when an auto-configuration, @Import or @EnableX turns on a controller outside the component scan (library-controller), when a RouterFunction bean registers it (functional-route), or when its mapping comes from an interface or controller an OpenAPI code generator writes at build time (openapi-generated).",
                 "type": "object",

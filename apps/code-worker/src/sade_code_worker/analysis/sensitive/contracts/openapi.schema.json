@@ -360,6 +360,10 @@
     },
     "parameter_extensions": {
       "properties": {
+        "x-sade-original-name": {
+          "type": "string",
+          "minLength": 1
+        },
         "schema": {
           "$ref": "#/$defs/schema_extensions"
         },
