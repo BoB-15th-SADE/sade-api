@@ -60,7 +60,8 @@ def _template_type(receiver: Node, owner: JavaClass, method: JavaMethod) -> str 
     return qualified if qualified in _TEMPLATES else None
 
 
-def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols) -> str | None:
+def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols,
+                    method: JavaMethod | None = None) -> str | None:
     arguments = call.child_by_field_name("arguments")
     if not arguments or not arguments.named_children:
         return None
@@ -73,8 +74,13 @@ def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols) -> str
             return json.loads(raw)
         except ValueError:
             return None
-    if first.type in {"identifier", "field_access", "binary_expression"}:
-        return constants.value(first, owner.source, owner)
+    value = constants.value(first, owner.source, owner)
+    if value is not None or method is None or first.type != "identifier":
+        return value
+    declaration = _declaration(_text(first, owner.source), call, owner, method)
+    if declaration and _qualified_type(owner, declaration[0]) in {"String", "java.lang.String"}:
+        initializer = declaration[1]
+        return constants.value(initializer, owner.source, owner) if initializer else None
     return None
 
 
@@ -102,12 +108,12 @@ def _declaration(name: str, before: Node, owner: JavaClass, method: JavaMethod) 
 
 def _connection_source(connection: Node, before: Node, owner: JavaClass,
                        method: JavaMethod, constants: JavaSymbols) -> tuple[bool, str | None, dict | None, bool, str | None]:
-    if connection.type != "identifier":
-        return False, None, None, False, None
-    declaration = _declaration(_text(connection, owner.source), before, owner, method)
-    if not declaration or _qualified_type(owner, declaration[0]) != "java.sql.Connection":
-        return False, None, None, False, None
-    value = declaration[1]
+    value = connection
+    if connection.type == "identifier":
+        declaration = _declaration(_text(connection, owner.source), before, owner, method)
+        if not declaration or _qualified_type(owner, declaration[0]) != "java.sql.Connection":
+            return False, None, None, False, None
+        value = declaration[1]
     if value is None or value.type != "method_invocation":
         return False, None, None, False, None
     if _text(value.child_by_field_name("name"), owner.source) != "getConnection":
@@ -117,9 +123,14 @@ def _connection_source(connection: Node, before: Node, owner: JavaClass,
         return False, None, None, False, None
     reference = owner.source_ref(value.start_point.row + 1, "getConnection")
     if _qualified_type(owner, _text(receiver, owner.source)) == "java.sql.DriverManager":
-        return True, _sql_expression(value, owner, constants), reference, True, None
+        return True, _sql_expression(value, owner, constants, method), reference, True, None
     if _qualified_type(owner, _receiver_type(owner, method, receiver, owner.source)) in _DATA_SOURCES:
         return True, None, reference, False, _datasource_name(owner, method, receiver)
+    if _qualified_type(owner, _text(receiver, owner.source)) == "org.springframework.jdbc.datasource.DataSourceUtils":
+        args = value.child_by_field_name("arguments")
+        source = args.named_children[0] if args and len(args.named_children) == 1 else None
+        if source and _qualified_type(owner, _receiver_type(owner, method, source, owner.source)) in _DATA_SOURCES:
+            return True, None, reference, False, _datasource_name(owner, method, source)
     return False, None, None, False, None
 
 
@@ -127,17 +138,26 @@ def raw_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
                   constants: JavaSymbols) -> JdbcCallFact | None:
     name = _text(call.child_by_field_name("name"), owner.source)
     receiver = call.child_by_field_name("object")
-    if name not in _JDBC_EXECUTIONS or receiver is None or receiver.type != "identifier":
+    if name not in _JDBC_EXECUTIONS or receiver is None:
         return None
-    declaration = _declaration(_text(receiver, owner.source), call, owner, method)
-    if not declaration or _qualified_type(owner, declaration[0]) not in _STATEMENTS:
-        return None
-    value = declaration[1]
+    if receiver.type == "identifier":
+        declaration = _declaration(_text(receiver, owner.source), call, owner, method)
+        if not declaration or _qualified_type(owner, declaration[0]) not in _STATEMENTS:
+            return None
+        statement_type, value = _qualified_type(owner, declaration[0]), declaration[1]
+    else:
+        value = receiver
+        statement_type = None
     if value is None or value.type != "method_invocation":
         return None
     constructor = _text(value.child_by_field_name("name"), owner.source)
     if constructor not in {"createStatement", "prepareStatement", "prepareCall"}:
         return None
+    expected_type = {"createStatement": "java.sql.Statement", "prepareStatement": "java.sql.PreparedStatement",
+                     "prepareCall": "java.sql.CallableStatement"}[constructor]
+    if statement_type is not None and statement_type not in _STATEMENTS:
+        return None
+    statement_type = statement_type or expected_type
     connection = value.child_by_field_name("object")
     if connection is None:
         return None
@@ -145,13 +165,13 @@ def raw_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
         connection, value, owner, method, constants)
     if not proven:
         return None
-    sql = (_sql_expression(value, owner, constants)
+    sql = (_sql_expression(value, owner, constants, method)
            if constructor in {"prepareStatement", "prepareCall"} else
-           _sql_expression(call, owner, constants))
+           _sql_expression(call, owner, constants, method))
     operation, tables, query = _sql_details(sql)
     return JdbcCallFact(operation, tables, query,
-                        owner.source_ref(call.start_point.row + 1, f"{declaration[0]}.{name}"),
-                        "jdbc", {"type_name": _qualified_type(owner, declaration[0]), "method_name": name},
+                        owner.source_ref(call.start_point.row + 1, f"{statement_type.rsplit('.', 1)[-1]}.{name}"),
+                        "jdbc", {"type_name": statement_type, "method_name": name},
                         address, connection_evidence, driver_manager, datasource_name)
 
 
@@ -206,7 +226,7 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     template_type = _template_type(receiver, owner, method) if receiver else None
     if name not in _EXECUTIONS or not template_type:
         return None
-    operation, tables, query = _sql_details(_sql_expression(call, owner, constants))
+    operation, tables, query = _sql_details(_sql_expression(call, owner, constants, method))
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
                         "jdbc_template", {"type_name": template_type, "method_name": name},
