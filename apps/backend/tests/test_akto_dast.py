@@ -12,7 +12,8 @@ from sade_backend.services import akto_dast, red_checks
 @pytest.fixture
 def qa_server(monkeypatch):
     paths = []
-    state = {"cors": "*", "redis": True}
+    state = {"cors": "*", "redis": True, "body": b'{"fixture_id":"sample-order-a"}',
+             "root": b"not Django", "nginx": b"missing", "rails": b"missing"}
 
     def handle(request: httpx.Request):
         assert request.url.host == "127.0.0.1"
@@ -21,7 +22,13 @@ def qa_server(monkeypatch):
         if request.url.path == "/internal/red-fixture/orders/sample":
             return httpx.Response(200, headers={"Content-Type": "application/json",
                 "Access-Control-Allow-Origin": state["cors"]},
-                stream=httpx.ByteStream(b'{"fixture_id":"sample-order-a"}'))
+                stream=httpx.ByteStream(state["body"]))
+        if request.url.path == "/":
+            return httpx.Response(200, stream=httpx.ByteStream(state["root"]))
+        if request.url.path.endswith("/nginx_status"):
+            return httpx.Response(200, stream=httpx.ByteStream(state["nginx"]))
+        if request.url.path.endswith("/cy8Ku20LH6V6Yc0q0pJX"):
+            return httpx.Response(200, stream=httpx.ByteStream(state["rails"]))
         if request.url.path == "/internal/red-fixture/orders/sample/redis.conf" and state["redis"]:
             return httpx.Response(200, headers={"Content-Type": "application/octet-stream"},
                 stream=httpx.ByteStream(b"bind 127.0.0.1\nprotected-mode yes\nport 6379\n"))
@@ -42,7 +49,7 @@ def _execute(env, name):
 def test_get_and_full_template_validation(qa_server):
     env, paths, state = qa_server
     assert len(akto_dast.catalog()["templates"]) == 48
-    assert sum(t["executable"] for t in akto_dast.catalog()["templates"]) == 36
+    assert sum(t["executable"] for t in akto_dast.catalog()["templates"]) == 39
 
     exposed = _execute(env, "REDIS_CONFIG")
     assert exposed["verdict"] == "fail"
@@ -66,6 +73,18 @@ def test_absolute_template_paths_are_rooted_at_qa_origin(qa_server):
     assert result["requests"][0]["path"].startswith("/")
     assert all(not path.startswith(red_checks.DEMO_API.request_path + "/") for path in paths[1:])
     assert paths[1:] == akto_dast.TEMPLATES["APACHE_SERVER_FILES_EXPOSED"].paths
+
+
+def test_live_response_body_probes(qa_server):
+    env, paths, state = qa_server
+    state["root"] = b"The install worked successfully!"
+    assert _execute(env, "DJANGO_DEFAULT_HOMEPAGE_ENABLED")["verdict"] == "fail"
+    assert paths[-1] == "/"
+    state["body"] = b"<!doctype html>"
+    state["nginx"] = b"Active connections: 1"
+    assert _execute(env, "NGINX_STATUS_VISIBLE")["verdict"] == "fail"
+    state["rails"] = b"Rails.root /app Trace"
+    assert _execute(env, "RAILS_DEBUG_MODE_ENABLED")["verdict"] == "fail"
 
 
 def test_unsupported_templates_and_unregistered_credentials_rejected(qa_server, monkeypatch):
