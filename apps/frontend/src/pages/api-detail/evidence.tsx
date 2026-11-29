@@ -29,6 +29,7 @@ const SCOPE_REASON = new Map([
 const AUTH_CONDITION = new Map([
   ['authorization_header', 'Authorization header read'],
   ['request_cookie', 'Request cookie read'],
+  ['request_signature', 'Invalid request signatures are rejected in code'],
   ['credential_branch_skipped', 'Code skips a credential handling branch'],
 ]);
 const MODE: Record<string, string> = {
