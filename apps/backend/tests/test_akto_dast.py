@@ -59,6 +59,15 @@ def test_get_and_full_template_validation(qa_server):
     assert _execute(env, "CORS_MISCONFIGURATION_ALL_ORIGIN")["verdict"] == "not_applicable"
 
 
+def test_absolute_template_paths_are_rooted_at_qa_origin(qa_server):
+    env, paths, _ = qa_server
+    result = _execute(env, "APACHE_SERVER_FILES_EXPOSED")
+    assert result["verdict"] == "pass"
+    assert result["requests"][0]["path"].startswith("/")
+    assert all(not path.startswith(red_checks.DEMO_API.request_path + "/") for path in paths[1:])
+    assert paths[1:] == akto_dast.TEMPLATES["APACHE_SERVER_FILES_EXPOSED"].paths
+
+
 def test_unsupported_templates_and_unregistered_credentials_rejected(qa_server, monkeypatch):
     env, paths, _ = qa_server
     with pytest.raises(ProblemException):
