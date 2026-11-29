@@ -10,7 +10,6 @@ import { SourceBadges } from './inventory/look';
 import { useInventoryT } from './inventory/words';
 import { PageHead } from '../layout/Shell';
 import { DETAIL_TABS, DetailFields, DetailManage, DetailOverview, type DetailTab } from './api-detail/tabs';
-import { dastHref } from './dast/href';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 
@@ -67,7 +66,7 @@ function Detail({ runId, apiRef }: { runId: string; apiRef: string }) {
       <PageHead
         back={back}
         actions={<>
-          {api.method === 'GET' && <Button variant="outline" asChild><Link to={dastHref(runId, apiRef)}>{t('DAST testing')}</Link></Button>}
+          {api.method === 'GET' && <Button variant="outline" asChild><Link to={'/inventory?run_id=' + encodeURIComponent(runId) + '&test=' + encodeURIComponent(apiRef)}>{t('Run test')}</Link></Button>}
           <Button variant="outline" asChild><Link to={`/flows?run_id=${encodeURIComponent(runId)}&mode=api&api=${encodeURIComponent(apiRef)}&impact=1`}>{t('View in Flows')}</Link></Button>
         </>}
         title={

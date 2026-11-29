@@ -8,6 +8,7 @@ import { useLang, useT } from '../i18n/i18n';
 import { NAV, containsPage, isGroup, type NavGroup, type NavLink } from './nav';
 import { LogsChangedBanner } from '../pages/logs/stored';
 import { AssessmentAssistant } from '../pages/assessments/AssessmentAssistant';
+import { TestLauncher } from '../pages/dast/TestLauncher';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useTheme } from '@/lib/theme';
@@ -306,6 +307,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+      <TestLauncher />
       <AssessmentAssistant />
     </>
   );

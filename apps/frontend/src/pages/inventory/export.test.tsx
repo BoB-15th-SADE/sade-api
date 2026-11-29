@@ -79,7 +79,7 @@ describe('Inventory export (#119)', () => {
       'Spec Differences', 'Calls', 'First Seen', 'Last Seen', 'Status Codes', 'Sensitive Data', 'Gateway', 'External Paths',
       'Server', 'Handler', 'Code Location', 'Priority', 'Priority Status', 'Priority Reasons', 'Priority Rule Version',
     ]);
-    const shown = bodyRows().map(r => { const cells = within(r).getAllByRole('cell'); return cells[0]!.textContent! + cells[1]!.textContent!; });
+    const shown = bodyRows().map(r => { const cells = within(r).getAllByRole('cell'); return cells[1]!.textContent! + cells[2]!.textContent!; });
     expect(rows.slice(1).map(l => l[0]! + l[1]!)).toEqual(shown);
     // Spec 누락 APIs are in the code and not in the spec.
     for (const l of rows.slice(1)) expect([l[3], l[4], l[9]]).toEqual(['✓', '', 'Undocumented']);

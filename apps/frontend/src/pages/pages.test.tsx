@@ -54,7 +54,7 @@ describe('Inventory', () => {
     const requests = recordRequests();
     const { container } = renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
-    expect(columnNames()).toEqual(['Method', 'Path', 'Service', 'Management Priority', 'Access Scope', 'Spec Status', 'Calls', 'Source', 'Base URL']);
+    expect(columnNames()).toEqual(['', 'Method', 'Path', 'Service', 'Management Priority', 'Access Scope', 'Spec Status', 'Calls', 'Source', 'Base URL']);
     const q = lastApis(requests()).searchParams;
     expect([q.get('sort'), q.get('limit'), q.get('offset')]).toEqual(['priority', '10', '0']);
     const items = await allApis('sort=priority');
@@ -85,7 +85,7 @@ describe('Inventory', () => {
     const NAME = { code: 'Code', spec: 'Spec', log: 'Log' } as const;
     bodyRows().forEach((row, i) => {
       const want = (['code', 'spec', 'log'] as const).filter(s => items[i]!.sources[s]).map(s => NAME[s]);
-      const cell = within(row).getAllByRole('cell')[7]!;
+      const cell = within(row).getAllByRole('cell')[8]!;
       expect([...cell.querySelectorAll('[data-sources] > span')].map(s => s.textContent)).toEqual(want);
     });
   });
@@ -159,7 +159,7 @@ describe('Inventory', () => {
     const text = container.textContent ?? '';
     for (const word of ['Not in Spec', 'Required', 'None']) expect(text).not.toContain(word);
     // Column titles: plain words in Korean, API and Base URL as they are.
-    expect(columnNames()).toEqual(['메서드', '경로', '서비스', '관리 우선순위', '접근 범위', 'Spec 등록', '호출 수', '출처', 'Base URL']);
+    expect(columnNames()).toEqual(['', '메서드', '경로', '서비스', '관리 우선순위', '접근 범위', 'Spec 등록', '호출 수', '출처', 'Base URL']);
     // Source tags: Code and Log in Korean, Spec as it is.
     const tags = new Set([...container.querySelectorAll('[data-sources] > span')].map(s => s.textContent));
     expect([...tags].sort()).toEqual(['Spec', '로그', '코드']);
@@ -193,10 +193,10 @@ describe('Inventory', () => {
     const cells = bodyRows().map(r => within(r).getAllByRole('cell').map(c => c.textContent));
     cells.forEach((row, i) => {
       const a = items[i]!;
-      expect(row[4]).toBe(LIST.accessScope[a.access_scope ?? 'unknown']);
-      expect(row[5]).toBe(LIST.status[a.status]);
-      // No blank cell in the value columns.
-      for (const c of row.slice(1)) expect(c).not.toBe('');
+      expect(row[5]).toBe(LIST.accessScope[a.access_scope ?? 'unknown']);
+      expect(row[6]).toBe(LIST.status[a.status]);
+      // No blank cell in the value columns (the first is the selection box).
+      for (const c of row.slice(2)) expect(c).not.toBe('');
     });
     // A normal value reads as quiet grey text, not a badge.
     fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
@@ -211,7 +211,7 @@ describe('Inventory', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
     const header = screen.getByRole('columnheader', { name: 'Access Scope' });
     const button = within(header).getByRole('button', { name: 'Access Scope' });
-    const scopes = () => bodyRows().map(row => within(row).getAllByRole('cell')[4]!.textContent);
+    const scopes = () => bodyRows().map(row => within(row).getAllByRole('cell')[5]!.textContent);
 
     fireEvent.click(button);
     expect(header).toHaveAttribute('aria-sort', 'ascending');

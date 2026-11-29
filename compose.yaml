@@ -67,6 +67,8 @@ services:
       SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES:-}
       # QA addresses DAST may send GET requests to (scheme://host[:port][/prefix], comma-separated). Empty: DAST off.
       SADE_DAST_ALLOWED_ORIGINS: ${SADE_DAST_ALLOWED_ORIGINS:-}
+      # host=QA address pairs for test runs from the inventory (api.shop.com=http://qa-shop:8080; * for no host).
+      SADE_DAST_TARGETS: ${SADE_DAST_TARGETS:-}
       # Authorization header value DAST sends to those addresses (a QA test account). Never stored or shown.
       SADE_DAST_AUTHORIZATION: ${SADE_DAST_AUTHORIZATION:-}
       # Zone of log times without one for a Kafka or syslog source that sets none (same value vector reads).

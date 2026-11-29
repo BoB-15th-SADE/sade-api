@@ -201,7 +201,10 @@ def _origin(value: str) -> str | None:
 
 
 def allowed_origins() -> list[str]:
-    found = (_origin(v) for v in os.environ.get(ORIGINS_ENV, "").split(",") if v.strip())
+    """SADE_DAST_ALLOWED_ORIGINS, and the QA addresses SADE_DAST_TARGETS gives each host (services/dast_batch)."""
+    values = os.environ.get(ORIGINS_ENV, "").split(",")
+    values += [v.partition("=")[2] for v in os.environ.get("SADE_DAST_TARGETS", "").split(",")]
+    found = (_origin(v) for v in values if v.strip())
     return sorted({o for o in found if o})
 
 

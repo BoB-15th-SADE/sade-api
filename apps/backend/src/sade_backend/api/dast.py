@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response
 
 from sade_backend import problems
-from sade_backend.services import akto_dast
+from sade_backend.services import akto_dast, dast_batch
 
 router = APIRouter(prefix="/dast", tags=["dast"])
 NO_STORE = {"Cache-Control": "no-store"}
@@ -45,3 +45,30 @@ def list_runs(response: Response,
 def get_run(run_id: UUID, response: Response) -> akto_dast.DastRun:
     response.headers.update(NO_STORE)
     return akto_dast.get_run(run_id)
+
+
+# ---- test runs: many inventory APIs at once, in the background (services/dast_batch) ----
+
+@router.get("/checks", response_model=list[dast_batch.Check])
+def list_checks() -> list[dast_batch.Check]:
+    """Checks a test run can select: the runnable bundled templates and SADE's code checks."""
+    return dast_batch.checks()
+
+
+@router.post("/tests", response_model=dast_batch.TestRun, status_code=202, responses=problems.responses(404, 422, 429))
+def start_test(body: dast_batch.TestInput, response: Response) -> dast_batch.TestRun:
+    """Start a test run in the background; GET /dast/tests/{id} has its progress and findings."""
+    response.headers.update(NO_STORE)
+    return dast_batch.start(body)
+
+
+@router.get("/tests", response_model=dast_batch.TestRuns)
+def list_tests(response: Response, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> dast_batch.TestRuns:
+    response.headers.update(NO_STORE)
+    return dast_batch.list_runs(limit)
+
+
+@router.get("/tests/{test_id}", response_model=dast_batch.TestRun, responses=problems.responses(404))
+def get_test(test_id: UUID, response: Response) -> dast_batch.TestRun:
+    response.headers.update(NO_STORE)
+    return dast_batch.get(test_id)

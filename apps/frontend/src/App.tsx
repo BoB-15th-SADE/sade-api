@@ -23,7 +23,7 @@ const DataTypesPage = lazy(() => import('./pages/management/DataTypesPage').then
 const AccessScopePage = lazy(() => import('./pages/policy/AccessScopePage').then(m => ({ default: m.AccessScopePage })));
 const SettingsPage = lazy(() => import('./pages/policy/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const PoliciesPage = lazy(() => import('./pages/policy/PoliciesPage').then(m => ({ default: m.PoliciesPage })));
-const DastPage = lazy(() => import('./pages/dast/DastPage').then(m => ({ default: m.DastPage })));
+const TestResultsPage = lazy(() => import('./pages/dast/TestResultsPage').then(m => ({ default: m.TestResultsPage })));
 const FindingsPage = lazy(() => import('./pages/policy/FindingsPage').then(m => ({ default: m.FindingsPage })));
 
 // Flows pulls in React Flow and ELK; load it only when the screen opens.
@@ -110,7 +110,8 @@ export function AppRoutes() {
           <Route path="/kafka" element={<StreamPage source="kafka" />} />
           <Route path="/apis/:apiRef" element={<ApiDetailPage />} />
           <Route path="/assessments" element={<AssessmentsPage />} />
-          <Route path="/dast" element={<Suspense fallback={<Loading />}><DastPage /></Suspense>} />
+          <Route path="/dast" element={<Suspense fallback={<Loading />}><TestResultsPage /></Suspense>} />
+          <Route path="/dast/:id" element={<Suspense fallback={<Loading />}><TestResultsPage /></Suspense>} />
           <Route path="/ai-configuration" element={<AISettingsPage />} />
           <Route path="/ai-settings" element={<AIConfigurationRedirect />} />
           <Route

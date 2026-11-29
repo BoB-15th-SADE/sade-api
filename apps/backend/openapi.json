@@ -1828,6 +1828,67 @@
         "title": "ApiResponseShape",
         "type": "object"
       },
+      "ApiResult": {
+        "properties": {
+          "api_ref": {
+            "title": "Api Ref",
+            "type": "string"
+          },
+          "base_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Status"
+          },
+          "findings": {
+            "description": "Checks that failed or could not be judged",
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "path_template": {
+            "title": "Path Template",
+            "type": "string"
+          },
+          "priority_grade": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority Grade"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_ref",
+          "service",
+          "path_template",
+          "path",
+          "priority_grade",
+          "base_status",
+          "findings"
+        ],
+        "title": "ApiResult",
+        "type": "object"
+      },
       "AppliedEngine": {
         "additionalProperties": false,
         "properties": {
@@ -2743,6 +2804,45 @@
         "title": "ChatTurn",
         "type": "object"
       },
+      "Check": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "passive",
+              "api_probe",
+              "host",
+              "code"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "severity",
+          "scope"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
       "CheckApi": {
         "additionalProperties": false,
         "properties": {
@@ -2926,6 +3026,69 @@
           "finding_id"
         ],
         "title": "CheckItem",
+        "type": "object"
+      },
+      "CheckResult": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/DastRequest"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "verdict": {
+            "enum": [
+              "fail",
+              "pass",
+              "not_applicable",
+              "inconclusive"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_id",
+          "name",
+          "category",
+          "verdict"
+        ],
+        "title": "CheckResult",
         "type": "object"
       },
       "ClassifyJob": {
@@ -11532,6 +11695,239 @@
         "title": "TableReachResponse",
         "type": "object"
       },
+      "TestInput": {
+        "additionalProperties": false,
+        "properties": {
+          "api_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 4000,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 2000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The APIs picked in the inventory. Omit to test every API `filters` lists",
+            "title": "Api Refs"
+          },
+          "check_ids": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9_]{0,100}$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Check Ids",
+            "type": "array"
+          },
+          "filters": {
+            "additionalProperties": {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            "description": "The inventory's filters, as GET /apis takes them",
+            "propertyNames": {
+              "enum": [
+                "service",
+                "method",
+                "status",
+                "source",
+                "external",
+                "exposure",
+                "access_scope",
+                "auth",
+                "usage",
+                "label",
+                "priority_grade",
+                "priority_status",
+                "kind",
+                "q",
+                "sensitive",
+                "scan_id",
+                "analysis_status",
+                "gateway_bypass"
+              ]
+            },
+            "title": "Filters",
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "QA address. Default: the one SADE_DAST_TARGETS gives the APIs' host",
+            "title": "Origin"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Result run the APIs are read from. Default: latest completed run",
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "name",
+          "check_ids"
+        ],
+        "title": "TestInput",
+        "type": "object"
+      },
+      "TestRun": {
+        "properties": {
+          "apis": {
+            "items": {
+              "$ref": "#/components/schemas/ApiResult"
+            },
+            "title": "Apis",
+            "type": "array"
+          },
+          "checks": {
+            "description": "Checks selected",
+            "title": "Checks",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "done": {
+            "description": "APIs tested so far",
+            "title": "Done",
+            "type": "integer"
+          },
+          "endpoints": {
+            "description": "GET APIs to test",
+            "title": "Endpoints",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "host_findings": {
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "title": "Host Findings",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "issues": {
+            "description": "Failed checks",
+            "title": "Issues",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "not_run": {
+            "description": "APIs left out when the request or time budget ran out",
+            "title": "Not Run",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Selected APIs left out: not GET, or a path that cannot be sent",
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "done",
+              "interrupted"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "origin",
+          "state",
+          "checks",
+          "endpoints",
+          "skipped",
+          "done",
+          "not_run",
+          "requests",
+          "issues",
+          "created_at"
+        ],
+        "title": "TestRun",
+        "type": "object"
+      },
+      "TestRuns": {
+        "properties": {
+          "issues": {
+            "description": "Failed checks across these runs",
+            "title": "Issues",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TestRun"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "issues"
+        ],
+        "title": "TestRuns",
+        "type": "object"
+      },
       "Timeline": {
         "additionalProperties": false,
         "properties": {
@@ -15215,6 +15611,32 @@
         ]
       }
     },
+    "/api/v1/dast/checks": {
+      "get": {
+        "description": "Checks a test run can select: the runnable bundled templates and SADE's code checks.",
+        "operationId": "list_checks_api_v1_dast_checks_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Check"
+                  },
+                  "title": "Response List Checks Api V1 Dast Checks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Checks",
+        "tags": [
+          "dast"
+        ]
+      }
+    },
     "/api/v1/dast/origins": {
       "get": {
         "description": "Addresses runs may send to, from SADE_DAST_ALLOWED_ORIGINS. Empty: DAST is off.",
@@ -15451,6 +15873,168 @@
           }
         },
         "summary": "List Templates",
+        "tags": [
+          "dast"
+        ]
+      }
+    },
+    "/api/v1/dast/tests": {
+      "get": {
+        "operationId": "list_tests_api_v1_dast_tests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRuns"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Tests",
+        "tags": [
+          "dast"
+        ]
+      },
+      "post": {
+        "description": "Start a test run in the background; GET /dast/tests/{id} has its progress and findings.",
+        "operationId": "start_test_api_v1_dast_tests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Start Test",
+        "tags": [
+          "dast"
+        ]
+      }
+    },
+    "/api/v1/dast/tests/{test_id}": {
+      "get": {
+        "operationId": "get_test_api_v1_dast_tests__test_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "test_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Test Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Test",
         "tags": [
           "dast"
         ]

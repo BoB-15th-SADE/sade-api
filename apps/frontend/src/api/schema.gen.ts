@@ -214,6 +214,13 @@ export interface paths {
      */
     get: operations["calls_timeline_api_v1_calls_timeline_get"];
   };
+  "/api/v1/dast/checks": {
+    /**
+     * List Checks
+     * @description Checks a test run can select: the runnable bundled templates and SADE's code checks.
+     */
+    get: operations["list_checks_api_v1_dast_checks_get"];
+  };
   "/api/v1/dast/origins": {
     /**
      * List Origins
@@ -243,6 +250,19 @@ export interface paths {
      * @description Every bundled template, with the reason it cannot run when it cannot.
      */
     get: operations["list_templates_api_v1_dast_templates_get"];
+  };
+  "/api/v1/dast/tests": {
+    /** List Tests */
+    get: operations["list_tests_api_v1_dast_tests_get"];
+    /**
+     * Start Test
+     * @description Start a test run in the background; GET /dast/tests/{id} has its progress and findings.
+     */
+    post: operations["start_test_api_v1_dast_tests_post"];
+  };
+  "/api/v1/dast/tests/{test_id}": {
+    /** Get Test */
+    get: operations["get_test_api_v1_dast_tests__test_id__get"];
   };
   "/api/v1/findings": {
     /**
@@ -1155,6 +1175,26 @@ export interface components {
       /** Status Code */
       status_code: string | null;
     };
+    /** ApiResult */
+    ApiResult: {
+      /** Api Ref */
+      api_ref: string;
+      /** Base Status */
+      base_status: number | null;
+      /**
+       * Findings
+       * @description Checks that failed or could not be judged
+       */
+      findings: components["schemas"]["CheckResult"][];
+      /** Path */
+      path: string;
+      /** Path Template */
+      path_template: string;
+      /** Priority Grade */
+      priority_grade: string | null;
+      /** Service */
+      service: string;
+    };
     /** AppliedEngine */
     AppliedEngine: {
       /**
@@ -1468,6 +1508,22 @@ export interface components {
       /** Question */
       question: string;
     };
+    /** Check */
+    Check: {
+      /** Category */
+      category: string;
+      /** Id */
+      id: string;
+      /** Name */
+      name: string;
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: "passive" | "api_probe" | "host" | "code";
+      /** Severity */
+      severity: string;
+    };
     /** CheckApi */
     CheckApi: {
       /** Label */
@@ -1530,6 +1586,26 @@ export interface components {
        * @enum {string}
        */
       status: "pass" | "fail" | "not_applicable" | "disabled" | "needs_data";
+    };
+    /** CheckResult */
+    CheckResult: {
+      /** Category */
+      category: string;
+      /** Check Id */
+      check_id: string;
+      /** Name */
+      name: string;
+      /** Note */
+      note?: string | null;
+      /** Requests */
+      requests?: components["schemas"]["DastRequest"][];
+      /** Severity */
+      severity?: string | null;
+      /**
+       * Verdict
+       * @enum {string}
+       */
+      verdict: "fail" | "pass" | "not_applicable" | "inconclusive";
     };
     /** ClassifyJob */
     ClassifyJob: {
@@ -4253,6 +4329,105 @@ export interface components {
       /** Tables */
       tables: components["schemas"]["ReachTable"][];
     };
+    /** TestInput */
+    TestInput: {
+      /**
+       * Api Refs
+       * @description The APIs picked in the inventory. Omit to test every API `filters` lists
+       */
+      api_refs?: string[] | null;
+      /** Check Ids */
+      check_ids: string[];
+      /**
+       * Filters
+       * @description The inventory's filters, as GET /apis takes them
+       */
+      filters?: {
+        [key: string]: string;
+      };
+      /** Name */
+      name: string;
+      /**
+       * Origin
+       * @description QA address. Default: the one SADE_DAST_TARGETS gives the APIs' host
+       */
+      origin?: string | null;
+      /**
+       * Run Id
+       * @description Result run the APIs are read from. Default: latest completed run
+       */
+      run_id?: string | null;
+    };
+    /** TestRun */
+    TestRun: {
+      /** Apis */
+      apis?: components["schemas"]["ApiResult"][];
+      /**
+       * Checks
+       * @description Checks selected
+       */
+      checks: number;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /**
+       * Done
+       * @description APIs tested so far
+       */
+      done: number;
+      /**
+       * Endpoints
+       * @description GET APIs to test
+       */
+      endpoints: number;
+      /** Finished At */
+      finished_at?: string | null;
+      /** Host Findings */
+      host_findings?: components["schemas"]["CheckResult"][];
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * Issues
+       * @description Failed checks
+       */
+      issues: number;
+      /** Name */
+      name: string;
+      /**
+       * Not Run
+       * @description APIs left out when the request or time budget ran out
+       */
+      not_run: number;
+      /** Origin */
+      origin: string;
+      /** Requests */
+      requests: number;
+      /**
+       * Skipped
+       * @description Selected APIs left out: not GET, or a path that cannot be sent
+       */
+      skipped: number;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "running" | "done" | "interrupted";
+    };
+    /** TestRuns */
+    TestRuns: {
+      /**
+       * Issues
+       * @description Failed checks across these runs
+       */
+      issues: number;
+      /** Items */
+      items: components["schemas"]["TestRun"][];
+    };
     /** Timeline */
     Timeline: {
       /** Bucket Seconds */
@@ -5675,6 +5850,20 @@ export interface operations {
     };
   };
   /**
+   * List Checks
+   * @description Checks a test run can select: the runnable bundled templates and SADE's code checks.
+   */
+  list_checks_api_v1_dast_checks_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["Check"][];
+        };
+      };
+    };
+  };
+  /**
    * List Origins
    * @description Addresses runs may send to, from SADE_DAST_ALLOWED_ORIGINS. Empty: DAST is off.
    */
@@ -5801,6 +5990,97 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["DastTemplate"][];
+        };
+      };
+    };
+  };
+  /** List Tests */
+  list_tests_api_v1_dast_tests_get: {
+    parameters: {
+      query?: {
+        limit?: number;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["TestRuns"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Start Test
+   * @description Start a test run in the background; GET /dast/tests/{id} has its progress and findings.
+   */
+  start_test_api_v1_dast_tests_post: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["TestInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        content: {
+          "application/json": components["schemas"]["TestRun"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /** Get Test */
+  get_test_api_v1_dast_tests__test_id__get: {
+    parameters: {
+      path: {
+        test_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["TestRun"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
     };

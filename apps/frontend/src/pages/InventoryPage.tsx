@@ -48,6 +48,8 @@ import {
 import { ListLook, LookText, More } from './inventory/look';
 import { ANALYSIS_STATES } from '../api/analysis';
 import { ANALYSIS_LOOK, CENTERED_TABLE, LEFT_CELL } from './inventory/display';
+import { ConfigureTest } from './dast/ConfigureTest';
+import type { DastTestRun } from '../api/types';
 import { ApiPanel } from './inventory/panel';
 import { AddFilter, FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
 import { UnknownServiceNote } from './logs/stored';
@@ -104,11 +106,14 @@ function ColumnHead({ label, sortKey, sort, onSort, align, hint, className }: {
 // A plain click opens the API over the list; Ctrl, Shift or the middle button follows the link.
 const plainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 
-function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId: string; picked: boolean; onPick: (ref: string) => void; showBaseUrl: boolean }) {
+function Row({ a, runId, picked, onPick, showBaseUrl, checked, onCheck }: { a: ApiListItem; runId: string; picked: boolean; onPick: (ref: string) => void; showBaseUrl: boolean; checked: boolean; onCheck: (on: boolean) => void }) {
   const t = useInventoryT();
   const base = baseUrlLook(a.base_urls);
   return (
     <TableRow className={cn(ROW, 'cursor-pointer', picked && 'bg-sel hover:bg-sel')} aria-selected={picked} onClick={() => onPick(a.api_ref)}>
+      <TableCell onClick={e => e.stopPropagation()}>
+        <input type="checkbox" aria-label={t('Select {api}', { api: a.method + ' ' + a.path_template })} checked={checked} onChange={e => onCheck(e.target.checked)} />
+      </TableCell>
       <TableCell className="w-20">
         <span className={cn('font-mono text-xs font-semibold', METHOD_CLASS[a.method] ?? 'text-muted-foreground')}>{a.method}</span>
       </TableCell>
@@ -203,7 +208,7 @@ const withDash = (look: Look, value: string, t: ReturnType<typeof useT>, why: st
   label: look.text === DASH ? `${DASH} ${t(why)}` : t(look.text),
 });
 
-function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | null; onPick: (ref: string) => void }) {
+function ApiTable({ runId, picked, onPick, checked, onCheck }: { runId: string; picked: string | null; onPick: (ref: string) => void; checked: ReadonlySet<string>; onCheck: (refs: string[], on: boolean) => void }) {
   const t = useInventoryT(), scopeT = useT();
   const [params, setParams] = useSearchParams();
   const { filters, sort, query } = readInventoryParams(params);
@@ -391,7 +396,8 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const pageHasBaseUrl = rows.some(a => a.base_urls.length > 0);
   useEffect(() => { if (pageHasBaseUrl) setBaseUrlSeen(true); }, [pageHasBaseUrl]);
   const showBaseUrl = baseUrlSeen || pageHasBaseUrl;
-  const columns = showBaseUrl ? 9 : 8;
+  const columns = showBaseUrl ? 10 : 9;
+  const pageChecked = rows.length > 0 && rows.every(a => checked.has(a.api_ref));
 
   return (
     <>
@@ -469,8 +475,9 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
               No minimum width: the table fits the screen and never scrolls sideways. */}
           {/* The fixed columns take 732px (882px with Base URL); narrower, the table scrolls sideways instead of
               crushing the path column. */}
-          <Table className={cn("table-fixed [&_th]:leading-tight [&_th]:whitespace-normal", showBaseUrl ? 'min-w-[1110px]' : 'min-w-[960px]', CENTERED_TABLE)}>
+          <Table className={cn("table-fixed [&_th]:leading-tight [&_th]:whitespace-normal", showBaseUrl ? 'min-w-[1154px]' : 'min-w-[1004px]', CENTERED_TABLE)}>
             <colgroup>
+              <col className="w-[44px]" />
               <col className="w-[84px]" />
               <col />
               <col className="w-[116px]" />
@@ -483,6 +490,9 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
             </colgroup>
             <TableHeader>
               <TableRow>
+                <TableHead>
+                  <input type="checkbox" aria-label={t('Select APIs on this page')} checked={pageChecked} onChange={e => onCheck(rows.map(a => a.api_ref), e.target.checked)} />
+                </TableHead>
                 <TableHead className="w-20">{t('Method')}</TableHead>
                 <ColumnHead label="Path" sortKey="path" sort={sort} onSort={onSort} align="left" />
                 <ColumnHead label="Service" sortKey="service" sort={sort} onSort={onSort} />
@@ -512,7 +522,8 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
             </TableHeader>
             <TableBody>
               {rows.length ? rows.map(a => (
-                <Row key={a.api_ref} a={a} runId={runId} picked={a.api_ref === picked} onPick={onPick} showBaseUrl={showBaseUrl} />
+                <Row key={a.api_ref} a={a} runId={runId} picked={a.api_ref === picked} onPick={onPick} showBaseUrl={showBaseUrl}
+                  checked={checked.has(a.api_ref)} onCheck={on => onCheck([a.api_ref], on)} />
               )) : <TableRow className="hover:bg-transparent"><TableCell colSpan={columns} className="h-[440px] align-middle">
                 {filtered ? <Empty title="No APIs Match" text="Try other filters." /> : <Empty title="No APIs in This Run" />}
               </TableCell></TableRow>}
@@ -575,6 +586,22 @@ export function InventoryPage() {
   const linkedRunId = params.get('run_id');
   const runId = linkedRunId || (run.kind === 'ready' ? run.runId : null);
   const open = picked !== null && runId !== null;
+  // APIs ticked for a test run; none ticked tests every API the filters list. ?test= opens Configure test:
+  // `all` for the ticked (or filtered) APIs, or one api_ref (from API details).
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const check = (refs: string[], on: boolean) => setChecked(prev => {
+    const next = new Set(prev);
+    for (const r of refs) if (on) next.add(r); else next.delete(r);
+    return next;
+  });
+  const testParam = params.get('test');
+  const setTest = (value: string | null) => setParams(prev => {
+    const next = new URLSearchParams(prev);
+    if (value) next.set('test', value); else next.delete('test');
+    return next;
+  }, { replace: true });
+  const [started, setStarted] = useState<DastTestRun | null>(null);
+  const testRefs = testParam && testParam !== 'all' ? [testParam] : checked.size ? [...checked] : null;
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -587,12 +614,24 @@ export function InventoryPage() {
   return (
     <>
       <PageHead title={t('Inventory')} />
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-card px-6 py-5">
+        <h2 className="m-0 text-[18px] font-semibold">{t('Test your APIs')}</h2>
+        <Button onClick={() => setTest('all')} disabled={!runId}>
+          {checked.size ? t('Run test on {n} APIs', { n: checked.size }) : t('Run test')}
+        </Button>
+      </section>
       {/* Stored log rows no API can take (no service.name, no host.name). */}
       {!params.get('scan_id') && <UnknownServiceNote rows={latest?.logs?.unknown_service_rows} />}
       <Section>
-        {linkedRunId && runId ? <ApiTable key={runId} runId={runId} picked={picked} onPick={pick} /> :
-          <RunGate what="APIs">{id => <ApiTable key={id} runId={id} picked={picked} onPick={pick} />}</RunGate>}
+        {linkedRunId && runId ? <ApiTable key={runId} runId={runId} picked={picked} onPick={pick} checked={checked} onCheck={check} /> :
+          <RunGate what="APIs">{id => <ApiTable key={id} runId={id} picked={picked} onPick={pick} checked={checked} onCheck={check} />}</RunGate>}
       </Section>
+      {testParam && runId && <ConfigureTest runId={runId} apiRefs={testRefs} query={readInventoryParams(params).query}
+        onClose={() => setTest(null)} onStarted={run => { setTest(null); setChecked(new Set()); setStarted(run); }} />}
+      {started && <div role="status" className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-4 rounded-lg bg-[#1f2329] px-5 py-3 text-[14px] text-white shadow-xl">
+        <span>{t('Test run created.')} <Link to={'/dast/' + started.id} className="font-medium text-sky-300 underline underline-offset-2">{t('View results')}</Link></span>
+        <button type="button" aria-label={t('Close')} onClick={() => setStarted(null)} className="text-white/70 hover:text-white"><Icon name="close" className="size-4" /></button>
+      </div>}
       {/* Pinned to the page's right edge, which moves left while the SADE AI chat is docked (--sade-chat-push). */}
       {open && (
         <div

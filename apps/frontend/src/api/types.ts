@@ -189,11 +189,10 @@ export interface JobAccepted {
   job_id: string;
 }
 
-// ---------- DAST (services/akto_dast) ----------
-export type DastTemplate = Ok<'/api/v1/dast/templates'>[number];
+// ---------- DAST test runs (services/dast_batch) ----------
+export type DastCheck = Ok<'/api/v1/dast/checks'>[number];
 export type DastOrigins = Ok<'/api/v1/dast/origins'>;
-export type DastRun = Ok<'/api/v1/dast/runs/{run_id}'>;
-export type DastVerdict = Schemas['DastTemplateResult']['verdict'];
-export type DastRunInput = Schemas['DastRunInput'];
-export type DastObservation = NonNullable<DastRun['observation']>;
-export type DastScope = NonNullable<DastTemplate['scope']>;
+export type DastTestRun = Ok<'/api/v1/dast/tests/{test_id}'>;
+export type DastTestRuns = Ok<'/api/v1/dast/tests'>;
+export type DastFinding = Schemas['CheckResult'];
+export type DastTestInput = Schemas['TestInput'];

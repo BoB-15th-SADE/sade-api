@@ -28,7 +28,7 @@ export const NAV: NavEntry[] = [
   ] },
   { kind: 'group', label: 'SADE AI', icon: 'sade', subs: [
     { id: 'assessments', label: 'Assessment' },
-    { id: 'dast', label: 'DAST testing' },
+    { id: 'dast', label: 'Test results' },
     { id: 'ai-configuration', label: 'Configuration' },
   ] },
 ];
