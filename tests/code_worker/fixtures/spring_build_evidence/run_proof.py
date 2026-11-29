@@ -166,8 +166,12 @@ def main() -> None:
             started = time.perf_counter()
             evidence = collect_build_evidence(jar, SERVICE, mappings, revision=revision,
                                               profile=profile, deployment_version=f"1.0-{profile}", environment="fixture")
-            routes = [(row["method"], row["path"], row["handler"]) for row in evidence["library_routes"]]
-            assert routes == ([expected_library] if registered else []), routes
+            every_route = [(row["method"], row["path"], row["handler"]) for row in evidence["library_routes"]]
+            # Spring Boot's own /error and actuator routes are library APIs too (they are reachable); this proof is
+            # about the fixture library, which only one profile registers.
+            routes = [route for route in every_route if route[2].startswith("fixture.")]
+            assert routes == ([expected_library] if registered else []), every_route
+            assert all(route[2].startswith("org.springframework.") for route in every_route if route not in routes), every_route
             candidate = next(row for row in evidence["library_candidates"] if row["path"] == LIBRARY_PATH)
             assert candidate["auto_configurations"] == ["fixture.lib.LibraryAutoConfiguration"], candidate
             reports[profile] = evidence

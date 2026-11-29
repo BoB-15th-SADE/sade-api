@@ -44,7 +44,7 @@ def test_connection_to_scan_to_artifact(monkeypatch):
     assert summary["scan_status"] == "partial"
     assert summary["artifacts"]
     assert {entry["name"] for entry in summary["artifacts"]} == {
-        "code_inventory", "code_flow", "openapi/app"}
+        "code_inventory", "code_flow", "code_evidence", "openapi/app"}
     inventory = client.get(f"/api/v1/sources/code/scans/{scan_id}/artifacts/code_inventory")
     assert inventory.status_code == 200
     assert inventory.json()["scan"]["id"] == scan_id

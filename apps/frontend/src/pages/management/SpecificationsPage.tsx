@@ -37,7 +37,7 @@ function Origin({ item }: { item: Specification }) {
   const t = useT(), repoUrl = typeof item.repo?.url === 'string' ? item.repo.url : null, commit = item.repo?.commit;
   if (item.source !== 'generated') {
     const source = t(item.import_method === 'url' ? 'Fetched from URL' : 'File upload');
-    const label = item.original_filename ? `${source} · ${item.original_filename}` : source;
+    const label = item.original_filename ? `${source}: ${item.original_filename}` : source;
     return <span className="block max-w-full truncate text-[14px]" title={label}>{label}</span>;
   }
   return <div className="grid"><span className="text-[14px]">{item.repo?.name ?? t('GitHub code scan')}</span>{commit && (repoUrl ? <a className="w-fit font-mono text-[12px] text-muted-foreground hover:underline" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noreferrer">{commit.slice(0, 7)}</a> : <span className="font-mono text-[12px] text-muted-foreground">{commit.slice(0, 7)}</span>)}</div>;

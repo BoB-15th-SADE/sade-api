@@ -14,30 +14,30 @@ transforms:
       http.request.method\", \"url.path\", \"http.response.status_code\", \"client.ip\"\
       , \"network.forwarded_ip\",\n  \"http.route\", \"service.version\", \"deployment.environment.name\"\
       ,\n  \"host.name\", \"http.request.body.content\", \"http.response.body.content\"\
-      , \"sade.detections\",\n  \"sade.line\", \"sade.priority_evidence\"\n]\nsource\
-      \ = .\"log.source\"\n# W3C traceparent the mapping transform found (log_mapping.traceparent_lines).\
-      \ Read below, never stored.\ntraceparent = .\"sade.traceparent\"\n. = filter(.)\
-      \ -> |key, value| { includes(fields, key) && value != null && value != \"\"\
-      \ }\n# Control characters (NUL above all) are removed from every value: PostgreSQL\
-      \ jsonb refuses \\u0000, so one such\n# row would make every later log analysis\
-      \ fail. Tab and line breaks stay (bodies keep their layout).\n. = map_values(.)\
-      \ -> |value| {\n  if is_string(value) { replace(string!(value), r'[\\x00-\\\
-      x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', \"\") } else { value }\n}\n# log.source is\
-      \ set by the mapping transform (csv, syslog, kafka), not by the user's mapping.\n\
-      if is_string(source) { .\"log.source\" = source }\n\n# Placeholders for \"none\"\
-      \ in IDs and addresses (nginx and Envoy write \"-\", some tracers all zeros):\
-      \ the field is\n# dropped. Kept, every \"-\" span would be the parent of every\
-      \ other and one request id would be all requests.\nfor_each([\"trace.id\", \"\
-      span.id\", \"parent.id\", \"http.request.id\", \"destination.address\", \"client.ip\"\
-      ,\n          \"network.forwarded_ip\", \"service.name\", \"host.name\"]) ->\
-      \ |_i, name| {\n  v = get(., [name]) ?? null\n  if is_string(v) && match(downcase(strip_whitespace(string!(v))),\
-      \ r'^(-+|0+|null|nil|none|undefined|n/?a)?$') {\n    . = remove!(., [name])\n\
-      \  }\n}\n\n# @timestamp: epoch seconds, milliseconds, microseconds or nanoseconds\
-      \ (OpenTelemetry timeUnixNano), ISO 8601 and\n# common log formats (logback/log4j\
-      \ \"2026-11-09 10:00:00,123\" too) → ISO 8601 UTC.\n# Times without a zone are\
-      \ read in SADE_LOG_TIMEZONE (timezone in vector.yaml, Asia/Seoul by default).\n\
-      # Without a usable time the field is dropped and ClickHouse keeps the storage\
-      \ time.\nif exists(.\"@timestamp\") {\n  s = strip_whitespace(to_string(.\"\
+      , \"sade.detections\",\n  \"sade.line\", \"sade.priority_evidence\", \"sade.access_event\"\
+      \n]\nsource = .\"log.source\"\n# W3C traceparent the mapping transform found\
+      \ (log_mapping.traceparent_lines). Read below, never stored.\ntraceparent =\
+      \ .\"sade.traceparent\"\n. = filter(.) -> |key, value| { includes(fields, key)\
+      \ && value != null && value != \"\" }\n# Control characters (NUL above all)\
+      \ are removed from every value: PostgreSQL jsonb refuses \\u0000, so one such\n\
+      # row would make every later log analysis fail. Tab and line breaks stay (bodies\
+      \ keep their layout).\n. = map_values(.) -> |value| {\n  if is_string(value)\
+      \ { replace(string!(value), r'[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', \"\"\
+      ) } else { value }\n}\n# log.source is set by the mapping transform (csv, syslog,\
+      \ kafka), not by the user's mapping.\nif is_string(source) { .\"log.source\"\
+      \ = source }\n\n# Placeholders for \"none\" in IDs and addresses (nginx and\
+      \ Envoy write \"-\", some tracers all zeros): the field is\n# dropped. Kept,\
+      \ every \"-\" span would be the parent of every other and one request id would\
+      \ be all requests.\nfor_each([\"trace.id\", \"span.id\", \"parent.id\", \"http.request.id\"\
+      , \"destination.address\", \"client.ip\",\n          \"network.forwarded_ip\"\
+      , \"service.name\", \"host.name\"]) -> |_i, name| {\n  v = get(., [name]) ??\
+      \ null\n  if is_string(v) && match(downcase(strip_whitespace(string!(v))), r'^(-+|0+|null|nil|none|undefined|n/?a)?$')\
+      \ {\n    . = remove!(., [name])\n  }\n}\n\n# @timestamp: epoch seconds, milliseconds,\
+      \ microseconds or nanoseconds (OpenTelemetry timeUnixNano), ISO 8601 and\n#\
+      \ common log formats (logback/log4j \"2026-11-09 10:00:00,123\" too) → ISO 8601\
+      \ UTC.\n# Times without a zone are read in SADE_LOG_TIMEZONE (timezone in vector.yaml,\
+      \ Asia/Seoul by default).\n# Without a usable time the field is dropped and\
+      \ ClickHouse keeps the storage time.\nif exists(.\"@timestamp\") {\n  s = strip_whitespace(to_string(.\"\
       @timestamp\") ?? \"\")\n  s = replace(s, r'^(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\\
       d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  t = null\n  if match(s, r'^\\d{19}$')\
       \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\") ?? null\n\
@@ -189,38 +189,40 @@ transforms:
       \ ordered by (service.name, @timestamp, content_hash): ClickHouse keeps the\
       \ first\n# stored row of equal lines, and readers use FINAL (db/clickhouse/migrations/202611091200_logs_dedupe.sql).\n\
       content = filter(.) -> |key, _value| { key != \"log.source\" && key != \"sade.detections\"\
-      \ && key != \"sade.priority_evidence\" }\n.content_hash = sha2(encode_json(content),\
-      \ variant: \"SHA-256\")\ndel(.\"sade.line\")\n# Metadata is encoded for ClickHouse\
-      \ String storage only after the unchanged identity calculation.\nif exists(.\"\
-      sade.priority_evidence\") {\n  pe = .\"sade.priority_evidence\"\n  pc = {}\n\
-      \  po = []\n  valid = is_object(pe) && pe.schema_version == \"priority-evidence-v1\"\
-      \ && is_object(pe.coverage) && is_array(pe.observations)\n  for_each([\"request_body\"\
-      , \"response_body\", \"path\", \"query\"]) -> |_i, name| {\n    state = get(pe.coverage,\
-      \ [name]) ?? null\n    if !includes([\"complete\", \"partial\", \"not_available\"\
-      , \"unsupported\", \"unknown\"], state) { valid = false }\n    pc = set!(pc,\
-      \ [name], state)\n  }\n  for_each(array(pe.observations) ?? []) -> |_i, obs|\
-      \ {\n    point = obs.point_id\n    if point != null && (!is_string(point) ||\
-      \ !match(to_string(point) ?? \"\", r'^[A-Za-z0-9_.:-]{1,128}$$')) { valid =\
-      \ false }\n    if !includes([\"external_http\", \"service_http\", \"unknown\"\
-      ], obs.point_kind) || !includes([\"request\", \"response\", \"unknown\"], obs.direction)\
-      \ || !includes([\"http\", \"https\", \"unknown\"], obs.scheme) || !includes([\"\
-      observed\", \"trusted_forwarded\", \"declared\", \"unknown\"], obs.scheme_basis)\
-      \ || (obs.external != null && !is_boolean(obs.external)) || !is_array(obs.sensitive)\
-      \ { valid = false }\n    pm = []\n    for_each(array(obs.sensitive) ?? []) ->\
-      \ |_j, mark| {\n      if !is_string(mark.type_id) || !match(to_string(mark.type_id)\
-      \ ?? \"\", r'^[a-z][a-z0-9_]{0,63}$$') || !includes([\"path\", \"query\", \"\
-      header\", \"cookie\", \"body\"], mark.location) || !includes([\"name\", \"value\"\
-      , \"format\", \"context\"], mark.detection) || !includes([\"password\", \"long_lived\"\
-      , \"short_lived\", \"unknown\", \"not_credential\"], mark.credential_kind) ||\
-      \ (mark.value_present != null && !is_boolean(mark.value_present)) || (mark.context_confirmed\
-      \ != null && !is_boolean(mark.context_confirmed)) { valid = false }\n      pm\
-      \ = push(pm, {\"type_id\": mark.type_id, \"location\": mark.location, \"detection\"\
-      : mark.detection, \"value_present\": mark.value_present, \"credential_kind\"\
-      : mark.credential_kind, \"context_confirmed\": mark.context_confirmed})\n  \
-      \  }\n    po = push(po, {\"point_id\": point, \"point_kind\": obs.point_kind,\
-      \ \"direction\": obs.direction, \"scheme\": obs.scheme, \"scheme_basis\": obs.scheme_basis,\
-      \ \"external\": obs.external, \"sensitive\": pm})\n  }\n  .\"sade.priority_evidence\"\
-      \ = if valid && length(po) > 0 { encode_json({\"schema_version\": \"priority-evidence-v1\"\
+      \ && key != \"sade.priority_evidence\" && key != \"sade.access_event\" }\n.content_hash\
+      \ = sha2(encode_json(content), variant: \"SHA-256\")\ndel(.\"sade.line\")\n\
+      if is_object(.\"sade.access_event\") {\n  .\"sade.access_event\" = encode_json(.\"\
+      sade.access_event\")\n}\n# Metadata is encoded for ClickHouse String storage\
+      \ only after the unchanged identity calculation.\nif exists(.\"sade.priority_evidence\"\
+      ) {\n  pe = .\"sade.priority_evidence\"\n  pc = {}\n  po = []\n  valid = is_object(pe)\
+      \ && pe.schema_version == \"priority-evidence-v1\" && is_object(pe.coverage)\
+      \ && is_array(pe.observations)\n  for_each([\"request_body\", \"response_body\"\
+      , \"path\", \"query\"]) -> |_i, name| {\n    state = get(pe.coverage, [name])\
+      \ ?? null\n    if !includes([\"complete\", \"partial\", \"not_available\", \"\
+      unsupported\", \"unknown\"], state) { valid = false }\n    pc = set!(pc, [name],\
+      \ state)\n  }\n  for_each(array(pe.observations) ?? []) -> |_i, obs| {\n   \
+      \ point = obs.point_id\n    if point != null && (!is_string(point) || !match(to_string(point)\
+      \ ?? \"\", r'^[A-Za-z0-9_.:-]{1,128}$$')) { valid = false }\n    if !includes([\"\
+      external_http\", \"service_http\", \"unknown\"], obs.point_kind) || !includes([\"\
+      request\", \"response\", \"unknown\"], obs.direction) || !includes([\"http\"\
+      , \"https\", \"unknown\"], obs.scheme) || !includes([\"observed\", \"trusted_forwarded\"\
+      , \"declared\", \"unknown\"], obs.scheme_basis) || (obs.external != null &&\
+      \ !is_boolean(obs.external)) || !is_array(obs.sensitive) { valid = false }\n\
+      \    pm = []\n    for_each(array(obs.sensitive) ?? []) -> |_j, mark| {\n   \
+      \   if !is_string(mark.type_id) || !match(to_string(mark.type_id) ?? \"\", r'^[a-z][a-z0-9_]{0,63}$$')\
+      \ || !includes([\"path\", \"query\", \"header\", \"cookie\", \"body\"], mark.location)\
+      \ || !includes([\"name\", \"value\", \"format\", \"context\"], mark.detection)\
+      \ || !includes([\"password\", \"long_lived\", \"short_lived\", \"unknown\",\
+      \ \"not_credential\"], mark.credential_kind) || (mark.value_present != null\
+      \ && !is_boolean(mark.value_present)) || (mark.context_confirmed != null &&\
+      \ !is_boolean(mark.context_confirmed)) { valid = false }\n      pm = push(pm,\
+      \ {\"type_id\": mark.type_id, \"location\": mark.location, \"detection\": mark.detection,\
+      \ \"value_present\": mark.value_present, \"credential_kind\": mark.credential_kind,\
+      \ \"context_confirmed\": mark.context_confirmed})\n    }\n    po = push(po,\
+      \ {\"point_id\": point, \"point_kind\": obs.point_kind, \"direction\": obs.direction,\
+      \ \"scheme\": obs.scheme, \"scheme_basis\": obs.scheme_basis, \"external\":\
+      \ obs.external, \"sensitive\": pm})\n  }\n  .\"sade.priority_evidence\" = if\
+      \ valid && length(po) > 0 { encode_json({\"schema_version\": \"priority-evidence-v1\"\
       , \"coverage\": pc, \"observations\": po}) } else { \"{}\" }\n}\n"
   mask:
     type: remap
