@@ -5,8 +5,9 @@ name belongs: nginx writes the Host header, the log mapping puts it in `service.
 not a program. A log name is read as a request host when ALL hold:
 
 - it is written as an IP address or a domain name (two or more DNS labels, the last one alphabetic),
-- every row of it was written by one machine (log_flow `sade.services[].hosts` has exactly one entry): the gateway
-  that received the requests,
+- every row of it was written by one program (log_flow `sade.services[].hosts`, read without a Kubernetes pod
+  suffix, has exactly one entry): the gateway that received the requests. Two pods of one Deployment
+  (`nginx-7d9f8b6c4-x2kqp`, `nginx-7d9f8b6c4-q5wtz`) are one writer, `nginx`, as they are one service,
 - nothing says it is a program. A dotted name can be a program's own name, so these keep it a service:
   - code declares it: a code service name or a name a code scan read for one (`aliases`).
   - a person merged it into a service (`service_aliases`), unless another program the code knows (a gateway such as
@@ -24,10 +25,13 @@ import dataclasses
 import ipaddress
 import re
 
+from sade_common.log_services import POD_SUFFIX
+
 from .model import Json, MappingInputs
 
 ENTRY_KEY = "sade.entry_hosts"  # set on the rewritten log_flow only; never stored
 REQUEST_HOST = "sade.request_host"  # on a moved log row: the name the log stored
+_POD = re.compile(POD_SUFFIX)
 _LABEL = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
 # First labels of reverse-DNS program names (`com.acme.orders`). Only generic top-level domains: hostnames often
 # start with a country code (`kr.shop.com`) or a word like `dev` or `app`, almost never with these three.
@@ -85,10 +89,13 @@ def entry_hosts(log_flow: Json | None, declared: set[str] = frozenset(), code_se
     merged = merged or {}
     found = {}
     for service in (log_flow or {}).get("sade.services") or []:
-        name, writers = service.get("sade.service"), service.get("hosts") or []
-        if not (isinstance(name, str) and is_address(name) and len(set(writers)) == 1 and writers[0] != name):
+        name = service.get("sade.service")
+        writers = {_POD.sub("", host) for host in service.get("hosts") or []}
+        if not (isinstance(name, str) and is_address(name) and len(writers) == 1):
             continue
-        writer = writers[0]
+        writer = writers.pop()
+        if writer == name:
+            continue
         if not is_ip(name):
             if is_program_name(name) or name in declared:
                 continue

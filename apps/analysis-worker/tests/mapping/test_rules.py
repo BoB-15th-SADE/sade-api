@@ -1862,6 +1862,17 @@ def test_2_a_dotted_name_with_several_writers_stays_a_service():
     assert "svc:shop.example.com" in {n["id"] for n in flow["nodes"]}
 
 
+def test_2_pods_of_one_gateway_are_one_writer():
+    # Two pods of one nginx Deployment wrote the host's rows: they are one program, as they are one service.
+    log_inventory, log_flow = _host_logs()
+    log_flow["sade.services"][0]["hosts"] = ["nginx-7d9f8b6c4-x2kqp", "nginx-7d9f8b6c4-q5wtz"]
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    ids = {n["id"] for n in flow["nodes"]}
+    assert "host:shop.example.com" in ids and "svc:shop.example.com" not in ids
+    pairs = {(e["source"], e["target"]) for e in flow["edges"]}
+    assert ("host:shop.example.com", "svc:nginx") in pairs
+
+
 # ---- a spec under another name is only suggested (chapter 2, 11-29) ---------------------------------
 
 def _paths(n, prefix="/api/shop/item"):
