@@ -109,7 +109,7 @@ function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, on
   const [method, setMethod] = useState<'file' | 'directory'>('file'), [url, setUrl] = useState('');
   const methods: { id: 'file' | 'directory'; label: string }[] = [
     { id: 'file', label: 'File upload' },
-    ...(!serviceName ? [{ id: 'directory' as const, label: 'From directory' }] : []),
+    ...(!serviceName ? [{ id: 'directory' as const, label: 'From URL' }] : []),
   ];
   const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([]);
   const [directoryResults, setDirectoryResults] = useState<DirectoryResult[] | null>(null);

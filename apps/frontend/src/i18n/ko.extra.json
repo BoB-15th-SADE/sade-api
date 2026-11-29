@@ -900,7 +900,7 @@
   "Use the same service name as code. Generated documents remain Code; registered documents are Spec.": "코드와 같은 서비스 이름을 사용하세요. 코드에서 만든 문서는 Code, 등록한 문서는 Spec으로 구분됩니다.",
   "Upload an OpenAPI document or import from an approved directory.": "OpenAPI 문서를 업로드하거나 허용된 디렉터리에서 가져오세요.",
   "Import method": "명세 가져오는 방법",
-  "From directory": "디렉터리에서 가져오기",
+  "From URL": "URL에서 가져오기",
   "Specification directory": "명세 디렉터리",
   "Specification directory URL": "명세 디렉터리 주소",
   "Find specifications": "명세 찾기",

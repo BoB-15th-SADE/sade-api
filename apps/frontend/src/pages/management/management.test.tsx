@@ -458,7 +458,7 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(send.mock.calls.some(([url]) => new URL(String(url)).pathname === '/api/v1/specs/files')).toBe(true));
   });
 
-  it('keeps the origin of historical URL imports visible without offering URL import', async () => {
+  it('keeps historical URL origins visible while the URL option imports directories', async () => {
     server.use(
       http.get('/api/v1/specs', () => HttpResponse.json({ items: [{ spec_id: 'url-spec',
         service: 'orders', source: 'upload', import_method: 'url', scan_id: null,
@@ -472,7 +472,8 @@ describe('Management dashboard', () => {
     const upload = await screen.findByRole('dialog', { name: 'Add specification' });
     const methods = within(upload).getByRole('group', { name: 'Import method' });
     expect(within(methods).getAllByRole('button')).toHaveLength(2);
-    expect(within(methods).queryByRole('button', { name: 'From URL' })).not.toBeInTheDocument();
+    fireEvent.click(within(methods).getByRole('button', { name: 'From URL' }));
+    expect(within(upload).getByRole('textbox', { name: 'Specification directory URL' })).toBeInTheDocument();
     fireEvent.click(within(upload).getByRole('button', { name: 'Close' }));
     expect(await screen.findByText('Fetched from URL')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'orders' }));
@@ -496,7 +497,7 @@ describe('Management dashboard', () => {
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add specification' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'From directory' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'From URL' }));
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Specification directory URL' }), {
       target: { value: 'https://specs.example.com/spec/' },
     });
