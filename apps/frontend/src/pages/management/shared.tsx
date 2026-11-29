@@ -5,15 +5,15 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { Icon } from '../../components/Icon';
 
-export function Editor({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Editor({ title, onClose, children, closeDisabled = false }: { title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean }) {
   const t = useT();
-  return <Primitive.Root open onOpenChange={open => { if (!open) onClose(); }}>
+  return <Primitive.Root open onOpenChange={open => { if (!open && !closeDisabled) onClose(); }}>
     <Primitive.Portal>
       <Primitive.Overlay className="fixed inset-0 z-50 bg-black/25" />
       <Primitive.Content aria-describedby={undefined} className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[min(760px,94vw)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border bg-card shadow-xl">
         <div className="flex items-center justify-between border-b px-5 py-4">
           <Primitive.Title className="text-lg font-semibold">{t(title)}</Primitive.Title>
-          <Button variant="ghost" size="icon" aria-label={t('Close')} onClick={onClose}><Icon name="close" /></Button>
+          <Button variant="ghost" size="icon" aria-label={t('Close')} disabled={closeDisabled} onClick={onClose}><Icon name="close" /></Button>
         </div>
         <div className="overflow-auto p-5">{children}</div>
       </Primitive.Content>

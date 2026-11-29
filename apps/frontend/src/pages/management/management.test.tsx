@@ -399,6 +399,7 @@ describe('Management dashboard', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Update Spec' });
     expect(within(dialog).queryByRole('group', { name: 'Import method' })).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('OpenAPI JSON file')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('OpenAPI JSON file')).not.toHaveAttribute('multiple');
     expect(within(dialog).getByRole('button', { name: 'Update Spec' })).toBeDisabled();
     expect(within(dialog).queryByRole('button', { name: 'From URL' })).not.toBeInTheDocument();
   });
@@ -431,7 +432,7 @@ describe('Management dashboard', () => {
     expect(within(dialog).getByText('coupon')).toBeInTheDocument();
   });
 
-  it('uploads original bytes with a service entered by the user', async () => {
+  it('suggests a service name from the file and uploads its original bytes with an edited name', async () => {
     const raw = '{ "openapi":"3.1.0", "info":{"title":"Payments API","version":"1"}, "paths":{} }\n';
     const file = new File([raw], 'payment.json', { type: 'application/json' });
     server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
@@ -447,15 +448,61 @@ describe('Management dashboard', () => {
     });
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
-    const service = screen.getByRole('textbox', { name: 'Service name' });
-    expect(service).toHaveValue('');
-    fireEvent.change(service, { target: { value: 'payment-service' } });
-    fireEvent.change(screen.getByLabelText('OpenAPI JSON file'), {
+    const picker = screen.getByLabelText('OpenAPI JSON files');
+    expect(picker).toHaveAttribute('multiple');
+    fireEvent.change(picker, {
       target: { files: [file] },
     });
+    const service = screen.getByRole('textbox', { name: 'Service name for payment.json' });
+    expect(service).toHaveValue('payment');
+    fireEvent.change(service, { target: { value: 'payment-service' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled());
     fireEvent.submit(screen.getByRole('button', { name: 'Upload' }).closest('form')!);
     await waitFor(() => expect(send.mock.calls.some(([url]) => new URL(String(url)).pathname === '/api/v1/specs/files')).toBe(true));
+    expect(await screen.findByText('File upload results')).toBeInTheDocument();
+  });
+
+  it('uploads selected files with editable unique service names and reports each result', async () => {
+    const orders = new File(['{"openapi":"3.1.0"}'], 'orders.json', { type: 'application/json' });
+    const payments = new File(['{"openapi":"3.1.0"}'], 'payments.json', { type: 'application/json' });
+    const logicalId = '11111111-1111-4111-8111-111111111111';
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [{
+      spec_id: 'existing', logical_spec_id: logicalId, service: 'orders', source: 'upload',
+      scan_id: null, created_at: '2026-11-08T00:00:00Z', info: { title: 'Orders', version: '1' },
+      openapi: '3.1.0', operation_count: 1, base_url: null, repo: null,
+    }], next_cursor: null })));
+    const sent: { service: string; file: FormDataEntryValue | null; logicalId: FormDataEntryValue | null }[] = [];
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (new URL(String(url)).pathname === '/api/v1/specs/files') {
+        const form = init?.body as FormData;
+        sent.push({ service: String(form.get('service')), file: form.get('file'), logicalId: form.get('logical_spec_id') });
+        return Promise.resolve(sent.length === 1
+          ? HttpResponse.json({ job_id: 'orders-job', spec_id: 'orders-spec' }, { status: 202 })
+          : HttpResponse.json({ detail: 'Invalid OpenAPI document' }, { status: 422 }));
+      }
+      return originalFetch(url, init);
+    });
+    renderApp('/specs');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add specification' });
+    fireEvent.change(within(dialog).getByLabelText('OpenAPI JSON files'), { target: { files: [orders, payments] } });
+    const first = within(dialog).getByRole('textbox', { name: 'Service name for orders.json' });
+    const second = within(dialog).getByRole('textbox', { name: 'Service name for payments.json' });
+    expect(first).toHaveValue('orders');
+    expect(second).toHaveValue('payments');
+    expect(within(dialog).getByText('Updates registered specification')).toBeInTheDocument();
+    fireEvent.change(second, { target: { value: 'orders' } });
+    expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeDisabled();
+    fireEvent.change(second, { target: { value: 'billing' } });
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Upload' }).closest('form')!);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    const results = await screen.findByRole('dialog', { name: 'File upload results' });
+    expect(sent).toEqual([
+      { service: 'orders', file: orders, logicalId },
+      { service: 'billing', file: payments, logicalId: null },
+    ]);
+    expect(within(results).getByText('Invalid OpenAPI document')).toBeInTheDocument();
   });
 
   it('keeps historical URL origins visible while the URL option imports directories', async () => {
