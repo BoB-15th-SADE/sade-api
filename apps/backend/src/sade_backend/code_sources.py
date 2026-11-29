@@ -4,7 +4,7 @@ import re
 import json
 import hashlib
 from uuid import UUID, uuid4
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from openapi_spec_validator import validate as validate_openapi
@@ -16,7 +16,7 @@ from sade_backend.management_models import (CodeInventoriesView, ConnectionsView
 
 from sade_backend import problems
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
-    discover_spec_directory, fetch_directory_spec, fetch_spec)
+    discover_spec_directory, fetch_directory_spec)
 from sade_common import db, jobs, mapping_jobs, routing_declaration
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
@@ -71,12 +71,6 @@ class DeleteCodeInventoriesInput(BaseModel):
 class SpecUpload(BaseModel):
     service: str = Field(min_length=1)
     document: dict
-
-
-class SpecFromUrlInput(BaseModel):
-    service: str = Field(min_length=1)
-    url: str = Field(min_length=1, max_length=2048)
-    logical_spec_id: UUID | None = None
 
 
 class SpecDirectoryInput(BaseModel):
@@ -504,17 +498,6 @@ async def upload_spec_file(file: UploadFile = File(), service: str = Form(),
     raw = await file.read(MAX_SPEC_BYTES + 1)
     document = _parse_spec_bytes(raw)
     return _stage_spec(raw, document, service, logical_spec_id, filename=file.filename)
-
-
-@router.post("/specs/from-url", status_code=202, responses=problems.responses(403, 413, 502))
-def import_spec_from_url(body: SpecFromUrlInput):
-    if not body.service.strip():
-        raise HTTPException(422, "Service name is required")
-    raw = fetch_spec(body.url)
-    document = _parse_spec_bytes(raw)
-    filename = unquote(urlparse(body.url).path.rsplit("/", 1)[-1]) or None
-    return _stage_spec(raw, document, body.service, body.logical_spec_id,
-                       filename=filename, import_method="url")
 
 
 @router.post("/specs/directories/preview")

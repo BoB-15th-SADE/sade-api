@@ -85,24 +85,3 @@ def test_invalid_file_does_not_prevent_other_directory_imports(client, conn, mon
             conn.execute("DELETE FROM staging.openapi_spec WHERE id=%s", (queued["spec_id"],))
         new_jobs = [row[0] for row in conn.execute("SELECT id FROM ops.jobs") if row[0] not in before_jobs]
         conn.execute("DELETE FROM ops.jobs WHERE id=ANY(%s)", (new_jobs,))
-
-
-def test_url_import_uses_address_filename_in_spec_list(client, conn, monkeypatch):
-    raw = b'{"openapi":"3.1.0","info":{"title":"Cart API","version":"1"},"paths":{}}'
-    monkeypatch.setattr(code_sources, "fetch_spec", lambda url: raw)
-    before_jobs = {row[0] for row in conn.execute("SELECT id FROM ops.jobs")}
-    spec_id = None
-    try:
-        result = client.post("/api/v1/specs/from-url", json={
-            "service": "url-import-test", "url": "https://specs.example.com/cart%20api.json"})
-        assert result.status_code == 202, result.text
-        spec_id = result.json()["spec_id"]
-        item = next(item for item in client.get("/api/v1/specs").json()["items"]
-                    if item["spec_id"] == spec_id)
-        assert item["original_filename"] == "cart api.json"
-        assert item["import_method"] == "url"
-    finally:
-        if spec_id:
-            conn.execute("DELETE FROM staging.openapi_spec WHERE id=%s", (spec_id,))
-        new_jobs = [row[0] for row in conn.execute("SELECT id FROM ops.jobs") if row[0] not in before_jobs]
-        conn.execute("DELETE FROM ops.jobs WHERE id=ANY(%s)", (new_jobs,))

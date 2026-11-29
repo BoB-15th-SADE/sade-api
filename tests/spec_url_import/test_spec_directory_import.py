@@ -1,15 +1,31 @@
 """Discover OpenAPI JSON files from one approved directory listing."""
 
-import ipaddress
-
 import httpx
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from sade_backend.main import app
 from sade_backend.services import spec_fetch
 
 
 DIRECTORY = "https://specs.example.com/spec/"
+
+
+def test_single_spec_url_import_endpoint_is_removed():
+    assert "/api/v1/specs/from-url" not in app.openapi()["paths"]
+    response = TestClient(app).post("/api/v1/specs/from-url", json={
+        "service": "orders", "url": "https://specs.example.com/spec/orders.json"})
+    assert response.status_code in (404, 405)
+
+
+def test_directory_fetch_rejects_mixed_internal_and_non_internal_dns(monkeypatch):
+    monkeypatch.setattr(spec_fetch.socket, "getaddrinfo", lambda *args, **kwargs: [
+        (None, None, None, None, (address, 8080))
+        for address in ("172.18.0.2", "169.254.169.254")])
+    with pytest.raises(HTTPException) as error:
+        spec_fetch._internal_address("specs", 8080)
+    assert error.value.status_code == 403
 
 
 def _transport(monkeypatch, handler, address="93.184.216.34"):

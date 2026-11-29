@@ -388,7 +388,7 @@ describe('Management dashboard', () => {
       .getByRole('textbox', { name: 'Service name' })).toHaveAttribute('readonly');
   });
 
-  it('shows the selected input method when updating a specification', async () => {
+  it('updates a specification by file upload only', async () => {
     server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [{
       spec_id: 'upload', service: 'cart', source: 'upload',
       scan_id: null, created_at: '2026-11-08T00:00:00Z', info: { title: 'Cart', version: '1' },
@@ -397,19 +397,10 @@ describe('Management dashboard', () => {
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Update Spec for cart' }));
     const dialog = await screen.findByRole('dialog', { name: 'Update Spec' });
-    const methods = within(dialog).getByRole('group', { name: 'Import method' });
-    expect(within(methods).getAllByRole('button')).toHaveLength(2);
-    expect(within(methods).getByRole('button', { name: 'File upload' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).queryByRole('group', { name: 'Import method' })).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('OpenAPI JSON file')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Update Spec' })).toBeDisabled();
-
-    fireEvent.click(within(methods).getByRole('button', { name: 'From URL' }));
-    expect(within(methods).getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(dialog).queryByLabelText('OpenAPI JSON file')).not.toBeInTheDocument();
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'OpenAPI JSON URL' }), {
-      target: { value: 'https://example.com/openapi.json' },
-    });
-    expect(within(dialog).getByRole('button', { name: 'Update Spec' })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: 'From URL' })).not.toBeInTheDocument();
   });
 
   it('compares the uploaded and generated specifications of the same service', async () => {
@@ -467,8 +458,7 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(send.mock.calls.some(([url]) => new URL(String(url)).pathname === '/api/v1/specs/files')).toBe(true));
   });
 
-  it('imports an approved OpenAPI URL and shows its origin', async () => {
-    let submitted: unknown;
+  it('keeps the origin of historical URL imports visible without offering URL import', async () => {
     server.use(
       http.get('/api/v1/specs', () => HttpResponse.json({ items: [{ spec_id: 'url-spec',
         service: 'orders', source: 'upload', import_method: 'url', scan_id: null,
@@ -476,20 +466,14 @@ describe('Management dashboard', () => {
         openapi: '3.1.0', operation_count: 1, base_url: null, repo: null }], next_cursor: null })),
       http.get('/api/v1/specs/url-spec', () => HttpResponse.json({ openapi: '3.1.0',
         info: { title: 'Orders', version: '1' }, paths: {} })),
-      http.post('/api/v1/specs/from-url', async ({ request }) => {
-        submitted = await request.json();
-        return HttpResponse.json({ job_id: 'convert-job', spec_id: 'url-spec' }, { status: 202 });
-      }),
     );
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Service name' }), { target: { value: 'orders' } });
-    fireEvent.click(screen.getByRole('button', { name: 'From URL' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'OpenAPI JSON URL' }), {
-      target: { value: 'http://orders:8080/v3/api-docs' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    await waitFor(() => expect(submitted).toEqual({ service: 'orders', url: 'http://orders:8080/v3/api-docs' }));
+    const upload = await screen.findByRole('dialog', { name: 'Add specification' });
+    const methods = within(upload).getByRole('group', { name: 'Import method' });
+    expect(within(methods).getAllByRole('button')).toHaveLength(2);
+    expect(within(methods).queryByRole('button', { name: 'From URL' })).not.toBeInTheDocument();
+    fireEvent.click(within(upload).getByRole('button', { name: 'Close' }));
     expect(await screen.findByText('Fetched from URL')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'orders' }));
     expect(within(await screen.findByRole('dialog', { name: 'Specification details' })).getByText('Fetched from URL')).toBeInTheDocument();

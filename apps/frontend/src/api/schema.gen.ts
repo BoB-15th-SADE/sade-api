@@ -519,10 +519,6 @@ export interface paths {
     /** Upload Spec File */
     post: operations["upload_spec_file_api_v1_specs_files_post"];
   };
-  "/api/v1/specs/from-url": {
-    /** Import Spec From Url */
-    post: operations["import_spec_from_url_api_v1_specs_from_url_post"];
-  };
   "/api/v1/specs/{spec_id}": {
     /** Get Spec */
     get: operations["get_spec_api_v1_specs__spec_id__get"];
@@ -3902,15 +3898,6 @@ export interface components {
       /** Service */
       service: string;
     };
-    /** SpecFromUrlInput */
-    SpecFromUrlInput: {
-      /** Logical Spec Id */
-      logical_spec_id?: string | null;
-      /** Service */
-      service: string;
-      /** Url */
-      url: string;
-    };
     /** SpecInfoView */
     SpecInfoView: {
       /** Title */
@@ -6865,49 +6852,6 @@ export interface operations {
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-    };
-  };
-  /** Import Spec From Url */
-  import_spec_from_url_api_v1_specs_from_url_post: {
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["SpecFromUrlInput"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      202: {
-        content: {
-          "application/json": unknown;
-        };
-      };
-      /** @description Forbidden */
-      403: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Request Entity Too Large */
-      413: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        content: {
-          "application/json": components["schemas"]["HTTPValidationError"];
-        };
-      };
-      /** @description Bad Gateway */
-      502: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
         };
       };
     };

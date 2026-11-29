@@ -10559,39 +10559,6 @@
         "title": "SpecDirectoryItem",
         "type": "object"
       },
-      "SpecFromUrlInput": {
-        "properties": {
-          "logical_spec_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logical Spec Id"
-          },
-          "service": {
-            "minLength": 1,
-            "title": "Service",
-            "type": "string"
-          },
-          "url": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "service",
-          "url"
-        ],
-        "title": "SpecFromUrlInput",
-        "type": "object"
-      },
       "SpecInfoView": {
         "properties": {
           "title": {
@@ -17703,75 +17670,6 @@
           }
         },
         "summary": "Upload Spec File"
-      }
-    },
-    "/api/v1/specs/from-url": {
-      "post": {
-        "operationId": "import_spec_from_url_api_v1_specs_from_url_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpecFromUrlInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Forbidden"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Request Entity Too Large"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Bad Gateway"
-          }
-        },
-        "summary": "Import Spec From Url"
       }
     },
     "/api/v1/specs/{spec_id}": {
