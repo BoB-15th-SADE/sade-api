@@ -11,6 +11,12 @@ Akto의 실행 설정과 결과 화면, 팀에서 공유한 [Akto 테스트 해�
 
 Akto의 일반 테스트와 AI 기반 Smart Automated Testing은 별도 모드다. SADE의 요청과 판정은 고정된 시나리오를 따른다. 결과 설명에 Gemini를 사용하면 판정에 필요한 요약만 전송한다. [Akto 실행 설정](https://docs.akto.io/api-security-testing/how-to/run-test) · [Akto 결과 유형](https://docs.akto.io/api-security-testing/concepts/result-types) · [AI 실행 모드](https://docs.akto.io/api-security-testing/concepts/smart-automated-testing)
 
+## 점검 카탈로그
+
+**DAST 점검 → 점검 카탈로그**에서 카테고리와 검토 항목을 검색할 수 있다. 2026년 11월 29일 로컬 Akto의 `juice_shop_demo` 컬렉션에서 **Configure test** 화면에 표시된 카테고리 20개와 세부 항목 185개를 대조했다. SADE는 각 항목의 제목을 코드, 명세, 설정, 기존 로그를 검토할 때 쓸 수 있는 표현으로 정리했다. Akto 제품 문서의 전체 라이브러리 범위는 이 로컬 화면의 범위와 다르다. [Akto 실행 설정](https://docs.akto.io/api-security-testing/how-to/run-test)
+
+카탈로그는 읽기 전용이다. 항목을 열거나 검색해도 대상 API에 요청을 보내지 않는다. 등록된 인증·인가 시나리오는 **점검 설정**에서 선택하며, 실행 결과는 **점검 결과**에서 확인한다.
+
 ## 결과를 읽는 방법
 
 | 주문 샘플에서 기대하는 정책 | 관측한 증거 | 판정 |

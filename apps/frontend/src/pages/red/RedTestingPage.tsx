@@ -1,10 +1,11 @@
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, History, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ClipboardList, History, SlidersHorizontal } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { PageHead } from '../../layout/Shell';
 import { useLang } from '../../i18n/i18n';
 import { detailKey, getRun, getRuns, runsKey, type Verdict, type RedCheckTarget } from './api';
+import { RedCatalog } from './RedCatalog';
 import { RedCheckPanel } from './RedCheckPanel';
 import { RedCheckResult, ResultBadge } from './RedCheckResult';
 import { useRedWords } from './words';
@@ -99,31 +100,38 @@ function Detail({ id, back }: { id: string; back: () => void }) {
 export function RedTestingPage() {
   const words = useRedWords();
   const [params, setParams] = useSearchParams();
-  const results = params.get('tab') === 'results';
+  const current = params.get('tab');
+  const tab = current === 'results' || current === 'catalog' ? current : 'setup';
+  const tabs = [
+    { id: 'setup', icon: SlidersHorizontal, name: words('점검 설정', 'Test setup') },
+    { id: 'results', icon: History, name: words('점검 결과', 'Test results') },
+    { id: 'catalog', icon: BookOpen, name: words('점검 카탈로그', 'Check catalog') },
+  ] as const;
   const runId = params.get('runId');
   const method = params.get('method'), path = params.get('path');
   const target = method && path ? { method, path, service: params.get('service') || undefined } : null;
-  function navigate(tab: 'setup' | 'results', id?: string) {
+  function navigate(tab: 'setup' | 'results' | 'catalog', id?: string) {
     const next = new URLSearchParams(params);
-    if (tab === 'results') next.set('tab', tab); else next.delete('tab');
+    if (tab !== 'setup') next.set('tab', tab); else next.delete('tab');
     if (id) next.set('runId', id); else next.delete('runId');
     setParams(next);
   }
   return <>
     <PageHead title="SADE Red AI" sub={words('테스트 계정으로 API의 접근 권한을 확인합니다.', 'Check API access with registered test accounts.')} />
-    <nav aria-label={words('DAST 메뉴', 'DAST navigation')} className="flex gap-5 border-b border-line">
-      {(['setup', 'results'] as const).map(tab => {
-        const selected = results === (tab === 'results');
-        const Icon = tab === 'setup' ? SlidersHorizontal : History;
-        return <button key={tab} type="button" aria-current={selected ? 'page' : undefined}
-          onClick={() => navigate(tab)} className={'flex items-center gap-2 border-b-2 px-1 pb-2.5 text-sm font-semibold ' +
-            (selected ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
-          <Icon className="size-4" aria-hidden="true" />{tab === 'setup' ? words('점검 설정', 'Test setup') : words('점검 결과', 'Test results')}
+    <nav aria-label={words('DAST 메뉴', 'DAST navigation')} className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line sm:gap-x-5">
+      {tabs.map(({ id, icon: Icon, name }) => {
+        const active = tab === id;
+        return <button key={id} type="button" aria-current={active ? 'page' : undefined}
+          onClick={() => navigate(id)} className={'flex items-center gap-1.5 border-b-2 px-1 pb-2.5 text-sm font-semibold sm:gap-2 ' +
+            (active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>
+          <Icon className="hidden size-4 sm:block" aria-hidden="true" />{name}
         </button>;
       })}
     </nav>
-    {results ? runId ? <Detail id={runId} back={() => navigate('results')} /> :
-      <RunHistory target={target} showRun={id => navigate('results', id)} openSetup={() => navigate('setup')} /> :
+    {tab === 'catalog' && <RedCatalog openSetup={() => navigate('setup')} />}
+    {tab === 'results' && (runId ? <Detail id={runId} back={() => navigate('results')} /> :
+      <RunHistory target={target} showRun={id => navigate('results', id)} openSetup={() => navigate('setup')} />)}
+    {tab === 'setup' &&
       <RedCheckPanel target={target}
         clearTarget={() => setParams({})}
         onComplete={id => navigate('results', id)} />}
