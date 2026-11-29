@@ -883,8 +883,6 @@ class InventoryBuilder:
                 entry.path_key,
                 calls=entry.usage.calls,
                 client_ips=entry.client_ips,
-                spec_document=entry.spec.upload.document if entry.spec else None,
-                spec_operation=entry.spec.operation if entry.spec else None,
             ),
             **self.addresses.build(entry, template),
             "sade.access": {"auth": auth, "auth_summary": auth_summary(auth), "scope": None},

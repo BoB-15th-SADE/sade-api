@@ -54,6 +54,8 @@ class ApiFilters:
 
     service: tuple[str, ...] = ()
     scan_id: str | None = None
+    added_since_run_id: str | None = None
+    added_since_scan_id: str | None = None
     method: tuple[str, ...] = ()
     status: tuple[str, ...] = ()
     source: tuple[str, ...] = ()
@@ -287,6 +289,11 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
     if filters.scan_id:
         where.append("payload -> 'sade.code' ->> 'scan_id' = %s")
         params.append(filters.scan_id)
+    if filters.added_since_run_id and filters.added_since_scan_id:
+        where.append("NOT EXISTS (SELECT 1 FROM result.inventory previous "
+                     "WHERE previous.run_id = %s AND previous.api_key = result.inventory.api_key "
+                     "AND previous.payload -> 'sade.code' ->> 'scan_id' = %s)")
+        params.extend((filters.added_since_run_id, filters.added_since_scan_id))
     if filters.source:
         # Positive source expressions match the existing partial indexes; unknown is a fixed predicate.
         assert set(filters.source) <= {*SOURCE_NAMES, "unknown"}

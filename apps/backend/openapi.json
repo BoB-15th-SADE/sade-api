@@ -3336,6 +3336,17 @@
       },
       "CodeInventoryView": {
         "properties": {
+          "added_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added Apis"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3371,6 +3382,39 @@
             "title": "Operation Count",
             "type": "integer"
           },
+          "previous_mapped_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Mapped Run Id"
+          },
+          "previous_scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Scan Id"
+          },
+          "removed_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Apis"
+          },
           "repo": {
             "$ref": "#/components/schemas/RepoView"
           },
@@ -3403,7 +3447,11 @@
           "repo",
           "services",
           "operation_count",
-          "unbound_handlers"
+          "unbound_handlers",
+          "added_apis",
+          "removed_apis",
+          "previous_scan_id",
+          "previous_mapped_run_id"
         ],
         "title": "CodeInventoryView",
         "type": "object"
@@ -10828,39 +10876,6 @@
         "title": "SpecDirectoryItem",
         "type": "object"
       },
-      "SpecFromUrlInput": {
-        "properties": {
-          "logical_spec_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logical Spec Id"
-          },
-          "service": {
-            "minLength": 1,
-            "title": "Service",
-            "type": "string"
-          },
-          "url": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "service",
-          "url"
-        ],
-        "title": "SpecFromUrlInput",
-        "type": "object"
-      },
       "SpecInfoView": {
         "properties": {
           "title": {
@@ -13287,6 +13302,44 @@
             }
           },
           {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
+            }
+          },
+          {
             "description": "HTTP methods or *, comma separated",
             "in": "query",
             "name": "method",
@@ -13455,7 +13508,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -13468,7 +13521,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },
@@ -13816,6 +13869,44 @@
             }
           },
           {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
+            }
+          },
+          {
             "description": "HTTP methods or *, comma separated",
             "in": "query",
             "name": "method",
@@ -13984,7 +14075,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -13997,7 +14088,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },
@@ -18107,75 +18198,6 @@
           }
         },
         "summary": "Upload Spec File"
-      }
-    },
-    "/api/v1/specs/from-url": {
-      "post": {
-        "operationId": "import_spec_from_url_api_v1_specs_from_url_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpecFromUrlInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Forbidden"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Request Entity Too Large"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Bad Gateway"
-          }
-        },
-        "summary": "Import Spec From Url"
       }
     },
     "/api/v1/specs/{spec_id}": {

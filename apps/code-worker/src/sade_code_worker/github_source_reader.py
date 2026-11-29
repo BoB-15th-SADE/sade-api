@@ -176,6 +176,9 @@ class GitHubSourceReader:
             return True
         if path.endswith(".java") and "/src/main/java/" in f"/{path}":
             return True
+        if path.endswith(".xml") and any(f"/src/main/{directory}/" in f"/{path}"
+                                         for directory in ("java", "resources")):
+            return True
         if name.endswith(".json") and re.search(r"openapi|swagger|api", name, re.IGNORECASE):
             return True      # OpenAPI specs a code generator turns into controller interfaces at build time
         if name in {"pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}:
