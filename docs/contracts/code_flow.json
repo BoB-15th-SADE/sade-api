@@ -206,7 +206,8 @@
         // JdbcTemplate·JDBC Statement의 실제 execute/query/update 호출은 execution에 기록한다.
         // repository_call은 Repository 호출의 기존 형식을 유지한다.
         // 모든 호출 위치는 evidence의 파일·줄·handler에도 기록한다.
-        // Connection 획득, prepareStatement, getJdbcOperations 접근자만으로는
+        // Connection 획득, prepareStatement, getJdbcOperations 접근자,
+        // EntityManager·Session의 createQuery/createNativeQuery만으로는
         // database_access 간선을 생성하지 않는다.
 
         "query": {                          // 선택: 코드에 선언된 정적 쿼리

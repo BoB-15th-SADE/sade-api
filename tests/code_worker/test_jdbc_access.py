@@ -83,8 +83,9 @@ def test_accessor_is_not_execution_but_chained_execute_is():
     assert edges[0]["evidence"][0]["handler"] == "JdbcOperations.execute"
 
 
-def test_unrelated_get_connection_and_execute_update_are_not_jdbc():
+def test_unrelated_get_connection_is_not_jdbc_but_jpa_execute_update_is_detected():
     flow = _flow('''
+        import jakarta.persistence.EntityManager;
         @RestController class Items {
           private RedisConnectionFactory redis;
           private EntityManager entityManager;
@@ -95,7 +96,10 @@ def test_unrelated_get_connection_and_execute_update_are_not_jdbc():
           }
         }
     ''')
-    assert _db_edges(flow) == []
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["technology"] == "jpa"
+    assert edges[0]["database"]["operation"] == "write"
 
 
 def test_prepared_statement_emits_one_edge_at_execution_not_connection():
