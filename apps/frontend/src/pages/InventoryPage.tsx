@@ -51,6 +51,7 @@ import { ANALYSIS_LOOK, CENTERED_TABLE, LEFT_CELL } from './inventory/display';
 import { ApiPanel } from './inventory/panel';
 import { AddFilter, FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
 import { UnknownServiceNote } from './logs/stored';
+import { SameServiceCard } from './inventory/merge';
 import { DEFAULT_SORT, FILTER_KEYS, nextSort, readInventoryParams, sortOf, type InventoryFilters } from './inventory/params';
 
 type ListKey = Exclude<keyof InventoryFilters, 'sensitive' | 'analysis_status' | 'gateway_bypass'>;
@@ -589,6 +590,8 @@ export function InventoryPage() {
       <PageHead title={t('Inventory')} />
       {/* Stored log rows no API can take (no service.name, no host.name). */}
       {!params.get('scan_id') && <UnknownServiceNote rows={latest?.logs?.unknown_service_rows} />}
+      {/* Names that look like another service: merged only when a person chooses (shown run only). */}
+      {!params.get('scan_id') && !linkedRunId && run.kind === 'ready' && run.runId && <SameServiceCard runId={run.runId} />}
       <Section>
         {linkedRunId && runId ? <ApiTable key={runId} runId={runId} picked={picked} onPick={pick} /> :
           <RunGate what="APIs">{id => <ApiTable key={id} runId={id} picked={picked} onPick={pick} />}</RunGate>}
