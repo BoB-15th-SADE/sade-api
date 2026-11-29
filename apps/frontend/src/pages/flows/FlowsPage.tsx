@@ -595,13 +595,14 @@ function FlowContent({ runId, params, update }: { runId: string; params: FlowPar
   const t = useT();
   // Pin implicit/latest entry before any shareable view change.
   const pinnedUpdate = (change: FlowChange) => update({ ...change, run_id: runId });
+  // Hooks run before the mode branch: switching tabs reuses this component, so the hook count must not change.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   if (params.mode === 'api') return <>
     <ModeTabs mode="api" onMode={mode => pinnedUpdate(mode === 'api' ? {} : { mode: null, api: null, impact: null })} />
     <ApiFlows runId={runId} params={params} update={pinnedUpdate} />
   </>;
   const apiKey = params.api === null ? null : decodeApiRef(params.api);
   const invalidApi = params.api !== null && (!apiKey || params.api.length > 4000 || encodeApiRef(apiKey) !== params.api);
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
   return <ToolbarSlot.Provider value={slot}>
     <ModeTabs mode="map" onMode={mode => pinnedUpdate(mode === 'api' ? { mode: 'api', focus: null, trace: null, attack: null } : {})} />
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-2 text-[14px]">
