@@ -431,6 +431,31 @@ def test_scan_id_filters_to_one_codescan_and_cursor(client, conn):
         conn.execute("DELETE FROM result.run WHERE run_id=%s", (run_id,))
 
 
+def test_added_scan_apis_filter_shows_only_new_code_apis(client, conn):
+    current_run = f"test-added-current-{uuid.uuid4().hex[:8]}"
+    previous_run = f"test-added-previous-{uuid.uuid4().hex[:8]}"
+    current = fake_apis()[:3]
+    current[0]["sade.code"] = {"scan_id": "current-scan"}
+    current[1]["sade.code"] = {"scan_id": "current-scan"}
+    current[2]["sade.code"] = {"scan_id": "another-scan"}
+    previous = [fake_apis()[0]]
+    previous[0]["sade.code"] = {"scan_id": "previous-scan"}
+    with conn.transaction():
+        insert_run(conn, previous_run, previous, fake_services(), latest=False)
+        insert_run(conn, current_run, current, fake_services(), latest=False)
+    try:
+        query = {"run_id": current_run, "scan_id": "current-scan",
+                 "added_since_run_id": previous_run, "added_since_scan_id": "previous-scan"}
+        response = client.get("/api/v1/apis", params=query)
+        assert response.status_code == 200
+        assert response.json()["total"] == 1
+        assert [item["api_key"] for item in response.json()["items"]] == [current[1]["sade.api_key"]]
+        assert client.get("/api/v1/apis", params={"run_id": current_run,
+            "added_since_run_id": previous_run}).status_code == 422
+    finally:
+        conn.execute("DELETE FROM result.run WHERE run_id=ANY(%s)", ([current_run, previous_run],))
+
+
 def test_exposure_public_lists_only_public_apis(client, runs):
     got, _ = all_pages(client, runs["main"], exposure="public")
     assert got and {a["exposure"] for a in got} == {"public"}

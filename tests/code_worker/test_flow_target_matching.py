@@ -87,6 +87,7 @@ def test_mongodb_uri_and_repository_call_create_database_access():
     access = next(edge for edge in flow["edges"] if edge["kind"] == "database_access")
     assert access["resolution"] == "resolved"
     assert access["database"]["entity_type"] == "Account"
+    assert access["database"]["technology"] == "mongodb"
 
 
 def test_runtime_dependency_datasource_config_applies_to_application():

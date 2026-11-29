@@ -116,6 +116,28 @@ def test_inventory_handles_unknown_handlers_and_preserves_failed_latest(client, 
     assert items[second]["status"] == "failed"
 
 
+def test_inventory_api_changes_use_prior_scan_of_same_branch_beyond_page_limit(client, conn, stored):
+    def api(path):
+        return {"service": {"name": "orders"}, "method": "GET", "path": path,
+                "code": {"handler": "Orders#get()"}}
+
+    repo = {"name": "acme/change-test", "commit": None}
+    old = stored("code_inventory", {"repo": repo, "apis": [api("/same"), api("/removed")]}, status="completed")
+    new = stored("code_inventory", {"repo": repo, "apis": [api("/same"), api("/added")]}, status="partial")
+    other_branch = stored("code_inventory", {"repo": repo, "apis": [api("/other")]}, status="completed")
+    failed = stored("code_inventory", {"repo": repo, "apis": []}, status="failed")
+    for identifier, branch, hours in ((old, "main", 4), (new, "main", 3),
+                                      (other_branch, "dev", 2), (failed, "main", 1)):
+        conn.execute("UPDATE staging.code_inventory SET source_ref=%s,created_at=now() - (%s * interval '1 hour') WHERE id=%s",
+                     (Jsonb({"source_id": "source-1", "repo": repo["name"], "branch": branch}), hours, identifier))
+
+    items = {item["id"]: item for item in client.get("/api/v1/sources/code/inventories?limit=3").json()["items"]}
+    assert old not in items
+    assert (items[new]["added_apis"], items[new]["removed_apis"], items[new]["previous_scan_id"]) == (1, 1, old)
+    assert (items[other_branch]["added_apis"], items[other_branch]["removed_apis"]) == (None, None)
+    assert (items[failed]["added_apis"], items[failed]["removed_apis"]) == (None, None)
+
+
 def test_delete_selected_code_inventory_removes_its_bundle_only(client, conn, stored):
     payload = {"repo": {"name": "acme/first", "commit": None}, "apis": []}
     first = stored("code_inventory", payload, status="completed")

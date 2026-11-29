@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/setup';
 import { choose, recordRequests, renderApp } from '../../test/render';
+import { API_DETAILS, toListItem } from '../../mocks/data';
 // Keep lazy route compilation outside the scan-to-Inventory interaction test.
 import './SourceCodePage';
 
@@ -12,7 +13,9 @@ function serveScanWithRoutes() {
     http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
     http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [{ id: 'inventory',
       scan_id: 'scan-1', job_id: 'job-1', mapped_run_id: 'mapped-run', created_at: '2026-11-08T00:00:00Z', status: 'partial',
-      repo: { name: 'BoB-15th-SADE/shop', commit: null }, services: ['orders', 'payments'], operation_count: 4, unbound_handlers: 1 }],
+      repo: { name: 'BoB-15th-SADE/shop', commit: null }, services: ['orders', 'payments'], operation_count: 4,
+      unbound_handlers: 1, added_apis: 2, removed_apis: 1,
+      previous_scan_id: 'scan-0', previous_mapped_run_id: 'previous-run' }],
       routes: [{ id: 'flow', scan_id: 'scan-1', job_id: 'job-1', count: 2, created_at: '2026-11-08T00:00:00Z' }] })),
     http.get('/api/v1/sources/code/scans/scan-1/artifacts/code_flow', () => HttpResponse.json({
       repo: { name: 'BoB-15th-SADE/shop', url: 'https://github.com/BoB-15th-SADE/shop', commit: 'abcdef1234567' },
@@ -57,9 +60,11 @@ describe('Management dashboard', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     const row = (await screen.findByText('shop')).closest('tr')!;
     expect(within(row.closest('table')!).getAllByRole('columnheader').slice(1).map(header => header.textContent)).toEqual([
-      'Organization', 'Repository name', 'Services', 'Endpoints', 'Unresolved handlers', 'Scan result', 'Code scan time', 'Details',
+      'Organization', 'Repository name', 'Services', 'Endpoints', 'Changed APIs', 'Scan result', 'Code scan time', 'Details',
     ]);
-    expect([...row.cells].slice(1, 7).map(cell => cell.textContent)).toEqual(['BoB-15th-SADE', 'shop', '2', '4', '1', 'partial']);
+    expect([...row.cells].slice(1, 7).map(cell => cell.textContent)).toEqual(['BoB-15th-SADE', 'shop', '2', '4', '+2 / −1', 'partial']);
+    expect(within(row).getByText('+2')).toHaveClass('text-ok');
+    expect(within(row).getByText('−1')).toHaveClass('text-danger');
     expect(row.cells[7].querySelector('time')).toHaveAttribute('datetime', '2026-11-08T00:00:00Z');
     fireEvent.focus(row.cells[3].querySelector('span')!);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('orders, payments');
@@ -72,6 +77,26 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(requests().some(url => url.pathname === '/api/v1/apis' &&
       url.searchParams.get('run_id') === 'mapped-run' && url.searchParams.get('scan_id') === 'scan-1')).toBe(true));
     expect(screen.queryByLabelText('Asset Counts')).not.toBeInTheDocument();
+  });
+
+  it('opens only added APIs in the mapped inventory when the positive count is clicked', async () => {
+    serveScanWithRoutes();
+    server.use(http.get('/api/v1/apis', ({ request }) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get('added_since_run_id') !== 'previous-run') return HttpResponse.json({ items: [], next_cursor: null, total: 0 });
+      return HttpResponse.json({ items: API_DETAILS.slice(0, 2).map(toListItem), next_cursor: null, total: 2 });
+    }));
+    renderApp('/code');
+    await screen.findByLabelText(/Access token/);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
+    const added = await screen.findByRole('link', { name: 'Show 2 added APIs' });
+    expect(added).toHaveAttribute('href', '/inventory?run_id=mapped-run&scan_id=scan-1&added_since_run_id=previous-run&added_since_scan_id=scan-0');
+    const requests = recordRequests();
+    fireEvent.click(added);
+    await waitFor(() => expect(requests().some(url => url.pathname === '/api/v1/apis' &&
+      url.searchParams.get('run_id') === 'mapped-run' && url.searchParams.get('scan_id') === 'scan-1' &&
+      url.searchParams.get('added_since_run_id') === 'previous-run' && url.searchParams.get('added_since_scan_id') === 'scan-0')).toBe(true));
+    expect(await screen.findByRole('link', { name: API_DETAILS[0].path_template })).toBeInTheDocument();
   });
 
   it('keeps routing downloads separate and shows route evidence without claiming unresolved behavior', async () => {
@@ -142,7 +167,7 @@ describe('Management dashboard', () => {
   it('deletes only selected code inventory bundles after confirmation', async () => {
     const inventory = (id: string) => ({ id, scan_id: `scan-${id}`, job_id: `job-${id}`, mapped_run_id: null,
       created_at: '2026-11-08T00:00:00Z', status: 'completed', repo: { name: `acme/${id}`, commit: null },
-      services: [], operation_count: 0, unbound_handlers: 0 });
+      services: [], operation_count: 0, unbound_handlers: 0, added_apis: null, removed_apis: null });
     let items = [inventory('first'), inventory('second')];
     let deleted: string[] = [];
     server.use(
@@ -388,7 +413,7 @@ describe('Management dashboard', () => {
       .getByRole('textbox', { name: 'Service name' })).toHaveAttribute('readonly');
   });
 
-  it('shows the selected input method when updating a specification', async () => {
+  it('updates a specification by file upload only', async () => {
     server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [{
       spec_id: 'upload', service: 'cart', source: 'upload',
       scan_id: null, created_at: '2026-11-08T00:00:00Z', info: { title: 'Cart', version: '1' },
@@ -397,19 +422,11 @@ describe('Management dashboard', () => {
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Update Spec for cart' }));
     const dialog = await screen.findByRole('dialog', { name: 'Update Spec' });
-    const methods = within(dialog).getByRole('group', { name: 'Import method' });
-    expect(within(methods).getAllByRole('button')).toHaveLength(2);
-    expect(within(methods).getByRole('button', { name: 'File upload' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).queryByRole('group', { name: 'Import method' })).not.toBeInTheDocument();
     expect(within(dialog).getByLabelText('OpenAPI JSON file')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('OpenAPI JSON file')).not.toHaveAttribute('multiple');
     expect(within(dialog).getByRole('button', { name: 'Update Spec' })).toBeDisabled();
-
-    fireEvent.click(within(methods).getByRole('button', { name: 'From URL' }));
-    expect(within(methods).getByRole('button', { name: 'From URL' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(dialog).queryByLabelText('OpenAPI JSON file')).not.toBeInTheDocument();
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'OpenAPI JSON URL' }), {
-      target: { value: 'https://example.com/openapi.json' },
-    });
-    expect(within(dialog).getByRole('button', { name: 'Update Spec' })).toBeEnabled();
+    expect(within(dialog).queryByRole('button', { name: 'From URL' })).not.toBeInTheDocument();
   });
 
   it('compares the uploaded and generated specifications of the same service', async () => {
@@ -440,7 +457,7 @@ describe('Management dashboard', () => {
     expect(within(dialog).getByText('coupon')).toBeInTheDocument();
   });
 
-  it('uploads original bytes with a service entered by the user', async () => {
+  it('suggests a service name from the file and uploads its original bytes with an edited name', async () => {
     const raw = '{ "openapi":"3.1.0", "info":{"title":"Payments API","version":"1"}, "paths":{} }\n';
     const file = new File([raw], 'payment.json', { type: 'application/json' });
     server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
@@ -456,19 +473,64 @@ describe('Management dashboard', () => {
     });
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
-    const service = screen.getByRole('textbox', { name: 'Service name' });
-    expect(service).toHaveValue('');
-    fireEvent.change(service, { target: { value: 'payment-service' } });
-    fireEvent.change(screen.getByLabelText('OpenAPI JSON file'), {
+    const picker = screen.getByLabelText('OpenAPI JSON files');
+    expect(picker).toHaveAttribute('multiple');
+    fireEvent.change(picker, {
       target: { files: [file] },
     });
+    const service = screen.getByRole('textbox', { name: 'Service name for payment.json' });
+    expect(service).toHaveValue('payment');
+    fireEvent.change(service, { target: { value: 'payment-service' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled());
     fireEvent.submit(screen.getByRole('button', { name: 'Upload' }).closest('form')!);
     await waitFor(() => expect(send.mock.calls.some(([url]) => new URL(String(url)).pathname === '/api/v1/specs/files')).toBe(true));
+    expect(await screen.findByText('File upload results')).toBeInTheDocument();
   });
 
-  it('imports an approved OpenAPI URL and shows its origin', async () => {
-    let submitted: unknown;
+  it('uploads selected files with editable unique service names and reports each result', async () => {
+    const orders = new File(['{"openapi":"3.1.0"}'], 'orders.json', { type: 'application/json' });
+    const payments = new File(['{"openapi":"3.1.0"}'], 'payments.json', { type: 'application/json' });
+    const logicalId = '11111111-1111-4111-8111-111111111111';
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [{
+      spec_id: 'existing', logical_spec_id: logicalId, service: 'orders', source: 'upload',
+      scan_id: null, created_at: '2026-11-08T00:00:00Z', info: { title: 'Orders', version: '1' },
+      openapi: '3.1.0', operation_count: 1, base_url: null, repo: null,
+    }], next_cursor: null })));
+    const sent: { service: string; file: FormDataEntryValue | null; logicalId: FormDataEntryValue | null }[] = [];
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => {
+      if (new URL(String(url)).pathname === '/api/v1/specs/files') {
+        const form = init?.body as FormData;
+        sent.push({ service: String(form.get('service')), file: form.get('file'), logicalId: form.get('logical_spec_id') });
+        return Promise.resolve(sent.length === 1
+          ? HttpResponse.json({ job_id: 'orders-job', spec_id: 'orders-spec' }, { status: 202 })
+          : HttpResponse.json({ detail: 'Invalid OpenAPI document' }, { status: 422 }));
+      }
+      return originalFetch(url, init);
+    });
+    renderApp('/specs');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add specification' });
+    fireEvent.change(within(dialog).getByLabelText('OpenAPI JSON files'), { target: { files: [orders, payments] } });
+    const first = within(dialog).getByRole('textbox', { name: 'Service name for orders.json' });
+    const second = within(dialog).getByRole('textbox', { name: 'Service name for payments.json' });
+    expect(first).toHaveValue('orders');
+    expect(second).toHaveValue('payments');
+    expect(within(dialog).getByText('Updates registered specification')).toBeInTheDocument();
+    fireEvent.change(second, { target: { value: 'orders' } });
+    expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeDisabled();
+    fireEvent.change(second, { target: { value: 'billing' } });
+    fireEvent.submit(within(dialog).getByRole('button', { name: 'Upload' }).closest('form')!);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    const results = await screen.findByRole('dialog', { name: 'File upload results' });
+    expect(sent).toEqual([
+      { service: 'orders', file: orders, logicalId },
+      { service: 'billing', file: payments, logicalId: null },
+    ]);
+    expect(within(results).getByText('Invalid OpenAPI document')).toBeInTheDocument();
+  });
+
+  it('keeps historical URL origins visible while the URL option imports directories', async () => {
     server.use(
       http.get('/api/v1/specs', () => HttpResponse.json({ items: [{ spec_id: 'url-spec',
         service: 'orders', source: 'upload', import_method: 'url', scan_id: null,
@@ -476,20 +538,15 @@ describe('Management dashboard', () => {
         openapi: '3.1.0', operation_count: 1, base_url: null, repo: null }], next_cursor: null })),
       http.get('/api/v1/specs/url-spec', () => HttpResponse.json({ openapi: '3.1.0',
         info: { title: 'Orders', version: '1' }, paths: {} })),
-      http.post('/api/v1/specs/from-url', async ({ request }) => {
-        submitted = await request.json();
-        return HttpResponse.json({ job_id: 'convert-job', spec_id: 'url-spec' }, { status: 202 });
-      }),
     );
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Service name' }), { target: { value: 'orders' } });
-    fireEvent.click(screen.getByRole('button', { name: 'From URL' }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'OpenAPI JSON URL' }), {
-      target: { value: 'http://orders:8080/v3/api-docs' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
-    await waitFor(() => expect(submitted).toEqual({ service: 'orders', url: 'http://orders:8080/v3/api-docs' }));
+    const upload = await screen.findByRole('dialog', { name: 'Add specification' });
+    const methods = within(upload).getByRole('group', { name: 'Import method' });
+    expect(within(methods).getAllByRole('button')).toHaveLength(2);
+    fireEvent.click(within(methods).getByRole('button', { name: 'From URL' }));
+    expect(within(upload).getByRole('textbox', { name: 'Specification directory URL' })).toBeInTheDocument();
+    fireEvent.click(within(upload).getByRole('button', { name: 'Close' }));
     expect(await screen.findByText('Fetched from URL')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'orders' }));
     expect(within(await screen.findByRole('dialog', { name: 'Specification details' })).getByText('Fetched from URL')).toBeInTheDocument();
@@ -512,7 +569,7 @@ describe('Management dashboard', () => {
     renderApp('/specs');
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add specification' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'From directory' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'From URL' }));
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Specification directory URL' }), {
       target: { value: 'https://specs.example.com/spec/' },
     });

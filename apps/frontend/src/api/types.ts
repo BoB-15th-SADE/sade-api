@@ -153,6 +153,8 @@ export interface ApiListQuery {
   priority_grade?: PriorityGrade[];
   priority_status?: PriorityStatus[];
   scan_id?: string;
+  added_since_run_id?: string;
+  added_since_scan_id?: string;
   service?: string[];
   method?: string[];
   status?: ApiStatus[];

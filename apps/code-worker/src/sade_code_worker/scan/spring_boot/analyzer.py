@@ -20,7 +20,9 @@ from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, overload_candidates, plugin_calls, spring_field_candidate,
 )
 from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
-from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex
+from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders,
     resolve_config_expression, resolve_config_text, resolve_mapping_path, resolve_property,
@@ -626,6 +628,14 @@ def _repository_entity(clazz: JavaClass) -> str | None:
     return match.group(1) if match else None
 
 
+def _repository_technology(clazz: JavaClass) -> str | None:
+    if re.search(r"\b(?:JpaRepositoryImplementation|JpaRepository)\s*<", clazz.extends):
+        return "jpa"
+    if re.search(r"\bMongoRepository\s*<", clazz.extends):
+        return "mongodb"
+    return None
+
+
 def _table_attribute(raw: str, key: str) -> str | None:
     body = raw.partition("(")[2]
     start = 0
@@ -1204,7 +1214,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                        db_resolved: bool, via: list[dict], entry: dict | None,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
-    detail = {"operation": fact.operation, "tables": fact.tables}
+    detail = {"technology": fact.technology, "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables}
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
@@ -1235,6 +1246,64 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                 "evidence": evidence, "via": via, "database": detail}
         if db_id:
             edge["basis"] = "code_reference" if fact.driver_manager else "configured_address"
+        if entry:
+            edge["entry_api"] = entry
+        edges.append(edge)
+
+
+def _append_mybatis_edges(fact: MyBatisCallFact, call_ref: dict, service_id: str,
+                          db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
+                          db_resolved: bool, via: list[dict], entry: dict | None,
+                          nodes: dict[str, dict], edges: list[dict]) -> None:
+    detail = {"technology": "mybatis", "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables}
+    if fact.query:
+        detail["query"] = fact.query
+    targets = [(db_id, evidence) for db_id, evidence in db_targets
+               if nodes[db_id].get("system") != "mongodb"]
+    if len(targets) != len(db_targets):
+        db_resolved, db_evidence = False, []
+    for db_id, target_evidence in (targets or [(None, db_evidence)]):
+        sources = []
+        for source in [call_ref, *fact.sources, *target_evidence]:
+            if source not in sources:
+                sources.append(source)
+        edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                "evidence": sources, "via": via, "database": detail}
+        if db_id:
+            edge["basis"] = "configured_address"
+        if entry:
+            edge["entry_api"] = entry
+        edges.append(edge)
+
+
+def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id: str,
+                      db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
+                      db_resolved: bool, via: list[dict], entry: dict | None,
+                      nodes: dict[str, dict], edges: list[dict], config: ConfigIndex,
+                      compose: ComposeIndex, profiles: ProfileContext | None) -> None:
+    tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
+    detail = {"technology": fact.technology, "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables or tables}
+    if fact.entity:
+        detail["entity_type"] = fact.entity.name
+    if fact.query:
+        detail["query"] = fact.query
+    targets = [(db_id, evidence) for db_id, evidence in db_targets
+               if nodes[db_id].get("system") != "mongodb"]
+    if len(targets) != len(db_targets):
+        db_resolved, db_evidence = False, []
+    for db_id, target_evidence in (targets or [(None, db_evidence)]):
+        sources = []
+        for source in [call_ref, *fact.sources, *table_sources, *target_evidence]:
+            if source not in sources:
+                sources.append(source)
+        edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                "evidence": sources, "via": via, "database": detail}
+        if db_id:
+            edge["basis"] = "configured_address"
         if entry:
             edge["entry_api"] = entry
         edges.append(edge)
@@ -1334,6 +1403,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     applications, gradle_reachable = discover_applications(classes, snapshot.files)
     json_modules = mvc_json_modules(snapshot.files, classes, gradle_reachable) if applications else set()
     constants = JavaSymbols(classes)
+    mybatis_index = MyBatisIndex(snapshot.files, classes)
+    jpa_index = JpaIndex(classes)
     composed = _composed_annotations(
         snapshot.files, (lambda fraction: on_progress(0.25 + 0.15 * fraction)) if on_progress else None)
     if on_progress:
@@ -1639,6 +1710,37 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     if call.type != "method_invocation":
                         continue
+                    chained_mapper = mybatis_index.chained_mapper_call(call, owner, current)
+                    mybatis_session = (chained_mapper[0] if chained_mapper else
+                                       mybatis_index.session_call(call, owner, current, constants))
+                    if mybatis_session:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = (_datasource_name(chained_mapper[1], chained_mapper[2]) if chained_mapper
+                                    else _datasource_name(owner, current, call.child_by_field_name("object")))
+                        if selector is None and chained_mapper:
+                            selector = _datasource_name(owner, current, call.child_by_field_name("object"))
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_mybatis_edges(mybatis_session,
+                                              owner.source_ref(call.start_point.row + 1), service_id,
+                                              targets, evidence, resolved, next_via, entry, nodes, edges)
+                        continue
+                    jpa = jpa_index.call(call, owner, current, constants)
+                    if jpa:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = _datasource_name(owner, current, call.child_by_field_name("object"))
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_jpa_edges(jpa, owner.source_ref(call.start_point.row + 1), module,
+                                          service_id, targets, evidence, resolved, next_via, entry,
+                                          nodes, edges, config, compose, profile_cache.get(module))
+                        continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants))
                     if jdbc:
@@ -1682,16 +1784,31 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                 binding.signature if binding else f"{target_name}.{target_method}")
                     matches = [binding.method] if binding else (
                         overload_candidates(call, owner, current, target, target_method, classes) if target else [])
-                    if target and _repository_entity(target):
+                    mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
+                    if mybatis_mapper:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = _datasource_name(target, matches[0])
+                        if selector is None:
+                            selector = _datasource_name(owner, current, receiver)
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_mybatis_edges(mybatis_mapper, call_ref, service_id,
+                                              targets, evidence, resolved, next_via, entry, nodes, edges)
+                    elif target and _repository_entity(target):
                         entity_name = _repository_entity(target)
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
-                        database_detail = {"operation": query_operation if query_source else _operation(target_method),
+                        execution = {"type_name": target.name, "method_name": target_method}
+                        database_detail = {"technology": _repository_technology(target),
+                                           "execution": execution,
+                                           "operation": query_operation if query_source else _operation(target_method),
                                            "tables": tables,
                                            "entity_type": entity_name,
-                                           "repository_call": {"type_name": target.name,
-                                                               "method_name": target_method}}
+                                           "repository_call": execution}
                         if query:
                             database_detail["query"] = query
                         for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
@@ -1774,9 +1891,29 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 for call in _walk(body):
                     if call.type != "method_invocation":
                         continue
+                    chained_mapper = mybatis_index.chained_mapper_call(call, clazz, method)
+                    mybatis_datasource = (_datasource_name(chained_mapper[1], chained_mapper[2]) if chained_mapper
+                                          else None)
+                    if mybatis_datasource is None:
+                        mybatis_datasource = _datasource_name(clazz, method, call.child_by_field_name("object"))
+                    mybatis = (chained_mapper[0] if chained_mapper else
+                               mybatis_index.session_call(call, clazz, method, constants))
+                    if mybatis is None:
+                        receiver = call.child_by_field_name("object")
+                        target_name = _receiver_type(clazz, method, receiver, clazz.source) if receiver else None
+                        target = _resolve_class(classes, clazz, target_name) if target_name else None
+                        if target:
+                            call_name = _text(call.child_by_field_name("name"), clazz.source)
+                            matches = overload_candidates(call, clazz, method, target, call_name, classes)
+                            mybatis = mybatis_index.mapper_call(target, call_name, matches)
+                            if mybatis is not None:
+                                mapper_datasource = _datasource_name(target, matches[0])
+                                if mapper_datasource is not None:
+                                    mybatis_datasource = mapper_datasource
+                    jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
-                            or raw_jdbc_call(call, clazz, method, constants))
-                    if jdbc is not None:
+                            or raw_jdbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
+                    if jdbc is not None or mybatis is not None or jpa is not None:
                         site = (clazz.file, call.start_byte)
                         if site in covered_sites:
                             continue
@@ -1786,7 +1923,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             owners = [app for app in applications if app.scans(clazz) is True]
                             if len(owners) != 1:
                                 flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
-                                    "detail": f"No unique application for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                                    "detail": f"No unique application for database call at {clazz.file}:{call.start_point.row + 1}"})
                                 continue
                             source_module = owners[0].module
                         name = _service_name(source_module, config, compose)
@@ -1800,18 +1937,36 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             db_id = _database_node_id(source_module, node, nodes)
                             nodes.setdefault(db_id, node)
                             targets.append((db_id, node["evidence"]))
-                        if jdbc.datasource_name is not None and not jdbc.driver_manager:
+                        if jdbc is not None and jdbc.datasource_name is not None and not jdbc.driver_manager:
                             targets, db_evidence, db_resolved = _named_jdbc_targets(
                                 source_module, jdbc.datasource_name, config, compose,
                                 gradle_reachable.get(source_module, {source_module}), nodes)
+                        if mybatis is not None and mybatis_datasource is not None:
+                            targets, db_evidence, db_resolved = _named_jdbc_targets(
+                                source_module, mybatis_datasource, config, compose,
+                                gradle_reachable.get(source_module, {source_module}), nodes)
+                        if jpa is not None:
+                            selector = _datasource_name(clazz, method, call.child_by_field_name("object"))
+                            if selector is not None:
+                                targets, db_evidence, db_resolved = _named_jdbc_targets(
+                                    source_module, selector, config, compose,
+                                    gradle_reachable.get(source_module, {source_module}), nodes)
                         previous = len(edges)
-                        _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
-                                           db_resolved,
-                                           [clazz.source_ref(method.node.start_point.row + 1, method.name)],
-                                           None, nodes, edges)
+                        via = [clazz.source_ref(method.node.start_point.row + 1, method.name)]
+                        if mybatis is not None:
+                            _append_mybatis_edges(mybatis, clazz.source_ref(call.start_point.row + 1),
+                                                  service_id, targets, db_evidence, db_resolved, via, None, nodes, edges)
+                        elif jpa is not None:
+                            _append_jpa_edges(jpa, clazz.source_ref(call.start_point.row + 1),
+                                              source_module, service_id, targets, db_evidence, db_resolved,
+                                              via, None, nodes, edges, config, compose,
+                                              profile_cache.get(source_module))
+                        else:
+                            _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
+                                               db_resolved, via, None, nodes, edges)
                         for index in range(previous, len(edges)):
                             flow_issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{index}",
-                                "detail": f"No Controller path confirmed for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                                "detail": f"No Controller path confirmed for database call at {clazz.file}:{call.start_point.row + 1}"})
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
                              or _restclient_call(call, clazz, method, classes, constants)

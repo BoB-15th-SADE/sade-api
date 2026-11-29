@@ -4,7 +4,7 @@ import re
 import json
 import hashlib
 from uuid import UUID, uuid4
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from openapi_spec_validator import validate as validate_openapi
@@ -16,8 +16,8 @@ from sade_backend.management_models import (CodeInventoriesView, ConnectionsView
 
 from sade_backend import problems
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
-    discover_spec_directory, fetch_directory_spec, fetch_spec)
-from sade_common import db, jobs, mapping_jobs, routing_declaration
+    discover_spec_directory, fetch_directory_spec)
+from sade_common import db, jobs, mapping_jobs, routing_declaration, make_path_key
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
@@ -71,12 +71,6 @@ class DeleteCodeInventoriesInput(BaseModel):
 class SpecUpload(BaseModel):
     service: str = Field(min_length=1)
     document: dict
-
-
-class SpecFromUrlInput(BaseModel):
-    service: str = Field(min_length=1)
-    url: str = Field(min_length=1, max_length=2048)
-    logical_spec_id: UUID | None = None
 
 
 class SpecDirectoryInput(BaseModel):
@@ -405,11 +399,39 @@ def list_specs(limit: int = Query(50, ge=1, le=500)):
             "next_cursor": None}
 
 
+def _api_change_counts(current: dict, previous: dict | None) -> tuple[int | None, int | None]:
+    if previous is None:
+        return None, None
+
+    def keys(inventory: dict) -> set[tuple[str, str, str]]:
+        return {(api["service"]["name"], api["method"].upper(), make_path_key(api["path"], "declared"))
+                for api in inventory["apis"] if api.get("method") is not None and api.get("path") is not None}
+
+    current_keys, previous_keys = keys(current), keys(previous)
+    return len(current_keys - previous_keys), len(previous_keys - current_keys)
+
+
 @router.get("/sources/code/inventories", response_model=CodeInventoriesView, responses=problems.responses(409))
 def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
     with db.connect() as conn:
-        rows=conn.execute("""SELECT id,scan_id,created_at,scan_status,payload,job_id FROM staging.code_inventory
-            ORDER BY created_at DESC,id DESC LIMIT %s""",(limit,)).fetchall()
+        rows=conn.execute("""SELECT c.id,c.scan_id,c.created_at,c.scan_status,c.payload,c.job_id,prior.scan_id,prior.payload
+            FROM (SELECT id,scan_id,created_at,scan_status,payload,job_id,source_ref
+                  FROM staging.code_inventory ORDER BY created_at DESC,id DESC LIMIT %s) c
+            LEFT JOIN LATERAL (
+                SELECT p.scan_id,p.payload FROM staging.code_inventory p
+                WHERE c.scan_status IN ('completed','partial')
+                  AND p.scan_status IN ('completed','partial')
+                  AND c.source_ref->>'source_id' IS NOT NULL
+                  AND c.source_ref->>'repo' IS NOT NULL
+                  AND c.source_ref->>'branch' IS NOT NULL
+                  AND p.source_ref->>'source_id' = c.source_ref->>'source_id'
+                  AND p.source_ref->>'repo' = c.source_ref->>'repo'
+                  AND p.source_ref->>'branch' = c.source_ref->>'branch'
+                  AND COALESCE(p.source_ref->>'scan_root','') = COALESCE(c.source_ref->>'scan_root','')
+                  AND (p.created_at,p.id) < (c.created_at,c.id)
+                ORDER BY p.created_at DESC,p.id DESC LIMIT 1
+            ) prior ON true
+            ORDER BY c.created_at DESC,c.id DESC""",(limit,)).fetchall()
         flows=conn.execute("""SELECT id,scan_id,created_at,payload,job_id FROM staging.code_flow
             ORDER BY created_at DESC,id DESC LIMIT %s""",(limit,)).fetchall()
         mapped = conn.execute("""SELECT DISTINCT ON (scan_id) scan_id, run_id FROM (
@@ -421,13 +443,19 @@ def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
                 WHERE status='done' AND inputs->'code'->>'scan_id' IS NOT NULL
             ) runs WHERE scan_id = ANY(%s)
             ORDER BY scan_id, finished_at DESC, run_id DESC""",
-            ([r[1] for r in rows],)).fetchall() if rows else []
+            ([scan_id for r in rows for scan_id in (r[1], r[6]) if scan_id],)).fetchall() if rows else []
     mapped_runs = dict(mapped)
     try:
-        result = {"items":[dict(id=str(r[0]),scan_id=r[1],created_at=r[2],status=r[3],repo=r[4]['repo'],job_id=str(r[5]) if r[5] else None,
-            mapped_run_id=mapped_runs.get(r[1]),
-            services=sorted({a['service']['name'] for a in r[4]['apis']}),operation_count=len(r[4]['apis']),
-            unbound_handlers=sum(a.get('code',{}).get('handler') is None for a in r[4]['apis'])) for r in rows],
+        items = []
+        for r in rows:
+            added, removed = _api_change_counts(r[4], r[7])
+            items.append(dict(id=str(r[0]),scan_id=r[1],created_at=r[2],status=r[3],repo=r[4]['repo'],job_id=str(r[5]) if r[5] else None,
+                mapped_run_id=mapped_runs.get(r[1]),
+                services=sorted({a['service']['name'] for a in r[4]['apis']}),operation_count=len(r[4]['apis']),
+                unbound_handlers=sum(a.get('code',{}).get('handler') is None for a in r[4]['apis']),
+                added_apis=added,removed_apis=removed,
+                previous_scan_id=r[6],previous_mapped_run_id=mapped_runs.get(r[6])))
+        result = {"items":items,
             "routes":[dict(id=str(r[0]),scan_id=r[1],created_at=r[2],count=sum(e['kind']=='route' for e in r[3]['edges']),job_id=str(r[4]) if r[4] else None)
                       for r in flows if any(e['kind']=='route' for e in r[3]['edges'])]}
         return CodeInventoriesView.model_validate(result)
@@ -504,17 +532,6 @@ async def upload_spec_file(file: UploadFile = File(), service: str = Form(),
     raw = await file.read(MAX_SPEC_BYTES + 1)
     document = _parse_spec_bytes(raw)
     return _stage_spec(raw, document, service, logical_spec_id, filename=file.filename)
-
-
-@router.post("/specs/from-url", status_code=202, responses=problems.responses(403, 413, 502))
-def import_spec_from_url(body: SpecFromUrlInput):
-    if not body.service.strip():
-        raise HTTPException(422, "Service name is required")
-    raw = fetch_spec(body.url)
-    document = _parse_spec_bytes(raw)
-    filename = unquote(urlparse(body.url).path.rsplit("/", 1)[-1]) or None
-    return _stage_spec(raw, document, body.service, body.logical_spec_id,
-                       filename=filename, import_method="url")
 
 
 @router.post("/specs/directories/preview")

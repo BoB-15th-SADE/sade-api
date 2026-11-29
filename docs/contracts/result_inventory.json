@@ -36,7 +36,7 @@
       "sade.hosts": ["<string>"],                 // 필수. 서비스의 hosts(서버 이름, 포트 없음. log_flow sade.services[].hosts)  [화면: Overview Host]
       // 11-06 v1.2 추가 (mapping_rules.md 11장). 모두 필수
       "sade.exposure": "<'public' | 'partner' | 'internal' | 'unknown'>",   // 관측 근거 (출발지 IP)  [화면: 외부 노출 배지, 필터]
-      "sade.reachable": "<bool | null>",          // 구성 근거 (게이트웨이 route, 명세 서버 주소)
+      "sade.reachable": "<bool | null>",          // 구성 근거 (코드·설정의 게이트웨이 route). 명세 서버 주소와 x-internal은 접근 근거가 아님
       "sade.gateway_bypass": "<bool | null>",     // 게이트웨이를 거치지 않고 Clients가 직접 부름  [화면: 우회 경고]
       "sade.external": "<'public' | 'none' | 'unknown'>",   // v1.4. 외부 노출 판정 하나 (mapping_rules.md 11장)  [화면: Public 배지, 필터, Overview 개수]
       "sade.access_scope": "<'public' | 'partner' | 'internal' | 'unknown'>",  // 현재 목록과 priority E의 접근 범위. 과거 결과의 기본값은 unknown.
@@ -53,7 +53,8 @@
         }
       ],
       "sade.external_access_unconfirmed": "<bool>",  // public 또는 partner를 확인하지 못한 경우 true. 과거 결과의 기본값은 true.
-      "sade.exposure_from": ["<'log_ip' | 'log_service' | 'code_route' | 'settings_gateway' | 'spec_servers' | 'spec_x_internal'>"],   // 판정에 쓴 근거. 없으면 []. v1.3: settings_gateway 추가
+      "sade.exposure_from": ["<'log_ip' | 'log_service' | 'code_route' | 'settings_gateway' | 'spec_servers' | 'spec_x_internal'>"],   // 새 결과는 앞의 네 근거만 기록. spec_servers/spec_x_internal은 과거 결과 읽기·표시 호환용
+      // 기존 저장 결과의 reachable/external/exposure_from은 코드 배포만으로 갱신되지 않음. 새 판정을 반영하려면 해당 실행을 재매핑해야 함
       // v1.6 추가 (mapping_rules.md 12장). 모두 필수, 없으면 []
       "sade.base_urls": [ { "url": "<string>", "from": "<'settings' | 'log' | 'code_route' | 'spec'>", "calls": "<int | null>" } ],   // scheme을 알면 https://도메인, 모르면 도메인만. 포트와 경로 없음  [화면: Inventory Base URL 열]
       "sade.external_paths": [ { "path": "<string>", "from": "<'log' | 'code_route' | 'settings_gateway'>" } ],   // 게이트웨이를 거치기 전 경로. path_template과 같으면 넣지 않음  [화면: API 상세]

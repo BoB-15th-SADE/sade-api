@@ -157,6 +157,10 @@ class CodeInventoryView(BaseModel):
     services: list[str]
     operation_count: int
     unbound_handlers: int
+    added_apis: int | None
+    removed_apis: int | None
+    previous_scan_id: str | None
+    previous_mapped_run_id: str | None
 
 
 class RouteMapView(BaseModel):

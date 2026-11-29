@@ -126,8 +126,9 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
 
 type DirectoryItem = { filename: string; service: string; selected: boolean };
 type DirectoryResult = { filename: string; service: string; status: 'queued' | 'skipped' | 'failed'; job_id?: string; error?: string };
+type FileItem = { file: File; service: string };
 
-function DirectoryResultRow({ item }: { item: DirectoryResult }) {
+function ImportResultRow({ item }: { item: DirectoryResult }) {
   const t = useT(), job = useJob(item.job_id ?? null);
   const status = item.status === 'queued' ? job.data?.status ?? 'queued' : item.status;
   return <div className="grid gap-1 border-b border-line py-2 text-sm last:border-0">
@@ -138,22 +139,27 @@ function DirectoryResultRow({ item }: { item: DirectoryResult }) {
   </div>;
 }
 
-function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, onUploaded }: { serviceName?: string; logicalSpecId?: string; existingServices: string[]; onClose: () => void; onUploaded: (job: string) => void }) {
+function Upload({ serviceName = '', logicalSpecId, existingSpecs, onClose, onUploaded }: { serviceName?: string; logicalSpecId?: string; existingSpecs: Specification[]; onClose: () => void; onUploaded: (job: string) => void }) {
   const t = useT(), upload = useManagementWrite<{ job_id: string }>('POST', '/specs/files');
-  const fromUrl = useManagementWrite<{ job_id: string }>('POST', '/specs/from-url');
   const preview = useManagementWrite<{ items: { filename: string; service: string }[] }>('POST', '/specs/directories/preview');
   const importDirectory = useManagementWrite<{ items: DirectoryResult[] }>('POST', '/specs/directories');
   const [service, setService] = useState(serviceName), [file, setFile] = useState<File | null>(null), [fileError, setFileError] = useState('');
-  const [method, setMethod] = useState<'file' | 'url' | 'directory'>('file'), [url, setUrl] = useState('');
-  const methods: { id: 'file' | 'url' | 'directory'; label: string }[] = [
-    { id: 'file', label: 'File upload' }, { id: 'url', label: 'From URL' },
-    ...(!serviceName ? [{ id: 'directory' as const, label: 'From directory' }] : []),
+  const [fileItems, setFileItems] = useState<FileItem[]>([]), [fileResults, setFileResults] = useState<DirectoryResult[] | null>(null);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [method, setMethod] = useState<'file' | 'directory'>('file'), [url, setUrl] = useState('');
+  const methods: { id: 'file' | 'directory'; label: string }[] = [
+    { id: 'file', label: 'File upload' },
+    ...(!serviceName ? [{ id: 'directory' as const, label: 'From URL' }] : []),
   ];
   const [directoryItems, setDirectoryItems] = useState<DirectoryItem[]>([]);
   const [directoryResults, setDirectoryResults] = useState<DirectoryResult[] | null>(null);
   const selected = directoryItems.filter(item => item.selected);
   const invalidNames = selected.some(item => !item.service.trim()) ||
     new Set(selected.map(item => item.service.trim())).size !== selected.length;
+  const existingServices = existingSpecs.map(item => item.service);
+  const fileServices = fileItems.map(item => item.service.trim());
+  const invalidFileNames = fileServices.some(name => !name || name.length > 128) ||
+    new Set(fileServices).size !== fileServices.length;
   function updateDirectoryItem(index: number, change: Partial<DirectoryItem>) {
     setDirectoryItems(items => items.map((item, i) => i === index ? { ...item, ...change } : item));
   }
@@ -163,13 +169,15 @@ function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, on
       setDirectoryItems(found.items.map(item => ({ ...item, selected: true })));
     } catch { /* shown below */ }
   }
-  function choose(file: File | undefined) {
-    setFile(null); setFileError('');
-    if (!file) return;
-    try {
-      if (file.size > 2 * 1024 * 1024) throw Error(t('OpenAPI file must be 2 MiB or smaller.'));
-      setFile(file);
-    } catch (e) { setFileError(e instanceof Error ? e.message : String(e)); }
+  function choose(files: FileList | null) {
+    setFile(null); setFileItems([]); setFileError('');
+    const chosen = Array.from(files ?? []);
+    if (chosen.some(item => item.size > 2 * 1024 * 1024)) {
+      setFileError(t('OpenAPI file must be 2 MiB or smaller.'));
+      return;
+    }
+    if (serviceName) setFile(chosen[0] ?? null);
+    else setFileItems(chosen.map(item => ({ file: item, service: item.name.replace(/\.json$/i, '').trim() })));
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -181,38 +189,58 @@ function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, on
         setDirectoryResults(saved.items);
         return;
       }
-      let saved: { job_id: string };
-      if (method === 'file') {
+      if (serviceName) {
         if (!file) return;
         const form = new FormData();
         form.set('service', service.trim());
         form.set('file', file);
         if (logicalSpecId) form.set('logical_spec_id', logicalSpecId);
-        saved = await upload.mutateAsync(form);
-      } else {
-        if (!url.trim()) return;
-        saved = await fromUrl.mutateAsync({ service: service.trim(), url: url.trim(),
-          ...(logicalSpecId ? { logical_spec_id: logicalSpecId } : {}) });
+        const saved = await upload.mutateAsync(form);
+        onUploaded(saved.job_id); onClose();
+        return;
       }
-      onUploaded(saved.job_id); onClose();
+      if (!fileItems.length || invalidFileNames) return;
+      setUploadingFiles(true);
+      const results: DirectoryResult[] = [];
+      for (const item of fileItems) {
+        const name = item.service.trim();
+        const form = new FormData();
+        form.set('service', name);
+        form.set('file', item.file);
+        const previous = existingSpecs.find(spec => spec.service === name);
+        if (previous?.logical_spec_id) form.set('logical_spec_id', previous.logical_spec_id);
+        try {
+          const saved = await upload.mutateAsync(form);
+          results.push({ filename: item.file.name, service: name, status: 'queued', job_id: saved.job_id });
+        } catch (error) {
+          results.push({ filename: item.file.name, service: name, status: 'failed',
+            error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      setFileResults(results);
     } catch { /* shown below */ }
+    finally { if (!serviceName && method === 'file') setUploadingFiles(false); }
   }
   if (directoryResults) return <Editor title="Directory import results" onClose={onClose}>
-    <div role="status" className="grid gap-3"><div>{directoryResults.map(item => <DirectoryResultRow key={item.filename} item={item} />)}</div>
+    <div role="status" className="grid gap-3"><div>{directoryResults.map(item => <ImportResultRow key={item.filename} item={item} />)}</div>
       <Button onClick={onClose}>{t('Close')}</Button></div>
   </Editor>;
-  return <Editor title={serviceName ? 'Update Spec' : 'Add specification'} onClose={onClose}><form className="flex flex-col gap-4" onSubmit={submit}>
-    {method !== 'directory' && <Field label="Service name"><Input value={service} maxLength={128} onChange={e => setService(e.target.value)} readOnly={Boolean(logicalSpecId)} required /></Field>}
+  if (fileResults) return <Editor title="File upload results" onClose={onClose}>
+    <div role="status" className="grid gap-3"><div>{fileResults.map((item, index) => <ImportResultRow key={`${item.filename}-${index}`} item={item} />)}</div>
+      <Button onClick={onClose}>{t('Close')}</Button></div>
+  </Editor>;
+  return <Editor title={serviceName ? 'Update Spec' : 'Add specification'} onClose={onClose} closeDisabled={uploadingFiles}><form className="flex flex-col gap-4" onSubmit={submit}>
+    {serviceName && <Field label="Service name"><Input value={service} maxLength={128} onChange={e => setService(e.target.value)} readOnly={Boolean(logicalSpecId)} required /></Field>}
     {logicalSpecId && <Note>{t('Change the service name in specification details.')}</Note>}
-    <div role="group" aria-label={t('Import method')} className="inline-flex max-w-full flex-wrap gap-0.5 self-start rounded-lg border border-input bg-sunk p-0.5">
-      {methods.map(({ id, label }) => <button key={id} type="button" aria-pressed={method === id}
-        onClick={() => { if (method === id) return; setMethod(id); setFile(null); setFileError(''); setUrl(''); setDirectoryItems([]); }}
+    {methods.length > 1 && <div role="group" aria-label={t('Import method')} className="inline-flex max-w-full flex-wrap gap-0.5 self-start rounded-lg border border-input bg-sunk p-0.5">
+      {methods.map(({ id, label }) => <button key={id} type="button" aria-pressed={method === id} disabled={uploadingFiles}
+        onClick={() => { if (method === id) return; setMethod(id); setFile(null); setFileItems([]); setFileError(''); setUrl(''); setDirectoryItems([]); }}
         className={cn('flex h-8 items-center justify-center gap-1 rounded-md border px-2.5 text-[13.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', method === id ? 'border-[#263a4c] bg-[#263a4c] text-white dark:border-[#355770] dark:bg-[#355770]' : 'border-transparent text-muted-foreground hover:bg-hover hover:text-foreground')}>
         {method === id && <Icon name="check" className="size-3.5" />}{t(label)}
       </button>)}
-    </div>
-    {method === 'file' ? <Field key="file" label="OpenAPI JSON file"><span className="flex h-10 items-center rounded-md border border-input px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"><Input type="file" className="h-auto border-0 p-0 focus-visible:border-0 focus-visible:ring-0 file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-input file:bg-sunk file:px-3 file:hover:bg-hover" accept=".json,application/json" onChange={e => choose(e.target.files?.[0])} required /></span></Field> :
-      <Field key={method} label={method === 'directory' ? 'Specification directory URL' : 'OpenAPI JSON URL'}><Input type="url" value={url} maxLength={2048} onChange={e => { setUrl(e.target.value); setDirectoryItems([]); }} required /></Field>}
+    </div>}
+    {method === 'file' ? <Field key="file" label={serviceName ? 'OpenAPI JSON file' : 'OpenAPI JSON files'}><span className="flex h-10 items-center rounded-md border border-input px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"><Input type="file" className="h-auto border-0 p-0 focus-visible:border-0 focus-visible:ring-0 file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-input file:bg-sunk file:px-3 file:hover:bg-hover" accept=".json,application/json" multiple={!serviceName} disabled={uploadingFiles} onChange={e => choose(e.target.files)} required /></span></Field> :
+      <Field key={method} label="Specification directory URL"><Input type="url" value={url} maxLength={2048} onChange={e => { setUrl(e.target.value); setDirectoryItems([]); }} required /></Field>}
     {method === 'directory' && <>
       <Button type="button" variant="outline" disabled={!url.trim() || preview.isPending} onClick={findDirectory}>{t('Find specifications')}</Button>
       {preview.error && <ErrorState error={preview.error} what="Specification directory" flush />}
@@ -227,9 +255,18 @@ function Upload({ serviceName = '', logicalSpecId, existingServices, onClose, on
       {selected.length > 0 && invalidNames && <Note error>{t('Choose unique, non-empty service names.')}</Note>}
       {importDirectory.error && <ErrorState error={importDirectory.error} what="Specification directory" flush />}
     </>}
+    {method === 'file' && !serviceName && fileItems.length > 0 && <div className="grid gap-2 rounded-lg border border-line p-3">
+      {fileItems.map((item, index) => <div key={`${item.file.name}-${index}`} className="grid gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <span className="truncate text-sm" title={item.file.name}>{item.file.name}</span>
+        <Input aria-label={t('Service name for {filename}', { filename: item.file.name })} value={item.service} maxLength={128} disabled={uploadingFiles}
+          onChange={e => setFileItems(items => items.map((row, i) => i === index ? { ...row, service: e.target.value } : row))} />
+        {existingServices.includes(item.service.trim()) && <span className="text-xs text-muted-foreground sm:col-start-2">{t('Updates registered specification')}</span>}
+      </div>)}
+      {invalidFileNames && <Note error>{t('Choose unique, non-empty service names.')}</Note>}
+    </div>}
     {method === 'file' && <p className="-mt-2 text-xs text-muted-foreground">{t('Supported formats')}: OpenAPI JSON 3.0 / 3.1, 2 MiB</p>}
-    {method === 'file' && fileError && <Note error>{fileError}</Note>}{method === 'file' && upload.error && <ErrorState error={upload.error} what="specification" flush />}{method === 'url' && fromUrl.error && <ErrorState error={fromUrl.error} what="specification" flush />}
-    <Button type="submit" disabled={method === 'directory' ? !selected.length || invalidNames || importDirectory.isPending : !(method === 'file' ? file : url.trim()) || !service.trim() || upload.isPending || fromUrl.isPending}>{t(method === 'directory' ? 'Import selected specifications' : upload.isPending || fromUrl.isPending ? 'Uploading…' : serviceName ? 'Update Spec' : method === 'file' ? 'Upload' : 'Import')}</Button>
+    {method === 'file' && fileError && <Note error>{fileError}</Note>}{method === 'file' && serviceName && upload.error && <ErrorState error={upload.error} what="specification" flush />}
+    <Button type="submit" disabled={method === 'directory' ? !selected.length || invalidNames || importDirectory.isPending : serviceName ? !file || !service.trim() || upload.isPending : !fileItems.length || invalidFileNames || uploadingFiles}>{t(method === 'directory' ? 'Import selected specifications' : uploadingFiles || upload.isPending ? 'Uploading…' : serviceName ? 'Update Spec' : 'Upload')}</Button>
   </form></Editor>;
 }
 
@@ -272,7 +309,7 @@ export function SpecificationsPage() {
           <div className="relative w-full max-w-sm"><Icon name="search" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" /><Input type="search" className="pl-8" aria-label={t('Search specifications')} placeholder={t('Search specifications')} value={query} onChange={e => setQuery(e.target.value)} /></div>
         </div>
         <TabsContent value={source} className="mt-0">
-      {specs.isLoading ? <Loading /> : specs.error ? <ErrorState error={specs.error} what="specifications" onRetry={() => void specs.refetch()} /> : source === 'compare' ? <SpecComparison pairs={shownPairs} /> : !rows.length ? <Empty title={query ? 'No matching specifications' : source === 'upload' ? 'No registered specifications' : 'No generated specifications'} text={query ? 'Try a different search or filter.' : source === 'upload' ? 'Upload an OpenAPI document or import one from an approved URL.' : 'Run a code scan to generate OpenAPI documents.'} /> :
+      {specs.isLoading ? <Loading /> : specs.error ? <ErrorState error={specs.error} what="specifications" onRetry={() => void specs.refetch()} /> : source === 'compare' ? <SpecComparison pairs={shownPairs} /> : !rows.length ? <Empty title={query ? 'No matching specifications' : source === 'upload' ? 'No registered specifications' : 'No generated specifications'} text={query ? 'Try a different search or filter.' : source === 'upload' ? 'Upload an OpenAPI document or import from an approved directory.' : 'Run a code scan to generate OpenAPI documents.'} /> :
         <Table className="min-w-[900px] table-fixed"><TableHeader><TableRow>{(source === 'upload' ? [['Service'], ['Version', 'w-36 text-center'], ['Source', 'w-48 text-center'], ['Operations', 'w-24 text-center'], ['Status', 'w-32 text-center'], ['Updated', 'w-44 text-center'], ['Actions', 'w-24 text-right']] : [['Service'], ['Repository', 'w-56'], ['Commit', 'w-28'], ['Operations', 'w-28 text-center'], ['Scan time', 'w-44 text-center']]).map(([name, className]) => <TableHead key={name} className={className}>{name === 'Actions' ? <span className="sr-only">{t(name)}</span> : lang === 'ko' && source === 'upload' ? koUploadHeaders[name!] ?? t(name!) : t(name!)}</TableHead>)}</TableRow></TableHeader>
           <TableBody key={source}>{rows.map((s, i) => <motion.tr key={s.spec_id} className={cn(rowClass, 'cursor-pointer')} onClick={() => setSelected(s)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i, 12) * 0.02 }}>
             <TableCell><button type="button" className="block max-w-full truncate text-left font-medium hover:underline" title={s.service}>{s.service}</button></TableCell>
@@ -293,7 +330,7 @@ export function SpecificationsPage() {
         </TabsContent>
       </Tabs>
     </Section>
-    {uploadTarget && <Upload serviceName={uploadTarget.service} logicalSpecId={uploadTarget.logicalSpecId} existingServices={all.filter(item => item.source === 'upload').map(item => item.service)} onClose={() => setUploadTarget(null)} onUploaded={setJobId} />}{selected && <SpecificationBody item={selected} onClose={() => setSelected(null)} onRenamed={service => setSelected({ ...selected, service })} />}
+    {uploadTarget && <Upload serviceName={uploadTarget.service} logicalSpecId={uploadTarget.logicalSpecId} existingSpecs={all.filter(item => item.source === 'upload')} onClose={() => setUploadTarget(null)} onUploaded={setJobId} />}{selected && <SpecificationBody item={selected} onClose={() => setSelected(null)} onRenamed={service => setSelected({ ...selected, service })} />}
     {deleteTarget && <Editor title="Delete specification?" onClose={() => setDeleteTarget(null)}><div className="grid gap-4"><Note>{t('Delete the registered specification for {service} and all its uploaded versions? Related analysis results will also be removed.', { service: deleteTarget.service })}</Note>{removeSpec.error && <ErrorState error={removeSpec.error} what="specification" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setDeleteTarget(null)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeSpec.isPending} onClick={() => removeSpec.mutate(undefined, { onSuccess: () => setDeleteTarget(null) })}>{t('Delete specification')}</Button></div></div></Editor>}
   </MotionConfig>;
 }
