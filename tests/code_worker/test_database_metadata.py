@@ -26,6 +26,18 @@ def test_table_schema_is_preserved_with_annotation_evidence():
                    "repository.findAll();")
     assert edges[0]["database"]["tables"] == [{"name": "items", "schema": "catalog"}]
     assert any(source["file"].endswith("Item.java") for source in edges[0]["evidence"])
+    assert edges[0]["database"]["technology"] == "jpa"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "ItemRepository", "method_name": "findAll"}
+
+
+def test_generic_crud_repository_does_not_claim_jpa():
+    edges = _edges('@Entity class Item {}',
+                   "interface ItemRepository extends CrudRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["technology"] is None
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "ItemRepository", "method_name": "findAll"}
 
 
 def test_nested_constraint_name_is_not_mistaken_for_table_name():

@@ -283,6 +283,13 @@ def validate_flow(value: dict) -> None:
                     _string(rewrite.get("path"), where + "/route/rewrite/path")
         else:
             _require(edge["to"] is None or nodes[edge["to"]]["kind"] == "database", where + "/to")
+            if "technology" in detail:
+                _require(detail["technology"] in {"jdbc", "jdbc_template", "mybatis", "jpa", "hibernate", "mongodb", None},
+                         where + "/database/technology")
+            if "execution" in detail:
+                call = _dict(detail["execution"], where + "/database/execution")
+                _string(call.get("type_name"), where + "/database/execution/type_name")
+                _string(call.get("method_name"), where + "/database/execution/method_name")
             _require(detail.get("operation") in {"read", "write", "read_write", None}, where + "/database/operation")
             for table in _list(detail.get("tables"), where + "/database/tables", True) or []:
                 table = _dict(table, where + "/database/tables")

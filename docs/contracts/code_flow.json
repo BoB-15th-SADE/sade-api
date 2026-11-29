@@ -180,6 +180,12 @@
       },
 
       "database": {                         // kind=database_access일 때 필수
+        "technology": "<jdbc|jdbc_template|mybatis|jpa|hibernate|mongodb|null>", // 선택: 확인된 접근 기술. 미확인이면 null
+        "execution": {                     // 선택: 실제 DB 접근 호출
+          "type_name": "<string>",         // 필수: 클래스·인터페이스명
+          "method_name": "<string>"        // 필수: 실행 메서드명
+        },
+        // 기존 산출물과 Node.js 스캔에는 두 필드가 없을 수 있다.
         "operation": "<read|write|read_write|null>", // 필수
 
         "tables": [                         // 필수 array|null
@@ -197,8 +203,9 @@
           "type_name": "<string>",          // 필수: 클래스·인터페이스명
           "method_name": "<string>"         // 필수: 메서드명
         },
-        // JdbcTemplate·JDBC Statement의 실제 execute/query/update 호출은
-        // repository_call을 쓰지 않고 evidence의 파일·줄·handler에 기록한다.
+        // JdbcTemplate·JDBC Statement의 실제 execute/query/update 호출은 execution에 기록한다.
+        // repository_call은 Repository 호출의 기존 형식을 유지한다.
+        // 모든 호출 위치는 evidence의 파일·줄·handler에도 기록한다.
         // Connection 획득, prepareStatement, getJdbcOperations 접근자만으로는
         // database_access 간선을 생성하지 않는다.
 

@@ -34,6 +34,8 @@ class JdbcCallFact:
     tables: list[dict] | None
     query: dict | None
     evidence: dict
+    technology: str
+    execution: dict[str, str]
     address: str | None = None
     connection_evidence: dict | None = None
     driver_manager: bool = False
@@ -149,8 +151,8 @@ def raw_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     operation, tables, query = _sql_details(sql)
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{declaration[0]}.{name}"),
-                        address, connection_evidence, driver_manager,
-                        datasource_name)
+                        "jdbc", {"type_name": _qualified_type(owner, declaration[0]), "method_name": name},
+                        address, connection_evidence, driver_manager, datasource_name)
 
 
 def _sql_details(sql: str | None) -> tuple[str | None, list[dict] | None, dict | None]:
@@ -207,4 +209,5 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     operation, tables, query = _sql_details(_sql_expression(call, owner, constants))
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
+                        "jdbc_template", {"type_name": template_type, "method_name": name},
                         datasource_name=_datasource_name(owner, method, receiver))

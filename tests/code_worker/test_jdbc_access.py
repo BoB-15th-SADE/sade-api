@@ -1,8 +1,11 @@
 """Direct JDBC executions produce DB flow without inventing Repository calls."""
 
+import pytest
+
+from sade_code_worker.analysis.sensitive.validation import validate_flow as validate_sensitive_flow
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
-from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.contract_validation import validate_artifacts, validate_flow
 
 
 def _flow(source: str, config: str | dict[str, str] = "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n") -> dict:
@@ -39,6 +42,9 @@ def test_jdbc_template_query_emits_api_database_access_with_sql_evidence():
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] == [{"name": "items"}]
     assert edges[0]["database"]["query"]["statement"] == "SELECT name FROM items WHERE id = ?"
+    assert edges[0]["database"]["technology"] == "jdbc_template"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "org.springframework.jdbc.core.JdbcTemplate", "method_name": "queryForList"}
     assert "repository_call" not in edges[0]["database"]
 
 
@@ -114,6 +120,9 @@ def test_prepared_statement_emits_one_edge_at_execution_not_connection():
     assert edges[0]["entry_api"] == {"method": "GET", "path": "/items"}
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] == [{"name": "items"}]
+    assert edges[0]["database"]["technology"] == "jdbc"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "java.sql.PreparedStatement", "method_name": "executeQuery"}
 
 
 def test_driver_manager_url_targets_its_own_database():
@@ -135,6 +144,38 @@ def test_driver_manager_url_targets_its_own_database():
     assert flow["nodes"][edges[0]["to"]]["host"] == "direct-db"
     assert edges[0]["database"]["operation"] == "write"
     assert edges[0]["database"]["query"]["statement"] == "DELETE FROM items WHERE id = ?"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "java.sql.Statement", "method_name": "executeUpdate"}
+
+
+def test_database_access_contract_rejects_unknown_technology():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    _db_edges(flow)[0]["database"]["technology"] = "invented"
+    with pytest.raises(ValueError, match="database/technology"):
+        validate_flow(flow)
+
+
+def test_database_access_format_is_accepted_by_sensitive_flow_contract():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    validate_sensitive_flow(flow, [])
 
 
 def test_jdbc_call_gets_one_edge_per_possible_configured_database():

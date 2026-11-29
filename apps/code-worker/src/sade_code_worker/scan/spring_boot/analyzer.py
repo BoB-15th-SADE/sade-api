@@ -614,6 +614,14 @@ def _repository_entity(clazz: JavaClass) -> str | None:
     return match.group(1) if match else None
 
 
+def _repository_technology(clazz: JavaClass) -> str | None:
+    if re.search(r"\b(?:JpaRepositoryImplementation|JpaRepository)\s*<", clazz.extends):
+        return "jpa"
+    if re.search(r"\bMongoRepository\s*<", clazz.extends):
+        return "mongodb"
+    return None
+
+
 def _table_attribute(raw: str, key: str) -> str | None:
     body = raw.partition("(")[2]
     start = 0
@@ -1192,7 +1200,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                        db_resolved: bool, via: list[dict], entry: dict | None,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
-    detail = {"operation": fact.operation, "tables": fact.tables}
+    detail = {"technology": fact.technology, "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables}
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
@@ -1679,11 +1688,13 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
-                        database_detail = {"operation": query_operation if query_source else _operation(target_method),
+                        execution = {"type_name": target.name, "method_name": target_method}
+                        database_detail = {"technology": _repository_technology(target),
+                                           "execution": execution,
+                                           "operation": query_operation if query_source else _operation(target_method),
                                            "tables": tables,
                                            "entity_type": entity_name,
-                                           "repository_call": {"type_name": target.name,
-                                                               "method_name": target_method}}
+                                           "repository_call": execution}
                         if query:
                             database_detail["query"] = query
                         for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
