@@ -328,7 +328,9 @@ def test_a_call_to_another_scanned_service_is_linked_to_its_api():
     flow = _scan(files)["code_flow.json"]
     http = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
     assert flow["nodes"][http["to"]] == {"kind": "service", "name": "orders-svc",
-                                         "evidence": [{"file": "docker-compose.yml", "line": 8}]}
+                                         "evidence": [{"file": "docker-compose.yml", "line": 8}],
+                                         "aliases": [{"name": "orders", "kind": "app_name",
+                                                      "source": {"file": "orders/package.json", "line": 1}}]}
     assert http["resolution"] == "resolved" and http["basis"] == "configured_address"
     assert http["target_api"] == {"method": "GET", "path": "/orders/{orderId}"}
 

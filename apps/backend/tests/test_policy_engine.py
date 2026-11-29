@@ -694,3 +694,15 @@ def test_database_edges_are_judged_by_their_labels():
         policy = engine.parse_policy("id: p1\ninfo: {name: a, severity: low, category: c}\ntarget: flow\n"
                                      f"assert: {{{condition}}}\n")
         assert engine.evaluate([policy], [], flow) == [], condition
+
+
+def test_flow_policies_can_select_request_host_edges():
+    # Flow draws clients -> host -> gateway since PR #3; a policy can name the new node type on either end.
+    nodes = [{"id": "client:public", "type": "clients", "label": "Public"},
+             {"id": "host:shop.example.com", "type": "host", "label": "shop.example.com"},
+             {"id": "svc:nginx", "type": "service", "label": "nginx"}]
+    edge = {"id": "host:shop.example.com->svc:nginx#http", "source": "host:shop.example.com", "target": "svc:nginx",
+            "kind": "http", "observed": True, "apis": [], "labels": [], "labels_estimated": False}
+    policy = engine.parse_policy("id: p1\ninfo: {name: a, severity: low, category: c}\ntarget: flow\n"
+                                 "scope: {source_type: host}\nassert: {kind: http}\n")
+    assert [f["target"]["ref"] for f in engine.evaluate([policy], [], {"nodes": nodes, "edges": [edge]})] == [edge["id"]]

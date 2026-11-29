@@ -7,7 +7,7 @@ import { PanelHead } from './panel';
 
 type T = ReturnType<typeof useT>;
 type Table = ApiImpact['tables'][number];
-const KIND = { service: 'Internal service', clients: 'External clients', database: 'Data store', external: 'External service' } as const;
+const KIND = { service: 'Internal service', clients: 'External clients', host: 'Request host', database: 'Data store', external: 'External service' } as const;
 const OPERATION = { read: 'Reads', write: 'Writes', read_write: 'Reads and writes' } as const;
 
 // One short source tag per connection: logs win over code, code over a guess.

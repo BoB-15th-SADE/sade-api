@@ -1778,3 +1778,182 @@ def test_4_rows_the_inventory_hides_are_still_stored_with_their_marks():
     edge = {e["id"]: e for e in flow["edges"]}["svc:customer->ext:files.example.net#http"]
     assert [a["to_api"] for a in edge["apis"]] == [key]
     assert "sade.gateway_probe" not in json.loads(inventory_row("run-1", apis(inv)["customer:GET:/me"])[-1])
+
+
+def _service_of(inv, name):
+    return next((s for s in inv["sade.services"] if s["sade.service"] == name), None)
+
+
+
+
+# ---- names the code scan read (Compose key, container_name, OTEL_SERVICE_NAME, app name) ----------------
+
+def _named_flow(service, *names, kind="container_name"):
+    node = {"kind": "service", "name": service, "evidence": [{"file": "docker-compose.yml", "line": 1}],
+            "aliases": [{"name": n, "kind": kind} for n in names]}
+    return {"nodes": {"service_" + service: node}, "edges": []}
+
+
+def test_2_a_log_under_a_declared_container_name_joins_with_only_two_apis():
+    # Too few shared APIs for the automatic merge by APIs; the Compose file says the container is this service.
+    code = inventory(code_api("payment", "POST", "/payments"), code_api("payment", "GET", "/payments/{id}"))
+    inv, flow = run(code_inventory=code, code_flow=_named_flow("payment", "shop-payment-1"),
+                    log_inventory=logs(log_api("shop-payment-1", "POST", "/payments")))
+    assert _service_of(inv, "shop-payment-1") is None
+    assert apis(inv)["payment:POST:/payments"]["sade.usage"]["calls"] == 1
+    assert _service_of(inv, "payment")["sade.auto_aliases"] == [
+        {"alias": "shop-payment-1", "source": "code", "kind": "container_name"}]
+    assert {n["id"] for n in flow["nodes"] if n["id"].startswith("svc:")} == {"svc:payment"}
+
+
+def test_2_a_name_two_code_services_declare_joins_neither():
+    code = inventory(code_api("orders", "GET", "/orders"), code_api("users", "GET", "/users"))
+    flow = {"nodes": {**_named_flow("orders", "app")["nodes"], **_named_flow("users", "app")["nodes"]}, "edges": []}
+    inv, _ = run(code_inventory=code, code_flow=flow, log_inventory=logs(log_api("app", "GET", "/orders")))
+    assert _service_of(inv, "app") is not None
+    assert all("sade.auto_aliases" not in s for s in inv["sade.services"])
+
+
+def test_2_a_declared_name_unused_by_specs_and_logs_is_not_listed():
+    code = inventory(code_api("payment", "POST", "/payments"))
+    inv, _ = run(code_inventory=code, code_flow=_named_flow("payment", "payment-1"))
+    assert "sade.auto_aliases" not in _service_of(inv, "payment")
+
+
+# ---- request hosts a log names in place of a service (chapter 2, 11-29) -----------------------------
+
+def _host_logs():
+    rows = [log_api("shop.example.com", "GET", "/api/items"), log_api("203.0.113.7", "GET", "/api/items"),
+            log_api("shop-api", "GET", "/api/items")]
+    flow = {"sade.window": WINDOW,
+            "sade.services": [{"sade.service": "shop.example.com", "hosts": ["nginx"]},
+                              {"sade.service": "203.0.113.7", "hosts": ["nginx"]},
+                              {"sade.service": "shop-api", "hosts": ["c0ffee", "beef01"]}],
+            "sade.calls": [{"from": "clients", "to": "shop.example.com", "to_type": "service", "count": 5},
+                           {"from": "clients", "to": "203.0.113.7", "to_type": "service", "count": 2},
+                           {"from": "shop.example.com", "to": "shop-api", "to_type": "service", "count": 5}]}
+    return logs(*rows), flow
+
+
+def test_2_a_domain_or_ip_written_by_one_gateway_is_a_request_host_not_a_service():
+    log_inventory, log_flow = _host_logs()
+    code = inventory(code_api("shop-api", "GET", "/api/items"))
+    code_flow = {"nodes": {"service_nginx": {"kind": "service", "name": "nginx", "evidence": [{"file": "n.conf", "line": 1}]},
+                           "service_shop": {"kind": "service", "name": "shop-api", "evidence": [{"file": "a", "line": 1}]}},
+                 "edges": []}
+    inv, flow = run(code_inventory=code, code_flow=code_flow, log_inventory=log_inventory, log_flow=log_flow)
+    ids = {n["id"]: n for n in flow["nodes"]}
+    assert {"host:shop.example.com", "host:203.0.113.7"} <= set(ids)
+    assert ids["host:shop.example.com"]["type"] == "host"
+    assert not {"svc:shop.example.com", "svc:203.0.113.7"} & set(ids)
+    pairs = {(e["source"], e["target"]) for e in flow["edges"]}
+    assert ("host:shop.example.com", "svc:nginx") in pairs and ("host:203.0.113.7", "svc:nginx") in pairs
+    assert ("svc:nginx", "svc:shop-api") in pairs
+    assert not any(e["target"] == "svc:shop-api" and e["source"].startswith("client:") for e in flow["edges"])
+    assert {s["sade.service"] for s in inv["sade.services"]} == {"nginx", "shop-api"}
+    # the gateway's rows join the API of the service it passed them to: one row, no nginx-only copy
+    assert set(apis(inv)) == {"shop-api:GET:/api/items"}
+
+
+def test_2_a_dotted_name_with_several_writers_stays_a_service():
+    log_inventory, log_flow = _host_logs()
+    log_flow["sade.services"][0]["hosts"] = ["nginx-a", "nginx-b"]
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert "svc:shop.example.com" in {n["id"] for n in flow["nodes"]}
+
+
+# ---- a spec under another name is only suggested (chapter 2, 11-29) ---------------------------------
+
+def _paths(n, prefix="/api/shop/item"):
+    return [f"{prefix}{i}" for i in range(n)]
+
+
+def test_2_a_spec_under_another_name_is_suggested_not_merged():
+    inv, _ = run(code_inventory=inventory(*(code_api("api", "GET", p) for p in _paths(12))),
+                 spec_uploads=[SpecUpload("shop.example.com", spec({p: {"get": {}} for p in _paths(12)}), None)])
+    spec_service = _service_of(inv, "shop.example.com")
+    assert spec_service is not None and "sade.auto_aliases" not in (_service_of(inv, "api") or {})
+    assert [(s["service"], s["shared_apis"], s["spec_apis"]) for s in spec_service["sade.alias_suggestions"]] == [("api", 12, 12)]
+
+
+def test_2_a_small_spec_is_suggested_and_a_person_s_rule_merges_it():
+    code = inventory(*(code_api("api", "GET", p) for p in _paths(4)))
+    uploads = [SpecUpload("api.example.com", spec({p: {"get": {}} for p in _paths(4)}), None)]
+    inv, _ = run(code_inventory=code, spec_uploads=uploads)
+    assert _service_of(inv, "api.example.com")["sade.alias_suggestions"][0]["service"] == "api"
+    inv, _ = run(code_inventory=code, spec_uploads=uploads,
+                 settings={"service_aliases": [{"alias": "api.example.com", "service": "api"}]})
+    assert _service_of(inv, "api.example.com") is None
+    assert {k.split(":")[0] for k in apis(inv)} == {"api"}
+
+
+def _one_writer_logs(name, writer, *rows):
+    flow = {"sade.window": WINDOW, "sade.services": [{"sade.service": name, "hosts": [writer]}],
+            "sade.calls": [{"from": "clients", "to": name, "to_type": "service", "count": 3}]}
+    return logs(*rows), flow
+
+
+def test_2_a_dotted_name_that_code_declares_stays_a_service():
+    # Review on PR #3: a Kubernetes DNS name in code and logs, written by one Pod, is that service, not an entry.
+    name = "orders.prod.svc.cluster.local"
+    log_inventory, log_flow = _one_writer_logs(name, "orders-7d9f-abcde", log_api(name, "GET", "/orders", calls=3))
+    inv, flow = run(code_inventory=inventory(code_api(name, "GET", "/orders")),
+                    log_inventory=log_inventory, log_flow=log_flow)
+    assert apis(inv)[f"{name}:GET:/orders"]["sade.usage"]["calls"] == 3
+    assert set(apis(inv)) == {f"{name}:GET:/orders"}
+    ids = {n["id"] for n in flow["nodes"]}
+    assert f"svc:{name}" in ids and f"host:{name}" not in ids and "svc:orders-7d9f-abcde" not in ids
+
+
+def test_2_a_dotted_name_a_person_merged_stays_a_service():
+    log_inventory, log_flow = _one_writer_logs("shop.example.com", "nginx", log_api("shop.example.com", "GET", "/items"))
+    inv, flow = run(code_inventory=inventory(code_api("shop-api", "GET", "/items")),
+                    log_inventory=log_inventory, log_flow=log_flow,
+                    settings={"service_aliases": [{"alias": "shop.example.com", "service": "shop-api"}]})
+    assert apis(inv)["shop-api:GET:/items"]["sade.usage"]["calls"] == 1
+    assert not any(n["id"].startswith("host:") for n in flow["nodes"])
+
+
+@pytest.mark.parametrize("name", ["orders.prod.svc.cluster.local", "orders.prod.svc", "orders.service.consul",
+                                  "com.acme.orders", "org.acme.orders"])
+def test_2_a_service_discovery_and_reverse_dns_names_are_services_even_without_code(name):
+    # Kubernetes Service DNS (<service>.<namespace>.svc...), Consul (<service>.service.consul) and reverse-DNS
+    # program names (com.acme.orders) name a program, never the address a client typed.
+    log_inventory, log_flow = _one_writer_logs(name, "pod-1", log_api(name, "GET", "/orders"))
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    ids = {n["id"] for n in flow["nodes"]}
+    assert f"svc:{name}" in ids and f"host:{name}" not in ids
+
+
+@pytest.mark.parametrize("name", ["kr.shop.example.com", "dev.example.com", "api.example.co.kr"])
+def test_2_a_regional_and_environment_subdomains_are_still_request_hosts(name):
+    log_inventory, log_flow = _one_writer_logs(name, "nginx", log_api(name, "GET", "/items"))
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert f"host:{name}" in {n["id"] for n in flow["nodes"]}
+
+
+def test_2_a_spec_named_by_its_domain_does_not_stop_a_request_host():
+    # People upload a spec under the domain it serves; that label is an address, so the host rule still applies.
+    log_inventory, log_flow = _one_writer_logs("shop.example.com", "nginx", log_api("shop.example.com", "GET", "/items"))
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow,
+                  spec_uploads=[SpecUpload("shop.example.com", spec({"/items": {"get": {}}}))])
+    assert "host:shop.example.com" in {n["id"] for n in flow["nodes"]}
+
+
+def test_3_split_counts_of_a_request_host_query_the_name_the_log_stored():
+    # Review on PR #3: the rows now carry the gateway's name, but the stored log rows still carry the host's.
+    seen = []
+
+    def count(*, service, exact_paths, **_):
+        seen.append(service)
+        return {"exact": {"/reports/2024": stats(2)}, "other": stats(1)} if service == "shop.example.com" else {}
+
+    log_inventory, log_flow = _one_writer_logs("shop.example.com", "nginx",
+                                               log_api("shop.example.com", "GET", "/reports/{}", calls=3))
+    inv, _ = run(count, code_inventory=inventory(code_api("nginx", "GET", "/reports/2024"),
+                                                 code_api("nginx", "GET", "/reports/{year}")),
+                 log_inventory=log_inventory, log_flow=log_flow)
+    assert seen == ["shop.example.com"]
+    found = apis(inv)
+    assert found["nginx:GET:/reports/2024"]["sade.usage"]["calls"] == 2
+    assert found["nginx:GET:/reports/{}"]["sade.usage"]["calls"] == 1

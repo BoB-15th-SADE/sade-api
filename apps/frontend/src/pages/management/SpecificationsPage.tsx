@@ -3,7 +3,10 @@ import { useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useManagement, useManagementWrite, type Json, type Specification, type Specifications } from '../../api/management';
-import { useJob } from '../../api/hooks';
+import { useJob, useServices } from '../../api/hooks';
+import { useRun } from '../../api/run';
+import { usePolicyGet, type Settings } from '../../api/policy';
+import { useSaveSettings } from '../policy/settingsSave';
 import { Icon } from '../../components/Icon';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
@@ -49,6 +52,39 @@ function Commit({ item }: { item: Specification }) {
   return repoUrl ? <a className="font-mono text-xs text-muted-foreground hover:underline" href={`${repoUrl}/commit/${commit}`} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}>{commit.slice(0, 7)}</a> : <span className="font-mono text-xs text-muted-foreground">{commit.slice(0, 7)}</span>;
 }
 
+// An uploaded spec whose APIs a code service also declares: offer to merge it into that service. Nothing is merged
+// until a person chooses; a rule people already wrote for this name is shown instead.
+function SameServiceSuggestion({ service }: { service: string }) {
+  const t = useT(), { run } = useRun();
+  const services = useServices(run.kind === 'ready' ? run.runId ?? '' : '');
+  const settings = usePolicyGet<Settings>('/settings'), save = useSaveSettings();
+  const [done, setDone] = useState<string | null>(null);
+  const rules = settings.data?.service_aliases ?? [];
+  const rule = rules.find(r => r.alias === service);
+  if (rule || done) return <Note>{t('Merged into {service}. API results follow the merge rule.', { service: rule?.service ?? done ?? '' })}</Note>;
+  const suggestions = (services.data ?? []).find(s => s.service === service)?.alias_suggestions?.filter(sg => sg.spec_apis != null) ?? [];
+  if (!suggestions.length || !settings.data) return null;
+  const base = settings.data.version;
+  return <Section title={t('Suggested merges')}>
+    <ul className="m-0 flex list-none flex-col gap-3 p-0 text-[14px]">
+      {suggestions.map(sg => <li key={sg.service} className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p>{t('{alias} has {n} of its {total} APIs with the same method and path as {service}.', {
+            alias: service, n: sg.shared_apis, total: sg.spec_apis ?? 0, service: sg.display })}</p>
+          {sg.examples.length > 0 && <p className="font-mono text-[13px] text-muted-foreground">{sg.examples.join(', ')}</p>}
+        </div>
+        <Button type="button" variant="outline" size="sm" disabled={save.isPending}
+          onClick={() => save.mutate({ base_version: base, service_aliases: [...rules, { alias: service, service: sg.service }] },
+            { onSuccess: () => setDone(sg.display) })}>
+          {t('Merge into {service}', { service: sg.display })}
+        </Button>
+      </li>)}
+    </ul>
+    {save.error && <ErrorState error={save.error} what="settings" flush />}
+    <p className="mt-3 text-[13px] text-muted-foreground">{t('Nothing is merged until you choose. You can also rename the spec above.')}</p>
+  </Section>;
+}
+
 function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; onClose: () => void; onRenamed: (service: string) => void }) {
   const t = useT(), converted = item.conversion_status === 'converted';
   const doc = useManagement<Json>(`/specs/${item.spec_id}${converted ? '/converted' : ''}`);
@@ -82,6 +118,7 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
       </dl>
       <div className="flex flex-wrap gap-x-4 gap-y-2"><Download href={`/api/v1/specs/${item.spec_id}`} name={`${item.service}-${item.original_sha256 ? 'original' : 'openapi'}.json`} />{converted && <Download href={`/api/v1/specs/${item.spec_id}/converted`} name={`${item.service}-sade.json`} />}</div>
       {renamed && <Note>{t('Service name saved. API results are being updated.')}</Note>}
+      {item.source === 'upload' && <SameServiceSuggestion service={item.service} />}
     </div>
     {doc.isLoading && <Loading />}{doc.error && <ErrorState error={doc.error} what="specification" flush />}{doc.data && <JsonView value={doc.data} />}
   </Editor>;

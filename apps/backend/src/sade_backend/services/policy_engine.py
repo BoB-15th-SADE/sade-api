@@ -250,7 +250,7 @@ _EXPOSURE = ("public", "partner", "internal", "unknown")
 _AUTH = ("required", "none", "mismatch", "unknown")
 _STATUS = ("documented", "not_in_spec", "shadow", "unknown")
 _USAGE = ("ok", "no_logs_for_service", "not_called")
-_NODE = ("service", "clients", "database", "external")
+_NODE = ("service", "clients", "database", "external", "host")
 _EDGE = ("http", "route", "database")
 
 # field -> (kind, allowed values). kind: enum (one value), bool, labels (a set of type ids), text, number.

@@ -156,7 +156,7 @@ function ServiceNames() {
   const names = (services.data ?? []).map(s => ({ name: s.service, sources: SOURCE_NAMES.filter(k => s.sources[k]).join(', ') }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const suggestions: Suggestion[] = (services.data ?? []).flatMap(s => (s.alias_suggestions ?? []).map(sg => ({
-    alias: s.service, service: sg.service, display: sg.display, shared: sg.shared_apis, total: sg.log_apis, examples: sg.examples })));
+    alias: s.service, service: sg.service, display: sg.display, shared: sg.shared_apis, total: sg.spec_apis ?? sg.log_apis ?? 0, examples: sg.examples })));
   // The last save here, kept because the editor reloads with each new version.
   const [saved, setSaved] = useState<Saved | null>(null);
   return settings.isLoading ? <Loading /> : settings.error ? <ErrorState error={settings.error} what="settings" onRetry={() => void settings.refetch()} /> : settings.data

@@ -205,7 +205,8 @@ def validate_policy(body: PolicyValidateIn) -> dict[str, Any]:
 def _inventory_flow(conn):
     def read(run: results.Run):
         inventory = [r["payload"] for r in conn.execute(
-            "SELECT payload FROM result.inventory WHERE run_id = %s ORDER BY api_key", (run.run_id,))]
+            f"SELECT payload FROM result.inventory WHERE run_id = %s AND {results.LISTED_SQL} ORDER BY api_key",
+            (run.run_id,))]
         return inventory, results.get_flow(conn, run.run_id)
     return read
 

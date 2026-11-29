@@ -42,6 +42,7 @@ export const ROLE_VIEW: Record<NodeRole, { icon: IconName; label: string }> = {
   internal_clients: { icon: 'user', label: 'Internal Clients' },
   unknown_clients: { icon: 'user', label: 'Unknown Clients' },
   legacy_clients: { icon: 'user', label: 'Unsplit Clients' },
+  host: { icon: 'enter', label: 'Host' },
   gateway: { icon: 'gateway', label: 'Gateway' },
   service: { icon: 'box', label: 'Service' },
   database: { icon: 'database', label: 'DB' },

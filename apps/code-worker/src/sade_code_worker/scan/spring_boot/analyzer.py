@@ -15,6 +15,7 @@ from sade_code_worker.scan.spring_boot.application_context import (
     ApplicationContext, discover_applications, mvc_json_modules,
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
+from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
 from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, overload_candidates, plugin_calls, spring_field_candidate,
 )
@@ -340,17 +341,28 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
     return [], f"No declared response mapping for {thrown}"
 
 
-def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
-    names = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile is None and f.value}
+def _service_candidates(module: str, config: ConfigIndex, compose: ComposeIndex) -> list[NameCandidate]:
+    """Declared names of the module's service (service_names.ORDER decides which one shows)."""
+    facts = [f for f in config.values(module, "spring.application.name") if f.profile is None and f.value]
+    names = {str(f.value) for f in facts}
+    sources = {str(f.value): {"file": f.file, "line": f.line} for f in facts}
     for service in compose.services.values():
         if service.build_context == module and not service.profiles and service.environment.get("SPRING_APPLICATION_NAME"):
-            names.add(str(service.environment["SPRING_APPLICATION_NAME"]))
+            value = str(service.environment["SPRING_APPLICATION_NAME"])
+            names.add(value)
+            origin = service.env_sources.get("SPRING_APPLICATION_NAME", (service.file, service.line))
+            sources.setdefault(value, {"file": origin[0], "line": origin[1]})
     conditional = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile and f.value}
-    if conditional and (conditional != names):
-        return PurePosixPath(module).name if module != "." else "service"
-    if len(names) == 1:
-        return names.pop()
-    return PurePosixPath(module).name if module != "." else "service"
+    candidates = deployment_candidates(_compose_for_module(module, compose))
+    if len(names) == 1 and not (conditional and conditional != names):
+        name = next(iter(names))
+        candidates.append(NameCandidate(name, "app_name", sources.get(name)))
+    candidates.append(NameCandidate(PurePosixPath(module).name if module != "." else "service", "folder"))
+    return candidates
+
+
+def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
+    return choose(_service_candidates(module, config, compose)).name
 
 
 def _server_for_module(module: str, service_name: str, config: ConfigIndex,
@@ -1412,16 +1424,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     "spring.http.converters.preferred-json-mapper")
                         for fact in config.values(module, key))
         )
-        service_name = _service_name(module, config, compose)
-        declared_names = {str(f.value) for f in config.values(module, "spring.application.name")
-                          if f.profile is None and f.value}
-        declared_names.update(str(service.environment["SPRING_APPLICATION_NAME"])
-                              for service in compose.services.values()
-                              if service.build_context == module and not service.profiles
-                              and service.environment.get("SPRING_APPLICATION_NAME"))
-        conditional_names = {str(f.value) for f in config.values(module, "spring.application.name")
-                             if f.profile and f.value}
-        if len(declared_names) != 1 or conditional_names and conditional_names != declared_names:
+        candidates = _service_candidates(module, config, compose)
+        chosen = choose(candidates)
+        service_name = chosen.name
+        if chosen.kind == "folder":
             inv_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                "detail": f"Using module name for service in {module}"})
         if service_name not in server_urls and service_name not in server_issues:
@@ -1433,7 +1439,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + service_name).strip("_")
         evidence = ([{"file": application.source_file, "line": application.source_line}]
                     if application else []) + [clazz.source_ref()]
-        nodes.setdefault(service_id, {"kind": "service", "name": service_name, "evidence": evidence})
+        node = nodes.setdefault(service_id, {"kind": "service", "name": service_name, "evidence": evidence})
+        if other_names := name_aliases(service_name, candidates):
+            node.setdefault("aliases", other_names)
         db_nodes, db_evidence, db_resolved = _database(
             module, config, compose, gradle_reachable.get(module, {module}), pctx=pctx)
         if db_nodes and not db_resolved:

@@ -924,12 +924,14 @@ class GatewayTraffic(Model):
 
 
 class AliasSuggestion(Model):
-    """A code or spec service with many of this log service's APIs (mapping_rules.md 2장, 11-27). Not applied."""
+    """A service with many of this log-only or spec-only service's APIs (mapping_rules.md 2장). Not applied: a
+    person adds the rule (settings `service_aliases`) or renames the spec."""
 
     service: str  # the name to put in settings `service_aliases[].service`
     display: str
     shared_apis: int
-    log_apis: int
+    log_apis: int | None = None  # set when this service comes from logs
+    spec_apis: int | None = None  # set when it comes from an uploaded spec
     examples: list[str]
 
 
@@ -949,7 +951,7 @@ class ServicePage(Model):
 
 # GET /flow, /flow/explore (result_flow.json, mapping_rules.md 9장)
 
-NodeType = Literal["service", "clients", "database", "external"]
+NodeType = Literal["service", "clients", "host", "database", "external"]
 EdgeKind = Literal["http", "route", "database"]
 FlowLayer = Literal["code", "spec", "log"]
 ExploreDirection = Literal["upstream", "downstream", "both"]

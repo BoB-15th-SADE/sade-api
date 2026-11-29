@@ -115,7 +115,7 @@ export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service'] as cons
 export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'access_scope', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
 export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4'] as const satisfies readonly PriorityGrade[];
 export const PRIORITY_STATUSES = ['evaluated', 'provisional', 'unassessed'] as const satisfies readonly PriorityStatus[];
-export const FLOW_NODE_TYPES = ['clients', 'service', 'database', 'external'] as const;
+export const FLOW_NODE_TYPES = ['clients', 'host', 'service', 'database', 'external'] as const;
 // What an inventory row is (GET /apis?kind=). Only `api` rows are listed and counted unless asked: the others are
 // kept for Flow and API details. gateway_probe: the gateway answered it itself and no code or spec declares it;
 // external_target: a call our services made to a host outside them.
