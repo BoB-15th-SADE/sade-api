@@ -1,10 +1,11 @@
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ClipboardList, History, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ClipboardList, FileSearch, History, SlidersHorizontal } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { PageHead } from '../../layout/Shell';
 import { useLang } from '../../i18n/i18n';
 import { detailKey, getRun, getRuns, runsKey, type Verdict, type RedCheckTarget } from './api';
+import { PassiveCheckPanel } from './PassiveCheckPanel';
 import { RedCatalog } from './RedCatalog';
 import { RedCheckPanel } from './RedCheckPanel';
 import { RedCheckResult, ResultBadge } from './RedCheckResult';
@@ -12,6 +13,7 @@ import { useRedWords } from './words';
 
 const pageSize = 15;
 const verdicts: Verdict[] = ['mismatch', 'inconclusive', 'match'];
+type RedTab = 'setup' | 'response' | 'results' | 'catalog';
 
 function RunHistory({ target, showRun, openSetup }: { target: RedCheckTarget | null; showRun: (id: string) => void; openSetup: () => void }) {
   const words = useRedWords();
@@ -46,7 +48,7 @@ function RunHistory({ target, showRun, openSetup }: { target: RedCheckTarget | n
       </select>
     </header>
     {target && <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-sunk px-4 py-2">
-      <span className="break-all font-mono text-sm">{[target.service, target.method + ' ' + target.path].filter(Boolean).join(' · ')}</span>
+      <span className="break-all font-mono text-sm">{[target.service, target.method + ' ' + target.path].filter(Boolean).join(' / ')}</span>
       <Button size="sm" variant="ghost" onClick={showAll}>{words('모든 API 보기', 'Show all APIs')}</Button>
     </div>}
     {history.isPending && <p role="status" className="p-5 text-sm">{words('실행 기록을 불러오는 중…', 'Loading run history…')}</p>}
@@ -63,7 +65,7 @@ function RunHistory({ target, showRun, openSetup }: { target: RedCheckTarget | n
           <td className="min-w-48 px-4 py-3">
             <button type="button" onClick={() => showRun(run.id)} className="max-w-full break-all text-start font-mono font-semibold hover:underline focus-visible:outline-ring">
               {run.method} {run.path}</button>
-            <div className="mt-1 text-xs text-muted-foreground">{words(run.environment, run.environment_en)} · {words(run.scenario, run.scenario_en)}</div>
+            <div className="mt-1 text-xs text-muted-foreground">{words(run.environment, run.environment_en)} / {words(run.scenario, run.scenario_en)}</div>
           </td>
           <td className="px-4 py-3">{words(run.role, run.role_en)}</td>
           <td className="whitespace-nowrap px-4 py-3"><ResultBadge verdict={run.verdict} /></td>
@@ -101,23 +103,27 @@ export function RedTestingPage() {
   const words = useRedWords();
   const [params, setParams] = useSearchParams();
   const current = params.get('tab');
-  const tab = current === 'results' || current === 'catalog' ? current : 'setup';
+  const tab = current === 'results' || current === 'catalog' || current === 'response' ? current : 'setup';
   const tabs = [
     { id: 'setup', icon: SlidersHorizontal, name: words('점검 설정', 'Test setup') },
+    { id: 'response', icon: FileSearch, name: words('응답 점검', 'Response checks') },
     { id: 'results', icon: History, name: words('점검 결과', 'Test results') },
     { id: 'catalog', icon: BookOpen, name: words('점검 카탈로그', 'Check catalog') },
   ] as const;
   const runId = params.get('runId');
   const method = params.get('method'), path = params.get('path');
   const target = method && path ? { method, path, service: params.get('service') || undefined } : null;
-  function navigate(tab: 'setup' | 'results' | 'catalog', id?: string) {
+  function navigate(tab: RedTab, id?: string) {
     const next = new URLSearchParams(params);
     if (tab !== 'setup') next.set('tab', tab); else next.delete('tab');
-    if (id) next.set('runId', id); else next.delete('runId');
+    next.delete('runId');
+    next.delete('category');
+    if (tab === 'results' && id) next.set('runId', id);
+    if (tab === 'response' && id) next.set('category', id);
     setParams(next);
   }
   return <>
-    <PageHead title="SADE Red AI" sub={words('테스트 계정으로 API의 접근 권한을 확인합니다.', 'Check API access with registered test accounts.')} />
+    <PageHead title="SADE Red AI" sub={words('API의 접근 권한과 수집한 HTTP 응답을 점검합니다.', 'Check API access policies and captured HTTP responses.')} />
     <nav aria-label={words('DAST 메뉴', 'DAST navigation')} className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line sm:gap-x-5">
       {tabs.map(({ id, icon: Icon, name }) => {
         const active = tab === id;
@@ -128,7 +134,8 @@ export function RedTestingPage() {
         </button>;
       })}
     </nav>
-    {tab === 'catalog' && <RedCatalog openSetup={() => navigate('setup')} />}
+    {tab === 'catalog' && <RedCatalog openResponse={id => navigate('response', id)} />}
+    {tab === 'response' && <PassiveCheckPanel key={params.get('category')} initialCategory={params.get('category') ?? undefined} />}
     {tab === 'results' && (runId ? <Detail id={runId} back={() => navigate('results')} /> :
       <RunHistory target={target} showRun={id => navigate('results', id)} openSetup={() => navigate('setup')} />)}
     {tab === 'setup' &&

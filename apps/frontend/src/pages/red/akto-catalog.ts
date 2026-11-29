@@ -213,7 +213,7 @@ export const aktoCatalog: readonly CatalogCategory[] = [
   {
     id: "rate-limiting",
     name: "Lack of Resources & Rate Limiting (RL)",
-    nameKo: "리소스·요청 제한",
+    nameKo: "리소스 및 요청 제한",
     reviewKo: "요청 제한과 자동화 방어가 서버 정책인지 설정 및 기존 검증 기록으로 확인하세요.",
     reviewEn: "Review server policies and existing evidence for request limits and automation controls.",
     tests: [

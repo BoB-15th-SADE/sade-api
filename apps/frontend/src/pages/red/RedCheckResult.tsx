@@ -83,7 +83,7 @@ export function RedCheckResult({ result }: { result: RunResult }) {
       <p className="break-all font-mono text-sm font-semibold">{result.method} {result.path}</p>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{[
         words(result.environment, result.environment_en), words(result.scenario, result.scenario_en), words(result.role, result.role_en),
-      ].join(' · ')}</p>
+      ].join(' / ')}</p>
       <dl className="mt-3 grid gap-x-3 gap-y-1.5 text-sm sm:grid-cols-[max-content_1fr]">
         <dt className="text-muted-foreground">{words('기대 결과', 'Expected result')}</dt><dd>{words(result.expected, result.expected_en)}</dd>
         <dt className="text-muted-foreground">{words('실제 응답', 'Actual response')}</dt>

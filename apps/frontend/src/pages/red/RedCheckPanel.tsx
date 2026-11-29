@@ -71,7 +71,7 @@ function CheckForm({ environments, target, onComplete }: {
           <h2 className="text-base font-semibold">{words('점검 대상', 'Test target')}</h2>
           {target && matches.length > 1 && !api && <div role="status" className="rounded-md border border-line bg-sunk p-3 text-sm">
             <p className="font-semibold">{words('이 API에 등록된 테스트 대상이 여러 개예요.', 'This API matches multiple registered test targets.')}</p>
-            <p className="mt-1 break-all font-mono">{[target.service, target.method, target.path].filter(Boolean).join(' · ')}</p>
+            <p className="mt-1 break-all font-mono">{[target.service, target.method + ' ' + target.path].filter(Boolean).join(' / ')}</p>
             <p className="mt-1 text-muted-foreground">{words('사용할 테스트 환경과 API를 선택하세요.', 'Choose the registered environment and API to use.')}</p>
           </div>}
           <div className="grid gap-4 @[550px]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)]">
@@ -80,7 +80,7 @@ function CheckForm({ environments, target, onComplete }: {
             </Field>
             <Field label={words('테스트 API', 'Test API')} value={apiId} onChange={id => chooseApi(environment.apis.find(item => item.id === id))}>
               <option value="" disabled>{words('등록된 API 선택', 'Choose a registered API')}</option>
-              {environment.apis.map(item => <option key={item.id} value={item.id}>{[item.service, item.method + ' ' + item.path].filter(Boolean).join(' · ')}</option>)}
+              {environment.apis.map(item => <option key={item.id} value={item.id}>{[item.service, item.method + ' ' + item.path].filter(Boolean).join(' / ')}</option>)}
             </Field>
           </div>
         </section>
@@ -124,7 +124,7 @@ function CheckForm({ environments, target, onComplete }: {
         <h2 className="text-base font-semibold">{words('실행 미리보기', 'Run preview')}</h2>
         {api ? <div className="my-4 space-y-2 border-y border-line py-4 text-sm">
           <p className="break-all font-mono font-semibold">{api.method} {api.path}</p>
-          <p className="text-muted-foreground">{[labelOf(environment), api.service].filter(Boolean).join(' · ')}</p>
+          <p className="text-muted-foreground">{[labelOf(environment), api.service].filter(Boolean).join(' / ')}</p>
           {role && <p>{labelOf(role)}</p>}
         </div> : <p className="my-4 text-sm text-muted-foreground">{words('대상 API를 선택하세요.', 'Choose a target API.')}</p>}
         {role && <div className="mb-5"><p className="text-xs font-semibold text-muted-foreground">{words('기대 결과', 'Expected result')}</p>
@@ -151,7 +151,7 @@ export function RedCheckPanel({ target, onComplete, clearTarget }: { target: Red
     const matches = inventoryMatches(environments, target);
     if (matches.length === 0) return <section className="space-y-3 rounded-lg border border-line bg-card p-5">
       <h2 className="text-base font-semibold">{words('등록된 QA 환경 없음', 'No registered QA environment')}</h2>
-      <p className="break-all font-mono text-sm">{[target.service, target.method + ' ' + target.path].filter(Boolean).join(' · ')}</p>
+      <p className="break-all font-mono text-sm">{[target.service, target.method + ' ' + target.path].filter(Boolean).join(' / ')}</p>
       <p className="text-sm text-muted-foreground">{words('이 API에 연결된 테스트 환경이 있어야 점검을 실행할 수 있습니다.', 'This API needs a registered test environment before it can run.')}</p>
       <Button variant="outline" onClick={clearTarget}>{words('다른 API 선택', 'Choose another API')}</Button>
     </section>;

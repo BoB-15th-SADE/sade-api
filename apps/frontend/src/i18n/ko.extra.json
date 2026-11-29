@@ -2,6 +2,7 @@
  "keep": [
   "SADE AI",
   "SADE Red AI",
+  "DAST testing",
   "Assessment",
   "Configuration",
   "Assessments",
@@ -291,7 +292,6 @@
   "Open SADE AI chat": "SADE AI 채팅 열기",
   "Open SADE tools": "SADE 도구 열기",
   "SADE tools": "SADE 도구",
-  "DAST testing": "DAST 점검",
   "DAST tests and results": "DAST 점검 및 결과",
   "DAST results": "DAST 점검 결과",
   "Open SADE Red checks": "SADE Red 권한 점검 열기",

@@ -3,6 +3,7 @@ import { BookOpen, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { aktoCatalog } from './akto-catalog';
+import { passiveCategories } from './passiveChecks';
 import { useRedWords } from './words';
 
 function searchText(value: string) {
@@ -11,7 +12,7 @@ function searchText(value: string) {
 
 const totalTests = aktoCatalog.reduce((total, category) => total + category.tests.length, 0);
 
-export function RedCatalog({ openSetup }: { openSetup: () => void }) {
+export function RedCatalog({ openResponse }: { openResponse: (category?: string) => void }) {
   const words = useRedWords();
   const testsHeading = useId();
   const search = useRef<HTMLInputElement>(null);
@@ -24,9 +25,10 @@ export function RedCatalog({ openSetup }: { openSetup: () => void }) {
     return matchesCategory || tests.length ? [{ ...category, matchingTests: tests }] : [];
   });
   const current = matches.find(category => category.id === selected) ?? matches[0];
+  const responseCategory = passiveCategories.find(category => category.id === current?.id)?.id;
   const formatCounts = (categories: number, tests: number) => words(
-    `카테고리 ${categories}개 · 항목 ${tests}개`,
-    `${categories} ${categories === 1 ? 'category' : 'categories'} · ${tests} ${tests === 1 ? 'entry' : 'entries'}`,
+    `카테고리 ${categories}개 / 항목 ${tests}개`,
+    `${categories} ${categories === 1 ? 'category' : 'categories'} / ${tests} ${tests === 1 ? 'entry' : 'entries'}`,
   );
   const formatTestCount = (tests: number) => words(`${tests}개`, String(tests));
   function clearSearch() {
@@ -44,11 +46,11 @@ export function RedCatalog({ openSetup }: { openSetup: () => void }) {
           </span>
         </h2>
         <p className="text-sm text-muted-foreground">
-          {words('실행 가능한 항목은 점검 설정에서 확인하세요.', 'Open test setup to see checks available to run.')}
+          {words('수집한 HTTP 응답을 점검하려면 응답 점검을 여세요.', 'Open response checks to analyze captured HTTP responses.')}
         </p>
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={openSetup}>
-        {words('점검 설정 열기', 'Open test setup')}
+      <Button type="button" variant="outline" size="sm" onClick={() => openResponse()}>
+        {words('응답 점검 열기', 'Open response checks')}
       </Button>
     </header>
 
@@ -63,7 +65,7 @@ export function RedCatalog({ openSetup }: { openSetup: () => void }) {
           aria-label={words('검색어 지우기', 'Clear search')} onClick={clearSearch}><X /></Button>}
       </div>
       <p aria-live="polite" className="text-sm tabular-nums text-muted-foreground">
-        {term ? words('검색 결과 · ', 'Matches · ') : ''}
+        {term ? words('검색 결과 / ', 'Matches / ') : ''}
         {term ? formatCounts(matches.length, matches.reduce((total, category) => total + category.matchingTests.length, 0))
           : formatCounts(aktoCatalog.length, totalTests)}
       </p>
@@ -96,6 +98,9 @@ export function RedCatalog({ openSetup }: { openSetup: () => void }) {
             {words(current.name, current.nameKo)}
           </p>}
           <p className="mt-2 text-sm text-muted-foreground">{words(current.reviewKo, current.reviewEn)}</p>
+          {responseCategory && <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => openResponse(responseCategory)}>
+            {words('이 카테고리의 응답 점검 열기', 'Open response checks for this category')}
+          </Button>}
         </header>
         <div key={current.id} role="region" aria-label={words('세부 항목 목록', 'Catalog entries')}
           tabIndex={0} className="max-h-[32rem] overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
