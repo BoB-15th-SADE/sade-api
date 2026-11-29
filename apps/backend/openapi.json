@@ -62,7 +62,7 @@
         "type": "object"
       },
       "AliasSuggestion": {
-        "description": "A code or spec service with many of this log service's APIs (mapping_rules.md 2장, 11-27). Not applied.",
+        "description": "A service with many of this log-only or spec-only service's APIs (mapping_rules.md 2장). Not applied: a\nperson adds the rule (settings `service_aliases`) or renames the spec.",
         "properties": {
           "display": {
             "title": "Display",
@@ -76,8 +76,15 @@
             "type": "array"
           },
           "log_apis": {
-            "title": "Log Apis",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Apis"
           },
           "service": {
             "title": "Service",
@@ -86,13 +93,23 @@
           "shared_apis": {
             "title": "Shared Apis",
             "type": "integer"
+          },
+          "spec_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Apis"
           }
         },
         "required": [
           "service",
           "display",
           "shared_apis",
-          "log_apis",
           "examples"
         ],
         "title": "AliasSuggestion",

@@ -566,7 +566,7 @@ class InventoryBuilder:
     # ---- alias suggestions (chapter 2, 11-27) ---------------------------------------------------
 
     def alias_suggestions(self) -> dict[str, list[Json]]:
-        """Log-only services whose APIs are, method and path key alike (GET and PATCH of one path are two APIs; a
+        """Log-only and spec-only services whose APIs are, method and path key alike (GET and PATCH of one path are two APIs; a
         code `*` method matches no method here), the APIs of a code or spec service under
         another name: {log service: [{service, display, shared_apis, log_apis, examples}]}, most shared first.
         Only a suggestion: names are never merged without `service_aliases` (chapter 2). A pair qualifies with at
@@ -598,6 +598,23 @@ class InventoryBuilder:
                     found.setdefault(self.names.display(group), []).append({
                         "service": other, "display": self.names.display(other), "shared_apis": len(shared),
                         "log_apis": len(keys), "examples": [f"{method} {key}" for method, key in shared[:3]]})
+        # A spec uploaded under another name for the same app (a domain, a team name): only code services are
+        # compared, so two specs never suggest each other. A code `*` method matches any method here.
+        specs: dict[str, set[tuple[str, str]]] = {}
+        code: dict[str, set[tuple[str, str]]] = {}
+        for entry in self.entries.values():
+            if entry.code:
+                code.setdefault(entry.group, set()).add((entry.method, entry.path_key))
+            elif entry.spec and not self.names.has(entry.group, "code") and _distinctive(entry.path_key):
+                specs.setdefault(entry.group, set()).add((entry.method, entry.path_key))
+        for group, keys in sorted(specs.items()):
+            for other, declared_keys in sorted(code.items()):
+                shared = sorted(k for k in keys if k in declared_keys or ("*", k[1]) in declared_keys)
+                if len(shared) >= ALIAS_MIN_SHARED and (len(shared) >= ALIAS_ENOUGH_SHARED
+                                                        or len(shared) >= ALIAS_MIN_SHARE * len(keys)):
+                    found.setdefault(self.names.display(group), []).append({
+                        "service": other, "display": self.names.display(other), "shared_apis": len(shared),
+                        "spec_apis": len(keys), "examples": [f"{method} {key}" for method, key in shared[:3]]})
         for items in found.values():
             items.sort(key=lambda item: (-item["shared_apis"], item["service"]))
         return found

@@ -585,7 +585,8 @@ export interface components {
     };
     /**
      * AliasSuggestion
-     * @description A code or spec service with many of this log service's APIs (mapping_rules.md 2장, 11-27). Not applied.
+     * @description A service with many of this log-only or spec-only service's APIs (mapping_rules.md 2장). Not applied: a
+     * person adds the rule (settings `service_aliases`) or renames the spec.
      */
     AliasSuggestion: {
       /** Display */
@@ -593,11 +594,13 @@ export interface components {
       /** Examples */
       examples: string[];
       /** Log Apis */
-      log_apis: number;
+      log_apis?: number | null;
       /** Service */
       service: string;
       /** Shared Apis */
       shared_apis: number;
+      /** Spec Apis */
+      spec_apis?: number | null;
     };
     /** AnalysesView */
     AnalysesView: {

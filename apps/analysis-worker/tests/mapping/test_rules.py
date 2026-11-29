@@ -1860,3 +1860,28 @@ def test_2_a_dotted_name_with_several_writers_stays_a_service():
     log_flow["sade.services"][0]["hosts"] = ["nginx-a", "nginx-b"]
     _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
     assert "svc:shop.example.com" in {n["id"] for n in flow["nodes"]}
+
+
+# ---- a spec under another name is only suggested (chapter 2, 11-29) ---------------------------------
+
+def _paths(n, prefix="/api/shop/item"):
+    return [f"{prefix}{i}" for i in range(n)]
+
+
+def test_2_a_spec_under_another_name_is_suggested_not_merged():
+    inv, _ = run(code_inventory=inventory(*(code_api("api", "GET", p) for p in _paths(12))),
+                 spec_uploads=[SpecUpload("shop.example.com", spec({p: {"get": {}} for p in _paths(12)}), None)])
+    spec_service = _service_of(inv, "shop.example.com")
+    assert spec_service is not None and "sade.auto_aliases" not in (_service_of(inv, "api") or {})
+    assert [(s["service"], s["shared_apis"], s["spec_apis"]) for s in spec_service["sade.alias_suggestions"]] == [("api", 12, 12)]
+
+
+def test_2_a_small_spec_is_suggested_and_a_person_s_rule_merges_it():
+    code = inventory(*(code_api("api", "GET", p) for p in _paths(4)))
+    uploads = [SpecUpload("api.example.com", spec({p: {"get": {}} for p in _paths(4)}), None)]
+    inv, _ = run(code_inventory=code, spec_uploads=uploads)
+    assert _service_of(inv, "api.example.com")["sade.alias_suggestions"][0]["service"] == "api"
+    inv, _ = run(code_inventory=code, spec_uploads=uploads,
+                 settings={"service_aliases": [{"alias": "api.example.com", "service": "api"}]})
+    assert _service_of(inv, "api.example.com") is None
+    assert {k.split(":")[0] for k in apis(inv)} == {"api"}
