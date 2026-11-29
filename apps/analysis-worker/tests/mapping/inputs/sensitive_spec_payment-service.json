@@ -1,0 +1,4 @@
+[
+  { "service": "payment-service", "method": "POST", "path": "/payments", "direction": "request", "part": "body", "field_path": ["card", "number"], "status_code": null, "mime_type": "application/json", "labels": ["card_number", "pan"], "field_matched": true },
+  { "service": "payment-service", "method": "POST", "path": "/payments", "direction": "request", "part": "body", "field_path": ["card", "holder"], "status_code": null, "mime_type": "application/json", "labels": ["name"], "field_matched": true }
+]

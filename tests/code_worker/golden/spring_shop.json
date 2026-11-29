@@ -1,0 +1,1605 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "golden-spring_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "API_CONDITIONAL",
+     "at": "/apis/0",
+     "detail": "Activation depends on runtime configuration: @ConditionalOnProperty at order-service/src/main/java/com/shop/order/web/BetaController.java:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/schema/additionalProperties",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/BetaController.java:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/1/body",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:24"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:31"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:38"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/6/fields/responses/0/body/content/0/schema/items",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/BaseCrudController.java:7"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/7/fields/request/parameters/0/schema",
+     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/BaseCrudController.java:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/$defs/ApiResponse_OrderDto/properties/data",
+     "detail": "Source type could not be resolved at common/src/main/java/com/shop/common/ApiResponse.java:6"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/BetaController.java:10"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/OrderController.java:24"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/1/fields/responses/1/headers",
+     "detail": "Response headers are determined dynamically at order-service/src/main/java/com/shop/order/web/OrderController.java:24"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/OrderController.java:31"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/OrderController.java:38"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/6/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/BaseCrudController.java:7"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/spring_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "*",
+    "path": "/beta/ping",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "query",
+        "name": "who",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "object",
+           "additionalProperties": {
+            "state": "unresolved"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+     "line": 10,
+     "handler": "ping",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders/{id:[0-9a-f-]+}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "$ref": "#/$defs/ApiResponse_OrderDto"
+          }
+         }
+        ]
+       }
+      },
+      {
+       "status_code": "404",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 24,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "POST",
+    "path": "/api/v1/orders",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "header",
+        "name": "x-request-id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "$ref": "#/$defs/CreateOrderRequest"
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "201",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 31,
+     "handler": "create",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [],
+      "unresolved": [
+       "call_target_unresolved",
+       "request_fields_partial"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders/search",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "query",
+        "name": "filter",
+        "schema": {
+         "$ref": "#/$defs/OrderSearch"
+        }
+       },
+       {
+        "in": "query",
+        "name": "page",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       {
+        "in": "query",
+        "name": "size",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       {
+        "in": "query",
+        "name": "sort",
+        "schema": {
+         "type": "string"
+        }
+       },
+       {
+        "in": "query",
+        "name": "archived",
+        "schema": {
+         "type": "boolean"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 38,
+     "handler": "search",
+     "access": [
+      {
+       "name": "PreAuthorize",
+       "arguments": [
+        "isAuthenticated()"
+       ],
+       "source": {
+        "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+        "line": 39
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "PreAuthorize",
+        "arguments": [
+         "isAuthenticated()"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 39
+        },
+        "scope": "handler_method",
+        "declared_at": {
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 39
+        }
+       }
+      ]
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "POST",
+    "path": "/api/v1/orders/{id}/attachments",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "content": [
+        {
+         "media_type": "multipart/form-data",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "file": {
+            "type": "string",
+            "format": "binary"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "204",
+       "headers": [],
+       "body": {
+        "state": "absent"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 44,
+     "handler": "attach",
+     "access": [
+      {
+       "name": "PreAuthorize",
+       "arguments": [
+        "hasRole('ADMIN')"
+       ],
+       "source": {
+        "file": "order-service/src/main/java/com/shop/order/web/AdminPost.java",
+        "line": 10
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "PreAuthorize",
+        "arguments": [
+         "hasRole('ADMIN')"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/AdminPost.java",
+         "line": 10
+        },
+        "scope": "handler_method",
+        "declared_at": {
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 44
+        }
+       }
+      ]
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders/legacy/export",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "text/csv",
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 49,
+     "handler": "export",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "array",
+           "items": {
+            "state": "unresolved"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "line": 7,
+     "handler": "list",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "order-api"
+    },
+    "method": "DELETE",
+    "path": "/api/v1/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "state": "unresolved"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "204",
+       "headers": [],
+       "body": {
+        "state": "absent"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "line": 10,
+     "handler": "delete",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "$defs": {
+   "ApiResponse_OrderDto": {
+    "type": "object",
+    "properties": {
+     "success": {
+      "type": "boolean"
+     },
+     "data": {
+      "state": "unresolved"
+     },
+     "message": {
+      "type": "string"
+     }
+    }
+   },
+   "CreateOrderRequest": {
+    "type": "object",
+    "properties": {
+     "customerId": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "lines": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/OrderLine"
+      }
+     },
+     "contactEmail": {
+      "type": "string",
+      "format": "email"
+     },
+     "memo": {
+      "type": "string"
+     }
+    }
+   },
+   "OrderLine": {
+    "type": "object",
+    "properties": {
+     "sku": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "integer"
+     },
+     "unitPrice": {
+      "type": "number"
+     }
+    }
+   },
+   "OrderSearch": {
+    "type": "object",
+    "properties": {
+     "status": {
+      "type": "string"
+     },
+     "keyword": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "active_profiles": {
+   "order-service": {
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "golden-spring_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "CALL_TARGET_UNRESOLVED",
+     "at": "/edges",
+     "detail": "Implementation of OrderService unresolved at order-service/src/main/java/com/shop/order/web/OrderController.java:27"
+    },
+    {
+     "code": "CALL_TARGET_UNRESOLVED",
+     "at": "/edges",
+     "detail": "Implementation of OrderService unresolved at order-service/src/main/java/com/shop/order/web/OrderController.java:34"
+    },
+    {
+     "code": "CALL_TARGET_UNRESOLVED",
+     "at": "/edges",
+     "detail": "Implementation of OrderService unresolved at order-service/src/main/java/com/shop/order/web/OrderController.java:41"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/spring_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_shop"
+  },
+  "nodes": {
+   "service_order_service_order_api": {
+    "kind": "service",
+    "name": "order-api",
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+      "line": 6
+     }
+    ]
+   }
+  },
+  "edges": [],
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "BetaController.ping",
+     "file": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+     "line": 10,
+     "end_line": 11,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "*",
+       "path": "/beta/ping"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "OrderController.get",
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 24,
+     "end_line": 28,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "GET",
+       "path": "/api/v1/orders/{id:[0-9a-f-]+}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "OrderController.create",
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 31,
+     "end_line": 36,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "POST",
+       "path": "/api/v1/orders"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "function": "OrderController.search",
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 38,
+     "end_line": 42,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "GET",
+       "path": "/api/v1/orders/search"
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "function": "OrderController.attach",
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 44,
+     "end_line": 47,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "POST",
+       "path": "/api/v1/orders/{id}/attachments"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "function": "OrderController.export",
+     "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "line": 49,
+     "end_line": 50,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "GET",
+       "path": "/api/v1/orders/legacy/export"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "function": "BaseCrudController.list",
+     "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "line": 7,
+     "end_line": 8,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "GET",
+       "path": "/api/v1/orders"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "function": "BaseCrudController.delete",
+     "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "line": 10,
+     "end_line": 12,
+     "service": "order-api",
+     "entry_apis": [
+      {
+       "service": "order-api",
+       "method": "DELETE",
+       "path": "/api/v1/orders/{id}"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "OpenAPI/order-api.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "order-api",
+   "version": "golden-spring_shop"
+  },
+  "paths": {
+   "/api/v1/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      },
+      "404": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    },
+    "delete": {
+     "responses": {
+      "204": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/v1/orders": {
+    "post": {
+     "responses": {
+      "201": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "header",
+       "name": "x-request-id",
+       "schema": {
+        "type": "string"
+       },
+       "required": false
+      }
+     ],
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateOrderRequest"
+        }
+       }
+      },
+      "required": true
+     }
+    },
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   },
+   "/api/v1/orders/search": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "query",
+       "name": "filter",
+       "schema": {
+        "$ref": "#/components/schemas/OrderSearch"
+       },
+       "required": false
+      },
+      {
+       "in": "query",
+       "name": "page",
+       "schema": {
+        "type": "integer"
+       },
+       "required": false
+      },
+      {
+       "in": "query",
+       "name": "size",
+       "schema": {
+        "type": "integer"
+       },
+       "required": false
+      },
+      {
+       "in": "query",
+       "name": "sort",
+       "schema": {
+        "type": "string"
+       },
+       "required": false
+      },
+      {
+       "in": "query",
+       "name": "archived",
+       "schema": {
+        "type": "boolean"
+       },
+       "required": false
+      }
+     ]
+    }
+   },
+   "/api/v1/orders/{id}/attachments": {
+    "post": {
+     "responses": {
+      "204": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ],
+     "requestBody": {
+      "content": {
+       "multipart/form-data": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "file": {
+           "type": "string",
+           "format": "binary"
+          }
+         }
+        }
+       }
+      },
+      "required": true
+     }
+    }
+   },
+   "/api/v1/orders/legacy/export": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "text/csv": {
+         "schema": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "golden-spring_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "OPENAPI_MAPPING_UNRESOLVED",
+      "at": "/paths",
+      "detail": "Cannot represent Inventory API 0 at order-service/src/main/java/com/shop/order/web/BetaController.java:10 as OpenAPI operation"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/spring_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/spring_shop"
+   }
+  },
+  "components": {
+   "schemas": {
+    "ApiResponse_OrderDto": {
+     "type": "object",
+     "properties": {
+      "success": {
+       "type": "boolean"
+      },
+      "data": {
+       "x-sade-unknown": "unresolved"
+      },
+      "message": {
+       "type": "string"
+      }
+     }
+    },
+    "CreateOrderRequest": {
+     "type": "object",
+     "properties": {
+      "customerId": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "lines": {
+       "type": "array",
+       "items": {
+        "$ref": "#/components/schemas/OrderLine"
+       },
+       "maxItems": 20
+      },
+      "contactEmail": {
+       "type": "string",
+       "format": "email"
+      },
+      "memo": {
+       "type": "string",
+       "minLength": 2,
+       "maxLength": 200
+      }
+     },
+     "required": [
+      "customerId",
+      "lines"
+     ]
+    },
+    "OrderLine": {
+     "type": "object",
+     "properties": {
+      "sku": {
+       "type": "string"
+      },
+      "quantity": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 99
+      },
+      "unitPrice": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "sku"
+     ]
+    },
+    "OrderSearch": {
+     "type": "object",
+     "properties": {
+      "status": {
+       "type": "string"
+      },
+      "keyword": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  "servers": [
+   {
+    "url": "/shop",
+    "description": "Declared in order-service/src/main/resources/application.yml:8"
+   }
+  ]
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/spring_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "de4fc82ecf797d387c55c07d761a8fd679c2411ff6d045f844deef1132277027",
+   "status": "partial",
+   "reasons": [
+    "implicit_parameter_name",
+    "mapping_conditions_unresolved"
+   ],
+   "definitions": [
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#list()",
+     "method": "GET",
+     "path_expression": "/api/v1/orders",
+     "path_parts": [
+      "/api/v1/orders",
+      ""
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:112a143dd41664b8d51864be9ff312f05d81de9912a9151697b37b7f14f3bc6e",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:688823391816c762f062a2008d9211a529fe5d9ef6b3a3ad6525242e6900fbf4",
+      "source:c109ec6c87212e3d19fcd1973be7987ea2aa24777d91a29cc24c0a05720bc170",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#create(com.shop.order.dto.CreateOrderRequest,java.lang.String)",
+     "method": "POST",
+     "path_expression": "/api/v1/orders",
+     "path_parts": [
+      "/api/v1/orders",
+      ""
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [
+       "application/json"
+      ],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:638ec0cabc51012005bc000043f8fa1bb8bb239552071fd9474258b348083396",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:15468881b91bc827ca3e96de119f4c597eb5fa24206d3c643313e5364fe75b76",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.BetaController#ping(java.util.Optional<java.lang.String>)",
+     "method": "*",
+     "path_expression": "/beta/ping",
+     "path_parts": [
+      "/beta",
+      "/ping"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {
+      "unsupported": true
+     },
+     "api_definition_id": "ad1:84ad0dab10eca398124af702afd70b18de457c8631a8ce32283a8ac393bd820d",
+     "request_bindings": [
+      {
+       "location": "query",
+       "name": "who",
+       "java_name": "who",
+       "java_type": "java.util.Optional<java.lang.String>",
+       "required": false,
+       "evidence_ids": [
+        "source:810e7ee3dbd34131229015795827e2c0161f55b83946be03ccdf785d9476a5c2"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:6bdf7ec68f35070fe799eb12d6612d6ccc53c78cd33d510189d0e9fc90883e9a"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#export()",
+     "method": "GET",
+     "path_expression": "/api/v1/orders/legacy/export",
+     "path_parts": [
+      "/api/v1/orders",
+      "/legacy/export"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": [
+       "text/csv"
+      ]
+     },
+     "activation": {},
+     "api_definition_id": "ad1:89941b31016f9170850778a266fc00f46a2a3b36fd8b55da201019507eefef47",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:bbf9a893b1ffb2e5d0adf7a8ab764b979fd8225fe6a3d9aae08eae4f173c1246",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#delete(ID)",
+     "method": "DELETE",
+     "path_expression": "/api/v1/orders/{id}",
+     "path_parts": [
+      "/api/v1/orders",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:ad82875fb14966d2a1775fcbd01324e7eef9ff33cbff58e4b27544c6842a648c",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "ID",
+       "required": true,
+       "evidence_ids": [
+        "source:ade3ee08f16817400696ae6635cd6467af17f50b172e298f156929eb935ec1f5"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:230c2d23c22716841c5e21a427cdbba41d7fc85a6f5689d9c1073c06797fd622",
+      "source:c109ec6c87212e3d19fcd1973be7987ea2aa24777d91a29cc24c0a05720bc170",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#search(com.shop.order.dto.OrderSearch,org.springframework.data.domain.Pageable,boolean)",
+     "method": "GET",
+     "path_expression": "/api/v1/orders/search",
+     "path_parts": [
+      "/api/v1/orders",
+      "/search"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:afbb2f4464f22aff8595eb935924c842e2d7c8773292972da5171fe8817a274b",
+     "request_bindings": [
+      {
+       "location": "query",
+       "name": "archived",
+       "java_name": "archived",
+       "java_type": "boolean",
+       "required": false,
+       "evidence_ids": [
+        "source:f3a9c08710fb25f511dbfb18ba2d2045bb27b872acbcae996b18e5b04a9c792b"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:f0ee17ccf59977b078196b215168b49a4c0aef5509b26ea57a09c8594accb003",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "com.shop.order.web.OrderController#get(java.lang.String)",
+     "method": "GET",
+     "path_expression": "/api/v1/orders/{id:[0-9a-f-]+}",
+     "path_parts": [
+      "/api/v1/orders",
+      "/{id:[0-9a-f-]+}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:ffe4159871ac3aab15ff06d241c226c57c8d7e81882678a5e3ae9f834bbcdcef",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.String",
+       "required": true,
+       "evidence_ids": [
+        "source:21f246e8062e248e4f68f7f778e3a51da75de31a33f47f90647eaf6667675d9c"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:1e6cb3d24b0222d220cacc9547a352194207b7b862fa49a9e93c7a2c33829284",
+      "source:51f9d7945d8a9a5a7f96673679389696c9863a93467248494902230457b6fb7a",
+      "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f"
+     ]
+    }
+   ],
+   "evidence": [
+    {
+     "id": "source:0103bf5db695e9fde639b689bdfef1725765c86fe25de94b83e53ae9beb6fd98",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 44
+     },
+     "state": "unresolved",
+     "reason": "mapping_conditions_unresolved"
+    },
+    {
+     "id": "source:15468881b91bc827ca3e96de119f4c597eb5fa24206d3c643313e5364fe75b76",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 31
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:1e6cb3d24b0222d220cacc9547a352194207b7b862fa49a9e93c7a2c33829284",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 24
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:21f246e8062e248e4f68f7f778e3a51da75de31a33f47f90647eaf6667675d9c",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+     "sha256": "4def7a8fb847c6826bd11cdef3d569526956afaa82ca8ba41ef1deb16a897ffb",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+      "line": 13
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:230c2d23c22716841c5e21a427cdbba41d7fc85a6f5689d9c1073c06797fd622",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "sha256": "9cd9537eb6d2c5218e13d9c8181523cabad4f0914af92f4550658d478b4acde7",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+      "line": 10
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:29c05cfda7f3f94c3db8d9d8b286729e4bf148e0e9786f0888ac24533a4d43c5",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+     "sha256": "4def7a8fb847c6826bd11cdef3d569526956afaa82ca8ba41ef1deb16a897ffb",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+      "line": 8
+     },
+     "state": "unresolved",
+     "reason": "mapping_conditions_unresolved"
+    },
+    {
+     "id": "source:36ac3b71083cc6e677d1a96368a2eeb7ddc76d9e9667ac15ca71996b8791e95f",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+     "sha256": "4def7a8fb847c6826bd11cdef3d569526956afaa82ca8ba41ef1deb16a897ffb",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+      "line": 8
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:51f9d7945d8a9a5a7f96673679389696c9863a93467248494902230457b6fb7a",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+     "sha256": "4def7a8fb847c6826bd11cdef3d569526956afaa82ca8ba41ef1deb16a897ffb",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/api/OrderApi.java",
+      "line": 12
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:688823391816c762f062a2008d9211a529fe5d9ef6b3a3ad6525242e6900fbf4",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "sha256": "9cd9537eb6d2c5218e13d9c8181523cabad4f0914af92f4550658d478b4acde7",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+      "line": 7
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:6bdf7ec68f35070fe799eb12d6612d6ccc53c78cd33d510189d0e9fc90883e9a",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+     "sha256": "1f24f0273668ba52df7372e4e1ed58addf1e4e3a5aeedf265425508c52a3590e",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+      "line": 10
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:810e7ee3dbd34131229015795827e2c0161f55b83946be03ccdf785d9476a5c2",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+     "sha256": "1f24f0273668ba52df7372e4e1ed58addf1e4e3a5aeedf265425508c52a3590e",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/BetaController.java",
+      "line": 11
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:ade3ee08f16817400696ae6635cd6467af17f50b172e298f156929eb935ec1f5",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+     "sha256": "9cd9537eb6d2c5218e13d9c8181523cabad4f0914af92f4550658d478b4acde7",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/BaseCrudController.java",
+      "line": 12
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:bbf9a893b1ffb2e5d0adf7a8ab764b979fd8225fe6a3d9aae08eae4f173c1246",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 49
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:c109ec6c87212e3d19fcd1973be7987ea2aa24777d91a29cc24c0a05720bc170",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 18
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:f0ee17ccf59977b078196b215168b49a4c0aef5509b26ea57a09c8594accb003",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 38
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:f3a9c08710fb25f511dbfb18ba2d2045bb27b872acbcae996b18e5b04a9c792b",
+     "kind": "source",
+     "ref": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+     "sha256": "5ff652c553422875222313ae1a445828f394d46292c2f500f843be4cb53f4222",
+     "locator": {
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 40
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    }
+   ],
+   "artifact_id": "a7f16f8505a36d9089d4958e1eeef6a8398a2221645d8eca63c7cb933fafb652",
+   "scan_id": "golden-spring_shop"
+  }
+ }
+}

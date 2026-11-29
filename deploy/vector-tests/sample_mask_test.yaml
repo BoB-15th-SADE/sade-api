@@ -1,0 +1,407 @@
+# Unit tests for what the syslog/Kafka preview sends to backend (stream_source.sample_vrl): sensitive values are
+# hidden inside vector, before the samples leave it. Run from the repository root:
+#   docker run --rm -e CLICKHOUSE_DB=t -e CLICKHOUSE_USER=t -e CLICKHOUSE_PASSWORD=t \
+#     -v <repository>/deploy:/deploy:ro timberio/vector:0.43.1-alpine \
+#     test --config-dir /deploy/vector /deploy/vector-tests/sample_mask_test.yaml
+# kafka_sample_check is what backend writes as transforms/kafka_sample.yaml (stream_source.sample_vrl("kafka")).
+# apps/backend/tests/test_stream_period.py fails when this copy and the generated transform differ.
+# All values are made up.
+transforms:
+  kafka_sample_check:
+    type: remap
+    inputs: []
+    source: |
+      env = {"topic": .topic, "partition": .partition, "offset": .offset}
+      msg = strip_whitespace(to_string(.message) ?? "")
+      b = null
+      b_j, b_jerr = parse_json(msg)
+      if b_jerr == null && is_object(b_j) {
+        b = b_j
+      } else {
+        b_a, b_aerr = parse_regex(msg, r'^(?P<client>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<agent>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
+        if b_aerr == null {
+          b = {"@timestamp": b_a.time, "request": b_a.request, "http.response.status_code": b_a.status,
+                 "client.ip": b_a.client}
+          if b_a.user != "-" { b.remote_user = b_a.user }
+          if b_a.size != "-" { b.body_bytes_sent = b_a.size }
+          if is_string(b_a.referer) && b_a.referer != "-" { b.http_referer = b_a.referer }
+          if is_string(b_a.agent) && b_a.agent != "-" { b.http_user_agent = b_a.agent }
+          b_extra = 0
+          b_pos = 0
+          b_toks = parse_regex_all(strip_whitespace(to_string(b_a.rest)), r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:"(?P<kq>[^"]*)"|(?P<kv>\S*)))|(?:"(?P<q>[^"]*)")|(?P<w>\S+)') ?? []
+          for_each(b_toks) -> |_b_i, b_m| {
+            if is_string(b_m.k) {
+              b_v = b_m.kq
+              if b_v == null { b_v = b_m.kv }
+              if is_string(b_v) && b_v != "-" && b_v != "" {
+                b_key = if b_m.k == "host" { "http_host" } else { string!(b_m.k) }
+                b = set!(b, [b_key], b_v)
+              }
+            } else {
+              b_quoted = is_string(b_m.q)
+              b_v = if b_quoted { b_m.q } else { b_m.w }
+              if is_string(b_v) && b_v != "-" && b_v != "" {
+                b_s = string!(b_v)
+                b_name = ""
+                if b_quoted && b_pos == 0 && match(b_s, r'^[0-9A-Fa-f.:]+(?:\s*,\s*[0-9A-Fa-f.:]+)*$') {
+                  b_name = "http_x_forwarded_for"
+                } else if match(b_s, r'^\d+\.\d+$') && !exists(b.request_time) {
+                  b_name = "request_time"
+                } else if match(b_s, r'^[A-Za-z0-9._-]+:\d+(?:\s*[,:]\s*[A-Za-z0-9._-]+:\d+)*$') && !exists(b.upstream_addr) {
+                  b_name = "upstream_addr"
+                } else {
+                  b_extra = b_extra + 1
+                  b_name = "extra_" + to_string(b_extra)
+                }
+                b = set!(b, [b_name], b_s)
+              }
+              b_pos = b_pos + 1
+            }
+          }
+        }
+      }
+      fmt = "unparsed"
+      fj, fjerr = parse_json(msg)
+      if fjerr == null && is_object(fj) { fmt = "json" } else if is_object(b) {
+        fmt = "access log"
+      }
+      line = msg
+      if is_object(b) {
+        inner = get(b, ["message"]) ?? null
+        if !is_string(inner) { inner = get(b, ["log"]) ?? null }
+        if is_string(inner) {
+          s2 = strip_whitespace(string!(inner))
+          ib = null
+          ib_j, ib_jerr = parse_json(s2)
+          if ib_jerr == null && is_object(ib_j) {
+            ib = ib_j
+          } else {
+            ib_a, ib_aerr = parse_regex(s2, r'^(?P<client>\S+) \S+ (?P<user>\S+) \[(?P<time>[^\]]+)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d{3}) (?P<size>\S+)(?: "(?P<referer>(?:[^"\\]|\\.)*)" "(?P<agent>(?:[^"\\]|\\.)*)")?(?P<rest>.*)$')
+            if ib_aerr == null {
+              ib = {"@timestamp": ib_a.time, "request": ib_a.request, "http.response.status_code": ib_a.status,
+                     "client.ip": ib_a.client}
+              if ib_a.user != "-" { ib.remote_user = ib_a.user }
+              if ib_a.size != "-" { ib.body_bytes_sent = ib_a.size }
+              if is_string(ib_a.referer) && ib_a.referer != "-" { ib.http_referer = ib_a.referer }
+              if is_string(ib_a.agent) && ib_a.agent != "-" { ib.http_user_agent = ib_a.agent }
+              ib_extra = 0
+              ib_pos = 0
+              ib_toks = parse_regex_all(strip_whitespace(to_string(ib_a.rest)), r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:"(?P<kq>[^"]*)"|(?P<kv>\S*)))|(?:"(?P<q>[^"]*)")|(?P<w>\S+)') ?? []
+              for_each(ib_toks) -> |_ib_i, ib_m| {
+                if is_string(ib_m.k) {
+                  ib_v = ib_m.kq
+                  if ib_v == null { ib_v = ib_m.kv }
+                  if is_string(ib_v) && ib_v != "-" && ib_v != "" {
+                    ib_key = if ib_m.k == "host" { "http_host" } else { string!(ib_m.k) }
+                    ib = set!(ib, [ib_key], ib_v)
+                  }
+                } else {
+                  ib_quoted = is_string(ib_m.q)
+                  ib_v = if ib_quoted { ib_m.q } else { ib_m.w }
+                  if is_string(ib_v) && ib_v != "-" && ib_v != "" {
+                    ib_s = string!(ib_v)
+                    ib_name = ""
+                    if ib_quoted && ib_pos == 0 && match(ib_s, r'^[0-9A-Fa-f.:]+(?:\s*,\s*[0-9A-Fa-f.:]+)*$') {
+                      ib_name = "http_x_forwarded_for"
+                    } else if match(ib_s, r'^\d+\.\d+$') && !exists(ib.request_time) {
+                      ib_name = "request_time"
+                    } else if match(ib_s, r'^[A-Za-z0-9._-]+:\d+(?:\s*[,:]\s*[A-Za-z0-9._-]+:\d+)*$') && !exists(ib.upstream_addr) {
+                      ib_name = "upstream_addr"
+                    } else {
+                      ib_extra = ib_extra + 1
+                      ib_name = "extra_" + to_string(ib_extra)
+                    }
+                    ib = set!(ib, [ib_name], ib_s)
+                  }
+                  ib_pos = ib_pos + 1
+                }
+              }
+            }
+          }
+          if is_object(ib) {
+            b = merge(object!(b), object!(ib))
+            line = s2
+          }
+        }
+      }
+      if line != msg { fmt = fmt + " (message)" }
+      out = {"format": fmt, "envelope": compact(env)}
+      if is_object(b) {
+        safe = {}
+        for_each(flatten(object!(b))) -> |k, v| {
+          val = v
+          if match(downcase(k), r'body|token|authorization|cookie|passw|secret|credential|private[-_]?key|api[-_]?key|sessionid|(?:^|[._-])session(?:[-_]?id)?$|e-?mail|phone|mobile|credit[-_]?card|card[-_]?(?:no|num)|(?:^|[^a-z])card|(?:^|[^a-z])ssn(?:[^a-z]|$)|jumin|(?:^|[^a-z])rrn(?:[^a-z]|$)') {
+            val = "<masked>"
+          } else if is_string(v) {
+            val = redact(string!(v), filters: [r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*', r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+', r'(?i)[A-Za-z0-9_.-]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\s*[=:]\s*[^\s&,;\x22]+', r'(?i)\x22[^\x22]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\x22\s*:\s*(?:\x22[^\x22]*\x22|-?[0-9][0-9.]*)', r'(?i)\x22(?:name|key|header|field)\x22\s*:\s*\x22[^\x22]*(?:authorization|cookie|token|secret|passw|api[_-]?key|credential)[^\x22]*\x22\s*,\s*\x22(?:value|val|v)\x22\s*:\s*\x22[^\x22]*\x22', r'(?i)\b(?:set-)?cookie\s*:\s*[^\n]+', r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', r'\b[3-6]\d{3}(?:[ -]?\d{4}){3}\b', r'\b3[47]\d{2}[ -]?\d{6}[ -]?\d{5}\b', r'\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b', r'\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}\b'])
+            if strlen(val) > 120 { val = slice!(val, 0, 120) + "…" }
+          } else if is_array(v) || is_object(v) {
+            val = redact(encode_json(v), filters: [r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*', r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+', r'(?i)[A-Za-z0-9_.-]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\s*[=:]\s*[^\s&,;\x22]+', r'(?i)\x22[^\x22]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\x22\s*:\s*(?:\x22[^\x22]*\x22|-?[0-9][0-9.]*)', r'(?i)\x22(?:name|key|header|field)\x22\s*:\s*\x22[^\x22]*(?:authorization|cookie|token|secret|passw|api[_-]?key|credential)[^\x22]*\x22\s*,\s*\x22(?:value|val|v)\x22\s*:\s*\x22[^\x22]*\x22', r'(?i)\b(?:set-)?cookie\s*:\s*[^\n]+', r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', r'\b[3-6]\d{3}(?:[ -]?\d{4}){3}\b', r'\b3[47]\d{2}[ -]?\d{6}[ -]?\d{5}\b', r'\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b', r'\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}\b'])
+            if strlen(val) > 120 { val = slice!(val, 0, 120) + "…" }
+          } else if is_integer(v) || is_float(v) {
+            s = to_string(v) ?? ""
+            if redact(s, filters: [r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*', r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+', r'(?i)[A-Za-z0-9_.-]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\s*[=:]\s*[^\s&,;\x22]+', r'(?i)\x22[^\x22]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\x22\s*:\s*(?:\x22[^\x22]*\x22|-?[0-9][0-9.]*)', r'(?i)\x22(?:name|key|header|field)\x22\s*:\s*\x22[^\x22]*(?:authorization|cookie|token|secret|passw|api[_-]?key|credential)[^\x22]*\x22\s*,\s*\x22(?:value|val|v)\x22\s*:\s*\x22[^\x22]*\x22', r'(?i)\b(?:set-)?cookie\s*:\s*[^\n]+', r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', r'\b[3-6]\d{3}(?:[ -]?\d{4}){3}\b', r'\b3[47]\d{2}[ -]?\d{6}[ -]?\d{5}\b', r'\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b', r'\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}\b']) != s { val = "[REDACTED]" }
+          }
+          safe = set!(safe, [k], val)
+        }
+        out.fields = safe
+      } else {
+        text = redact(msg, filters: [r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*', r'(?i)\b(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]+', r'(?i)[A-Za-z0-9_.-]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\s*[=:]\s*[^\s&,;\x22]+', r'(?i)\x22[^\x22]*(?:token|passw(?:or)?d|pwd|secret|credentials?|(?:api|secret|private|access)[_-]?key|session(?:id)?|authorization|auth[_-]?(?:token|key))\x22\s*:\s*(?:\x22[^\x22]*\x22|-?[0-9][0-9.]*)', r'(?i)\x22(?:name|key|header|field)\x22\s*:\s*\x22[^\x22]*(?:authorization|cookie|token|secret|passw|api[_-]?key|credential)[^\x22]*\x22\s*,\s*\x22(?:value|val|v)\x22\s*:\s*\x22[^\x22]*\x22', r'(?i)\b(?:set-)?cookie\s*:\s*[^\n]+', r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', r'\b[3-6]\d{3}(?:[ -]?\d{4}){3}\b', r'\b3[47]\d{2}[ -]?\d{6}[ -]?\d{5}\b', r'\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b', r'\b\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}\b'])
+        out.text = if strlen(text) > 160 { slice!(text, 0, 160) + "…" } else { text }
+      }
+      . = out
+
+tests:
+  - name: sensitive keys are masked and sensitive values are redacted
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .topic = "app-logs"
+          .partition = 0
+          .offset = 7
+          .message = encode_json({"url.path": "/orders/1", "token": "abc123", "headers": {"Authorization": "Bearer abc.def.ghi"},
+            "user": "kim.test@example.test", "note": "signed eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl ok",
+            "req_body": "{\"pw\": \"x\"}", "status": 200})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.format, "json")
+              assert_eq!(get!(.fields, ["url.path"]), "/orders/1")
+              assert_eq!(.fields.token, "<masked>")
+              assert_eq!(get!(.fields, ["headers.Authorization"]), "<masked>")
+              assert_eq!(.fields.req_body, "<masked>")
+              assert_eq!(.fields.user, "[REDACTED]")
+              assert_eq!(.fields.note, "signed [REDACTED] ok")
+              assert_eq!(.fields.status, 200)
+  - name: IDs and times made only of digits are not taken for card or resident numbers
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"spanId": "0000000000000009", "ts": "1794013740000", "orderNo": "2026110800001234",
+            "card": "x", "paid_with": "4111-1111-1111-1111", "amex": "3782 822463 10005", "idno": "900101-1234567"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.fields.spanId, "0000000000000009")
+              assert_eq!(.fields.ts, "1794013740000")
+              assert_eq!(.fields.orderNo, "2026110800001234")
+              assert_eq!(.fields.card, "<masked>")
+              assert_eq!(.fields.paid_with, "[REDACTED]")
+              assert_eq!(.fields.amex, "[REDACTED]")
+              assert_eq!(.fields.idno, "[REDACTED]")
+  - name: an unparsed message is redacted before it is cut
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "login failed password=hunter2 user kim.test@example.test card 4111 1111 1111 1111 phone 010-1234-5678 rrn 900101-1234567"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.format, "unparsed")
+              t = string!(.text)
+              assert!(!contains(t, "hunter2"))
+              assert!(!contains(t, "example.test"))
+              assert!(!contains(t, "4111"))
+              assert!(!contains(t, "010-1234"))
+              assert!(!contains(t, "1234567"))
+              assert!(contains(t, "login failed"))
+  - name: a token at the 120 character cut leaves no piece behind
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"msg": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Bearer zzSECRETzzSECRETzz", "plain": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert!(!contains(string!(.fields.msg), "zzSECRET"))
+              assert_eq!(strlen(string!(.fields.plain)), 121)
+  - name: strings inside a list are redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "{\"emails\": [\"kim.test@example.test\"], \"tags\": [\"Bearer zzLEAKzz\"]}"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK") && !contains(s, "example.test") && !contains(s, "4111111111111111"), message: s)
+  - name: a header list of name and value objects is redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "{\"headers\": [{\"name\": \"Authorization\", \"value\": \"Bearer zzLEAKzz\"}]}"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK") && !contains(s, "example.test") && !contains(s, "4111111111111111"), message: s)
+  - name: a card number written as a number is redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "{\"paid\": 4111111111111111}"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK") && !contains(s, "example.test") && !contains(s, "4111111111111111"), message: s)
+  - name: access_token, id_token and refresh_token in a query are redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "{\"url.path\": \"/cb?access_token=zzLEAKzz&id_token=zzLEAK2zz&refresh_token=zzLEAK3zz\"}"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK") && !contains(s, "example.test") && !contains(s, "4111111111111111"), message: s)
+  - name: session cookies are redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "{\"note\": \"Cookie: JSESSIONID=zzLEAKzz; SESSION=zzLEAK2zz\"}"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK") && !contains(s, "example.test") && !contains(s, "4111111111111111"), message: s)
+  - name: JSON secrets inside an unparsed message are redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "payload {\"token\":\"zzLEAKzz\",\"password\" : \"zzLEAK2zz\"} done"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK"), message: s)
+  - name: a token in an unparsed request line is redacted (QA)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "GET /cb?access_token=zzLEAKzz HTTP/1.1 400"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK"), message: s)
+  - name: ordinary fields of a company log stay as they are
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"ts": 1794013740000, "appName": "cart", "httpMethod": "GET", "requestUri": "/api/carts/1009?page=1&sort=desc",
+            "statusCode": 200, "remoteAddr": "10.20.0.7", "xForwardedFor": "203.0.113.30, 10.20.0.2", "traceId": "c1110700090000000000000000000000",
+            "spanId": "0000000000000009", "req": {"id": "c1-1107-9"}, "path": "/oauth/authorize?client_id=web&state=x1", "duration_ms": 12.5,
+            "time": "2026-11-07T10:09:00+09:00"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.fields.ts, 1794013740000)
+              assert_eq!(.fields.requestUri, "/api/carts/1009?page=1&sort=desc")
+              assert_eq!(.fields.statusCode, 200)
+              assert_eq!(.fields.xForwardedFor, "203.0.113.30, 10.20.0.2")
+              assert_eq!(.fields.traceId, "c1110700090000000000000000000000")
+              assert_eq!(.fields.spanId, "0000000000000009")
+              assert_eq!(get!(.fields, ["req.id"]), "c1-1107-9")
+              assert_eq!(.fields.path, "/oauth/authorize?client_id=web&state=x1")
+              assert_eq!(.fields.duration_ms, 12.5)
+              assert_eq!(.fields.time, "2026-11-07T10:09:00+09:00")
+  - name: private keys, credentials, key and val header lists and number tokens are redacted (review)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"privateKey": "zzLEAK1zz", "credentials": "zzLEAK2zz",
+            "headers": [{"key": "X-Api-Key", "val": "zzLEAK3zz"}], "note": "x"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "LEAK"), message: s)
+              assert_eq!(.fields.privateKey, "<masked>")
+              assert_eq!(.fields.credentials, "<masked>")
+  - name: a number token inside an unparsed message is redacted (review)
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = "payload {\"token\": 98765432123, \"privateKey\": \"zzLEAKzz\"} done"
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              s = encode_json(.)
+              assert!(!contains(s, "98765432123") && !contains(s, "LEAK"), message: s)
+  - name: author, Authentication, sessionCount, className and discard are not hidden
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"author": "kim", "sessionCount": 3, "className": "OrderController", "discard": "no",
+            "currNum": "7", "msg": "author=kim Authentication: success sessionCount=3"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.fields.author, "kim")
+              assert_eq!(.fields.sessionCount, 3)
+              assert_eq!(.fields.className, "OrderController")
+              assert_eq!(.fields.discard, "no")
+              assert_eq!(.fields.currNum, "7")
+              assert_eq!(.fields.msg, "author=kim Authentication: success sessionCount=3")
+  - name: session IDs and card numbers under clear names are still hidden
+    inputs:
+      - insert_at: kafka_sample_check
+        type: vrl
+        source: |
+          .message = encode_json({"sessionId": "zzLEAKzz", "user": {"session": "zzLEAK2zz"}, "cardNo": "1", "paid_card": "2", "creditCard": "3"})
+    outputs:
+      - extract_from: kafka_sample_check
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.fields.sessionId, "<masked>")
+              assert_eq!(get!(.fields, ["user.session"]), "<masked>")
+              assert_eq!(.fields.cardNo, "<masked>")
+              assert_eq!(.fields.paid_card, "<masked>")
+              assert_eq!(.fields.creditCard, "<masked>")

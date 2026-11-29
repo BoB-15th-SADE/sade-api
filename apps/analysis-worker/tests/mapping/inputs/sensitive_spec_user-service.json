@@ -1,0 +1,3 @@
+[
+  { "service": "user-service", "method": "GET", "path": "/users/{userId}", "direction": "response", "part": "body", "field_path": ["phone"], "status_code": "200", "mime_type": "application/json", "labels": ["phone"], "field_matched": true }
+]

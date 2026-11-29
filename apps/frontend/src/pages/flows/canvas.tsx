@@ -94,20 +94,22 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
   const role = v.role;
   const strong = data.selected || data.focus;
   const border = data.lit && data.tone === 'attack' ? ATTACK : data.lit || strong ? 'var(--primary)' : '#b9c0c4';
-  const name = v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})` : nodeLabel(v.node, t);
+  const name = v.unresolvedDatabase ? t('Unresolved database')
+    : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})` : nodeLabel(v.node, t);
   const publicMark = v.node.type !== 'clients' && v.exposed;
   const kicker = kickerText(kickerOf(v.node), t);
   return (
     <div
       className={cn(
         'relative flex items-center rounded-lg border bg-card transition-opacity',
-        role === 'external' && 'border-dashed',
+        (role === 'external' || v.unresolvedDatabase) && 'border-dashed',
         data.dim && 'opacity-25',
         strong && 'ring-4 ring-primary-soft',
         data.sameServer && 'outline-2 outline-offset-[3px] outline-primary outline-dashed',
       )}
       style={{ width: data.width, height: CARD.height, paddingInline: CARD.padX, gap: CARD.gap, borderColor: border }}
       data-node={v.id}
+      data-unresolved-database={v.unresolvedDatabase ? '' : undefined}
     >
       {/* ELK draws the line routes; handles only anchor them for React Flow. */}
       <Handle type="target" position={Position.Left} className={hiddenHandle} isConnectable={false} />
@@ -166,7 +168,8 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
         markerEnd={markerEnd}
         markerStart={markerStart}
         interactionWidth={14}
-        style={{ stroke: data.color, strokeWidth: look.width + (strong ? 0.75 : 0), opacity: data.dim ? 0.12 : 0.9 }}
+        style={{ stroke: data.color, strokeWidth: look.width + (strong ? 0.75 : 0), opacity: data.dim ? 0.12 : 0.9,
+          strokeDasharray: data.line.unresolvedDatabase ? '4 4' : undefined }}
       />
       {at && (
         <EdgeLabelRenderer>
@@ -479,7 +482,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
         type: 'line',
         // Lit lines go over the others, so a lit line inside a bundle shows whole.
         zIndex: lit ? 2 : 1,
-        data: { line: l, look, color, points, showCount: countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
+        data: { line: l, look, color, points, showCount: !l.unresolvedDatabase && countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
         markerEnd: marker,
         ...(l.both ? { markerStart: marker } : {}),
       }];

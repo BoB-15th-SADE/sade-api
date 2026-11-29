@@ -1,0 +1,888 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sade:api-priority:v1",
+  "title": "SADE run-pinned API management priority v1",
+  "type": "object",
+  "properties": {
+    "grade": {
+      "enum": [
+        "P1",
+        "P2",
+        "P3",
+        "P4",
+        null
+      ]
+    },
+    "status": {
+      "enum": [
+        "evaluated",
+        "provisional",
+        "unassessed"
+      ]
+    },
+    "provisional": {
+      "type": "boolean"
+    },
+    "rule_version": {
+      "enum": [
+        "api-priority-v1",
+        null
+      ]
+    },
+    "evidence_version": {
+      "enum": [
+        "priority-evidence-v1",
+        null
+      ]
+    },
+    "matched_rules": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "P1_EXTERNAL_HTTP_SENSITIVE",
+          "P1_URL_LONG_CREDENTIAL",
+          "P2_SENSITIVE_EXTERNAL",
+          "P2_URL_CREDENTIAL",
+          "P2_PUBLIC_ANON_WRITE",
+          "P2_AUTH_CONFLICT",
+          "P3_SENSITIVE",
+          "P3_EXTERNAL",
+          "P3_AUTH_CONFLICT",
+          "P3_MAINTENANCE",
+          "P4_EVALUATED_NEGATIVE"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "signals": {
+      "type": "object",
+      "properties": {
+        "S": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "E": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "H": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "U": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "M": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "O": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "D": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "S",
+        "E",
+        "H",
+        "U",
+        "M",
+        "O",
+        "D"
+      ],
+      "additionalProperties": false
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "public_access": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "anonymous_allowed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "W": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "T": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "F": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "public_access",
+        "anonymous_allowed",
+        "W",
+        "T",
+        "F"
+      ],
+      "additionalProperties": false
+    },
+    "quality": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "unknown"
+          ]
+        },
+        "code_spec_comparison": {
+          "enum": [
+            "comparable",
+            "not_comparable",
+            "unknown"
+          ]
+        },
+        "sources": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "enum": [
+                "complete",
+                "partial",
+                "failed",
+                "not_available",
+                "unsupported",
+                "unknown"
+              ]
+            },
+            "spec": {
+              "enum": [
+                "complete",
+                "partial",
+                "failed",
+                "not_available",
+                "unsupported",
+                "unknown"
+              ]
+            },
+            "log": {
+              "enum": [
+                "complete",
+                "partial",
+                "failed",
+                "not_available",
+                "unsupported",
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "spec",
+            "log"
+          ],
+          "additionalProperties": false
+        },
+        "input_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "settings_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log_window": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        },
+        "classifier_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "status",
+        "code_spec_comparison",
+        "sources",
+        "input_refs",
+        "settings_version",
+        "log_window",
+        "classifier_versions"
+      ],
+      "additionalProperties": false
+    },
+    "missing_inputs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "S",
+                "E",
+                "H",
+                "U",
+                "M",
+                "O",
+                "D",
+                "public_access",
+                "anonymous_allowed",
+                "W",
+                "T",
+                "F"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "code",
+          "signals",
+          "evidence_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "signal": {
+            "enum": [
+              "S",
+              "E",
+              "H",
+              "U",
+              "M",
+              "O",
+              "D",
+              "public_access",
+              "anonymous_allowed",
+              "W",
+              "T",
+              "F"
+            ]
+          },
+          "value": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "source": {
+            "enum": [
+              "code",
+              "spec",
+              "log",
+              "mapping"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "declaration",
+              "observation",
+              "inference"
+            ]
+          },
+          "input_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pointer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "api_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "window": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "point": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "external_http",
+                      "service_http",
+                      "unknown"
+                    ]
+                  },
+                  "direction": {
+                    "enum": [
+                      "request",
+                      "response",
+                      "unknown"
+                    ]
+                  },
+                  "scheme": {
+                    "enum": [
+                      "http",
+                      "https",
+                      "unknown"
+                    ]
+                  },
+                  "scheme_basis": {
+                    "enum": [
+                      "observed",
+                      "trusted_forwarded",
+                      "declared",
+                      "unknown"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "direction",
+                  "scheme",
+                  "scheme_basis"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "event_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "trace_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "span_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "request_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "event_id",
+                  "trace_id",
+                  "span_id",
+                  "request_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location": {
+            "enum": [
+              "path",
+              "query",
+              "header",
+              "cookie",
+              "body",
+              null
+            ]
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "credential_kind": {
+            "enum": [
+              "password",
+              "long_lived",
+              "short_lived",
+              "unknown",
+              "not_credential",
+              null
+            ]
+          },
+          "value_present": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "context_confirmed": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "signal",
+          "value",
+          "source",
+          "kind",
+          "input_ref",
+          "pointer",
+          "api_key",
+          "window",
+          "point",
+          "request",
+          "type_id",
+          "location",
+          "code",
+          "credential_kind",
+          "value_present",
+          "context_confirmed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reference": {
+      "type": "object",
+      "properties": {
+        "calls": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "first_found_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_called_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "calls",
+        "first_found_at",
+        "last_called_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "grade",
+    "status",
+    "provisional",
+    "rule_version",
+    "evidence_version",
+    "matched_rules",
+    "signals",
+    "context",
+    "quality",
+    "missing_inputs",
+    "reasons",
+    "evidence",
+    "reference"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "unassessed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "grade": {
+            "type": "null"
+          },
+          "provisional": {
+            "const": false
+          },
+          "matched_rules": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "provisional"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "grade": {
+            "enum": [
+              "P2",
+              "P3"
+            ]
+          },
+          "provisional": {
+            "const": true
+          },
+          "matched_rules": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "evaluated"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "grade": {
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              "P4"
+            ]
+          },
+          "provisional": {
+            "const": false
+          },
+          "matched_rules": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule_version": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "unassessed"
+          },
+          "evidence_version": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "U": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "S": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "O": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "S": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "M": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "signals": {
+            "properties": {
+              "E": {
+                "const": true
+              }
+            }
+          },
+          "context": {
+            "properties": {
+              "public_access": {
+                "const": true
+              },
+              "anonymous_allowed": {
+                "const": true
+              },
+              "W": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule_version": {
+            "const": "api-priority-v1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence_version": {
+            "const": "priority-evidence-v1"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "const": "P1"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "matched_rules": {
+            "items": {
+              "type": "string",
+              "pattern": "^P1_"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "const": "P2"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "matched_rules": {
+            "items": {
+              "type": "string",
+              "pattern": "^P2_"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "const": "P3"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "matched_rules": {
+            "items": {
+              "type": "string",
+              "pattern": "^P3_"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "grade": {
+            "const": "P4"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "matched_rules": {
+            "items": {
+              "type": "string",
+              "pattern": "^P4_"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

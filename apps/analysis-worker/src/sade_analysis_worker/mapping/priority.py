@@ -6,7 +6,6 @@ canonical mapper's source references and never correlates independent events.
 from copy import deepcopy
 from functools import lru_cache
 from itertools import product
-import ipaddress
 from pathlib import PurePosixPath
 import re
 
@@ -107,9 +106,29 @@ def _location_ok(value):
 def code_anonymous(ref):
     """Interpret supported local declaration families; other scopes never cancel protection."""
     inventory = ref.inputs.code_inventory or {}
-    if (inventory.get("scan") or {}).get("status") not in ("completed", "complete", "done", "success"):
+    scan = inventory.get("scan") or {}
+    complete = scan.get("status") in ("completed", "complete", "done", "success")
+    code = ref.api.get("code") or {}
+    if evidence := code.get("auth_evidence"):
+        issues = scan.get("issues") or []
+        if not complete and not (scan.get("status") == "partial" and issues and all(
+            issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED") for issue in issues
+        )):
+            return None
+        mode = evidence.get("mode")
+        checks = [check for check in evidence.get("checks") or [] if _location_ok(check)]
+        declarations = [item for item in evidence.get("declarations") or [] if _location_ok(item.get("source"))]
+        if mode == "required" and any(check.get("kind") in ("401", "403") for check in checks):
+            return False
+        if declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
+            if mode == "anonymous" and not checks:
+                return True
+            if mode == "optional" and any(check.get("kind") == "credential_read" for check in checks):
+                return True
         return None
-    data = (ref.api.get("code") or {}).get("access_declarations") or {}
+    if not complete:
+        return None
+    data = code.get("access_declarations") or {}
     if data.get("schema_version") != "code-access-declarations-v1" or not data.get("items"):
         return None
     families, uncertain = {}, False
@@ -237,11 +256,13 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
             if quality.get(key):
                 versions.add(str(quality[key]))
         anonymous = code_anonymous(ref)
-        if (ref.api.get("code") or {}).get("access_declarations"):
-            versions.add("code-access-declarations-v1")
+        code = ref.api.get("code") or {}
+        auth_key = "auth_evidence" if code.get("auth_evidence") else "access_declarations"
+        if code.get(auth_key):
+            versions.add("fastify-auth-evidence-v1" if auth_key == "auth_evidence" else "code-access-declarations-v1")
         auth_code.append(anonymous)
-        add("anonymous_allowed", anonymous, "code", "declaration", ref_id,
-            f"/apis/{ref.index}/code/access_declarations" if "access_declarations" in (ref.api.get("code") or {}) else None,
+        add("anonymous_allowed", anonymous, "code", "inference" if auth_key == "auth_evidence" else "declaration", ref_id,
+            f"/apis/{ref.index}/code/{auth_key}" if auth_key in code else None,
             "CODE_AUTH_DECLARATION")
         if entry.method in ("PUT", "PATCH", "DELETE"):
             add("W", True, "code", "declaration", ref_id, f"/apis/{ref.index}/method", "DECLARED_MUTATION_METHOD")
@@ -330,7 +351,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
         add("D", bool(mismatch) or api["sade.status"] in ("shadow", "not_in_spec"), "mapping", "inference", None,
             "/sade.mismatch", "MAINTENANCE_COMPARISON")
 
-    log_values = {k: [] for k in ("S", "U", "T", "O", "E", "public_access")}
+    log_values = {k: [] for k in ("S", "U", "T", "O")}
     log_states = []
     for row, ambiguous in entry.priority_logs:
         ref_id = inputs.log_input_ref or "log:" + str((inputs.log_inventory or {}).get("sade.job_id") or "unknown")
@@ -398,40 +419,6 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
             # Existing typed log labels are positive S evidence, never proof of O or a negative.
             if row.get("sade.sensitive_labels"):
                 add("S", True, "log", "observation", ref_id, prefix + "/sade.sensitive_labels", "LOG_TYPED_SENSITIVE_LABEL")
-        ips = row.get("sade.client_ips") or {}
-        all_ips = ips.get("all_ips")
-        if inputs.settings_version is not None and (all_ips is not None or ips.get("ips")):
-            for cidr in list(inputs.settings.get("internal_networks") or []) + [item["cidr"] for item in inputs.settings.get("partner_ips") or []]:
-                ipaddress.ip_network(cidr, strict=False)
-        if all_ips is not None and inputs.settings_version is not None:
-            if not isinstance(all_ips, list) or any(not isinstance(ip, str) or "%" in ip or str(ipaddress.ip_address(ip)) != ip for ip in all_ips):
-                raise ValueError("Invalid full priority client IP provenance")
-            if type(ips.get("all_ips_complete")) is not bool or type(ips.get("unattributed_count")) is not int or ips["unattributed_count"] < 0:
-                raise ValueError("Invalid full priority client IP coverage")
-            scopes = [exposure.classify([ip]) for ip in all_ips]
-            complete = ips["all_ips_complete"] and ips["unattributed_count"] == 0 and bool(all_ips) and summary is not None and summary["event_count"] > 0
-            for key, positive in (("E", any(s in ("public", "partner") for s in scopes)),
-                                  ("public_access", "public" in scopes)):
-                value = True if positive else False if complete else None
-                log_values[key].append(value)
-                add(key, value, "log", "observation", ref_id, prefix + "/sade.client_ips/all_ips", "FULL_API_CLIENT_IP_SCOPE")
-        else:
-            # A per-API preview may prove a positive; it can never exclude unseen external/Public access.
-            preview_scope = []
-            if inputs.settings_version is not None:
-                for value in ips.get("ips") or []:
-                    try:
-                        address = ipaddress.ip_address(value)
-                        if getattr(address, "scope_id", None) is None:
-                            preview_scope.append(exposure.classify([str(address)]))
-                    except (ValueError, TypeError):
-                        continue
-            for key, positive in (("E", any(scope in ("public", "partner") for scope in preview_scope)),
-                                  ("public_access", "public" in preview_scope)):
-                value = True if positive else None
-                log_values[key].append(value)
-                if positive:
-                    add(key, True, "log", "observation", ref_id, prefix + "/sade.client_ips/ips", "API_IP_PREVIEW_POSITIVE_ONLY")
     if log_states:
         sources["log"] = "complete" if all(state == "complete" for state in log_states) else "unsupported" if all(state == "unsupported" for state in log_states) else "partial" if any(state in ("complete", "partial") for state in log_states) else "unknown"
     for key, values in log_values.items():
@@ -443,15 +430,21 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
         context[key] = tri_or(contributions[key])
     if signals["S"] is False:
         signals["U"] = False
-    # A supported configuration path is positive reachability, never a negative from missing routes.
-    if api.get("sade.reachable") is True and set(api.get("sade.exposure_from") or []) & {"code_route", "settings_gateway", "spec_servers"}:
-        add("E", True, "mapping", "declaration", None, "/sade.exposure_from", "CONFIGURED_EXTERNAL_ROUTE")
+    # Use the same scoped decision as the Inventory, without reinterpreting
+    # candidate routes, service-level counts, or legacy IP previews.
+    scope = api.get("sade.access_scope")
+    if scope in ("public", "partner"):
+        for proof in api.get("sade.access_scope_evidence", []):
+            if proof["selected"] and proof["scope"] == scope:
+                source = proof["source"]
+                kind = "observation" if source == "log" else "declaration"
+                code = "VERIFIED_API_ACCESS_SCOPE"
+                add("E", True, source, kind, proof["input_ref"], proof["pointer"], code)
+                add("public_access", scope == "public", source, kind, proof["input_ref"], proof["pointer"], code)
         signals["E"] = True
-    elif signals["E"] is False and api.get("sade.reachable") is not False:
-        signals["E"] = None  # Internal observations do not exclude an unassessed configured outside path.
-        missing.append("external_configuration_not_ruled_out")
-    elif signals["E"] is False:
-        add("E", False, "mapping", "declaration", None, "/sade.reachable", "EXTERNAL_PATHS_EVALUATED_NEGATIVE")
+        context["public_access"] = scope == "public"
+    else:
+        missing.append("external_access_unconfirmed")
     if signals["U"] is True or signals["O"] is True:
         signals["S"] = True
     signals["M"] = tri_and(context["public_access"], context["anonymous_allowed"], context["W"])

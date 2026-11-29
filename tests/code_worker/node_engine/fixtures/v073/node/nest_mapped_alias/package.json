@@ -1,0 +1,1 @@
+{"name":"nest-mapped","dependencies":{"@nestjs/common":"^10","@nestjs/mapped-types":"^2","class-validator":"^0.14"}}

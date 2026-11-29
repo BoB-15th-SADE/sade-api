@@ -4,7 +4,7 @@ import logging
 from psycopg.types.json import Jsonb
 
 from sade_common import clickhouse, log_services
-from sade_analysis_worker.log_analysis import aggregate, priority_evidence
+from sade_analysis_worker.log_analysis import access_observations, aggregate, priority_evidence
 
 log = logging.getLogger("sade_analysis_worker.log_analysis")
 KEEP = 10
@@ -215,6 +215,19 @@ HTTP_METHODS = "'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'"
 COMPLETE = f"api_service != '' AND method IN ({HTTP_METHODS}) AND startsWith(path, '/')"
 WINDOW = "SELECT count() AS n, toString(min(`@timestamp`)) AS first, toString(max(`@timestamp`)) AS last FROM logs FINAL"
 MAX_BODY_SHAPES = 10
+ACCESS_COLUMN_READY = """
+SELECT count() = 1 AS ready FROM system.columns
+WHERE database = currentDatabase() AND table = 'logs' AND name = 'sade.access_event'
+"""
+ACCESS_EVENTS = f"""
+SELECT `sade.access_event` AS metadata, `http.request.id` AS rid,
+       `http.request.method` AS method, `url.path` AS path,
+       `http.response.status_code` AS status, `client.ip` AS peer_ip,
+       toString(toUnixTimestamp64Milli(`@timestamp`)) AS observed_ms
+FROM logs FINAL
+WHERE `sade.access_event` != '' AND `http.request.method` IN ({HTTP_METHODS}, 'TRACE')
+  AND startsWith(`url.path`, '/')
+"""
 HAS_ID = "(rid != '' OR trace_id != '' OR parent_id != '')"
 
 
@@ -407,7 +420,8 @@ def next_job_id(conn) -> str:
 def run(conn) -> str | None:
     """Return the new job_id, or None when no logs have ever been analyzed."""
     window_row = query(WINDOW)[0]
-    if int(window_row["n"]) == 0:
+    has_logs = int(window_row["n"]) > 0
+    if not has_logs:
         previous = conn.execute("SELECT EXISTS (SELECT 1 FROM staging.log_inventory WHERE status = 'done')").fetchone()[0]
         if not previous:
             log.info("no logs in ClickHouse, nothing to analyze")
@@ -421,6 +435,7 @@ def run(conn) -> str | None:
     routes = routes_ready()
     raw_rows, answered = aggregate.split_gateway_answered(query(INVENTORY_ROUTES if routes else INVENTORY))
     route_observations = query(ROUTE_OBSERVATIONS) if routes else []
+    access_events = query(ACCESS_EVENTS) if has_logs and int(query(ACCESS_COLUMN_READY)[0]["ready"]) else []
     prefixes = aggregate.gateway_prefixes(query(PAIRS))
     inv_rows = aggregate.choose_rows(raw_rows, prefixes)
     # ID positions counted over the rows the Inventory counts (path_counts learns them from the same rows).
@@ -442,6 +457,8 @@ def run(conn) -> str | None:
                  "last_seen": aggregate.iso_seconds(row["last_seen"])} for row in route_observations
             ]
         priority_evidence.attach(inventory, raw_rows, prefixes, rules, ips)
+        if access_events:
+            access_observations.attach(inventory, access_events, rules)
         flow = aggregate.flow(job_id, window, *flow_parts, entries, proxies, service_types)
         # staging rows (postgres_tables.md 2장): payload as the spec file, source_ref = the window read.
         # job_id stays empty until ops.jobs exists; the run is still started by NOTIFY.

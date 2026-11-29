@@ -45,7 +45,7 @@ def _type_node(value, where: str, defs: dict) -> None:
         _require(isinstance(ref, str) and ref.startswith("#/$defs/") and
                  ref.removeprefix("#/$defs/") in defs, where + "/$ref")
         return
-    if value.get("state") == "unresolved":
+    if value.get("state") in {"unresolved", "open"}:
         return
     typ = value.get("type")
     valid = {"string", "integer", "number", "boolean", "object", "array", "null"}

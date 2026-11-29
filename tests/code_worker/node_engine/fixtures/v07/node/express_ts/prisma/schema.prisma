@@ -1,0 +1,26 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Invoice {
+  id         Int           @id @default(autoincrement())
+  number     String        @unique
+  amount     Decimal
+  status     InvoiceStatus @default(DRAFT)
+  note       String?
+  customer   Customer      @relation(fields: [customerId], references: [id])
+  customerId Int
+  createdAt  DateTime      @default(now())
+}
+
+model Customer {
+  id       Int       @id @default(autoincrement())
+  name     String
+  invoices Invoice[]
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PAID
+  VOID
+}

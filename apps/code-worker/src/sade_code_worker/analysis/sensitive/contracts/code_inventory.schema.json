@@ -267,7 +267,7 @@
           "pattern": "^#/\\$defs/(?:[^~/]|~[01])+$"
         },
         "state": {
-          "const": "unresolved"
+          "enum": ["unresolved", "open"]
         },
         "type": {
           "oneOf": [
@@ -904,6 +904,56 @@
               ],
               "additionalProperties": false
             },
+            "response_evidence": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "basis",
+                  "source",
+                  "responses"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "basis": {
+                    "enum": [
+                      "declared",
+                      "handler",
+                      "conditional"
+                    ]
+                  },
+                  "source": {
+                    "type": "object",
+                    "required": [
+                      "file",
+                      "line"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "conditions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "responses": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/response"
+                    }
+                  }
+                }
+              }
+            },
             "responses": {
               "anyOf": [
                 {
@@ -1071,6 +1121,41 @@
               },
               "required": ["schema_version", "items"],
               "additionalProperties": false
+            },
+            "auth_evidence": {
+              "type": "object",
+              "required": ["mode", "conditions", "declarations", "checks"],
+              "additionalProperties": false,
+              "properties": {
+                "mode": {"enum": ["required", "optional", "anonymous", "unknown"]},
+                "conditions": {"type": "array", "items": {"type": "string"}},
+                "declarations": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "values", "source"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {"type": "string"},
+                      "values": {"type": "array", "items": {"type": "string"}},
+                      "source": {"$ref": "#/$defs/access_provenance_source"}
+                    }
+                  }
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["kind", "file", "line"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {"enum": ["credential_read", "credential_check", "401", "403"]},
+                      "file": {"type": "string"},
+                      "line": {"type": "integer", "minimum": 1}
+                    }
+                  }
+                }
+              }
             },
             "owner_candidates": {
               "type": "array",

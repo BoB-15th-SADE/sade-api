@@ -42,6 +42,7 @@ import { ServiceNamesDialog } from '../policy/SettingsPage';
 import { ImpactSummary } from './impact-panel';
 import { ApiAnswers } from './api-answers';
 import { ApiFlowList, useApiFlowRows } from './api-list';
+import { UnresolvedDatabasePanel } from './unresolved-database';
 
 const DIRECTION_LABEL = { upstream: 'Upstream', downstream: 'Downstream', both: 'Both Ways' } as const;
 const SOURCE_DOT: Record<SourceName, string> = { code: '#9cc8f0', spec: '#bfb2f0', log: '#f5a58c' };
@@ -240,15 +241,15 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const status = useStatus(runId);
   const [summaryRow, setSummaryRow] = useState<SummaryRow | null>(null);
   const overview = useAssetOverview(runId, !explore && !apiMode);
-  const lazyRow = !explore && !apiMode && (summaryRow === 'public' || summaryRow === 'partner');
-  const filtered = useAllApis(runId, summaryRow === 'public' ? { external: ['public'] } : { exposure: ['partner'] }, lazyRow);
+  const lazyRow = !explore && !apiMode && (summaryRow === 'external' || summaryRow === 'partner');
+  const filtered = useAllApis(runId, { access_scope: summaryRow === 'external' ? ['public', 'partner'] : ['partner'] }, lazyRow);
   const summary = explore || apiMode ? null : flowSummary({
     nodes: graph.nodes, counts: status.isSuccess ? status.data.counts : null,
     services: services.isSuccess ? services.data : null,
-    partnerCount: overview.isSuccess ? overview.data.exposure_counts.partner : null,
+    accessScopeCounts: overview.isSuccess ? overview.data.access_scope_counts : null,
     selected: summaryRow, filtered: lazyRow && filtered.isSuccess && !filtered.isFetching ? filtered.data : null,
     statusState: status.isPending ? 'Loading' : 'Unavailable',
-    partnerState: overview.isPending ? 'Loading' : 'Unavailable',
+    scopeState: overview.isPending ? 'Loading' : 'Unavailable',
     servicesState: services.isPending ? 'Loading' : 'Unavailable',
     filteredState: filtered.isError ? 'Unavailable' : 'Loading',
   });
@@ -328,8 +329,16 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
     moreError={explore.moreError}
   /> : null;
 
+  const unresolvedDb = panelNode?.unresolvedDatabase ?? (selectedLine?.unresolvedDatabase
+    ? view.nodes.find(node => node.id === selectedLine.target)?.unresolvedDatabase : undefined);
   let panel: ReactNode = null;
-  if (panelNode?.externalGroup) {
+  if (unresolvedDb) {
+    const source = nodeById.get(unresolvedDb.source);
+    panel = <UnresolvedDatabasePanel source={labelOf(unresolvedDb.source)} service={source ? serviceName(source) ?? undefined : undefined}
+      runId={runId} count={unresolvedDb.count} evidence={unresolvedDb.evidence}
+      partial={graph.edges.some(edge => edge.source === unresolvedDb.source && edge.kind === 'database' && (edge.code === 'resolved' || edge.observed))}
+      onClose={() => setSelection(null)} />;
+  } else if (panelNode?.externalGroup) {
     panel = <ExternalPanel members={panelNode.externalGroup.members} nodes={graph.nodes} edges={originalParts}
       truncated={truncated} focused={!!explore} labelOf={labelOf} onPick={pick} onClose={() => setSelection(null)} />;
   } else if (panelNode) {

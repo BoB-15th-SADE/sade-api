@@ -62,6 +62,8 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings]):
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
                   "nextjs": False, "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS}
         adapter = NodeAdapter(root, config)
+        from sade_code_worker.scan.node.databases import CONNECTION_MODULES
+        adapter.ev.connection_modules = CONNECTION_MODULES
         env_values: dict[str, dict] = {}
         for directory, settings in services.items():
             package = adapter.ix.package_of(directory + "/x.js" if directory != "." else "x.js")
@@ -88,7 +90,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings]):
 def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
                  requested_profiles: dict[str, list[str]] | None = None,
                  packages: list[NodePackage] | None = None, sensitive_rules: dict | None = None,
-                 taken_names: set[str] | frozenset = frozenset()) -> NodeScan:
+                 taken_names: set[str] | frozenset = frozenset(), deployment_databases: dict | None = None) -> NodeScan:
     packages = node_packages(files, scan_root) if packages is None else packages
     services = resolve_services(packages, files, compose, requested_profiles, scan_root, taken_names)
     inventory_issues: list[dict] = []
@@ -103,7 +105,7 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
         return NodeScan(Analysis([], {}, {}, [], inventory_issues, flow_issues), packages, services)
     with _engine(files, services) as (adapter, report, applications, controllers):
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
-                        inventory_issues, flow_issues, sensitive_rules)
+                        inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 
 
 def _dangling_refs(apis: list[dict], definitions: dict, issues: list[dict]) -> None:
@@ -129,8 +131,42 @@ def _dangling_refs(apis: list[dict], definitions: dict, issues: list[dict]) -> N
         walk(schema, "/$defs/" + name.replace("~", "~0").replace("/", "~1"))
 
 
+def _registered_operations(operations):
+    """Group proven mutually exclusive startup variants for the Inventory projection."""
+    groups = {}
+    for index, op in enumerate(operations):
+        registration = op.get("registration") or {}
+        handoff = registration.get("handoff")
+        if op.get("framework") != "fastify" or not handoff or not op.get("method") or not op.get("path"):
+            continue
+        key = (op["service"], op["method"], op["path"], tuple(sorted(handoff.items())))
+        modes = groups.setdefault(key, {})
+        modes.setdefault(registration["mode"], []).append(index)
+    omitted, alternatives = set(), {}
+    for modes in groups.values():
+        if len(modes.get("normal", [])) != 1 or len(modes.get("standby", [])) != 1:
+            continue
+        normal, standby = modes["normal"][0], modes["standby"][0]
+        omitted.add(standby)
+        alternatives[normal] = operations[standby]
+    for index, op in enumerate(operations):
+        if index not in omitted:
+            if index in alternatives:
+                standby = alternatives[index]
+                alternate = {**standby["registration"], "route": standby["source"], "handler": standby["handler"],
+                             "responses": convert.response_rows(standby.get("responses")) or None,
+                             "response_evidence": convert.response_evidence_rows(standby.get("response_evidence", []))}
+                evidence = [{**record, "conditions": [f"startup: {variant['registration']['mode']}",
+                                                       *record.get("conditions", [])]}
+                            for variant in (op, standby) for record in variant.get("response_evidence", [])]
+                yield {**op, "registration": {**op["registration"], "alternates": [alternate]},
+                       "response_evidence": evidence}
+            else:
+                yield op
+
+
 def _analyze(files, packages, supported, services, adapter, report, applications, controllers,
-             inventory_issues, flow_issues, sensitive_rules) -> NodeScan:
+             inventory_issues, flow_issues, sensitive_rules, deployment_databases) -> NodeScan:
     if any("node-http" in package.frameworks for package in supported):
         from sade_code_worker.scan.node import node_http
         roots = sorted(services, key=len, reverse=True)
@@ -161,7 +197,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     reported: set = set()
     shared: dict = {}                            # (code, detail) -> (issue, API indexes): see the loop
     nest_scope = _nest_scope(applications, controllers, inventory_issues)
-    for op in report["operations"]:
+    for op in _registered_operations(report["operations"]):
         notes = {item.get("code") for item in op.get("diagnostics") or []}
         where = f"{op['source']['file']}:{op['source']['line']}"
         if "ROUTER_MOUNT_NOT_FOUND" in notes or "APP_BINDING_ASSUMED" in notes:
@@ -184,6 +220,8 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 continue
             conditions = verdict
         api, meta, issues = convert.convert_operation(op, op["service"], language_of.get(op["source"]["file"], "javascript"))
+        if "registration" in op:
+            api["code"]["registration"] = op["registration"]
         index = len(apis)
         apis.append(api)
         metas.append(meta)
@@ -268,7 +306,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     edges: list[dict] = []
     call_graph, tracer = build_flows(adapter, [(entry, func, service, wrappers.get(index), hooks.get(index, ()))
                                                for entry, func, service, index in starts],
-                                     services, files, nodes, edges, flow_issues, service_node_id)
+                                     services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
     from sade_code_worker.scan.node.privacy import NodePrivacy, sink_sites
     privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules)
     for entry, func, _, index in starts:

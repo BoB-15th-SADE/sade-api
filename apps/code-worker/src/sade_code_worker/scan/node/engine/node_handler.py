@@ -1082,7 +1082,7 @@ class HandlerAnalyzer:
             return self.infer(node.named_children[0] if node.named_children else None, frame, depth + 1)
         if t in ('as_expression', 'satisfies_expression'):
             target = node.named_children[-1]
-            if text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression' and False:
+            if len(node.named_children) == 1 or text(target, src) in ('any', 'unknown', 'const') or t == 'satisfies_expression':
                 return self.infer(node.named_children[0], frame, depth + 1)
             return self.sc.ts(target, f)
         if t == 'type_assertion':

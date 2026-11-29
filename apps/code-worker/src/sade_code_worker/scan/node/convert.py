@@ -53,6 +53,8 @@ def type_node(schema: Any, depth: int = 0) -> dict:
         return {"state": "unresolved"}
     if "$ref" in schema:
         return {"$ref": _ref(str(schema["$ref"]))}
+    if schema.get("x-sade-open") and not schema.get("type"):
+        return {"state": "open"}
     if "x-sade-unknown" in schema:
         result: dict = {"state": "unresolved"}
         if isinstance(schema.get("type"), str) and schema["type"] in TYPES:
@@ -236,6 +238,30 @@ def _handler_name(op: dict) -> str:
     return name or str(op.get("operation_name") or "handler")
 
 
+def response_rows(variants_by_status):
+    responses = []
+    for status, variants in (variants_by_status or {}).items():
+        for variant in variants if isinstance(variants, list) else [variants]:
+            if not isinstance(variant, dict):
+                continue
+            schema = variant.get("schema")
+            media = _media(variant.get("media_type"))
+            entry_body = {"content": [{"media_type": media, "schema": type_node(schema)}]} if schema is not None else {"state": "absent"}
+            headers = []
+            for name, header in (variant.get("headers") or {}).items():
+                lowered = str(name).lower()
+                if re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", lowered):
+                    headers.append({"name": lowered, "schema": type_node((header or {}).get("schema", header))})
+            response = {"status_code": _status(status), "headers": None if "headers" in variant and variant["headers"] is None else headers, "body": entry_body}
+            if response not in responses:      # code_inventory: variants are kept, an identical entry is a duplicate
+                responses.append(response)
+    return responses
+
+
+def response_evidence_rows(records):
+    return [{**record, "responses": response_rows(record["responses"])} for record in records]
+
+
 def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict, list[dict]]:
     """(api row, OpenAPI meta, issues with `at` relative to this API as "")."""
     issues: list[dict] = []
@@ -259,22 +285,7 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
     bodies = op.get("request_bodies") or {}
     content = [{"media_type": _media(media), "schema": type_node(schema)} for media, schema in bodies.items()]
     body = {"content": content} if content else {"state": "absent"}
-    responses = []
-    for status, variants in (op.get("responses") or {}).items():
-        for variant in variants if isinstance(variants, list) else [variants]:
-            if not isinstance(variant, dict):
-                continue
-            schema = variant.get("schema")
-            media = _media(variant.get("media_type"))
-            entry_body = {"content": [{"media_type": media, "schema": type_node(schema)}]} if schema is not None else {"state": "absent"}
-            headers = []
-            for name, header in (variant.get("headers") or {}).items():
-                lowered = str(name).lower()
-                if re.fullmatch(r"[!#$%&'*+.^_`|~0-9a-z-]+", lowered):
-                    headers.append({"name": lowered, "schema": type_node((header or {}).get("schema", header))})
-            response = {"status_code": _status(status), "headers": headers, "body": entry_body}
-            if response not in responses:      # code_inventory: variants are kept, an identical entry is a duplicate
-                responses.append(response)
+    responses = response_rows(op.get("responses"))
     method = str(op.get("method") or "").upper()
     method = "*" if method in {"ALL", "*"} else method if method in HTTP_METHODS else None
     confirmed, declarations = access(op)
@@ -285,6 +296,10 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
                     "access": confirmed,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
                     "language": language, "framework": op.get("framework") or "express"}}
+    if auth_evidence := op.get("auth_evidence"):
+        api["code"]["auth_evidence"] = auth_evidence
+    if evidence := op.get("response_evidence"):
+        api["fields"]["response_evidence"] = response_evidence_rows(evidence)
     meta: dict = {"parameters_required": required_flags}
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])

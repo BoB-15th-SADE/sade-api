@@ -14,6 +14,7 @@ import { LabelTag } from '../inventory/look';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { fieldName } from './findings';
 import { analysisState } from '../../api/analysis';
+import { evidenceLocation } from './evidence';
 
 const mono = 'font-mono';
 const PART_ORDER: ApiField['part'][] = ['path', 'query', 'header', 'cookie', 'body'];
@@ -129,10 +130,32 @@ function DirectionTables({ direction, fields, state }: { direction: 'request' | 
   ));
 }
 
+function ResponseEvidence({ entries }: { entries: NonNullable<ApiDetail['response_evidence']> }) {
+  const t = useInventoryT();
+  const labels = { declared: 'Declared response', conditional: 'Conditional response', handler: 'Response found in handler' };
+  return <Section title={t('Response evidence')}>
+    <SectionBody>
+      <ul className="m-0 grid list-none gap-2 p-0">
+        {entries.map((entry, index) => {
+          const statusCodes = [...new Set(entry.responses.flatMap(response => response.status_code == null ? [] : [response.status_code]))];
+          const source = evidenceLocation(entry.source);
+          return <li key={index} className="border-b border-line pb-2 last:border-0 last:pb-0">
+            <span className="font-medium">{t(labels[entry.basis])}</span>
+            {statusCodes.length > 0 && <code className="ml-2">{statusCodes.join(', ')}</code>}
+            {source && <code className="ml-2 text-[13px] text-muted-foreground">{source}</code>}
+            {!!entry.conditions?.length && <div className="text-[13px] text-muted-foreground">{t('Conditions')}: <code>{entry.conditions.join(', ')}</code></div>}
+          </li>;
+        })}
+      </ul>
+    </SectionBody>
+  </Section>;
+}
+
 export function FieldsTab({ api }: { api: ApiDetail }) {
   // An empty field is "none found" only when classification finished.
   const fieldState = analysisState(api) === 'completed' ? api.sensitive_state : 'not_analyzed';
-  if (!api.fields.length) {
+  const evidence = api.response_evidence;
+  if (!api.fields.length && !evidence?.length) {
     return api.sources.code || api.sources.spec ? (
       <Empty title="No Fields" text="Code and spec declare no parameters or body fields for this API." />
     ) : (
@@ -143,6 +166,7 @@ export function FieldsTab({ api }: { api: ApiDetail }) {
     <div className="flex flex-col gap-4">
       <DirectionTables direction="request" fields={api.fields.filter(f => f.direction === 'request')} state={fieldState} />
       <DirectionTables direction="response" fields={api.fields.filter(f => f.direction === 'response')} state={fieldState} />
+      {!!evidence?.length && <ResponseEvidence entries={evidence} />}
     </div>
   );
 }

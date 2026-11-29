@@ -1,0 +1,28 @@
+{
+  "sade.job_id": "log-1",
+  "sade.window": { "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z" },
+  "sade.services": [
+    { "sade.service": "gateway", "hosts": ["gw1"] },
+    { "sade.service": "order", "hosts": ["pc3", "pc1"] },
+    { "sade.service": "payment-service", "hosts": ["pc2"] },
+    { "sade.service": "users", "hosts": ["pc4"] }
+  ],
+  "sade.calls": [
+    { "from": "clients", "to": "gateway", "to_type": "service", "count": 100 },
+    { "from": "clients", "to": "users", "to_type": "service", "count": 6 },
+    { "from": "gateway", "to": "order", "to_type": "service", "count": 40 },
+    { "from": "gateway", "to": "payment-service", "to_type": "service", "count": 35 },
+    { "from": "gateway", "to": "users", "to_type": "service", "count": 25 },
+    { "from": "order", "to": "payment-service", "to_type": "service", "count": 5 },
+    { "from": "order", "to": "orders", "to_type": "database", "db_system": "postgresql", "count": 70 },
+    { "from": "payment-service", "to": "payments", "to_type": "database", "db_system": "postgresql", "count": 9 },
+    { "from": "users", "to": "userdb", "to_type": "database", "db_system": "mysql", "count": 33 },
+    { "from": "payment-service", "to": "api.stripe.com", "to_type": "external", "count": 4 },
+    { "from": "payment-service", "to": "hooks.slack.com", "to_type": "external", "count": 1 }
+  ],
+  "sade.clients": [
+    { "to": "gateway", "ips": ["203.0.113.24", "203.0.113.10"], "count": 90 },
+    { "to": "gateway", "ips": ["198.51.100.7"], "count": 10 },
+    { "to": "users", "ips": ["10.20.0.5", "198.51.100.7"], "count": 6 }
+  ]
+}

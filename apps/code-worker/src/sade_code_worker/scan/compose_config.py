@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+import posixpath
+import re
 from typing import Any
 
 import yaml
@@ -49,6 +51,15 @@ def _as_list(value: Any) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def _repo_path(base: str, value: str) -> str | None:
+    """Resolve a Compose path lexically inside the snapshot."""
+    if (value.startswith("/") or "\\" in value or "$" in value
+            or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value)):
+        return None
+    normalized = posixpath.normpath(posixpath.join(base, value))
+    return None if normalized == ".." or normalized.startswith("../") else normalized
 
 
 def _env_file(path: str, content: str) -> tuple[dict[str, str | None], dict[str, tuple[str, int]]]:
@@ -111,7 +122,7 @@ def analyze_compose(files: dict[str, str]) -> ComposeIndex:
                     ref = env_ref.get("path") if isinstance(env_ref, dict) else env_ref
                     if not isinstance(ref, str):
                         continue
-                    env_path = str(PurePosixPath(path).parent / ref)
+                    env_path = _repo_path(str(PurePosixPath(path).parent), ref)
                     if env_path not in files:
                         index.issues.append({"code": "COMPOSE_ENV_MISSING", "at": "/nodes", "detail": f"Missing env_file for {key}"})
                         continue
@@ -135,14 +146,9 @@ def analyze_compose(files: dict[str, str]) -> ComposeIndex:
                            for network, settings in networks.items()}
                 build = spec.get("build")
                 context = build.get("context") if isinstance(build, dict) else build
-                if isinstance(context, str) and not context.startswith(("/", "http:", "https:")):
-                    context = str(PurePosixPath(path).parent / context)
-                    context = str(PurePosixPath(context))
-                    if context.startswith("./"):
-                        context = context[2:]
+                context = _repo_path(str(PurePosixPath(path).parent), context) if isinstance(context, str) else None
                 dockerfile = build.get("dockerfile") if isinstance(build, dict) else None
-                if isinstance(dockerfile, str) and isinstance(context, str) and not dockerfile.startswith("/"):
-                    dockerfile = str(PurePosixPath(context) / dockerfile)
+                dockerfile = _repo_path(context, dockerfile) if isinstance(dockerfile, str) and context is not None else None
                 index.services[key] = ComposeService(
                     key=key, file=path, line=lines.get(f"services.{key}", 1),
                     build_context=context if isinstance(context, str) else None,

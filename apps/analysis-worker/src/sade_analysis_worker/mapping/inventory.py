@@ -655,9 +655,30 @@ class InventoryBuilder:
             return "not_in_spec"
         return "unknown"
 
-    def _auth(self, entry: Entry) -> dict[str, str]:
+    def _auth_evidence(self, entry: Entry) -> Json | None:
+        records = [(ref.api.get("code") or {}).get("auth_evidence") for ref in entry.codes]
+        if not any(records):
+            return None
+        present = [record for record in records if record]
+        modes = {record["mode"] for record in present}
+        evidence = {"mode": modes.pop() if len(modes) == 1 and len(present) == len(records) else "unknown"}
+        for key in ("conditions", "declarations", "checks"):
+            values = []
+            for record in present:
+                for item in record[key]:
+                    if item not in values:
+                        values.append(item)
+            evidence[key] = values
+        return evidence
+
+    def _auth(self, entry: Entry, evidence: Json | None) -> dict[str, str]:
         code = "unknown"
-        if entry.code:
+        if evidence:
+            if evidence["mode"] == "required":
+                code = "declared"
+            elif evidence["mode"] in {"optional", "anonymous"}:
+                code = "not_declared"
+        elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
             if all(value == values[0] for value in values):
                 access = values[0]
@@ -793,7 +814,8 @@ class InventoryBuilder:
         else:
             sensitive_state = "analyzed" if entry.log_labels is not None else "value_unavailable"
 
-        auth = self._auth(entry)
+        auth_evidence = self._auth_evidence(entry)
+        auth = self._auth(entry, auth_evidence)
         quality = self._sensitive_analysis(entry)
         summary = (entry.spec.operation.get("summary") if entry.spec else None) or self._generated_summary(entry)
         if entry.code:
@@ -832,11 +854,14 @@ class InventoryBuilder:
             ),
             **self.addresses.build(entry, template),
             "sade.access": {"auth": auth, "auth_summary": auth_summary(auth), "scope": None},
+            **({"sade.auth_evidence": auth_evidence} if auth_evidence else {}),
             "sade.mismatch": mismatch,
             "sade.sensitive_labels": sorted(labels),
             "sade.sensitive_state": sensitive_state,
             **({"sade.sensitive_analysis": quality} if quality else {}),
             "sade.fields": fields,
+            **({"sade.response_evidence": response_evidence} if entry.code and
+               (response_evidence := (entry.code.api.get("fields") or {}).get("response_evidence")) else {}),
             "sade.code": self._code_block(entry),
             "sade.usage": {
                 "calls": entry.usage.calls,

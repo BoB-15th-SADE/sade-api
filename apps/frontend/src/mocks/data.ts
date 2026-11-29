@@ -114,6 +114,7 @@ interface Row {
   summary?: string | null;
   sources: string;
   status: ApiStatus;
+  accessScope?: ApiDetail['access_scope'];
   // [spec, code]; logs is always unknown (mapping_rules.md 7장)
   auth: [Auth, Auth];
   labels?: string[];
@@ -130,7 +131,7 @@ interface Row {
 
 const ROWS: Row[] = [
   {
-    service: 'order-service', method: 'GET', path: '/api/products', summary: 'List products',
+    service: 'order-service', method: 'GET', path: '/api/products', summary: 'List products', accessScope: 'public',
     sources: 'csl', status: 'documented', auth: ['not_declared', 'not_declared'], state: 'analyzed',
     calls: 48210, lastSeen: ago(19), reason: 'ok', statusCounts: { '200': 48022, '500': 188 },
     fields: [
@@ -142,7 +143,7 @@ const ROWS: Row[] = [
     ],
   },
   {
-    service: 'order-service', method: 'GET', path: '/api/products/{productId}', summary: 'Get one product',
+    service: 'order-service', method: 'GET', path: '/api/products/{productId}', summary: 'Get one product', accessScope: 'partner',
     sources: 'csl', status: 'documented', auth: ['not_declared', 'not_declared'], state: 'analyzed',
     calls: 91233, lastSeen: ago(16), reason: 'ok', statusCounts: { '200': 90011, '404': 1222 },
   },
@@ -152,7 +153,7 @@ const ROWS: Row[] = [
     calls: 12040, lastSeen: ago(20), reason: 'ok', statusCounts: { '201': 11870, '401': 170 },
   },
   {
-    service: 'order-service', method: 'GET', path: '/api/cart', summary: 'Show the cart',
+    service: 'order-service', method: 'GET', path: '/api/cart', summary: 'Show the cart', accessScope: 'internal',
     sources: 'csl', status: 'documented', auth: ['declared', 'declared'], state: 'analyzed',
     calls: 30418, lastSeen: ago(17), reason: 'ok', statusCounts: { '200': 30418 },
   },
@@ -215,7 +216,7 @@ const ROWS: Row[] = [
     },
   },
   {
-    service: 'order-service', method: 'GET', path: '/api/orders/{orderId}', summary: 'Get one order',
+    service: 'order-service', method: 'GET', path: '/api/orders/{orderId}', summary: 'Get one order', accessScope: 'public',
     sources: 'csl', status: 'documented', auth: ['declared', 'declared'], labels: ['NAME', 'ADDRESS'], state: 'analyzed',
     calls: 8820, lastSeen: ago(47), reason: 'ok', statusCounts: { '200': 8700, '403': 120 },
   },
@@ -406,6 +407,11 @@ function build(row: Row): ApiDetail {
       scope: null,
     },
     ...reachOf(row),
+    access_scope: row.accessScope ?? 'unknown',
+    access_scope_evidence: [],
+    external_access_unconfirmed: row.accessScope !== 'public' && row.accessScope !== 'partner',
+    auth_evidence: null,
+    response_evidence: [],
     base_urls: row.path.startsWith('/internal/') ? [] : service.baseUrls,
     external_paths: externalPathsOf(row),
     log_via: [],
@@ -469,6 +475,10 @@ export function toListItem(d: ApiDetail): ApiListItem {
     sensitive_analysis: d.sensitive_analysis,
     priority: d.priority,
     external: d.external,
+    access_scope: d.access_scope,
+    access_scope_evidence: d.access_scope_evidence,
+    external_access_unconfirmed: d.external_access_unconfirmed,
+    auth_evidence: d.auth_evidence,
     exposure: d.exposure,
     reachable: d.reachable,
     gateway_bypass: d.gateway_bypass,

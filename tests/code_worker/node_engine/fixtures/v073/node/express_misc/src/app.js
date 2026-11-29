@@ -1,0 +1,24 @@
+const express = require('express');
+const path = require('path');
+const { verifyToken, requireRole, isLoggedIn } = require('./mw');
+const { ValidationError } = require('./errors');
+const { signup } = require('./signup');
+const app = express();
+app.use(express.json());
+app.use('/r2', require('./routes/cjsdefault').default);
+const r3 = require('./routes/cjsdefault');
+app.use('/r3', r3.default);
+app.use('/', signup);
+app.post('/combo', [verifyToken, requireRole('editor')], (req, res) => res.status(201).json({}));
+app.get('/account', isLoggedIn, (req, res) => res.json({ ok: true }));
+app.post('/bad', (req, res, next) => next(new ValidationError('bad')));
+app.get('/csv', (req, res) => { res.type('csv'); res.send('a,b'); });
+app.get('/manual', (req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ m: 1 })); });
+app.put('/raw', express.text({ type: 'text/plain' }), (req, res) => res.send(req.body));
+app.post('/profiles', (req, res) => {
+  const name = req.body.user.name;
+  const city = req.body.user.address.city;
+  res.status(201).json({ name, city });
+});
+app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'build', 'index.html')));
+module.exports = app;

@@ -6,7 +6,7 @@ import { useSaveApiOwners, useStatus } from '../../api/hooks';
 import { KeyValue, KeyValueList, Section } from '../../components/section';
 import { NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
-import { ACCESS_SCOPE, ANALYSIS_LOOK, EXPOSURE_FROM, STATUS } from '../inventory/display';
+import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
 import { analysisState } from '../../api/analysis';
 import { LookText, SourceBadges } from '../inventory/look';
 import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PriorityManagement } from './priority';
 import { codeFileUrl } from './code-link';
+import { AccessScopeEvidenceList, AuthEvidence } from './evidence';
 
 export type DetailTab = 'overview' | 'fields' | 'manage';
 // Each tab answers one question. Summary: what is this API and is it a concern now. Fields: what data it carries.
@@ -44,7 +45,8 @@ function Fact({ label, children, action }: { label: string; children: ReactNode;
 function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailTab) => void; narrow?: boolean }) {
   const t = useInventoryT();
   const reasons = api.priority?.matched_rules ?? [];
-  const scopeFrom = api.exposure_from.map(e => t(EXPOSURE_FROM[e])).join(', ');
+  const observedScopes = api.access_scope_evidence?.filter(entry => entry.source === 'log' && entry.state === 'confirmed').map(entry => entry.scope) ?? [];
+  const internalObservation = observedScopes.length > 0 && observedScopes.every(scope => scope === 'internal');
   return (
     <div className={cn('grid border border-line bg-card [&>*]:border-line', narrow
       ? 'grid-cols-2 [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b'
@@ -53,8 +55,11 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
         <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{t(PRIORITY_REASON[r])}</span>)}</span>
       </Fact>
       <Fact label="Access Scope">
-        <LookText look={ACCESS_SCOPE[api.external]} />
-        {scopeFrom && <div className="mt-0.5 text-[13px] text-muted-foreground">{scopeFrom}</div>}
+        <LookText look={accessScopeLook(api.access_scope)} />
+        {api.external_access_unconfirmed && api.access_scope_evidence?.length ? <p className="mt-0.5 text-[13px] text-muted-foreground">
+          {t(internalObservation ? 'Only internal access was observed. External access is unconfirmed.' : 'External access is unconfirmed.')}
+        </p> : null}
+        {!!api.access_scope_evidence?.length && <AccessScopeEvidenceList entries={api.access_scope_evidence} />}
       </Fact>
       <Fact label="Sensitive Data">{api.sensitive_labels.length || analysisState(api) === 'completed' ? <SensitiveValue api={api} />
         : <NoValue why={ANALYSIS_LOOK[analysisState(api)].hint ?? 'Not analysed yet'} />}</Fact>
@@ -170,7 +175,8 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             <div className="text-sm text-muted-foreground">{t('No supported personal data input to trace.')}</div>
           )}
         </KeyValue>}
-        {code && <KeyValue label={t('Access Rules')}><AccessRules access={code.access} /></KeyValue>}
+        {api.auth_evidence ? <KeyValue label={t('Authentication evidence')}><AuthEvidence evidence={api.auth_evidence} /></KeyValue>
+          : code && <KeyValue label={t('Access Rules')}><AccessRules access={code.access} /></KeyValue>}
         {code && code.db_access.length > 0 && <KeyValue label={t('Database Access')}>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">{code.db_access.map((d, i) => <li key={d.database ?? i}>
             <span className={mono}>{d.database ?? t('Database not identified')}</span>

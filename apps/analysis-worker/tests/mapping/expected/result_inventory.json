@@ -1,0 +1,2896 @@
+{
+  "sade.run_id": "run-test-1",
+  "sade.services": [
+    {
+      "sade.service": "admin-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": []
+    },
+    {
+      "sade.service": "gateway",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "gw1"
+      ]
+    },
+    {
+      "sade.service": "order-service",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "pc1",
+        "pc3"
+      ]
+    },
+    {
+      "sade.service": "payment-service",
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc2"
+      ]
+    },
+    {
+      "sade.service": "user-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc4"
+      ]
+    }
+  ],
+  "sade.apis": [
+    {
+      "sade.api_key": "admin-service:GET:/admin/jobs",
+      "sade.service": "admin-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/admin/jobs",
+      "sade.path_key": "/admin/jobs",
+      "sade.summary": "Batch jobs",
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": false
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [],
+      "sade.exposure": "unknown",
+      "sade.reachable": null,
+      "sade.gateway_bypass": false,
+      "sade.external": "unknown",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "code_route",
+        "spec_servers"
+      ],
+      "sade.base_urls": [],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "not_analyzed",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 0,
+        "first_seen": null,
+        "last_seen": null,
+        "status_counts": {},
+        "reason": "not_called"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "admin-service:GET:/admin/stats",
+      "sade.service": "admin-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/admin/stats",
+      "sade.path_key": "/admin/stats",
+      "sade.summary": "Usage stats",
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [],
+      "sade.exposure": "internal",
+      "sade.reachable": null,
+      "sade.gateway_bypass": false,
+      "sade.external": "unknown",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_ip",
+        "code_route",
+        "spec_servers"
+      ],
+      "sade.base_urls": [],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "not_analyzed",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 4,
+        "first_seen": "2026-11-01T15:00:00Z",
+        "last_seen": "2026-11-01T16:00:00Z",
+        "status_counts": {
+          "200": 4
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:*:/shop/orders/legacy/{}",
+      "sade.service": "order-service",
+      "http.request.method": "*",
+      "sade.path_template": "/shop/orders/legacy/{id}",
+      "sade.path_key": "/shop/orders/legacy/{}",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "unknown",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "order/LegacyController.java",
+        "line": 5,
+        "handler": "LegacyController.any",
+        "access": [],
+        "db_access": []
+      },
+      "sade.usage": {
+        "calls": 2,
+        "first_seen": "2026-11-01T03:00:00Z",
+        "last_seen": "2026-11-01T03:30:00Z",
+        "status_counts": {
+          "200": 2
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:GET:/shop/internal/debug",
+      "sade.service": "order-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/shop/internal/debug",
+      "sade.path_key": "/shop/internal/debug",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "shadow",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "internal",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_ip",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [
+        "jwt"
+      ],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 3,
+        "first_seen": "2026-11-01T04:00:00Z",
+        "last_seen": "2026-11-01T05:00:00Z",
+        "status_counts": {
+          "200": 2,
+          "401": 1
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:GET:/shop/orders/{}",
+      "sade.service": "order-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/shop/orders/{orderId}",
+      "sade.path_key": "/shop/orders/{}",
+      "sade.summary": "Get one order (generated)",
+      "sade.sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "unknown",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [
+        "email"
+      ],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "orderId"
+          ],
+          "name": "orderId",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "header",
+          "field_path": [
+            "x-trace-id"
+          ],
+          "name": "x-trace-id",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "customer"
+          ],
+          "name": "customer",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "customer",
+            "email"
+          ],
+          "name": "customer.email",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [
+              "email"
+            ],
+            "field_matched": true,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": true,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items"
+          ],
+          "name": "items",
+          "type": "arr",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]"
+          ],
+          "name": "items[]",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]",
+            "sku"
+          ],
+          "name": "items[].sku",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]",
+            "price"
+          ],
+          "name": "items[].price",
+          "type": "num",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]",
+            "category"
+          ],
+          "name": "items[].category",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]",
+            "category",
+            "name"
+          ],
+          "name": "items[].category.name",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "items",
+            "[]",
+            "category",
+            "parent"
+          ],
+          "name": "items[].category.parent",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "meta"
+          ],
+          "name": "meta",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "meta",
+            "{key}"
+          ],
+          "name": "meta.{key}",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "order/OrderController.java",
+        "line": 21,
+        "handler": "OrderController.get",
+        "access": [],
+        "db_access": [
+          {
+            "database": "db:postgresql/orders-db:5432/orders",
+            "system": "postgresql",
+            "operation": "read",
+            "tables": [
+              {
+                "name": "orders",
+                "schema": "public"
+              },
+              {
+                "name": "order_items",
+                "schema": null
+              }
+            ],
+            "entity_type": "Order",
+            "repository_call": {
+              "type_name": "OrderRepository",
+              "method_name": "findById"
+            },
+            "resolution": "resolved",
+            "evidence": [
+              {
+                "file": "order/OrderRepository.java",
+                "line": 15,
+                "handler": "OrderRepository.findById"
+              }
+            ]
+          }
+        ]
+      },
+      "sade.usage": {
+        "calls": 12,
+        "first_seen": "2026-11-01T01:00:00Z",
+        "last_seen": "2026-11-01T20:00:00Z",
+        "status_counts": {
+          "200": 11,
+          "500": 1
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:GET:/shop/reports/2024",
+      "sade.service": "order-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/shop/reports/2024",
+      "sade.path_key": "/shop/reports/2024",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "unknown",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "order/ReportController.java",
+        "line": 10,
+        "handler": "ReportController.thisYear",
+        "access": null,
+        "db_access": []
+      },
+      "sade.usage": {
+        "calls": 5,
+        "first_seen": "2026-11-01T02:00:00Z",
+        "last_seen": "2026-11-01T20:00:00Z",
+        "status_counts": {
+          "200": 5
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:GET:/shop/reports/{}",
+      "sade.service": "order-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/shop/reports/{year}",
+      "sade.path_key": "/shop/reports/{}",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "unknown",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "year"
+          ],
+          "name": "year",
+          "type": "int",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "order/ReportController.java",
+        "line": 18,
+        "handler": "ReportController.byYear",
+        "access": null,
+        "db_access": [
+          {
+            "database": "db:postgresql/orders-db:5432/orders",
+            "system": "postgresql",
+            "operation": null,
+            "tables": null,
+            "entity_type": null,
+            "repository_call": null,
+            "resolution": "candidate",
+            "evidence": [
+              {
+                "file": "order/ReportRepository.java",
+                "line": 9,
+                "handler": null
+              }
+            ]
+          }
+        ]
+      },
+      "sade.usage": {
+        "calls": 4,
+        "first_seen": "2026-11-01T04:00:00Z",
+        "last_seen": "2026-11-01T22:00:00Z",
+        "status_counts": {
+          "200": 3,
+          "500": 1
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "order-service:GET:/shop/wp-login.php",
+      "sade.service": "order-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/shop/wp-login.php",
+      "sade.path_key": "/shop/wp-login.php",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "unknown",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "shop.example.com",
+          "from": "settings",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "value_unavailable",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 7,
+        "first_seen": "2026-11-01T06:00:00Z",
+        "last_seen": "2026-11-01T07:00:00Z",
+        "status_counts": {
+          "404": 6,
+          "405": 1
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:DELETE:/payments/{}",
+      "sade.service": "payment-service",
+      "http.request.method": "DELETE",
+      "sade.path_template": "/payments/{paymentId}",
+      "sade.path_key": "/payments/{}",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": true,
+        "log": false
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "unknown",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments/{paymentId}",
+          "from": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "paymentId"
+          ],
+          "name": "paymentId",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "payment/PaymentController.java",
+        "line": 60,
+        "handler": "PaymentController.cancel",
+        "access": [],
+        "db_access": []
+      },
+      "sade.usage": {
+        "calls": 0,
+        "first_seen": null,
+        "last_seen": null,
+        "status_counts": {},
+        "reason": "not_called"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:GET:/payments/health",
+      "sade.service": "payment-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/payments/health",
+      "sade.path_key": "/payments/health",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments/health",
+          "from": "log",
+          "configured_by": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "required",
+        "scope": null
+      },
+      "sade.mismatch": [],
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "payment/HealthController.java",
+        "line": 8,
+        "handler": "HealthController.health",
+        "access": [],
+        "db_access": []
+      },
+      "sade.usage": {
+        "calls": 30,
+        "first_seen": "2026-11-01T00:00:10Z",
+        "last_seen": "2026-11-01T23:59:00Z",
+        "status_counts": {
+          "200": 30
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:GET:/payments/{}",
+      "sade.service": "payment-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/payments/{paymentId}",
+      "sade.path_key": "/payments/{}",
+      "sade.summary": "Get payment (generated)",
+      "sade.sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "https://pay.example.com",
+          "from": "log",
+          "calls": 2
+        },
+        {
+          "url": "http://pay.example.com",
+          "from": "log",
+          "calls": 1
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments/{paymentId}",
+          "from": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "declared",
+          "code": "declared",
+          "log": "unknown"
+        },
+        "auth_summary": "required",
+        "scope": null
+      },
+      "sade.mismatch": [
+        {
+          "direction": "request",
+          "part": "path",
+          "name": "paymentId",
+          "field_path": [
+            "paymentId"
+          ],
+          "status_code": null,
+          "mime_type": null,
+          "kind": "not_in_spec"
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "name": "amount",
+          "field_path": [
+            "amount"
+          ],
+          "status_code": "200",
+          "mime_type": "application/json",
+          "kind": "type_differs"
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "name": "internalRef",
+          "field_path": [
+            "internalRef"
+          ],
+          "status_code": "200",
+          "mime_type": "application/json",
+          "kind": "not_in_spec"
+        },
+        {
+          "direction": "request",
+          "part": "path",
+          "name": "id",
+          "field_path": [
+            "id"
+          ],
+          "status_code": null,
+          "mime_type": null,
+          "kind": "not_in_code"
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "name": "memo",
+          "field_path": [
+            "memo"
+          ],
+          "status_code": "200",
+          "mime_type": "application/json",
+          "kind": "not_in_code"
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "name": "id",
+          "field_path": [
+            "id"
+          ],
+          "status_code": "200",
+          "mime_type": "application/xml",
+          "kind": "not_in_code"
+        }
+      ],
+      "sade.sensitive_labels": [
+        "card_number"
+      ],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "paymentId"
+          ],
+          "name": "paymentId",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "amount"
+          ],
+          "name": "amount",
+          "type": "int",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "internalRef"
+          ],
+          "name": "internalRef",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "extra"
+          ],
+          "name": "extra",
+          "type": "unknown",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "memo"
+          ],
+          "name": "memo",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/xml",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "payment/PaymentController.java",
+        "line": 44,
+        "handler": "PaymentController.get",
+        "access": [
+          {
+            "name": "PreAuthorize",
+            "arguments": null,
+            "source": {
+              "file": null,
+              "line": null
+            }
+          }
+        ],
+        "db_access": [
+          {
+            "database": null,
+            "system": null,
+            "operation": "read",
+            "tables": [
+              {
+                "name": "payments",
+                "schema": null
+              }
+            ],
+            "entity_type": null,
+            "repository_call": null,
+            "resolution": "unresolved",
+            "evidence": [
+              {
+                "file": "payment/PaymentReader.java",
+                "line": 14,
+                "handler": "PaymentReader.load"
+              }
+            ]
+          }
+        ]
+      },
+      "sade.usage": {
+        "calls": 4,
+        "first_seen": "2026-11-01T08:00:00Z",
+        "last_seen": "2026-11-01T09:00:00Z",
+        "status_counts": {
+          "200": 4
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:POST:/payments",
+      "sade.service": "payment-service",
+      "http.request.method": "POST",
+      "sade.path_template": "/payments",
+      "sade.path_key": "/payments",
+      "sade.summary": "Create a payment",
+      "sade.sources": {
+        "code": true,
+        "spec": true,
+        "log": false
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "unknown",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments",
+          "from": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "declared",
+          "code": "declared",
+          "log": "unknown"
+        },
+        "auth_summary": "required",
+        "scope": null
+      },
+      "sade.mismatch": [],
+      "sade.sensitive_labels": [
+        "card_number",
+        "name",
+        "pan"
+      ],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "amount"
+          ],
+          "name": "amount",
+          "type": "int",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "card"
+          ],
+          "name": "card",
+          "type": "obj",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "card",
+            "number"
+          ],
+          "name": "card.number",
+          "type": "str",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [
+              "card_number",
+              "pan"
+            ],
+            "field_matched": true,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": true,
+            "spec": true,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "card",
+            "holder"
+          ],
+          "name": "card.holder",
+          "type": "str",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [
+              "name"
+            ],
+            "field_matched": true,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": true,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "header",
+          "field_path": [
+            "location"
+          ],
+          "name": "location",
+          "type": "str",
+          "status_code": "201",
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "201",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "status"
+          ],
+          "name": "status",
+          "type": "str",
+          "status_code": "201",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "error"
+          ],
+          "name": "error",
+          "type": "str",
+          "status_code": "201",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "payment/PaymentController.java",
+        "line": 30,
+        "handler": "PaymentController.create",
+        "access": [
+          {
+            "name": "PreAuthorize",
+            "arguments": [
+              "hasRole('USER')"
+            ],
+            "source": {
+              "file": "payment/PaymentController.java",
+              "line": 29
+            }
+          }
+        ],
+        "db_access": [
+          {
+            "database": "db:scan-1/db_payments",
+            "system": "postgresql",
+            "operation": "write",
+            "tables": [
+              {
+                "name": "payments",
+                "schema": null
+              }
+            ],
+            "entity_type": null,
+            "repository_call": {
+              "type_name": "PaymentRepository",
+              "method_name": "save"
+            },
+            "resolution": "resolved",
+            "evidence": [
+              {
+                "file": "payment/PaymentRepository.java",
+                "line": 20,
+                "handler": null
+              }
+            ]
+          }
+        ]
+      },
+      "sade.usage": {
+        "calls": 0,
+        "first_seen": null,
+        "last_seen": null,
+        "status_counts": {},
+        "reason": "not_called"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:POST:/payments/refund",
+      "sade.service": "payment-service",
+      "http.request.method": "POST",
+      "sade.path_template": "/payments/refund",
+      "sade.path_key": "/payments/refund",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "sade.status": "shadow",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments/refund",
+          "from": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "unknown",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "unknown",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "value_unavailable",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 1,
+        "first_seen": "2026-11-01T10:00:00Z",
+        "last_seen": "2026-11-01T10:00:00Z",
+        "status_counts": {
+          "403": 1
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "payment-service:PUT:/payments/{}/memo",
+      "sade.service": "payment-service",
+      "http.request.method": "PUT",
+      "sade.path_template": "/payments/{paymentId}/memo",
+      "sade.path_key": "/payments/{}/memo",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": true,
+        "spec": true,
+        "log": false
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc2"
+      ],
+      "sade.exposure": "unknown",
+      "sade.reachable": true,
+      "sade.gateway_bypass": false,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "code_route"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "pay.example.com",
+          "from": "code_route",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/pay/payments/{paymentId}/memo",
+          "from": "code_route"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "declared",
+          "log": "unknown"
+        },
+        "auth_summary": "mismatch",
+        "scope": null
+      },
+      "sade.mismatch": [
+        {
+          "direction": "request",
+          "part": "path",
+          "name": "paymentId",
+          "field_path": [
+            "paymentId"
+          ],
+          "status_code": null,
+          "mime_type": null,
+          "kind": "not_in_spec"
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "name": "amount",
+          "field_path": [
+            "amount"
+          ],
+          "status_code": null,
+          "mime_type": "application/json",
+          "kind": "not_in_spec"
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "name": "id",
+          "field_path": [
+            "id"
+          ],
+          "status_code": "200",
+          "mime_type": "application/json",
+          "kind": "type_differs"
+        },
+        {
+          "direction": "request",
+          "part": "path",
+          "name": "id",
+          "field_path": [
+            "id"
+          ],
+          "status_code": null,
+          "mime_type": null,
+          "kind": "not_in_code"
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "name": "note",
+          "field_path": [
+            "note"
+          ],
+          "status_code": null,
+          "mime_type": "application/json",
+          "kind": "not_in_code"
+        }
+      ],
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "paymentId"
+          ],
+          "name": "paymentId",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "memo"
+          ],
+          "name": "memo",
+          "type": "str",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "amount"
+          ],
+          "name": "amount",
+          "type": "int",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": false,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": true,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "path",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "body",
+          "field_path": [
+            "note"
+          ],
+          "name": "note",
+          "type": "str",
+          "status_code": null,
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": {
+        "scan_id": "scan-1",
+        "repo": "shop",
+        "commit": "abc1234",
+        "url": "https://git.example.com/shop",
+        "file": "payment/PaymentController.java",
+        "line": 72,
+        "handler": "PaymentController.updateMemo",
+        "access": [
+          {
+            "name": "Authenticated",
+            "arguments": [],
+            "source": {
+              "file": "payment/PaymentController.java",
+              "line": 71
+            }
+          }
+        ],
+        "db_access": []
+      },
+      "sade.usage": {
+        "calls": 0,
+        "first_seen": null,
+        "last_seen": null,
+        "status_counts": {},
+        "reason": "not_called"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "user-service:GET:/v1/users/0",
+      "sade.service": "user-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/v1/users/0",
+      "sade.path_key": "/v1/users/0",
+      "sade.summary": "System account",
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc4"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": true,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_ip",
+        "code_route",
+        "settings_gateway",
+        "spec_servers"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/api/users/{}",
+          "from": "log"
+        },
+        {
+          "path": "/api/users/0",
+          "from": "settings_gateway"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 3,
+        "first_seen": "2026-11-01T11:10:00Z",
+        "last_seen": "2026-11-01T11:40:00Z",
+        "status_counts": {
+          "200": 3
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "user-service:GET:/v1/users/me",
+      "sade.service": "user-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/v1/users/me",
+      "sade.path_key": "/v1/users/me",
+      "sade.summary": "Current user",
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc4"
+      ],
+      "sade.exposure": "partner",
+      "sade.reachable": true,
+      "sade.gateway_bypass": true,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_service",
+        "code_route",
+        "settings_gateway",
+        "spec_x_internal"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/api/users/me",
+          "from": "log",
+          "configured_by": "settings_gateway"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 5,
+        "first_seen": "2026-11-01T13:00:00Z",
+        "last_seen": "2026-11-01T14:00:00Z",
+        "status_counts": {
+          "200": 5
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "user-service:GET:/v1/users/{}",
+      "sade.service": "user-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/v1/users/{userId}",
+      "sade.path_key": "/v1/users/{}",
+      "sade.summary": "Get a user",
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc4"
+      ],
+      "sade.exposure": "public",
+      "sade.reachable": true,
+      "sade.gateway_bypass": true,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "log_ip",
+        "code_route",
+        "settings_gateway",
+        "spec_servers"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/api/users/{userId}",
+          "from": "log",
+          "configured_by": "settings_gateway"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [
+        "phone"
+      ],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "request",
+          "part": "query",
+          "field_path": [
+            "fields"
+          ],
+          "name": "fields",
+          "type": "arr",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "request",
+          "part": "query",
+          "field_path": [
+            "fields",
+            "[]"
+          ],
+          "name": "fields[]",
+          "type": "str",
+          "status_code": null,
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "header",
+          "field_path": [
+            "x-request-id"
+          ],
+          "name": "x-request-id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": null,
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "id"
+          ],
+          "name": "id",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "phone"
+          ],
+          "name": "phone",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [
+              "phone"
+            ],
+            "field_matched": true,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": true,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "attrs"
+          ],
+          "name": "attrs",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "attrs",
+            "{key}"
+          ],
+          "name": "attrs.{key}",
+          "type": "obj",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "attrs",
+            "{key}",
+            "value"
+          ],
+          "name": "attrs.{key}.value",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "a.b"
+          ],
+          "name": "\"a.b\"",
+          "type": "bool",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        },
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "legacy"
+          ],
+          "name": "legacy",
+          "type": "unknown",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 17,
+        "first_seen": "2026-11-01T11:00:00Z",
+        "last_seen": "2026-11-01T12:00:00Z",
+        "status_counts": {
+          "200": 15,
+          "404": 2
+        },
+        "reason": "ok"
+      },
+      "sade.log_via": []
+    },
+    {
+      "sade.api_key": "user-service:GET:/v1/users/{}/sessions",
+      "sade.service": "user-service",
+      "http.request.method": "GET",
+      "sade.path_template": "/v1/users/{userId}/sessions",
+      "sade.path_key": "/v1/users/{}/sessions",
+      "sade.summary": null,
+      "sade.sources": {
+        "code": false,
+        "spec": true,
+        "log": false
+      },
+      "sade.status": "documented",
+      "sade.external_target": false,
+      "sade.hosts": [
+        "pc4"
+      ],
+      "sade.exposure": "unknown",
+      "sade.reachable": true,
+      "sade.gateway_bypass": true,
+      "sade.external": "public",
+      "sade.access_scope": "unknown",
+      "sade.access_scope_evidence": [],
+      "sade.external_access_unconfirmed": true,
+      "sade.exposure_from": [
+        "code_route",
+        "settings_gateway",
+        "spec_servers"
+      ],
+      "sade.base_urls": [
+        {
+          "url": "https://users.example.com",
+          "from": "spec",
+          "calls": null
+        }
+      ],
+      "sade.external_paths": [
+        {
+          "path": "/api/users/{userId}/sessions",
+          "from": "settings_gateway"
+        }
+      ],
+      "sade.access": {
+        "auth": {
+          "spec": "not_declared",
+          "code": "unknown",
+          "log": "unknown"
+        },
+        "auth_summary": "none",
+        "scope": null
+      },
+      "sade.mismatch": null,
+      "sade.sensitive_labels": [],
+      "sade.sensitive_state": "analyzed",
+      "sade.fields": [
+        {
+          "direction": "response",
+          "part": "body",
+          "field_path": [
+            "[]"
+          ],
+          "name": "[]",
+          "type": "str",
+          "status_code": "200",
+          "mime_type": "application/json",
+          "sensitive": {
+            "labels": [],
+            "field_matched": false,
+            "value_matched": false
+          },
+          "in": {
+            "code": false,
+            "spec": true,
+            "log": false
+          },
+          "sensitive_from": {
+            "code": false,
+            "spec": false,
+            "log": false
+          }
+        }
+      ],
+      "sade.code": null,
+      "sade.usage": {
+        "calls": 0,
+        "first_seen": null,
+        "last_seen": null,
+        "status_counts": {},
+        "reason": "not_called"
+      },
+      "sade.log_via": []
+    }
+  ]
+}

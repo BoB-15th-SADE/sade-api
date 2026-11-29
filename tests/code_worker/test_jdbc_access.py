@@ -1,0 +1,367 @@
+"""Direct JDBC executions produce DB flow without inventing Repository calls."""
+
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
+
+
+def _flow(source: str, config: str | dict[str, str] = "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n") -> dict:
+    files = {"app/src/main/java/x/Items.java": "package x; " + source}
+    if isinstance(config, dict):
+        files.update(config)
+    else:
+        files["app/src/main/resources/application.yaml"] = config
+    artifacts = scan_snapshot(SourceSnapshot(
+        "example/repo", "https://github.com/example/repo", "a" * 40, None, files), "jdbc-access")
+    validate_artifacts(artifacts)
+    return artifacts["code_flow.json"]
+
+
+def _db_edges(flow: dict) -> list[dict]:
+    return [edge for edge in flow["edges"] if edge["kind"] == "database_access"]
+
+
+def test_jdbc_template_query_emits_api_database_access_with_sql_evidence():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT name FROM items WHERE id = ?", 1);
+            return "ok";
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["entry_api"] == {"method": "GET", "path": "/items"}
+    assert edges[0]["resolution"] == "resolved"
+    assert edges[0]["database"]["operation"] == "read"
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+    assert edges[0]["database"]["query"]["statement"] == "SELECT name FROM items WHERE id = ?"
+    assert "repository_call" not in edges[0]["database"]
+
+
+def test_query_method_with_insert_returning_is_write():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @PostMapping("/quota") String reserve() {
+            jdbc.queryForList("INSERT INTO quota (id) VALUES (?) RETURNING id", 1);
+            return "ok";
+          }
+        }
+    ''')
+    edge = _db_edges(flow)[0]
+    assert edge["database"]["operation"] == "write"
+    assert edge["database"]["tables"] == [{"name": "quota"}]
+
+
+def test_accessor_is_not_execution_but_chained_execute_is():
+    flow = _flow('''
+        import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+        @RestController class Items {
+          private NamedParameterJdbcTemplate jdbc;
+          @PostMapping("/items") String items(String sql) {
+            jdbc.getJdbcOperations();
+            jdbc.getJdbcOperations().execute(sql);
+            return "ok";
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["operation"] is None
+    assert edges[0]["database"]["tables"] is None
+    assert edges[0]["evidence"][0]["handler"] == "JdbcOperations.execute"
+
+
+def test_unrelated_get_connection_and_execute_update_are_not_jdbc():
+    flow = _flow('''
+        @RestController class Items {
+          private RedisConnectionFactory redis;
+          private EntityManager entityManager;
+          @GetMapping("/items") String items() {
+            redis.getConnection();
+            entityManager.createQuery("DELETE FROM Item").executeUpdate();
+            return "ok";
+          }
+        }
+    ''')
+    assert _db_edges(flow) == []
+
+
+def test_prepared_statement_emits_one_edge_at_execution_not_connection():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        import java.sql.Connection;
+        import java.sql.PreparedStatement;
+        @RestController class Items {
+          private DataSource dataSource;
+          @GetMapping("/items") String items() throws Exception {
+            try (Connection conn = dataSource.getConnection();
+                 PreparedStatement stmt = conn.prepareStatement("SELECT name FROM items WHERE id = ?")) {
+              stmt.setLong(1, 7);
+              stmt.executeQuery();
+            }
+            return "ok";
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["entry_api"] == {"method": "GET", "path": "/items"}
+    assert edges[0]["database"]["operation"] == "read"
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+
+
+def test_driver_manager_url_targets_its_own_database():
+    flow = _flow('''
+        import java.sql.Connection;
+        import java.sql.DriverManager;
+        import java.sql.Statement;
+        @RestController class Items {
+          @PostMapping("/items") String items() throws Exception {
+            Connection conn = DriverManager.getConnection("jdbc:postgresql://direct-db:5432/direct");
+            Statement stmt = conn.createStatement();
+            stmt.executeUpdate("DELETE FROM items WHERE id = 1");
+            return "ok";
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert flow["nodes"][edges[0]["to"]]["host"] == "direct-db"
+    assert edges[0]["database"]["operation"] == "write"
+    assert edges[0]["database"]["query"]["statement"] == "DELETE FROM items WHERE id = ?"
+
+
+def test_jdbc_call_gets_one_edge_per_possible_configured_database():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''', {
+        "app/src/main/resources/application.yaml": "spring:\n  profiles:\n    active: ${ACTIVE_PROFILE}\n",
+        "app/src/main/resources/application-dev.yaml": "spring:\n  datasource:\n    url: jdbc:postgresql://dev-db:5432/shop\n",
+        "app/src/main/resources/application-prod.yaml": "spring:\n  datasource:\n    url: jdbc:postgresql://prod-db:5432/shop\n",
+    })
+    edges = _db_edges(flow)
+    assert len(edges) == 2
+    assert {edge["resolution"] for edge in edges} == {"candidate"}
+    assert {flow["nodes"][edge["to"]]["host"] for edge in edges} == {"dev-db", "prod-db"}
+
+
+def test_text_block_sql_and_nested_get_jdbc_operations_are_detected():
+    flow = _flow('''
+        import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+        @RestController class Items {
+          private NamedParameterJdbcTemplate jdbc;
+          @PostMapping("/quota") String reserve() {
+            jdbc.getJdbcOperations().queryForList("""
+                INSERT INTO quota (id) VALUES (?) RETURNING id
+                """, Integer.class, 1);
+            return "ok";
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["operation"] == "write"
+    assert edges[0]["database"]["tables"] == [{"name": "quota"}]
+
+
+def test_driver_manager_dynamic_url_does_not_fall_back_to_default_datasource():
+    flow = _flow('''
+        import java.sql.Connection;
+        import java.sql.DriverManager;
+        import java.sql.Statement;
+        @RestController class Items {
+          @GetMapping("/items") String items(String url) throws Exception {
+            Connection conn = DriverManager.getConnection(url);
+            Statement stmt = conn.createStatement();
+            stmt.executeQuery("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    edge = _db_edges(flow)[0]
+    assert edge["to"] is None
+    assert edge["resolution"] == "unresolved"
+
+
+def test_unreached_jdbc_execution_keeps_service_database_edge_without_entry_api():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          @GetMapping("/items") String items() { return "ok"; }
+        }
+        class Background {
+          private JdbcTemplate jdbc;
+          void clean() { jdbc.update("DELETE FROM old_items"); }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert "entry_api" not in edges[0]
+    assert edges[0]["database"]["operation"] == "write"
+
+
+def test_dynamic_datasource_annotation_selects_named_jdbc_target():
+    flow = _flow('''
+        import com.baomidou.dynamic.datasource.annotation.DS;
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @DS("replica")
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''', "spring:\n  datasource:\n    dynamic:\n      primary: master\n"
+         "      datasource:\n        master:\n          url: jdbc:postgresql://master:5432/shop\n"
+         "        replica:\n          url: jdbc:postgresql://replica:5432/shop\n")
+    edge = _db_edges(flow)[0]
+    assert flow["nodes"][edge["to"]]["host"] == "replica"
+    assert edge["resolution"] == "resolved"
+
+
+def test_qualified_template_without_bean_mapping_keeps_dynamic_databases_as_candidates():
+    flow = _flow('''
+        import org.springframework.beans.factory.annotation.Qualifier;
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          @Qualifier("customJdbc") private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''', "spring:\n  datasource:\n    dynamic:\n      primary: master\n"
+         "      datasource:\n        master:\n          url: jdbc:postgresql://master:5432/shop\n"
+         "        replica:\n          url: jdbc:postgresql://replica:5432/shop\n")
+    edges = _db_edges(flow)
+    assert len(edges) == 2
+    assert {edge["resolution"] for edge in edges} == {"candidate"}
+    assert {flow["nodes"][edge["to"]]["host"] for edge in edges} == {"master", "replica"}
+
+
+def test_static_query_omits_comment_and_literal_values():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items WHERE email = 'person@example.com' -- secret note");
+            return "ok";
+          }
+        }
+    ''')
+    query = _db_edges(flow)[0]["database"]["query"]["statement"]
+    assert "person@example.com" not in query
+    assert "secret note" not in query
+    assert "email = ?" in query
+
+
+def test_jdbc_connection_and_statement_assigned_after_declaration():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        import java.sql.Connection;
+        import java.sql.Statement;
+        @RestController class Items {
+          private DataSource dataSource;
+          @GetMapping("/items") String items() throws Exception {
+            Connection conn;
+            conn = dataSource.getConnection();
+            Statement stmt;
+            stmt = conn.createStatement();
+            stmt.executeQuery("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    assert len(_db_edges(flow)) == 1
+
+
+def test_reassigned_connection_does_not_keep_stale_datasource_origin():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        import java.sql.Connection;
+        import java.sql.PreparedStatement;
+        @RestController class Items {
+          private DataSource dataSource;
+          @GetMapping("/items") String items(Connection other) throws Exception {
+            Connection conn = dataSource.getConnection();
+            conn = other;
+            PreparedStatement stmt = conn.prepareStatement("SELECT * FROM items");
+            stmt.executeQuery();
+            return "ok";
+          }
+        }
+    ''')
+    assert _db_edges(flow) == []
+
+
+def test_qualified_raw_datasource_does_not_resolve_to_unrelated_primary():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        import java.sql.Connection;
+        import java.sql.Statement;
+        import org.springframework.beans.factory.annotation.Qualifier;
+        @RestController class Items {
+          @Qualifier("reportingDataSource") private DataSource dataSource;
+          @GetMapping("/items") String items() throws Exception {
+            Connection conn = dataSource.getConnection();
+            Statement stmt = conn.createStatement();
+            stmt.executeQuery("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''', "spring:\n  datasource:\n    dynamic:\n      primary: master\n"
+         "      datasource:\n        master:\n          url: jdbc:postgresql://master:5432/shop\n"
+         "        replica:\n          url: jdbc:postgresql://replica:5432/shop\n")
+    edges = _db_edges(flow)
+    assert len(edges) == 2
+    assert {edge["resolution"] for edge in edges} == {"candidate"}
+
+
+def test_join_query_does_not_claim_only_one_of_multiple_tables():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items i JOIN owners o ON o.id = i.owner_id");
+            return "ok";
+          }
+        }
+    ''')
+    assert _db_edges(flow)[0]["database"]["tables"] is None
+
+
+def test_unreached_jdbc_candidates_with_same_host_keep_distinct_ports():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          @GetMapping("/items") String items() { return "ok"; }
+        }
+        class Background {
+          private JdbcTemplate jdbc;
+          void clean() { jdbc.update("DELETE FROM old_items"); }
+        }
+    ''', {
+        "app/src/main/resources/application.yaml": "spring:\n  profiles:\n    active: ${ACTIVE_PROFILE}\n",
+        "app/src/main/resources/application-dev.yaml": "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n",
+        "app/src/main/resources/application-prod.yaml": "spring:\n  datasource:\n    url: jdbc:postgresql://db:6432/shop\n",
+    })
+    edges = _db_edges(flow)
+    assert len(edges) == 2
+    assert len({edge["to"] for edge in edges}) == 2
+    assert {flow["nodes"][edge["to"]]["port"] for edge in edges} == {5432, 6432}

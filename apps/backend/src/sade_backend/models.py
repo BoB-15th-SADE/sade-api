@@ -33,6 +33,7 @@ FieldType = Literal["str", "int", "num", "bool", "obj", "arr", "unknown"]
 ApiSort = Literal[
     "priority", "-priority",
     "path", "-path", "service", "-service", "base_url", "-base_url", "external", "-external",
+    "access_scope", "-access_scope",
     "sensitive", "-sensitive", "auth", "-auth", "status", "-status", "calls", "-calls", "last_seen", "-last_seen",
 ]
 # mapping_rules.md 7장 (v1.6): one answer to "does this API need auth", from the code and spec values
@@ -84,7 +85,7 @@ class Access(ResponseWithDefaults):
     auth: AuthBySource
     # Rows written before v1.6 have no summary; they read as unknown, like the auth_summary column
     auth_summary: AuthSummary = "unknown"
-    scope: str | None = None  # v1.6: not used, always null. Access Scope on screen is `external`
+    scope: str | None = None  # v1.6: unused. The Inventory displays the top-level access_scope.
 
 
 class BaseUrl(Model):
@@ -525,6 +526,58 @@ def read_priority(value: Any = None) -> ApiPriority:
     return ApiPriority.model_validate(value)
 
 
+class ApiAccessScopeEvidence(Model):
+    scope: Exposure
+    environment: str | None
+    source: Literal["code", "log"]
+    disposition: Literal["forward", "blocked", "local", "overridden", "unknown"]
+    reason: str
+    host: str | None = None
+    host_independent: bool = False
+    state: Literal["confirmed", "candidate", "unresolved"]
+    selected: bool = False
+    input_ref: str | None = None
+    pointer: str | None = None
+    location: SourceLocation | None = None
+    response_from: Literal["app", "gateway", "unknown"] | None = None
+    status: int | None = None
+
+
+class ApiAuthDeclaration(Model):
+    name: str
+    values: list[str]
+    source: SourceLocation
+
+
+class ApiAuthCheck(SourceLocation):
+    kind: Literal["credential_read", "credential_check", "401", "403"]
+
+
+class ApiAuthEvidence(Model):
+    mode: Literal["required", "optional", "anonymous", "unknown"]
+    conditions: list[str]
+    declarations: list[ApiAuthDeclaration]
+    checks: list[ApiAuthCheck]
+
+
+class ApiResponseHeader(Model):
+    name: str
+    schema_: dict[str, Any] = Field(alias="schema")
+
+
+class ApiResponseShape(Model):
+    status_code: str | None
+    headers: list[ApiResponseHeader] | None
+    body: dict[str, Any] | None
+
+
+class ApiResponseEvidence(Model):
+    basis: Literal["declared", "conditional", "handler"]
+    source: SourceLocation
+    responses: list[ApiResponseShape]
+    conditions: list[str] = Field(default_factory=list)
+
+
 class ApiListItem(ResponseWithDefaults):
     priority: ApiPriority = Field(default_factory=read_priority, validation_alias="sade.priority")
     api_ref: str
@@ -539,6 +592,7 @@ class ApiListItem(ResponseWithDefaults):
     external_target: bool = Field(default=False, validation_alias="sade.external_target")
     hosts: list[str] = Field(validation_alias="sade.hosts")
     access: Access = Field(validation_alias="sade.access")
+    auth_evidence: ApiAuthEvidence | None = Field(default=None, validation_alias="sade.auth_evidence")
     # v1.6. Rows written before v1.6 have none; they read as []
     base_urls: list[BaseUrl] = Field(default_factory=list, validation_alias="sade.base_urls")
     sensitive_labels: list[str] = Field(validation_alias="sade.sensitive_labels")
@@ -548,6 +602,9 @@ class ApiListItem(ResponseWithDefaults):
     external: External = Field(validation_alias="sade.external")
     # Evidence behind `external`
     exposure: Exposure = Field(validation_alias="sade.exposure")  # seen in logs (source IPs)
+    access_scope: Exposure = Field(default="unknown", validation_alias="sade.access_scope")
+    access_scope_evidence: list[ApiAccessScopeEvidence] = Field(default_factory=list, validation_alias="sade.access_scope_evidence")
+    external_access_unconfirmed: bool = Field(default=True, validation_alias="sade.external_access_unconfirmed")
     reachable: bool | None = Field(validation_alias="sade.reachable")  # from gateway routes and spec servers
     gateway_bypass: bool | None = Field(validation_alias="sade.gateway_bypass")
     usage: UsageSummary = Field(validation_alias="sade.usage")
@@ -560,6 +617,11 @@ class ApiListItem(ResponseWithDefaults):
     @classmethod
     def _priority(cls, value):
         return read_priority(value)
+
+    @field_validator("access_scope", mode="before")
+    @classmethod
+    def _access_scope(cls, value):
+        return "unknown" if value is None else value
 
     @model_validator(mode="before")
     @classmethod
@@ -578,6 +640,7 @@ class ApiDetail(ApiListItem):
     log_via: list[LogVia] = Field(default_factory=list, validation_alias="sade.log_via")
     mismatch: list[Mismatch] | None = Field(validation_alias="sade.mismatch")  # null = not compared
     fields: list[ApiField] = Field(validation_alias="sade.fields")
+    response_evidence: list[ApiResponseEvidence] = Field(default_factory=list, validation_alias="sade.response_evidence")
     code: ApiCode | None = Field(validation_alias="sade.code")
     owner_assignment: OwnerAssignment = Field(default_factory=lambda: OwnerAssignment(
         owners=[], source="none", version=0, updated_at=None))
@@ -762,6 +825,7 @@ class AssetOverview(Model):
     counts: Counts
     source_counts: AssetSourceCounts
     exposure_counts: AssetExposureCounts
+    access_scope_counts: AssetExposureCounts
     log_window: AssetLogWindow | None
     assessment_score: AssessmentScore
     metric_history: list[MetricHistoryPoint] = Field(max_length=12)
@@ -976,10 +1040,30 @@ class FlowEdge(Model):
     labels_estimated: bool  # always true on database edges
 
 
+class DbEntryOrigin(Model):
+    kind: Literal["startup", "scheduled"]
+    source: SourceLocation
+
+
+class UnresolvedDbEvidence(Model):
+    scan_id: str | None = None
+    method: str | None = None
+    path: str | None = None
+    operation: str | None = None
+    tables: list[str]
+    file: str | None = None
+    line: int | None = None
+    reason: str
+    count: int
+    entry_origin: DbEntryOrigin | None = Field(default=None, exclude_if=lambda v: v is None)
+    conditional_call: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
 class Unresolved(Model):
     from_: str = Field(alias="from")
     kind: Literal["http", "route", "database"]  # database: a DB access whose target is unknown (11-06)
     count: int
+    evidence: list[UnresolvedDbEvidence] = Field(default_factory=list)
 
 
 class LayerIds(Model):

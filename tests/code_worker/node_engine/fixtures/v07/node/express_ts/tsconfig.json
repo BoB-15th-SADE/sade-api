@@ -1,0 +1,8 @@
+{
+  // path aliases used by the source
+  "compilerOptions": {
+    "target": "ES2020",
+    "baseUrl": "./src",
+    "paths": { "@/*": ["*"], "@exceptions/*": ["exceptions/*"] },
+  }
+}

@@ -1,0 +1,198 @@
+{
+  "schema_version": "1.0.0",
+  "scan": {
+    "id": "scan-1",
+    "status": "partial",
+    "issues": [
+      { "code": "response_unresolved", "at": "/apis/7/fields/responses/0/body", "detail": "custom serializer" },
+      { "code": "route_unresolved", "at": "/apis/8", "detail": "method and path come from a runtime value" }
+    ]
+  },
+  "repo": { "name": "shop", "commit": "abc1234", "url": "https://git.example.com/shop" },
+  "apis": [
+    {
+      "service": { "name": "order-service" },
+      "method": "GET",
+      "path": "/orders/{orderId}",
+      "fields": {
+        "request": {
+          "parameters": [
+            { "in": "path", "name": "orderId", "schema": { "type": "string" } },
+            { "in": "header", "name": "X-Trace-Id", "schema": { "type": "string" } }
+          ],
+          "body": { "state": "absent" }
+        },
+        "responses": [
+          {
+            "status_code": "200",
+            "headers": [],
+            "body": { "content": [ { "media_type": "application/json", "schema": { "$ref": "#/$defs/Order" } } ] }
+          }
+        ]
+      },
+      "code": { "file": "order/OrderController.java", "line": 21, "handler": "OrderController.get", "access": [] }
+    },
+    {
+      "service": { "name": "order-service" },
+      "method": "GET",
+      "path": "/reports/2024",
+      "fields": { "request": { "parameters": [], "body": { "state": "absent" } }, "responses": null },
+      "code": { "file": "order/ReportController.java", "line": 10, "handler": "ReportController.thisYear", "access": null }
+    },
+    {
+      "service": { "name": "order-service" },
+      "method": "GET",
+      "path": "/reports/{year}",
+      "fields": {
+        "request": { "parameters": [ { "in": "path", "name": "year", "schema": { "type": "integer" } } ], "body": { "state": "absent" } },
+        "responses": null
+      },
+      "code": { "file": "order/ReportController.java", "line": 18, "handler": "ReportController.byYear", "access": null }
+    },
+    {
+      "service": { "name": "order-service" },
+      "method": "*",
+      "path": "/orders/legacy/{id}",
+      "fields": { "request": { "parameters": null, "body": { "state": "unresolved" } }, "responses": null },
+      "code": { "file": "order/LegacyController.java", "line": 5, "handler": "LegacyController.any", "access": [] }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": "POST",
+      "path": "/payments",
+      "fields": {
+        "request": {
+          "parameters": [],
+          "body": {
+            "content": [
+              {
+                "media_type": null,
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "amount": { "type": "integer" },
+                    "card": { "type": "object", "properties": { "number": { "type": "string" }, "holder": { "type": "string" } } }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "responses": [
+          {
+            "status_code": "201",
+            "headers": [ { "name": "location", "schema": { "type": "string" } } ],
+            "body": { "content": [ { "media_type": "application/json", "schema": { "$ref": "#/$defs/PaymentResult" } } ] }
+          }
+        ]
+      },
+      "code": {
+        "file": "payment/PaymentController.java",
+        "line": 30,
+        "handler": "PaymentController.create",
+        "access": [ { "name": "PreAuthorize", "arguments": ["hasRole('USER')"], "source": { "file": "payment/PaymentController.java", "line": 29 } } ]
+      }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": "GET",
+      "path": "/payments/{paymentId}",
+      "fields": {
+        "request": { "parameters": [ { "in": "path", "name": "paymentId", "schema": { "type": "string" } } ], "body": { "state": "absent" } },
+        "responses": [
+          {
+            "status_code": "200",
+            "headers": [],
+            "body": {
+              "content": [
+                {
+                  "media_type": "application/json",
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "id": { "type": "string" },
+                      "amount": { "type": "integer" },
+                      "internalRef": { "type": "string" },
+                      "extra": { "state": "unresolved" }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "code": {
+        "file": "payment/PaymentController.java",
+        "line": 44,
+        "handler": "PaymentController.get",
+        "access": [ { "name": "PreAuthorize", "arguments": null, "source": { "file": null, "line": null } } ]
+      }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": "GET",
+      "path": "/payments/health",
+      "fields": { "request": { "parameters": [], "body": { "state": "absent" } }, "responses": [ { "status_code": "200", "headers": [], "body": { "state": "absent" } } ] },
+      "code": { "file": "payment/HealthController.java", "line": 8, "handler": "HealthController.health", "access": [] }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": "DELETE",
+      "path": "/payments/{paymentId}",
+      "fields": {
+        "request": { "parameters": [ { "in": "path", "name": "paymentId", "schema": { "type": "string" } } ], "body": { "state": "absent" } },
+        "responses": [ { "status_code": "204", "headers": [], "body": { "state": "absent" } } ]
+      },
+      "code": { "file": "payment/PaymentController.java", "line": 60, "handler": "PaymentController.cancel", "access": [] }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": null,
+      "path": null,
+      "fields": { "request": { "parameters": null, "body": { "state": "unresolved" } }, "responses": null },
+      "code": { "file": "payment/DynamicRoutes.java", "line": 3, "handler": null, "access": null }
+    },
+    {
+      "service": { "name": "payment-service" },
+      "method": "PUT",
+      "path": "/payments/{paymentId}/memo",
+      "fields": {
+        "request": {
+          "parameters": [ { "in": "path", "name": "paymentId", "schema": { "type": "string" } } ],
+          "body": { "content": [ { "media_type": "application/json", "schema": { "type": "object", "properties": { "memo": { "type": "string" }, "amount": { "type": "integer" } } } } ] }
+        },
+        "responses": [ { "status_code": "200", "headers": [], "body": { "content": [ { "media_type": "application/json", "schema": { "type": "object", "properties": { "id": { "type": "string" } } } } ] } } ]
+      },
+      "code": { "file": "payment/PaymentController.java", "line": 72, "handler": "PaymentController.updateMemo", "access": [ { "name": "Authenticated", "arguments": [], "source": { "file": "payment/PaymentController.java", "line": 71 } } ] }
+    }
+  ],
+  "$defs": {
+    "Order": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customer": { "$ref": "#/$defs/Customer" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/OrderItem" } },
+        "meta": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "Customer": { "type": "object", "properties": { "email": { "type": ["string", "null"] } } },
+    "OrderItem": {
+      "allOf": [
+        { "type": "object", "properties": { "sku": { "type": "string" } } },
+        { "type": "object", "properties": { "price": { "type": "number" }, "category": { "$ref": "#/$defs/Category" } } }
+      ]
+    },
+    "Category": {
+      "type": "object",
+      "properties": { "name": { "type": "string" }, "parent": { "$ref": "#/$defs/Category" } }
+    },
+    "PaymentResult": {
+      "oneOf": [
+        { "type": "object", "properties": { "id": { "type": "string" }, "status": { "type": "string" } } },
+        { "type": "object", "properties": { "error": { "type": "string" } } }
+      ]
+    }
+  }
+}

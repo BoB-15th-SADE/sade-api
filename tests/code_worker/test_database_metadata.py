@@ -1,0 +1,108 @@
+"""DB operation and physical table facts require source evidence."""
+
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+
+
+def _edges(entity: str, repository: str, calls: str, config: str = "") -> list[dict]:
+    files = {
+        "app/src/main/java/x/Item.java": f"package x; {entity}",
+        "app/src/main/java/x/ItemRepository.java": f"package x; {repository}",
+        "app/src/main/java/x/Items.java": (
+            "package x; @RestController class Items { private ItemRepository repository; "
+            f'@GetMapping("/items") String items() {{ {calls} return "ok"; }} }}'
+        ),
+    }
+    if config:
+        files["app/src/main/resources/application.yml"] = config
+    flow = scan_snapshot(SourceSnapshot("acme/app", "https://github.com/acme/app",
+                                        "a" * 40, None, files), "database-metadata")["code_flow.json"]
+    return [edge for edge in flow["edges"] if edge["kind"] == "database_access"]
+
+
+def test_table_schema_is_preserved_with_annotation_evidence():
+    edges = _edges('@Entity @Table(name="items", schema="catalog") class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["tables"] == [{"name": "items", "schema": "catalog"}]
+    assert any(source["file"].endswith("Item.java") for source in edges[0]["evidence"])
+
+
+def test_nested_constraint_name_is_not_mistaken_for_table_name():
+    edges = _edges('@Entity @Table(uniqueConstraints=@UniqueConstraint(name="uq_item")) class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["tables"] is None
+
+
+def test_explicit_table_name_after_nested_constraint_is_used():
+    edges = _edges('@Entity @Table(uniqueConstraints=@UniqueConstraint(name="uq_item"), name="items") class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+
+
+def test_empty_table_annotation_does_not_raise_or_invent_a_name():
+    edges = _edges('@Entity @Table() class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["tables"] is None
+
+
+def test_table_annotation_without_parentheses_does_not_raise():
+    edges = _edges('@Entity @Table class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();")
+    assert edges[0]["database"]["tables"] is None
+
+
+def test_standard_physical_naming_strategy_resolves_implicit_table():
+    edges = _edges('@Entity(name="CatalogItem") class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();",
+                   "spring:\n  jpa:\n    hibernate:\n      naming:\n        physical-strategy: org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl\n")
+    assert edges[0]["database"]["tables"] == [{"name": "CatalogItem"}]
+    assert {source["file"] for source in edges[0]["evidence"]} >= {
+        "app/src/main/java/x/Item.java", "app/src/main/resources/application.yml"}
+
+
+def test_jpa_compliant_implicit_and_camel_case_physical_naming_resolve_table():
+    edges = _edges('@Entity(name="CatalogItem") class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();",
+                   "spring:\n  jpa:\n    hibernate:\n      naming:\n"
+                   "        physical-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy\n"
+                   "        implicit-strategy: org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl\n")
+    assert edges[0]["database"]["tables"] == [{"name": "catalog_item"}]
+
+
+def test_custom_naming_strategy_leaves_implicit_table_unresolved():
+    edges = _edges('@Entity class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.findAll();",
+                   "spring:\n  jpa:\n    hibernate:\n      naming:\n        physical-strategy: com.acme.CustomNamingStrategy\n")
+    assert edges[0]["database"]["tables"] is None
+
+
+def test_custom_repository_name_is_not_treated_as_spring_data_query():
+    edges = _edges('@Entity class Item {}',
+                   "interface ItemRepository extends JpaRepository<Item, Long> { Item findCached(); }",
+                   "repository.findCached();")
+    assert edges[0]["database"]["operation"] is None
+
+
+def test_static_query_with_leading_comment_sets_operation():
+    edges = _edges('@Entity class Item {}',
+                   '''interface ItemRepository extends JpaRepository<Item, Long> {
+                       @Query(value="/* audit */ SELECT i FROM Item i") Item lookup();
+                   }''', "repository.lookup();")
+    assert edges[0]["database"]["operation"] == "read"
+
+
+def test_explicit_query_with_unknown_verb_does_not_use_derived_method_name():
+    edges = _edges('@Entity class Item {}',
+                   '''interface ItemRepository extends JpaRepository<Item, Long> {
+                       @Query(value="WITH moved AS (DELETE FROM items RETURNING *) SELECT * FROM moved")
+                       Item findByName();
+                   }''', "repository.findByName();")
+    assert edges[0]["database"]["operation"] is None

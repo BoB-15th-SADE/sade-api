@@ -1,0 +1,1 @@
+{"name":"rc","dependencies":{"express":"^4.18.2","routing-controllers":"^0.10.0"}}

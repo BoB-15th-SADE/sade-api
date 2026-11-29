@@ -1,0 +1,65 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "golden-spring_build_evidence",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/spring_build_evidence",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_build_evidence"
+  },
+  "apis": []
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "golden-spring_build_evidence",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/spring_build_evidence",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_build_evidence"
+  },
+  "nodes": {},
+  "edges": [],
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/spring_build_evidence",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "ceb5561c2756534fdbd731bbb4e3c3d221104aff0b20f3f1496c56e4671c1b17",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "455131f3c9389b14bc908d16361c4689754d9db0ece861c877bd6650fac83557",
+   "scan_id": "golden-spring_build_evidence"
+  }
+ }
+}

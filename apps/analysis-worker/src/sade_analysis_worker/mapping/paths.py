@@ -284,6 +284,8 @@ class GatewayRoute:
     gateway: str  # service group sending the route
     target: str  # service group receiving it
     edge: Mapping[str, Any]
+    input_ref: str | None = None
+    index: int | None = None
 
     def reaches(self, method: str, path_key: str) -> bool | None:
         """True / False, or None when the route has no usable match or rewrite."""
@@ -330,14 +332,15 @@ class GatewayRoute:
         return found
 
 
-def gateway_routes(code_flow: Mapping[str, Any] | None, group: Callable[[str], str]) -> tuple[list[GatewayRoute], set[str], bool]:
+def gateway_routes(code_flow: Mapping[str, Any] | None, group: Callable[[str], str], *,
+                   input_ref: str | None = None) -> tuple[list[GatewayRoute], set[str], bool]:
     """(routes to a known service, gateway service groups, whether some route has no known target).
 
     A gateway is a service that sends at least one code `route` edge, resolved or not.
     """
     nodes = (code_flow or {}).get("nodes") or {}
     routes, gateways, open_ended = [], set(), False
-    for edge in (code_flow or {}).get("edges") or []:
+    for index, edge in enumerate((code_flow or {}).get("edges") or []):
         source = nodes.get(edge.get("from")) or {}
         if edge.get("kind") != "route" or source.get("kind") != "service":
             continue
@@ -346,7 +349,7 @@ def gateway_routes(code_flow: Mapping[str, Any] | None, group: Callable[[str], s
         if edge.get("resolution") == "unresolved" or target.get("kind") != "service":
             open_ended = True
             continue
-        routes.append(GatewayRoute(group(source["name"]), group(target["name"]), edge))
+        routes.append(GatewayRoute(group(source["name"]), group(target["name"]), edge, input_ref, index))
     return routes, gateways, open_ended
 
 

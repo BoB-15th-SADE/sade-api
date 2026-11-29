@@ -1,0 +1,162 @@
+// 매퍼(5번) 출력: result.inventory (API 한 줄 = 행 하나, payload = sade.apis 한 원소), result.service
+// 2026-11-15 PRIO-01: sade.apis 각 원소의 선택 sade.priority 객체는 api_priority.schema.json 참조.
+// api_priority.md가 규범 계약이다. 누락/JSON null인 과거 결과는 unassessed이며 P4가 아니다.
+// 바탕: 노션 "11/2 매핑기 — 최종 스키마" 3장. 입력이 code_inventory.json 1.0.0으로 바뀌어 11-05에 고친 곳은 "11-05" 주석
+// 공통 모양
+//   Sources = { "code": <bool>, "spec": <bool>, "log": <bool> }
+//   Auth    = "declared" | "not_declared" | "unknown"
+//   Field   = { direction, part, name, type, status_code, mime_type, sensitive } (아래 sade.fields 설명)
+{
+  "sade.run_id": "<string>",                      // 필수
+  "sade.services": [
+    {
+      "sade.service": "<string>",                 // 필수
+      "sources": { /* Sources */ },               // 필수
+      "hosts": ["<string>"],                      // 필수. 없으면 []. log_flow.json sade.services[].hosts
+      // 11-27 선택 (mapping_rules.md 4장): 게이트웨이가 직접 답한 요청의 집계. 그런 요청이 없으면 이 칸이 없다
+      "sade.gateway_traffic": { "calls": "<int>", "kinds": { "<redirect | probe | api | static | page>": "<int>" },
+                                "declared_calls": "<int>", "truncated": "<bool>" },
+      // 11-27 선택 (mapping_rules.md 2장): 이 로그 서비스와 같은 API를 많이 가진 코드·명세 서비스. 제안만, 합치지 않는다
+      "sade.alias_suggestions": [ { "service": "<string>", "display": "<string>", "shared_apis": "<int>",
+                                    "log_apis": "<int>", "examples": ["<METHOD path_key>"] } ]
+    }
+  ],
+  "sade.apis": [
+    {
+      "sade.api_key": "<string>",                 // 필수. '{service}:{method}:{path_key}'
+      "sade.service": "<string>",                 // 필수
+      "http.request.method": "<string>",          // 필수. 대문자
+      "sade.path_template": "<string>",           // 필수. 코드 > 명세 > 로그 순서. context-path 포함, 파라미터 이름 유지
+      "sade.path_key": "<string>",                // 필수. 비교용. 11-06: 코드와 명세는 {이름}만 '{}'로(고정 구간 유지), 로그만 있는 API는 숫자, UUID, 16자 이상 16진수, 숫자 섞인 24자 이상 토큰도 '{}'로 (mapping_rules.md 3장)
+      "sade.summary": "<string | null>",          // 선택. 고객 명세 summary, 없으면 생성 명세 summary
+      "sade.sources": { /* Sources */ },          // 필수  [화면: 상단 배지 Code Log, Overview Coverage]
+      // 11-06: spec은 고객이 올린 명세(upload)만. 코드에서 생성한 명세는 code로 센다
+      "sade.status": "<'documented' | 'not_in_spec' | 'shadow' | 'unknown'>",  // 필수  [화면: Not in Spec 배지]
+      "sade.priority": "<object per api_priority.schema.json | null>", // 선택. 관리 우선순위; 실제 예제는 api_priority_examples.json
+      "sade.hosts": ["<string>"],                 // 필수. 서비스의 hosts(서버 이름, 포트 없음. log_flow sade.services[].hosts)  [화면: Overview Host]
+      // 11-06 v1.2 추가 (mapping_rules.md 11장). 모두 필수
+      "sade.exposure": "<'public' | 'partner' | 'internal' | 'unknown'>",   // 관측 근거 (출발지 IP)  [화면: 외부 노출 배지, 필터]
+      "sade.reachable": "<bool | null>",          // 구성 근거 (게이트웨이 route, 명세 서버 주소)
+      "sade.gateway_bypass": "<bool | null>",     // 게이트웨이를 거치지 않고 Clients가 직접 부름  [화면: 우회 경고]
+      "sade.external": "<'public' | 'none' | 'unknown'>",   // v1.4. 외부 노출 판정 하나 (mapping_rules.md 11장)  [화면: Public 배지, 필터, Overview 개수]
+      "sade.access_scope": "<'public' | 'partner' | 'internal' | 'unknown'>",  // 현재 목록과 priority E의 접근 범위. 과거 결과의 기본값은 unknown.
+      "sade.access_scope_evidence": [
+        {
+          "scope": "<'public' | 'partner' | 'internal' | 'unknown'>",
+          "environment": "<string | null>", "source": "<'code' | 'log'>",
+          "disposition": "<'forward' | 'blocked' | 'local' | 'overridden' | 'unknown'>", "reason": "<string>",
+          "host": "<string | null>", "host_independent": "<bool>",  // host_independent는 호스트에 의존하지 않음이 확인된 Gateway 근거에 포함
+          "state": "<'confirmed' | 'candidate' | 'unresolved'>", "selected": "<bool>",
+          "input_ref": "<string | null>", "pointer": "<string | null>",
+          "location": { "file": "<string>", "line": "<int>" },  // Code 근거
+          "response_from": "<'app' | 'gateway' | 'unknown'>", "status": "<int | null>"  // Log 근거
+        }
+      ],
+      "sade.external_access_unconfirmed": "<bool>",  // public 또는 partner를 확인하지 못한 경우 true. 과거 결과의 기본값은 true.
+      "sade.exposure_from": ["<'log_ip' | 'log_service' | 'code_route' | 'settings_gateway' | 'spec_servers' | 'spec_x_internal'>"],   // 판정에 쓴 근거. 없으면 []. v1.3: settings_gateway 추가
+      // v1.6 추가 (mapping_rules.md 12장). 모두 필수, 없으면 []
+      "sade.base_urls": [ { "url": "<string>", "from": "<'settings' | 'log' | 'code_route' | 'spec'>", "calls": "<int | null>" } ],   // scheme을 알면 https://도메인, 모르면 도메인만. 포트와 경로 없음  [화면: Inventory Base URL 열]
+      "sade.external_paths": [ { "path": "<string>", "from": "<'log' | 'code_route' | 'settings_gateway'>" } ],   // 게이트웨이를 거치기 전 경로. path_template과 같으면 넣지 않음  [화면: API 상세]
+      "sade.access": {
+        "auth": { "spec": "<Auth>", "code": "<Auth>", "log": "<Auth>" },   // [화면: Overview Auth]. 11-06: logs → log (sources와 같은 이름)
+        "auth_summary": "<'required' | 'none' | 'mismatch' | 'unknown'>",   // v1.6 필수. code와 spec으로 요약 (mapping_rules.md 7장)  [화면: Inventory Auth 열, 필터, 정렬]
+        // 11-05: 판정 규칙
+        //   code: code.access == [] 또는 null → unknown, 1개 이상 → declared (빈 추출은 전역 인증 정책 부재를 증명하지 않음)
+        //   code.auth_evidence가 있으면 required → declared, optional/anonymous → not_declared, unknown → unknown
+        //   spec: 해당 operation 또는 문서 전체 security가 비어 있지 않음 → declared, 둘 다 없음 → not_declared, 명세 없음 → unknown
+        //   log: 로그에 인증 헤더를 남기지 않기로 해서(11-04 로그팀) 항상 unknown
+        "scope": "<string | null>"                // v1.6: 쓰지 않음, 늘 null. 목록의 Access Scope는 sade.access_scope를 사용한다.
+      },
+      "sade.auth_evidence": {                        // 선택. REST auth_evidence. Fastify 정적 분석 근거
+        "mode": "<'required' | 'optional' | 'anonymous' | 'unknown'>",
+        "conditions": ["<string>"],
+        "declarations": [{"name": "<string>", "values": ["<string>"], "source": {"file": "<string>", "line": "<int>"}}],
+        "checks": [{"kind": "<'credential_read' | 'credential_check' | '401' | '403'>", "file": "<string>", "line": "<int>"}]
+      },
+      "sade.mismatch": [                          // 필수  [화면: Overview Mismatch]
+      // 11-06: 비교할 두 출처(코드와 고객 명세)가 다 있을 때만 목록. 차이가 없으면 []. 비교하지 않았으면 null
+        {
+          "direction": "<'request' | 'response'>",
+          "part": "<string>",
+          "name": "<string>",
+          "field_path": ["<string>"], "status_code": "<string | null>", "mime_type": "<string | null>",   // 11-06: 필드 키 칸. 형식이나 상태 코드만 다른 항목을 구분
+          "kind": "<'not_in_spec' | 'not_in_code' | 'not_in_log' | 'type_differs'>"
+        }
+      ],
+      "sade.sensitive_labels": ["<string>"],      // 필수. 필드 라벨 합  [화면: Overview Data Sensitive, 목록 민감 표시]
+      "sade.sensitive_state": "<'analyzed' | 'not_analyzed' | 'value_unavailable'>",
+      "sade.sensitive_analysis": {                // 11-08 선택. 과거 행/출처 누락 = 완전성 unknown
+        "code": {                                // spec도 같은 모양; 실제 출처만 포함
+          "status": "<'pending' | 'running' | 'completed' | 'partial' | 'failed' | 'unknown' | 'not_analyzed'>",
+          "job_id": "<string | null>",
+          "inspected_declarations": "<int | null>", "unresolved_declarations": "<int | null>",
+          "issue_codes": ["<string>"], "result_id": "<string | null>",
+          "rule_version": "<string | null>", "engine_version": "<string | null>",
+          "reason": "<string | null>", "declaration_variants": "<bool>"
+        }
+      },
+      // 11-05 추가. analyzed: 코드 또는 명세 판정 결과가 있음 / not_analyzed: 판정 전 / value_unavailable: 로그만 있고 값 판정 결과가 없음
+      "sade.response_evidence": [                  // 선택. REST 상세의 response_evidence
+        {
+          "basis": "<'declared' | 'conditional' | 'handler'>",
+          "source": {"file": "<string>", "line": "<int>"},
+          "responses": [/* code_inventory.fields.responses 항목 */],
+          "conditions": ["<string>"]              // 선택
+        }
+      ],
+      "sade.fields": [                            // 필수. 같은 (direction, part, name)은 한 줄
+        {
+          "direction": "<'request' | 'response'>",
+          "part": "<'body' | 'header' | 'query' | 'path' | 'cookie'>",   // 11-05: code_inventory의 in=cookie 추가
+          "field_path": ["<string>"],             // 11-06: 필드 위치. 속성 이름 하나가 한 구간, 배열 요소는 "[]" (예: ["items", "[]", "price"]). 비교와 합치기 기준
+          "name": "<string>",                     // 화면 표시용. 점과 [] 로 이은 것 (예: items[].price). 비교에 쓰지 않는다
+          "type": "<'str' | 'int' | 'num' | 'bool' | 'obj' | 'arr' | 'unknown'>",
+          "status_code": "<string | null>",       // 응답 필드만
+          "mime_type": "<string | null>",         // body만. 11-06: 필드 키에 들어간다 (direction, part, field_path, status_code, mime_type)
+          "sensitive": { "labels": ["<string>"], "field_matched": "<bool>", "value_matched": "<bool>" },  // 출처별 결과를 합침
+          "in": { /* Sources */ },                // 필수  [화면: Spec, Code, Log 열 체크]
+          "sensitive_from": { /* Sources */ }     // 필수. 어느 출처에서 민감으로 걸렸나
+        }
+      ],
+      "sade.code": {                              // 코드에 없으면 null  [화면: Code 탭]
+        "scan_id": "<string>",                    // 11-05 추가. code_inventory scan.id
+        "repo": "<string>", "commit": "<string | null>", "url": "<string | null>",
+        "file": "<string | null>", "line": "<int | null>", "handler": "<string | null>",
+        "owner_candidates": [                    // 선택. code_inventory의 해당 API code.file에 적용된 CODEOWNERS. 없으면 []
+          { "handle": "<string>", "source_file": "<string>", "pattern": "<string>", "line": "<int>" }
+        ],
+        "first_change": {                        // 선택. API 자체의 최초 생성 커밋. 확인할 수 없으면 null
+          "author_login": "<string | null>", "commit": "<40자리 SHA>", "at": "<datetime>"
+        },
+        "last_change": {                         // 선택. API 자체의 마지막 수정 커밋. 확인할 수 없으면 null
+          "author_login": "<string | null>", "commit": "<40자리 SHA>", "at": "<datetime>"
+        },
+        "access": [                               // 11-05: annotations 대신 code_inventory의 code.access 그대로
+          { "name": "<string>", "arguments": "<string[] | null>", "source": { "file": "<string | null>", "line": "<int | null>" } }   // v1.6.2: arguments는 code_inventory와 같은 뜻. [] = 인자 없음 확인, null = 인자 미해석
+        ],
+        "db_access": [                            // 11-05: code_flow.json의 database_access 선 중 entry_api가 이 API인 것
+          {
+            "database": "<string | null>",        // result_flow DB 노드 id (mapping_rules.md 9장). 11-06: 목적지를 모르면 null
+            "system": "<string | null>",
+            "operation": "<'read' | 'write' | 'read_write' | null>",
+            "tables": [ { "name": "<string>", "schema": "<string | null>" } ],   // null = 미해석
+            "entity_type": "<string | null>",
+            "repository_call": { "type_name": "<string>", "method_name": "<string>" },   // 없으면 null
+            "resolution": "<'resolved' | 'candidate' | 'unresolved'>",
+            "evidence": [ { "file": "<string>", "line": "<int | null>", "handler": "<string | null>" } ]
+          }
+        ]
+      },
+      "sade.usage": {                             // 필수  [화면: Calls 탭]
+        "calls": "<int>",
+        "first_seen": "<datetime | null>",
+        "last_seen": "<datetime | null>",
+        "status_counts": { "<상태 코드>": "<int>" },   // 11-05 추가. log_inventory.json sade.status_counts
+        "reason": "<'ok' | 'no_logs_for_service' | 'not_called'>"   // [화면: 'No logs for service']
+      },
+      // 11-27 선택: 게이트웨이가 직접 답했고 코드·명세에 없는 API 모양 요청(POST /api/graphql). true일 때만 있다 (mapping_rules.md 4장)
+      // sade.log_via[].matched_by에는 11-27부터 'gateway_answered'(게이트웨이가 직접 답한 요청이 이 API에 붙음)도 온다
+      "sade.gateway_probe": true
+    }
+  ]
+}

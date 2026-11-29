@@ -140,6 +140,7 @@ def asset_overview(response: Response, run_id: RunIdQuery = None) -> AssetOvervi
         return AssetOverview(state="ready" if run else "no_completed_run", run=_run_ref(run),
                              counts=counts, source_counts=results.source_counts(conn, selected),
                              exposure_counts=results.exposure_counts(conn, selected),
+                             access_scope_counts=results.access_scope_counts(conn, selected),
                              log_window=window, assessment_score=score,
                              metric_history=results.metric_history(conn, run, counts))
 
@@ -246,6 +247,9 @@ def _api_filters(
     exposure: Annotated[
         str | None, Query(pattern=_EXPOSURE_PATTERN, description="Exposure seen in logs, comma separated")
     ] = None,
+    access_scope: Annotated[
+        str | None, Query(pattern=_EXPOSURE_PATTERN, description="Verified access scopes, comma separated")
+    ] = None,
     reachable: Annotated[
         bool | None, Query(description="Reachable by gateway route or spec servers. APIs with null match neither")
     ] = None,
@@ -283,6 +287,7 @@ def _api_filters(
         q=q or None,
         external=_split(external),
         exposure=_split(exposure),
+        access_scope=_split(access_scope),
         reachable=reachable,
         gateway_bypass=gateway_bypass,
         auth=_split(auth),

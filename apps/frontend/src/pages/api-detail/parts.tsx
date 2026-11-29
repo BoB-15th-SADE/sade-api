@@ -27,16 +27,12 @@ const MARK: Record<FindingTone, string> = {
 
 function FindingRow({ f }: { f: Finding }) {
   const t = useInventoryT();
-  const fill = (text: string) => {
-    const lists = Object.fromEntries(Object.entries(f.lists ?? {}).map(([k, v]) => [k, v.map(x => t(x)).join(', ')]));
-    return t(text, { ...f.vars, ...lists });
-  };
   return (
     <li className="flex gap-3 py-2.5 first:pt-0 last:pb-0" data-finding={f.key}>
       <span className={cn('mt-[5px] size-2.5 flex-none rounded-full', MARK[f.tone])} aria-hidden="true" />
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className={cn('font-semibold', f.tone === 'unknown' && 'font-medium text-muted-foreground')}>{fill(f.title)}</span>
-        {f.tone !== 'unknown' && <span className="text-[13.5px] text-muted-foreground">{fill(f.detail)}</span>}
+        <span className={cn('font-semibold', f.tone === 'unknown' && 'font-medium text-muted-foreground')}>{t(f.title, f.vars)}</span>
+        {f.tone !== 'unknown' && <span className="text-[13.5px] text-muted-foreground">{t(f.detail, f.vars)}</span>}
       </span>
     </li>
   );

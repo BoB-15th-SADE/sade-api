@@ -40,9 +40,31 @@ def _unresolved_issues(value, at: str = "", source: dict | None = None) -> list[
     return []
 
 
+def _group_response_type_issues(issues):
+    """Cover each response schema once; keep the unresolved leaf paths relative to that schema."""
+    result, groups = [], {}
+    for issue in issues:
+        path = issue["at"]
+        match = re.match(r"(.+?/responses/\d+/body/content/\d+/schema)(?:/|$)", path)
+        if match is None:
+            result.append(issue)
+            continue
+        groups.setdefault(match[1], []).append(issue)
+    for schema_path, related in groups.items():
+        if len(related) == 1:
+            result.append(related[0])
+            continue
+        leaves = [item["at"][len(schema_path):] for item in related]
+        result.append({"code": "TYPE_UNRESOLVED", "at": schema_path,
+                       "detail": f"{related[0]['detail']} ({len(leaves)} fields): " + ", ".join(leaves)})
+    return result
+
+
 def _openapi_schema(node: dict) -> dict:
     if "$ref" in node:
         return {"$ref": node["$ref"].replace("#/$defs/", "#/components/schemas/")}
+    if node.get("state") == "open":
+        return {}
     if node.get("state") == "unresolved":
         result = {"x-sade-unknown": "unresolved"}
         if node.get("type"):
@@ -229,7 +251,10 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
     if analysis.definitions:
         inventory["$defs"] = analysis.definitions
     for index, api in enumerate(analysis.apis):
-        inv_issues.extend(_unresolved_issues(api, f"/apis/{index}", api["code"]))
+        issues = _unresolved_issues(api, f"/apis/{index}", api["code"])
+        if api["fields"].get("response_evidence"):
+            issues = _group_response_type_issues(issues)
+        inv_issues.extend(issues)
     if analysis.definitions:
         for name, definition in analysis.definitions.items():
             escaped = name.replace("~", "~0").replace("/", "~1")
@@ -243,20 +268,36 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                 inv_issues.append({"code": "MEDIA_TYPE_UNRESOLVED",
                     "at": f"/apis/{index}/fields/request/body/content/{b_index}/media_type",
                     "detail": f"Request media type is not declared at {location}"})
-        for r_index, response in enumerate(api["fields"]["responses"] or []):
-            if response["status_code"] is None:
-                inv_issues.append({"code": "RESPONSE_STATUS_UNRESOLVED",
-                    "at": f"/apis/{index}/fields/responses/{r_index}/status_code",
-                    "detail": f"Response status is determined dynamically at {location}"})
-            if response["headers"] is None:
-                inv_issues.append({"code": "RESPONSE_HEADERS_UNRESOLVED",
-                    "at": f"/apis/{index}/fields/responses/{r_index}/headers",
-                    "detail": f"Response headers are determined dynamically at {location}"})
-            for b_index, content in enumerate(response["body"].get("content", [])):
-                if content["media_type"] is None:
-                    inv_issues.append({"code": "MEDIA_TYPE_UNRESOLVED",
-                        "at": f"/apis/{index}/fields/responses/{r_index}/body/content/{b_index}/media_type",
-                        "detail": f"Response media type is not declared at {location}"})
+        groups = [(f"/apis/{index}/fields/responses", api["fields"]["responses"] or [], location)]
+        containers = [(f"/apis/{index}/fields", api["fields"])]
+        for pos, alternate in enumerate((api["code"].get("registration") or {}).get("alternates", [])):
+            path = f"/apis/{index}/code/registration/alternates/{pos}"
+            containers.append((path, alternate))
+            if alternate.get("responses") is None:
+                inv_issues.append({"code": "RESPONSES_UNRESOLVED", "at": path + "/responses",
+                                   "detail": f"No response shape resolved for the {alternate['mode']} handler"})
+            else:
+                groups.append((path + "/responses", alternate["responses"], location))
+        for path, container in containers:
+            for position, evidence in enumerate(container.get("response_evidence", [])):
+                source = evidence["source"]
+                groups.append((f"{path}/response_evidence/{position}/responses",
+                               evidence["responses"], f"{source['file']}:{source['line']}"))
+        for prefix, responses, location in groups:
+            for r_index, response in enumerate(responses):
+                if response["status_code"] is None:
+                    inv_issues.append({"code": "RESPONSE_STATUS_UNRESOLVED",
+                        "at": f"{prefix}/{r_index}/status_code",
+                        "detail": f"Response status is determined dynamically at {location}"})
+                if response["headers"] is None:
+                    inv_issues.append({"code": "RESPONSE_HEADERS_UNRESOLVED",
+                        "at": f"{prefix}/{r_index}/headers",
+                        "detail": f"Response headers are determined dynamically at {location}"})
+                for b_index, content in enumerate(response["body"].get("content", [])):
+                    if content["media_type"] is None:
+                        inv_issues.append({"code": "MEDIA_TYPE_UNRESOLVED",
+                            "at": f"{prefix}/{r_index}/body/content/{b_index}/media_type",
+                            "detail": f"Response media type is not declared at {location}"})
     inventory["scan"] = _scan(scan_id, inv_issues)
     if analysis.inactive_apis:
         inventory["inactive_apis"] = analysis.inactive_apis

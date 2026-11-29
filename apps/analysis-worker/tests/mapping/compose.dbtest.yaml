@@ -1,0 +1,9 @@
+# The mapper's own test PostgreSQL (implementation_guide.md 3장: own container and port, own sade_test).
+# Run from the repository root:
+#   docker compose -p sade-mapper-dbtest -f compose.yaml -f apps/analysis-worker/tests/mapping/compose.dbtest.yaml up -d --wait postgres
+#   docker exec sade-mapper-dbtest-postgres-1 createdb -U sade sade_test
+#   SADE_TEST_DATABASE_URL=postgresql://sade:sade-dev@127.0.0.1:55432/sade_test uv run pytest apps libs
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:55432:5432"

@@ -1146,7 +1146,7 @@ class NodeSchemas:
             elif name == 'bigint': s.update({'type': 'integer', 'format': 'int64'})
             elif name == 'boolean': s.update({'type': 'boolean'})
             elif name == 'date': s.update({'type': 'string', 'format': 'date-time'})
-            elif name in ('any', 'unknown'): pass
+            elif name in ('any', 'unknown'): s['x-sade-open'] = True
             elif name == 'null': s.update({'type': 'null'})
             elif name in ('object', 'strictObject', 'looseObject'):
                 s.update({'type': 'object'})

@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: order-api
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+server:
+  servlet:
+    context-path: /shop

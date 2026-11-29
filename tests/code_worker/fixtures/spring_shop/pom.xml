@@ -1,0 +1,2 @@
+<project><modelVersion>4.0.0</modelVersion><groupId>com.shop</groupId><artifactId>shop-parent</artifactId>
+<modules><module>common</module><module>order-service</module></modules></project>

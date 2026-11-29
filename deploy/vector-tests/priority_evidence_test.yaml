@@ -1,0 +1,1835 @@
+transforms:
+  csv_mapping:
+    type: remap
+    inputs: []
+    source: "row = object(.row) ?? {}\ndetections = .detections\npriority_evidence\
+      \ = .priority_evidence\n. = {\"log.source\": \"csv\"}\n.\"@timestamp\" = get(row,\
+      \ [\"@timestamp\"]) ?? null\n.\"service.name\" = get(row, [\"service.name\"\
+      ]) ?? null\n.\"http.request.method\" = get(row, [\"http.request.method\"]) ??\
+      \ null\n.\"url.path\" = get(row, [\"url.path\"]) ?? null\n.\"host.name\" = get(row,\
+      \ [\"host.name\"]) ?? null\n.\"client.ip\" = get(row, [\"client.ip\"]) ?? null\n\
+      .\"network.forwarded_ip\" = get(row, [\"network.forwarded_ip\"]) ?? null\n.\"\
+      network.direction\" = get(row, [\"network.direction\"]) ?? null\n.\"destination.address\"\
+      \ = get(row, [\"destination.address\"]) ?? null\n.\"trace.id\" = get(row, [\"\
+      trace.id\"]) ?? null\n.\"span.id\" = get(row, [\"span.id\"]) ?? null\n.\"parent.id\"\
+      \ = get(row, [\"parent.id\"]) ?? null\n.\"event.category\" = get(row, [\"event.category\"\
+      ]) ?? null\n.\"service.type\" = get(row, [\"service.type\"]) ?? null\n.\"http.response.status_code\"\
+      \ = get(row, [\"http.response.status_code\"]) ?? null\n.\"http.route\" = get(row,\
+      \ [\"http.route\"]) ?? null\n.\"service.version\" = get(row, [\"service.version\"\
+      ]) ?? null\n.\"deployment.environment.name\" = get(row, [\"deployment.environment.name\"\
+      ]) ?? null\n.\"http.request.id\" = get(row, [\"http.request.id\"]) ?? null\n\
+      .\"destination.port\" = get(row, [\"destination.port\"]) ?? null\n.\"http.request.body.content\"\
+      \ = get(row, [\"http.request.body.content\"]) ?? null\n.\"http.response.body.content\"\
+      \ = get(row, [\"http.response.body.content\"]) ?? null\nif length(compact(.))\
+      \ <= 1 { abort }\n.\"sade.line\" = sha2(encode_json(row), variant: \"SHA-256\"\
+      )\ntp_value = null\nfor_each(row) -> |tp_key, tp_v| {\n  tp_name = downcase(tp_key)\n\
+      \  if tp_value == null && (tp_name == \"traceparent\" || tp_name == \"trace_parent\"\
+      \ || ends_with(tp_name, \".traceparent\")) {\n    tp_value = tp_v\n  }\n}\n\
+      if is_string(tp_value) { .\"sade.traceparent\" = tp_value }\nlabels, err = array(detections)\n\
+      if err == null {\n  bad = filter(labels) -> |_i, v| { !is_string(v) }\n  if\
+      \ length(bad) == 0 { .\"sade.detections\" = labels }\n}\nif is_object(priority_evidence)\
+      \ { .\"sade.priority_evidence\" = priority_evidence }"
+  kafka_mapping:
+    type: remap
+    inputs: []
+    source: "_d = {\"log.source\": \"kafka\", \"@timestamp\": .timestamp}\n_topic\
+      \ = .topic\n\nmsg = strip_whitespace(to_string(.message) ?? \"\")\nb = null\n\
+      b_j, b_jerr = parse_json(msg)\nif b_jerr == null && is_object(b_j) {\n  b =\
+      \ b_j\n} else {\n  b_a, b_aerr = parse_regex(msg, r'^(?P<client>\\S+) \\S+ (?P<user>\\\
+      S+) \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\\\\]|\\\\.)*)\" (?P<status>\\\
+      d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\
+      \\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n  if b_aerr == null {\n    b = {\"@timestamp\"\
+      : b_a.time, \"request\": b_a.request, \"http.response.status_code\": b_a.status,\n\
+      \           \"client.ip\": b_a.client}\n    if b_a.user != \"-\" { b.remote_user\
+      \ = b_a.user }\n    if b_a.size != \"-\" { b.body_bytes_sent = b_a.size }\n\
+      \    if is_string(b_a.referer) && b_a.referer != \"-\" { b.http_referer = b_a.referer\
+      \ }\n    if is_string(b_a.agent) && b_a.agent != \"-\" { b.http_user_agent =\
+      \ b_a.agent }\n    b_extra = 0\n    b_pos = 0\n    b_toks = parse_regex_all(strip_whitespace(to_string(b_a.rest)),\
+      \ r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"(?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"\
+      (?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n    for_each(b_toks) -> |_b_i, b_m| {\n\
+      \      if is_string(b_m.k) {\n        b_v = b_m.kq\n        if b_v == null {\
+      \ b_v = b_m.kv }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n\
+      \          b_key = if b_m.k == \"host\" { \"http_host\" } else { string!(b_m.k)\
+      \ }\n          b = set!(b, [b_key], b_v)\n        }\n      } else {\n      \
+      \  b_quoted = is_string(b_m.q)\n        b_v = if b_quoted { b_m.q } else { b_m.w\
+      \ }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n          b_s\
+      \ = string!(b_v)\n          b_name = \"\"\n          if b_quoted && b_pos ==\
+      \ 0 && match(b_s, r'^[0-9A-Fa-f.:]+(?:\\s*,\\s*[0-9A-Fa-f.:]+)*$') {\n     \
+      \       b_name = \"http_x_forwarded_for\"\n          } else if match(b_s, r'^\\\
+      d+\\.\\d+$') && !exists(b.request_time) {\n            b_name = \"request_time\"\
+      \n          } else if match(b_s, r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\\
+      d+)*$') && !exists(b.upstream_addr) {\n            b_name = \"upstream_addr\"\
+      \n          } else {\n            b_extra = b_extra + 1\n            b_name\
+      \ = \"extra_\" + to_string(b_extra)\n          }\n          b = set!(b, [b_name],\
+      \ b_s)\n        }\n        b_pos = b_pos + 1\n      }\n    }\n  }\n}\nline =\
+      \ msg\nif is_object(b) {\n  inner = get(b, [\"message\"]) ?? null\n  if !is_string(inner)\
+      \ { inner = get(b, [\"log\"]) ?? null }\n  if is_string(inner) {\n    s2 = strip_whitespace(string!(inner))\n\
+      \    ib = null\n    ib_j, ib_jerr = parse_json(s2)\n    if ib_jerr == null &&\
+      \ is_object(ib_j) {\n      ib = ib_j\n    } else {\n      ib_a, ib_aerr = parse_regex(s2,\
+      \ r'^(?P<client>\\S+) \\S+ (?P<user>\\S+) \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\
+      \\\\]|\\\\.)*)\" (?P<status>\\d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\
+      \\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n      if\
+      \ ib_aerr == null {\n        ib = {\"@timestamp\": ib_a.time, \"request\": ib_a.request,\
+      \ \"http.response.status_code\": ib_a.status,\n               \"client.ip\"\
+      : ib_a.client}\n        if ib_a.user != \"-\" { ib.remote_user = ib_a.user }\n\
+      \        if ib_a.size != \"-\" { ib.body_bytes_sent = ib_a.size }\n        if\
+      \ is_string(ib_a.referer) && ib_a.referer != \"-\" { ib.http_referer = ib_a.referer\
+      \ }\n        if is_string(ib_a.agent) && ib_a.agent != \"-\" { ib.http_user_agent\
+      \ = ib_a.agent }\n        ib_extra = 0\n        ib_pos = 0\n        ib_toks\
+      \ = parse_regex_all(strip_whitespace(to_string(ib_a.rest)), r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"\
+      (?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"(?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n\
+      \        for_each(ib_toks) -> |_ib_i, ib_m| {\n          if is_string(ib_m.k)\
+      \ {\n            ib_v = ib_m.kq\n            if ib_v == null { ib_v = ib_m.kv\
+      \ }\n            if is_string(ib_v) && ib_v != \"-\" && ib_v != \"\" {\n   \
+      \           ib_key = if ib_m.k == \"host\" { \"http_host\" } else { string!(ib_m.k)\
+      \ }\n              ib = set!(ib, [ib_key], ib_v)\n            }\n          }\
+      \ else {\n            ib_quoted = is_string(ib_m.q)\n            ib_v = if ib_quoted\
+      \ { ib_m.q } else { ib_m.w }\n            if is_string(ib_v) && ib_v != \"-\"\
+      \ && ib_v != \"\" {\n              ib_s = string!(ib_v)\n              ib_name\
+      \ = \"\"\n              if ib_quoted && ib_pos == 0 && match(ib_s, r'^[0-9A-Fa-f.:]+(?:\\\
+      s*,\\s*[0-9A-Fa-f.:]+)*$') {\n                ib_name = \"http_x_forwarded_for\"\
+      \n              } else if match(ib_s, r'^\\d+\\.\\d+$') && !exists(ib.request_time)\
+      \ {\n                ib_name = \"request_time\"\n              } else if match(ib_s,\
+      \ r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\d+)*$') && !exists(ib.upstream_addr)\
+      \ {\n                ib_name = \"upstream_addr\"\n              } else {\n \
+      \               ib_extra = ib_extra + 1\n                ib_name = \"extra_\"\
+      \ + to_string(ib_extra)\n              }\n              ib = set!(ib, [ib_name],\
+      \ ib_s)\n            }\n            ib_pos = ib_pos + 1\n          }\n     \
+      \   }\n      }\n    }\n    if is_object(ib) {\n      b = merge(object!(b), object!(ib))\n\
+      \      line = s2\n    }\n  }\n}\nif !is_object(b) { abort \"unparsed\" }\nb\
+      \ = object!(b)\n\nreq = b.\"http.request.body.content\"\nif req == null { req\
+      \ = get(b, [\"http\", \"request\", \"body\", \"content\"]) ?? null }\nif req\
+      \ == null { req = b.request_body }\nif req == null { req = b.req_body }\nres\
+      \ = b.\"http.response.body.content\"\nif res == null { res = get(b, [\"http\"\
+      , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
+      \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
+      \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
+      \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
+      , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
+      , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\
+      \ -> |field, keys| {\n  vals = []\n  for_each(keys) -> |_i, k| {\n    vals =\
+      \ push(vals, get(f, [k]) ?? null)\n  }\n  vals = compact(vals)\n  if length(vals)\
+      \ > 0 {\n    out = set!(out, [field], vals[0])\n  }\n}\ntp_value = null\nfor_each(f)\
+      \ -> |tp_key, tp_v| {\n  tp_name = downcase(tp_key)\n  if tp_value == null &&\
+      \ (tp_name == \"traceparent\" || tp_name == \"trace_parent\" || ends_with(tp_name,\
+      \ \".traceparent\")) {\n    tp_value = tp_v\n  }\n}\nif is_string(tp_value)\
+      \ { out.\"sade.traceparent\" = tp_value }\n\nv = get(out, [\"@timestamp\"])\
+      \ ?? null\nt = null\ns = \"\"\nif is_timestamp(v) {\n  t = v\n} else if v !=\
+      \ null {\n  s = strip_whitespace(to_string(v) ?? \"\")\n  s = replace(s, r'^(\\\
+      d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  if match(s,\
+      \ r'^\\d{19}$') {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\"\
+      ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
+      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
+      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
+      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
+      \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
+      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ) ??\n      parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n      parse_timestamp(s,\
+      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n      parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
+      \ %z\") ??\n      null\n  }\n}\nif t != null && v != null && !is_timestamp(v)\
+      \ {\n  out.\"@timestamp\" = t\n}\nif v != null && t == null { out = remove!(out,\
+      \ [\"@timestamp\"]) }\nif t == null { t = get(_d, [\"@timestamp\"]) ?? null\
+      \ }\nms = to_unix_timestamp(timestamp(t) ?? now(), unit: \"milliseconds\")\n\
+      \nif out.\"url.path\" == null && is_string(f.request) {\n  parts = split(string!(f.request),\
+      \ \" \")\n  if length(parts) >= 2 {\n    out.\"http.request.method\" = parts[0]\n\
+      \    out.\"url.path\" = parts[1]\n  }\n}\nif is_string(out.\"destination.address\"\
+      ) && out.\"destination.port\" == null {\n  m = parse_regex(string!(out.\"destination.address\"\
+      ), r'^(?P<h>[^:\\[\\]/]+):(?P<p>\\d+)$') ?? null\n  if is_object(m) {\n    out.\"\
+      destination.address\" = m.h\n    out.\"destination.port\" = m.p\n  }\n}\nif\
+      \ req != null {\n  if is_object(req) || is_array(req) { req = encode_json(req)\
+      \ }\n  out.\"http.request.body.content\" = req\n}\nif res != null {\n  if is_object(res)\
+      \ || is_array(res) { res = encode_json(res) }\n  out.\"http.response.body.content\"\
+      \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
+      \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
+      \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
+      \ }\n\n# sade.detections: sensitive rules sha256:a7ab74691ac8f112 (sade_common.sensitive;\
+      \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
+      : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
+      : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
+      account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
+      : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
+      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
+      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
+      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
+      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
+      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
+      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
+      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
+      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
+      \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
+      \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
+      \ r'\"(?P<s>(?:[^\"\\\\]|\\\\.)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)'))\
+      \ -> |_i, t| {\n        if t.s != null {\n          dv = string(parse_json(\"\
+      \\\"\" + string!(t.s) + \"\\\"\") ?? \"\") ?? string!(t.s)\n          if t.k\
+      \ != null && t.k != \"\" {\n            for_each(array(get(dnames, [replace(downcase(dv),\
+      \ r'[\\W_]+', \"\")]) ?? []) ?? []) -> |_j, dl| {\n              found = set!(found,\
+      \ [string!(dl)], true)\n            }\n          } else {\n            leaves\
+      \ = push(leaves, {\"v\": dv, \"all\": true})\n          }\n        } else if\
+      \ t.n != null {\n          leaves = push(leaves, {\"v\": string!(t.n), \"all\"\
+      : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
+      \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
+      \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
+      \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
+      \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
+      , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
+      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
+      \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
+      \ -> |i, ch| {\n              d = to_int(ch) ?? 0\n              if mod(n -\
+      \ 1 - i, 2) == 1 {\n                d = d * 2\n                if d > 9 { d\
+      \ = d - 9 }\n              }\n              total = total + d\n            }\n\
+      \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
+      \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
+      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n    }\n\
+      \  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null) == true { det\
+      \ = push(det, \"access_token\") }\nif (get(found, [\"account_number\"]) ?? null)\
+      \ == true { det = push(det, \"account_number\") }\nif (get(found, [\"address\"\
+      ]) ?? null) == true { det = push(det, \"address\") }\nif (get(found, [\"api_key\"\
+      ]) ?? null) == true { det = push(det, \"api_key\") }\nif (get(found, [\"birth_date\"\
+      ]) ?? null) == true { det = push(det, \"birth_date\") }\nif (get(found, [\"\
+      card_number\"]) ?? null) == true { det = push(det, \"card_number\") }\nif (get(found,\
+      \ [\"ci\"]) ?? null) == true { det = push(det, \"ci\") }\nif (get(found, [\"\
+      di\"]) ?? null) == true { det = push(det, \"di\") }\nif (get(found, [\"driver_license\"\
+      ]) ?? null) == true { det = push(det, \"driver_license\") }\nif (get(found,\
+      \ [\"email\"]) ?? null) == true { det = push(det, \"email\") }\nif (get(found,\
+      \ [\"foreign_id\"]) ?? null) == true { det = push(det, \"foreign_id\") }\nif\
+      \ (get(found, [\"name\"]) ?? null) == true { det = push(det, \"name\") }\nif\
+      \ (get(found, [\"passport\"]) ?? null) == true { det = push(det, \"passport\"\
+      ) }\nif (get(found, [\"password\"]) ?? null) == true { det = push(det, \"password\"\
+      ) }\nif (get(found, [\"phone\"]) ?? null) == true { det = push(det, \"phone\"\
+      ) }\nif (get(found, [\"refresh_token\"]) ?? null) == true { det = push(det,\
+      \ \"refresh_token\") }\nif (get(found, [\"rrn\"]) ?? null) == true { det = push(det,\
+      \ \"rrn\") }\nif (get(found, [\"secret\"]) ?? null) == true { det = push(det,\
+      \ \"secret\") }\nif (get(found, [\"session_cookie\"]) ?? null) == true { det\
+      \ = push(det, \"session_cookie\") }\nif length(det) > 0 { out.\"sade.detections\"\
+      \ = det }\nout.\"url.scheme\" = get(f, [\"url.scheme\"]) ?? null\npcov = {\"\
+      request_body\": \"not_available\", \"response_body\": \"not_available\", \"\
+      path\": \"not_available\", \"query\": \"not_available\"}\npmarks = {\"request\"\
+      : [], \"response\": []}\npnames = {\"accesstoken\": [\"access_token\"], \"accountno\"\
+      : [\"account_number\"], \"accountnumber\": [\"account_number\"], \"acctno\"\
+      : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
+      address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
+      ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
+      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
+      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
+      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
+      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
+      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
+      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
+      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
+      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
+      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
+      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
+      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
+      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
+      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
+      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
+      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
+      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
+      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
+      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
+      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
+      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
+      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
+      \ || is_array(pj))\n    pstate = if structured { \"complete\" } else { \"partial\"\
+      \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\
+      \      for_each(parse_regex_all!(encode_json(pj), r'\"(?P<s>(?:[^\"\\\\]|\\\\\
+      .)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)')) -> |_j, tok| {\n        if\
+      \ tok.s != null {\n          pv = string(parse_json(\"\\\"\" + string!(tok.s)\
+      \ + \"\\\"\") ?? \"\") ?? string!(tok.s)\n          punits = push(punits, {\"\
+      v\": pv, \"direction\": pd, \"location\": \"body\", \"name\": tok.k != null\
+      \ && tok.k != \"\", \"present\": null, \"all\": true})\n        } else if tok.n\
+      \ != null {\n          punits = push(punits, {\"v\": string!(tok.n), \"direction\"\
+      : pd, \"location\": \"body\", \"name\": false, \"present\": null, \"all\": match(string!(tok.n),\
+      \ r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n      punits = push(punits,\
+      \ {\"v\": pt, \"direction\": pd, \"location\": \"body\", \"name\": false, \"\
+      present\": null, \"all\": true})\n    }\n  }\n}\nif purl != \"\" {\n  pcov.path\
+      \ = if purl_ok { \"complete\" } else { \"unsupported\" }\n  pcov.query = pcov.path\n\
+      \  if purl_ok {\n    punits = push(punits, {\"v\": decode_percent(to_string(ppath)),\
+      \ \"direction\": \"request\", \"location\": \"path\", \"name\": false, \"present\"\
+      : null, \"all\": true})\n    for_each(split(pquery, \"&\")) -> |_i, pair| {\n\
+      \      if pair != \"\" {\n        parts = split(pair, \"=\", limit: 2)\n   \
+      \     pk = decode_percent(replace(to_string(parts[0]), \"+\", \" \"))\n    \
+      \    pv = decode_percent(replace(to_string(parts[1]), \"+\", \" \"))\n     \
+      \   punits = push(punits, {\"v\": pk, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": true, \"present\": pv != \"\", \"all\": true})\n    \
+      \    punits = push(punits, {\"v\": pv, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": false, \"present\": null, \"all\": true})\n      }\n\
+      \    }\n  }\n}\nfor_each(punits) -> |_i, unit| {\n  v = string(get(unit, [\"\
+      v\"]) ?? null) ?? \"\"\n  for_each([\"name\", \"value\", \"format\"]) -> |_j,\
+      \ mode| {\n    found = {}\n    if mode == \"name\" && unit.name == true {\n\
+      \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
+      \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
+      \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
+      \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
+      \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
+      \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
+      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
+      \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
+      \ |i, ch| {\n            d = to_int(ch) ?? 0\n            if mod(n - 1 - i,\
+      \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
+      \            }\n            total = total + d\n          }\n          if mod(total,\
+      \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      access_token\"], true) }\n    }\n    for_each(found) -> |id, _yes| {\n     \
+      \ kind = if id == \"password\" { \"password\" } else if includes(pcredentials,\
+      \ id) { \"unknown\" } else { \"not_credential\" }\n      present = if mode ==\
+      \ \"name\" { unit.present } else { v != \"\" }\n      pm = {\"type_id\": id,\
+      \ \"location\": unit.location, \"detection\": mode, \"value_present\": present,\
+      \ \"credential_kind\": kind, \"context_confirmed\": null}\n      pd = string!(unit.direction)\n\
+      \      old = array!(get!(pmarks, [pd]))\n      if !includes(old, pm) { pmarks\
+      \ = set!(pmarks, [pd], push(old, pm)) }\n    }\n  }\n}\npobs = []\npbasis =\
+      \ if pscheme != \"unknown\" { \"observed\" } else { \"unknown\" }\nfor_each([\"\
+      request\", \"response\"]) -> |_i, pd| {\n  pobs = push(pobs, {\"point_id\":\
+      \ null, \"point_kind\": \"unknown\", \"direction\": pd, \"scheme\": pscheme,\
+      \ \"scheme_basis\": pbasis, \"external\": null, \"sensitive\": get!(pmarks,\
+      \ [pd])})\n}\nout.\"sade.priority_evidence\" = {\"schema_version\": \"priority-evidence-v1\"\
+      , \"coverage\": pcov, \"observations\": pobs}\nout = remove!(out, [\"url.scheme\"\
+      ])\n\n. = merge(compact(_d), out)\nif .\"service.name\" == null && .\"host.name\"\
+      \ == null { .\"service.name\" = _topic }\n.\"sade.line\" = sha2(line, variant:\
+      \ \"SHA-256\")"
+  syslog_mapping:
+    type: remap
+    inputs: []
+    source: "hdr = .timestamp\nif .version == null && is_timestamp(hdr) {\n  hdr =\
+      \ parse_timestamp(format_timestamp!(timestamp!(hdr), \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ), \"%Y-%m-%dT%H:%M:%S%.f\") ?? hdr\n}\n_d = {\"log.source\": \"syslog\", \"\
+      @timestamp\": hdr, \"host.name\": .hostname, \"service.name\": .appname}\n\n\
+      msg = strip_whitespace(to_string(.message) ?? \"\")\nb = null\nb_j, b_jerr =\
+      \ parse_json(msg)\nif b_jerr == null && is_object(b_j) {\n  b = b_j\n} else\
+      \ {\n  b_a, b_aerr = parse_regex(msg, r'^(?P<client>\\S+) \\S+ (?P<user>\\S+)\
+      \ \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\\\\]|\\\\.)*)\" (?P<status>\\\
+      d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\
+      \\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n  if b_aerr == null {\n    b = {\"@timestamp\"\
+      : b_a.time, \"request\": b_a.request, \"http.response.status_code\": b_a.status,\n\
+      \           \"client.ip\": b_a.client}\n    if b_a.user != \"-\" { b.remote_user\
+      \ = b_a.user }\n    if b_a.size != \"-\" { b.body_bytes_sent = b_a.size }\n\
+      \    if is_string(b_a.referer) && b_a.referer != \"-\" { b.http_referer = b_a.referer\
+      \ }\n    if is_string(b_a.agent) && b_a.agent != \"-\" { b.http_user_agent =\
+      \ b_a.agent }\n    b_extra = 0\n    b_pos = 0\n    b_toks = parse_regex_all(strip_whitespace(to_string(b_a.rest)),\
+      \ r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"(?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"\
+      (?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n    for_each(b_toks) -> |_b_i, b_m| {\n\
+      \      if is_string(b_m.k) {\n        b_v = b_m.kq\n        if b_v == null {\
+      \ b_v = b_m.kv }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n\
+      \          b_key = if b_m.k == \"host\" { \"http_host\" } else { string!(b_m.k)\
+      \ }\n          b = set!(b, [b_key], b_v)\n        }\n      } else {\n      \
+      \  b_quoted = is_string(b_m.q)\n        b_v = if b_quoted { b_m.q } else { b_m.w\
+      \ }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n          b_s\
+      \ = string!(b_v)\n          b_name = \"\"\n          if b_quoted && b_pos ==\
+      \ 0 && match(b_s, r'^[0-9A-Fa-f.:]+(?:\\s*,\\s*[0-9A-Fa-f.:]+)*$') {\n     \
+      \       b_name = \"http_x_forwarded_for\"\n          } else if match(b_s, r'^\\\
+      d+\\.\\d+$') && !exists(b.request_time) {\n            b_name = \"request_time\"\
+      \n          } else if match(b_s, r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\\
+      d+)*$') && !exists(b.upstream_addr) {\n            b_name = \"upstream_addr\"\
+      \n          } else {\n            b_extra = b_extra + 1\n            b_name\
+      \ = \"extra_\" + to_string(b_extra)\n          }\n          b = set!(b, [b_name],\
+      \ b_s)\n        }\n        b_pos = b_pos + 1\n      }\n    }\n  }\n}\nline =\
+      \ msg\nif is_object(b) {\n  inner = get(b, [\"message\"]) ?? null\n  if !is_string(inner)\
+      \ { inner = get(b, [\"log\"]) ?? null }\n  if is_string(inner) {\n    s2 = strip_whitespace(string!(inner))\n\
+      \    ib = null\n    ib_j, ib_jerr = parse_json(s2)\n    if ib_jerr == null &&\
+      \ is_object(ib_j) {\n      ib = ib_j\n    } else {\n      ib_a, ib_aerr = parse_regex(s2,\
+      \ r'^(?P<client>\\S+) \\S+ (?P<user>\\S+) \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\
+      \\\\]|\\\\.)*)\" (?P<status>\\d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\
+      \\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n      if\
+      \ ib_aerr == null {\n        ib = {\"@timestamp\": ib_a.time, \"request\": ib_a.request,\
+      \ \"http.response.status_code\": ib_a.status,\n               \"client.ip\"\
+      : ib_a.client}\n        if ib_a.user != \"-\" { ib.remote_user = ib_a.user }\n\
+      \        if ib_a.size != \"-\" { ib.body_bytes_sent = ib_a.size }\n        if\
+      \ is_string(ib_a.referer) && ib_a.referer != \"-\" { ib.http_referer = ib_a.referer\
+      \ }\n        if is_string(ib_a.agent) && ib_a.agent != \"-\" { ib.http_user_agent\
+      \ = ib_a.agent }\n        ib_extra = 0\n        ib_pos = 0\n        ib_toks\
+      \ = parse_regex_all(strip_whitespace(to_string(ib_a.rest)), r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"\
+      (?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"(?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n\
+      \        for_each(ib_toks) -> |_ib_i, ib_m| {\n          if is_string(ib_m.k)\
+      \ {\n            ib_v = ib_m.kq\n            if ib_v == null { ib_v = ib_m.kv\
+      \ }\n            if is_string(ib_v) && ib_v != \"-\" && ib_v != \"\" {\n   \
+      \           ib_key = if ib_m.k == \"host\" { \"http_host\" } else { string!(ib_m.k)\
+      \ }\n              ib = set!(ib, [ib_key], ib_v)\n            }\n          }\
+      \ else {\n            ib_quoted = is_string(ib_m.q)\n            ib_v = if ib_quoted\
+      \ { ib_m.q } else { ib_m.w }\n            if is_string(ib_v) && ib_v != \"-\"\
+      \ && ib_v != \"\" {\n              ib_s = string!(ib_v)\n              ib_name\
+      \ = \"\"\n              if ib_quoted && ib_pos == 0 && match(ib_s, r'^[0-9A-Fa-f.:]+(?:\\\
+      s*,\\s*[0-9A-Fa-f.:]+)*$') {\n                ib_name = \"http_x_forwarded_for\"\
+      \n              } else if match(ib_s, r'^\\d+\\.\\d+$') && !exists(ib.request_time)\
+      \ {\n                ib_name = \"request_time\"\n              } else if match(ib_s,\
+      \ r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\d+)*$') && !exists(ib.upstream_addr)\
+      \ {\n                ib_name = \"upstream_addr\"\n              } else {\n \
+      \               ib_extra = ib_extra + 1\n                ib_name = \"extra_\"\
+      \ + to_string(ib_extra)\n              }\n              ib = set!(ib, [ib_name],\
+      \ ib_s)\n            }\n            ib_pos = ib_pos + 1\n          }\n     \
+      \   }\n      }\n    }\n    if is_object(ib) {\n      b = merge(object!(b), object!(ib))\n\
+      \      line = s2\n    }\n  }\n}\nif !is_object(b) { abort \"unparsed\" }\nb\
+      \ = object!(b)\n\nreq = b.\"http.request.body.content\"\nif req == null { req\
+      \ = get(b, [\"http\", \"request\", \"body\", \"content\"]) ?? null }\nif req\
+      \ == null { req = b.request_body }\nif req == null { req = b.req_body }\nres\
+      \ = b.\"http.response.body.content\"\nif res == null { res = get(b, [\"http\"\
+      , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
+      \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
+      \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
+      \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
+      , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
+      , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\
+      \ -> |field, keys| {\n  vals = []\n  for_each(keys) -> |_i, k| {\n    vals =\
+      \ push(vals, get(f, [k]) ?? null)\n  }\n  vals = compact(vals)\n  if length(vals)\
+      \ > 0 {\n    out = set!(out, [field], vals[0])\n  }\n}\ntp_value = null\nfor_each(f)\
+      \ -> |tp_key, tp_v| {\n  tp_name = downcase(tp_key)\n  if tp_value == null &&\
+      \ (tp_name == \"traceparent\" || tp_name == \"trace_parent\" || ends_with(tp_name,\
+      \ \".traceparent\")) {\n    tp_value = tp_v\n  }\n}\nif is_string(tp_value)\
+      \ { out.\"sade.traceparent\" = tp_value }\n\nv = get(out, [\"@timestamp\"])\
+      \ ?? null\nt = null\ns = \"\"\nif is_timestamp(v) {\n  t = v\n} else if v !=\
+      \ null {\n  s = strip_whitespace(to_string(v) ?? \"\")\n  s = replace(s, r'^(\\\
+      d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  if match(s,\
+      \ r'^\\d{19}$') {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\"\
+      ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
+      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
+      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
+      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
+      \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
+      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ) ??\n      parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n      parse_timestamp(s,\
+      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n      parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
+      \ %z\") ??\n      null\n  }\n}\nif t != null && v != null && !is_timestamp(v)\
+      \ {\n  out.\"@timestamp\" = t\n}\nif v != null && t == null { out = remove!(out,\
+      \ [\"@timestamp\"]) }\nif t == null { t = get(_d, [\"@timestamp\"]) ?? null\
+      \ }\nms = to_unix_timestamp(timestamp(t) ?? now(), unit: \"milliseconds\")\n\
+      \nif out.\"url.path\" == null && is_string(f.request) {\n  parts = split(string!(f.request),\
+      \ \" \")\n  if length(parts) >= 2 {\n    out.\"http.request.method\" = parts[0]\n\
+      \    out.\"url.path\" = parts[1]\n  }\n}\nif is_string(out.\"destination.address\"\
+      ) && out.\"destination.port\" == null {\n  m = parse_regex(string!(out.\"destination.address\"\
+      ), r'^(?P<h>[^:\\[\\]/]+):(?P<p>\\d+)$') ?? null\n  if is_object(m) {\n    out.\"\
+      destination.address\" = m.h\n    out.\"destination.port\" = m.p\n  }\n}\nif\
+      \ req != null {\n  if is_object(req) || is_array(req) { req = encode_json(req)\
+      \ }\n  out.\"http.request.body.content\" = req\n}\nif res != null {\n  if is_object(res)\
+      \ || is_array(res) { res = encode_json(res) }\n  out.\"http.response.body.content\"\
+      \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
+      \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
+      \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
+      \ }\n\n# sade.detections: sensitive rules sha256:a7ab74691ac8f112 (sade_common.sensitive;\
+      \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
+      : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
+      : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
+      account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
+      : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
+      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
+      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
+      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
+      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
+      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
+      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
+      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
+      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
+      \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
+      \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
+      \ r'\"(?P<s>(?:[^\"\\\\]|\\\\.)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)'))\
+      \ -> |_i, t| {\n        if t.s != null {\n          dv = string(parse_json(\"\
+      \\\"\" + string!(t.s) + \"\\\"\") ?? \"\") ?? string!(t.s)\n          if t.k\
+      \ != null && t.k != \"\" {\n            for_each(array(get(dnames, [replace(downcase(dv),\
+      \ r'[\\W_]+', \"\")]) ?? []) ?? []) -> |_j, dl| {\n              found = set!(found,\
+      \ [string!(dl)], true)\n            }\n          } else {\n            leaves\
+      \ = push(leaves, {\"v\": dv, \"all\": true})\n          }\n        } else if\
+      \ t.n != null {\n          leaves = push(leaves, {\"v\": string!(t.n), \"all\"\
+      : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
+      \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
+      \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
+      \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
+      \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
+      , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
+      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
+      \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
+      \ -> |i, ch| {\n              d = to_int(ch) ?? 0\n              if mod(n -\
+      \ 1 - i, 2) == 1 {\n                d = d * 2\n                if d > 9 { d\
+      \ = d - 9 }\n              }\n              total = total + d\n            }\n\
+      \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
+      \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
+      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n    }\n\
+      \  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null) == true { det\
+      \ = push(det, \"access_token\") }\nif (get(found, [\"account_number\"]) ?? null)\
+      \ == true { det = push(det, \"account_number\") }\nif (get(found, [\"address\"\
+      ]) ?? null) == true { det = push(det, \"address\") }\nif (get(found, [\"api_key\"\
+      ]) ?? null) == true { det = push(det, \"api_key\") }\nif (get(found, [\"birth_date\"\
+      ]) ?? null) == true { det = push(det, \"birth_date\") }\nif (get(found, [\"\
+      card_number\"]) ?? null) == true { det = push(det, \"card_number\") }\nif (get(found,\
+      \ [\"ci\"]) ?? null) == true { det = push(det, \"ci\") }\nif (get(found, [\"\
+      di\"]) ?? null) == true { det = push(det, \"di\") }\nif (get(found, [\"driver_license\"\
+      ]) ?? null) == true { det = push(det, \"driver_license\") }\nif (get(found,\
+      \ [\"email\"]) ?? null) == true { det = push(det, \"email\") }\nif (get(found,\
+      \ [\"foreign_id\"]) ?? null) == true { det = push(det, \"foreign_id\") }\nif\
+      \ (get(found, [\"name\"]) ?? null) == true { det = push(det, \"name\") }\nif\
+      \ (get(found, [\"passport\"]) ?? null) == true { det = push(det, \"passport\"\
+      ) }\nif (get(found, [\"password\"]) ?? null) == true { det = push(det, \"password\"\
+      ) }\nif (get(found, [\"phone\"]) ?? null) == true { det = push(det, \"phone\"\
+      ) }\nif (get(found, [\"refresh_token\"]) ?? null) == true { det = push(det,\
+      \ \"refresh_token\") }\nif (get(found, [\"rrn\"]) ?? null) == true { det = push(det,\
+      \ \"rrn\") }\nif (get(found, [\"secret\"]) ?? null) == true { det = push(det,\
+      \ \"secret\") }\nif (get(found, [\"session_cookie\"]) ?? null) == true { det\
+      \ = push(det, \"session_cookie\") }\nif length(det) > 0 { out.\"sade.detections\"\
+      \ = det }\nout.\"url.scheme\" = get(f, [\"url.scheme\"]) ?? null\npcov = {\"\
+      request_body\": \"not_available\", \"response_body\": \"not_available\", \"\
+      path\": \"not_available\", \"query\": \"not_available\"}\npmarks = {\"request\"\
+      : [], \"response\": []}\npnames = {\"accesstoken\": [\"access_token\"], \"accountno\"\
+      : [\"account_number\"], \"accountnumber\": [\"account_number\"], \"acctno\"\
+      : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
+      address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
+      ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
+      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
+      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
+      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
+      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
+      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
+      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
+      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
+      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
+      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
+      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
+      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
+      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
+      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
+      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
+      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
+      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
+      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
+      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
+      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
+      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
+      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
+      \ || is_array(pj))\n    pstate = if structured { \"complete\" } else { \"partial\"\
+      \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\
+      \      for_each(parse_regex_all!(encode_json(pj), r'\"(?P<s>(?:[^\"\\\\]|\\\\\
+      .)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)')) -> |_j, tok| {\n        if\
+      \ tok.s != null {\n          pv = string(parse_json(\"\\\"\" + string!(tok.s)\
+      \ + \"\\\"\") ?? \"\") ?? string!(tok.s)\n          punits = push(punits, {\"\
+      v\": pv, \"direction\": pd, \"location\": \"body\", \"name\": tok.k != null\
+      \ && tok.k != \"\", \"present\": null, \"all\": true})\n        } else if tok.n\
+      \ != null {\n          punits = push(punits, {\"v\": string!(tok.n), \"direction\"\
+      : pd, \"location\": \"body\", \"name\": false, \"present\": null, \"all\": match(string!(tok.n),\
+      \ r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n      punits = push(punits,\
+      \ {\"v\": pt, \"direction\": pd, \"location\": \"body\", \"name\": false, \"\
+      present\": null, \"all\": true})\n    }\n  }\n}\nif purl != \"\" {\n  pcov.path\
+      \ = if purl_ok { \"complete\" } else { \"unsupported\" }\n  pcov.query = pcov.path\n\
+      \  if purl_ok {\n    punits = push(punits, {\"v\": decode_percent(to_string(ppath)),\
+      \ \"direction\": \"request\", \"location\": \"path\", \"name\": false, \"present\"\
+      : null, \"all\": true})\n    for_each(split(pquery, \"&\")) -> |_i, pair| {\n\
+      \      if pair != \"\" {\n        parts = split(pair, \"=\", limit: 2)\n   \
+      \     pk = decode_percent(replace(to_string(parts[0]), \"+\", \" \"))\n    \
+      \    pv = decode_percent(replace(to_string(parts[1]), \"+\", \" \"))\n     \
+      \   punits = push(punits, {\"v\": pk, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": true, \"present\": pv != \"\", \"all\": true})\n    \
+      \    punits = push(punits, {\"v\": pv, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": false, \"present\": null, \"all\": true})\n      }\n\
+      \    }\n  }\n}\nfor_each(punits) -> |_i, unit| {\n  v = string(get(unit, [\"\
+      v\"]) ?? null) ?? \"\"\n  for_each([\"name\", \"value\", \"format\"]) -> |_j,\
+      \ mode| {\n    found = {}\n    if mode == \"name\" && unit.name == true {\n\
+      \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
+      \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
+      \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
+      \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
+      \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
+      \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
+      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
+      \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
+      \ |i, ch| {\n            d = to_int(ch) ?? 0\n            if mod(n - 1 - i,\
+      \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
+      \            }\n            total = total + d\n          }\n          if mod(total,\
+      \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      access_token\"], true) }\n    }\n    for_each(found) -> |id, _yes| {\n     \
+      \ kind = if id == \"password\" { \"password\" } else if includes(pcredentials,\
+      \ id) { \"unknown\" } else { \"not_credential\" }\n      present = if mode ==\
+      \ \"name\" { unit.present } else { v != \"\" }\n      pm = {\"type_id\": id,\
+      \ \"location\": unit.location, \"detection\": mode, \"value_present\": present,\
+      \ \"credential_kind\": kind, \"context_confirmed\": null}\n      pd = string!(unit.direction)\n\
+      \      old = array!(get!(pmarks, [pd]))\n      if !includes(old, pm) { pmarks\
+      \ = set!(pmarks, [pd], push(old, pm)) }\n    }\n  }\n}\npobs = []\npbasis =\
+      \ if pscheme != \"unknown\" { \"observed\" } else { \"unknown\" }\nfor_each([\"\
+      request\", \"response\"]) -> |_i, pd| {\n  pobs = push(pobs, {\"point_id\":\
+      \ null, \"point_kind\": \"unknown\", \"direction\": pd, \"scheme\": pscheme,\
+      \ \"scheme_basis\": pbasis, \"external\": null, \"sensitive\": get!(pmarks,\
+      \ [pd])})\n}\nout.\"sade.priority_evidence\" = {\"schema_version\": \"priority-evidence-v1\"\
+      , \"coverage\": pcov, \"observations\": pobs}\nout = remove!(out, [\"url.scheme\"\
+      ])\n\n. = merge(compact(_d), out)\n.\"sade.line\" = sha2(line, variant: \"SHA-256\"\
+      )"
+  custom_mapping:
+    type: remap
+    inputs: []
+    source: "_d = {\"log.source\": \"kafka\", \"@timestamp\": .timestamp}\n_topic\
+      \ = .topic\n\nmsg = strip_whitespace(to_string(.message) ?? \"\")\nb = null\n\
+      b_j, b_jerr = parse_json(msg)\nif b_jerr == null && is_object(b_j) {\n  b =\
+      \ b_j\n} else {\n  b_a, b_aerr = parse_regex(msg, r'^(?P<client>\\S+) \\S+ (?P<user>\\\
+      S+) \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\\\\]|\\\\.)*)\" (?P<status>\\\
+      d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\
+      \\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n  if b_aerr == null {\n    b = {\"@timestamp\"\
+      : b_a.time, \"request\": b_a.request, \"http.response.status_code\": b_a.status,\n\
+      \           \"client.ip\": b_a.client}\n    if b_a.user != \"-\" { b.remote_user\
+      \ = b_a.user }\n    if b_a.size != \"-\" { b.body_bytes_sent = b_a.size }\n\
+      \    if is_string(b_a.referer) && b_a.referer != \"-\" { b.http_referer = b_a.referer\
+      \ }\n    if is_string(b_a.agent) && b_a.agent != \"-\" { b.http_user_agent =\
+      \ b_a.agent }\n    b_extra = 0\n    b_pos = 0\n    b_toks = parse_regex_all(strip_whitespace(to_string(b_a.rest)),\
+      \ r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"(?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"\
+      (?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n    for_each(b_toks) -> |_b_i, b_m| {\n\
+      \      if is_string(b_m.k) {\n        b_v = b_m.kq\n        if b_v == null {\
+      \ b_v = b_m.kv }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n\
+      \          b_key = if b_m.k == \"host\" { \"http_host\" } else { string!(b_m.k)\
+      \ }\n          b = set!(b, [b_key], b_v)\n        }\n      } else {\n      \
+      \  b_quoted = is_string(b_m.q)\n        b_v = if b_quoted { b_m.q } else { b_m.w\
+      \ }\n        if is_string(b_v) && b_v != \"-\" && b_v != \"\" {\n          b_s\
+      \ = string!(b_v)\n          b_name = \"\"\n          if b_quoted && b_pos ==\
+      \ 0 && match(b_s, r'^[0-9A-Fa-f.:]+(?:\\s*,\\s*[0-9A-Fa-f.:]+)*$') {\n     \
+      \       b_name = \"http_x_forwarded_for\"\n          } else if match(b_s, r'^\\\
+      d+\\.\\d+$') && !exists(b.request_time) {\n            b_name = \"request_time\"\
+      \n          } else if match(b_s, r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\\
+      d+)*$') && !exists(b.upstream_addr) {\n            b_name = \"upstream_addr\"\
+      \n          } else {\n            b_extra = b_extra + 1\n            b_name\
+      \ = \"extra_\" + to_string(b_extra)\n          }\n          b = set!(b, [b_name],\
+      \ b_s)\n        }\n        b_pos = b_pos + 1\n      }\n    }\n  }\n}\nline =\
+      \ msg\nif is_object(b) {\n  inner = get(b, [\"message\"]) ?? null\n  if !is_string(inner)\
+      \ { inner = get(b, [\"log\"]) ?? null }\n  if is_string(inner) {\n    s2 = strip_whitespace(string!(inner))\n\
+      \    ib = null\n    ib_j, ib_jerr = parse_json(s2)\n    if ib_jerr == null &&\
+      \ is_object(ib_j) {\n      ib = ib_j\n    } else {\n      ib_a, ib_aerr = parse_regex(s2,\
+      \ r'^(?P<client>\\S+) \\S+ (?P<user>\\S+) \\[(?P<time>[^\\]]+)\\] \"(?P<request>(?:[^\"\
+      \\\\]|\\\\.)*)\" (?P<status>\\d{3}) (?P<size>\\S+)(?: \"(?P<referer>(?:[^\"\\\
+      \\]|\\\\.)*)\" \"(?P<agent>(?:[^\"\\\\]|\\\\.)*)\")?(?P<rest>.*)$')\n      if\
+      \ ib_aerr == null {\n        ib = {\"@timestamp\": ib_a.time, \"request\": ib_a.request,\
+      \ \"http.response.status_code\": ib_a.status,\n               \"client.ip\"\
+      : ib_a.client}\n        if ib_a.user != \"-\" { ib.remote_user = ib_a.user }\n\
+      \        if ib_a.size != \"-\" { ib.body_bytes_sent = ib_a.size }\n        if\
+      \ is_string(ib_a.referer) && ib_a.referer != \"-\" { ib.http_referer = ib_a.referer\
+      \ }\n        if is_string(ib_a.agent) && ib_a.agent != \"-\" { ib.http_user_agent\
+      \ = ib_a.agent }\n        ib_extra = 0\n        ib_pos = 0\n        ib_toks\
+      \ = parse_regex_all(strip_whitespace(to_string(ib_a.rest)), r'(?:(?P<k>[A-Za-z_][A-Za-z0-9_.-]*)=(?:\"\
+      (?P<kq>[^\"]*)\"|(?P<kv>\\S*)))|(?:\"(?P<q>[^\"]*)\")|(?P<w>\\S+)') ?? []\n\
+      \        for_each(ib_toks) -> |_ib_i, ib_m| {\n          if is_string(ib_m.k)\
+      \ {\n            ib_v = ib_m.kq\n            if ib_v == null { ib_v = ib_m.kv\
+      \ }\n            if is_string(ib_v) && ib_v != \"-\" && ib_v != \"\" {\n   \
+      \           ib_key = if ib_m.k == \"host\" { \"http_host\" } else { string!(ib_m.k)\
+      \ }\n              ib = set!(ib, [ib_key], ib_v)\n            }\n          }\
+      \ else {\n            ib_quoted = is_string(ib_m.q)\n            ib_v = if ib_quoted\
+      \ { ib_m.q } else { ib_m.w }\n            if is_string(ib_v) && ib_v != \"-\"\
+      \ && ib_v != \"\" {\n              ib_s = string!(ib_v)\n              ib_name\
+      \ = \"\"\n              if ib_quoted && ib_pos == 0 && match(ib_s, r'^[0-9A-Fa-f.:]+(?:\\\
+      s*,\\s*[0-9A-Fa-f.:]+)*$') {\n                ib_name = \"http_x_forwarded_for\"\
+      \n              } else if match(ib_s, r'^\\d+\\.\\d+$') && !exists(ib.request_time)\
+      \ {\n                ib_name = \"request_time\"\n              } else if match(ib_s,\
+      \ r'^[A-Za-z0-9._-]+:\\d+(?:\\s*[,:]\\s*[A-Za-z0-9._-]+:\\d+)*$') && !exists(ib.upstream_addr)\
+      \ {\n                ib_name = \"upstream_addr\"\n              } else {\n \
+      \               ib_extra = ib_extra + 1\n                ib_name = \"extra_\"\
+      \ + to_string(ib_extra)\n              }\n              ib = set!(ib, [ib_name],\
+      \ ib_s)\n            }\n            ib_pos = ib_pos + 1\n          }\n     \
+      \   }\n      }\n    }\n    if is_object(ib) {\n      b = merge(object!(b), object!(ib))\n\
+      \      line = s2\n    }\n  }\n}\nif !is_object(b) { abort \"unparsed\" }\nb\
+      \ = object!(b)\n\nreq = b.\"http.request.body.content\"\nif req == null { req\
+      \ = get(b, [\"http\", \"request\", \"body\", \"content\"]) ?? null }\nif req\
+      \ == null { req = b.request_body }\nif req == null { req = b.req_body }\nres\
+      \ = b.\"http.response.body.content\"\nif res == null { res = get(b, [\"http\"\
+      , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
+      \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
+      \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
+      \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
+      , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
+      , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\
+      \ -> |field, keys| {\n  vals = []\n  for_each(keys) -> |_i, k| {\n    vals =\
+      \ push(vals, get(f, [k]) ?? null)\n  }\n  vals = compact(vals)\n  if length(vals)\
+      \ > 0 {\n    out = set!(out, [field], vals[0])\n  }\n}\ntp_value = null\nfor_each(f)\
+      \ -> |tp_key, tp_v| {\n  tp_name = downcase(tp_key)\n  if tp_value == null &&\
+      \ (tp_name == \"traceparent\" || tp_name == \"trace_parent\" || ends_with(tp_name,\
+      \ \".traceparent\")) {\n    tp_value = tp_v\n  }\n}\nif is_string(tp_value)\
+      \ { out.\"sade.traceparent\" = tp_value }\n\nv = get(out, [\"@timestamp\"])\
+      \ ?? null\nt = null\ns = \"\"\nif is_timestamp(v) {\n  t = v\n} else if v !=\
+      \ null {\n  s = strip_whitespace(to_string(v) ?? \"\")\n  s = replace(s, r'^(\\\
+      d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  if match(s,\
+      \ r'^\\d{19}$') {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\"\
+      ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
+      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
+      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
+      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
+      \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
+      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ) ??\n      parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n      parse_timestamp(s,\
+      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n      parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
+      \ %z\") ??\n      null\n  }\n}\nif t != null && v != null && !is_timestamp(v)\
+      \ {\n  out.\"@timestamp\" = t\n}\nif v != null && t == null { out = remove!(out,\
+      \ [\"@timestamp\"]) }\nif t == null { t = get(_d, [\"@timestamp\"]) ?? null\
+      \ }\nms = to_unix_timestamp(timestamp(t) ?? now(), unit: \"milliseconds\")\n\
+      \nif out.\"url.path\" == null && is_string(f.request) {\n  parts = split(string!(f.request),\
+      \ \" \")\n  if length(parts) >= 2 {\n    out.\"http.request.method\" = parts[0]\n\
+      \    out.\"url.path\" = parts[1]\n  }\n}\nif is_string(out.\"destination.address\"\
+      ) && out.\"destination.port\" == null {\n  m = parse_regex(string!(out.\"destination.address\"\
+      ), r'^(?P<h>[^:\\[\\]/]+):(?P<p>\\d+)$') ?? null\n  if is_object(m) {\n    out.\"\
+      destination.address\" = m.h\n    out.\"destination.port\" = m.p\n  }\n}\nif\
+      \ req != null {\n  if is_object(req) || is_array(req) { req = encode_json(req)\
+      \ }\n  out.\"http.request.body.content\" = req\n}\nif res != null {\n  if is_object(res)\
+      \ || is_array(res) { res = encode_json(res) }\n  out.\"http.response.body.content\"\
+      \ = res\n}\n\nif out.\"http.request.method\" == null && out.\"url.path\" ==\
+      \ null && out.\"destination.address\" == null && out.\"trace.id\" == null &&\
+      \ out.\"span.id\" == null && out.\"sade.traceparent\" == null { abort \"not_http\"\
+      \ }\n\n# sade.detections: sensitive rules sha256:4fc920f9dcf0dbc9 (sade_common.sensitive;\
+      \ log_detection.vrl_lines, as CSV uploads)\nfound = {}\ndnames = {\"accesstoken\"\
+      : [\"access_token\"], \"accountno\": [\"account_number\"], \"accountnumber\"\
+      : [\"account_number\"], \"acctno\": [\"account_number\"], \"acctnumber\": [\"\
+      account_number\"], \"addr\": [\"address\"], \"address\": [\"address\"], \"alienregistrationnumber\"\
+      : [\"foreign_id\"], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"\
+      ], \"aspnetsessionid\": [\"session_cookie\"], \"bankaccount\": [\"account_number\"\
+      ], \"bankaccountnumber\": [\"account_number\"], \"bearertoken\": [\"access_token\"\
+      ], \"birthdate\": [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\"\
+      : [\"birth_date\"], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"\
+      ], \"ci\": [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"\
+      clientsecret\": [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\"\
+      : [\"ci\"], \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"\
+      ], \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\nfor_each([out.\"http.request.body.content\"\
+      , out.\"http.response.body.content\"]) -> |_b, dbody| {\n  dtext = if is_string(dbody)\
+      \ { string!(dbody) } else { \"\" }\n  if strip_whitespace(dtext) != \"\" {\n\
+      \    leaves = []\n    djson, derr = parse_json(dtext)\n    if derr == null &&\
+      \ (is_object(djson) || is_array(djson)) {\n      for_each(parse_regex_all!(encode_json(djson),\
+      \ r'\"(?P<s>(?:[^\"\\\\]|\\\\.)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)'))\
+      \ -> |_i, t| {\n        if t.s != null {\n          dv = string(parse_json(\"\
+      \\\"\" + string!(t.s) + \"\\\"\") ?? \"\") ?? string!(t.s)\n          if t.k\
+      \ != null && t.k != \"\" {\n            for_each(array(get(dnames, [replace(downcase(dv),\
+      \ r'[\\W_]+', \"\")]) ?? []) ?? []) -> |_j, dl| {\n              found = set!(found,\
+      \ [string!(dl)], true)\n            }\n          } else {\n            leaves\
+      \ = push(leaves, {\"v\": dv, \"all\": true})\n          }\n        } else if\
+      \ t.n != null {\n          leaves = push(leaves, {\"v\": string!(t.n), \"all\"\
+      : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
+      \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
+      \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
+      \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
+      \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
+      , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
+      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
+      \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
+      \ -> |i, ch| {\n              d = to_int(ch) ?? 0\n              if mod(n -\
+      \ 1 - i, 2) == 1 {\n                d = d * 2\n                if d > 9 { d\
+      \ = d - 9 }\n              }\n              total = total + d\n            }\n\
+      \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
+      \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
+      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n     \
+      \ if match(v, r'^(?:DEMO-[0-9]{4})$$') { found = set!(found, [\"api_key\"],\
+      \ true) }\n    }\n  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null)\
+      \ == true { det = push(det, \"access_token\") }\nif (get(found, [\"account_number\"\
+      ]) ?? null) == true { det = push(det, \"account_number\") }\nif (get(found,\
+      \ [\"address\"]) ?? null) == true { det = push(det, \"address\") }\nif (get(found,\
+      \ [\"api_key\"]) ?? null) == true { det = push(det, \"api_key\") }\nif (get(found,\
+      \ [\"birth_date\"]) ?? null) == true { det = push(det, \"birth_date\") }\nif\
+      \ (get(found, [\"card_number\"]) ?? null) == true { det = push(det, \"card_number\"\
+      ) }\nif (get(found, [\"ci\"]) ?? null) == true { det = push(det, \"ci\") }\n\
+      if (get(found, [\"di\"]) ?? null) == true { det = push(det, \"di\") }\nif (get(found,\
+      \ [\"driver_license\"]) ?? null) == true { det = push(det, \"driver_license\"\
+      ) }\nif (get(found, [\"email\"]) ?? null) == true { det = push(det, \"email\"\
+      ) }\nif (get(found, [\"foreign_id\"]) ?? null) == true { det = push(det, \"\
+      foreign_id\") }\nif (get(found, [\"name\"]) ?? null) == true { det = push(det,\
+      \ \"name\") }\nif (get(found, [\"passport\"]) ?? null) == true { det = push(det,\
+      \ \"passport\") }\nif (get(found, [\"password\"]) ?? null) == true { det = push(det,\
+      \ \"password\") }\nif (get(found, [\"phone\"]) ?? null) == true { det = push(det,\
+      \ \"phone\") }\nif (get(found, [\"refresh_token\"]) ?? null) == true { det =\
+      \ push(det, \"refresh_token\") }\nif (get(found, [\"rrn\"]) ?? null) == true\
+      \ { det = push(det, \"rrn\") }\nif (get(found, [\"secret\"]) ?? null) == true\
+      \ { det = push(det, \"secret\") }\nif (get(found, [\"session_cookie\"]) ?? null)\
+      \ == true { det = push(det, \"session_cookie\") }\nif length(det) > 0 { out.\"\
+      sade.detections\" = det }\nout.\"url.scheme\" = get(f, [\"url.scheme\"]) ??\
+      \ null\npcov = {\"request_body\": \"not_available\", \"response_body\": \"not_available\"\
+      , \"path\": \"not_available\", \"query\": \"not_available\"}\npmarks = {\"request\"\
+      : [], \"response\": []}\npnames = {\"accesstoken\": [\"access_token\"], \"accountno\"\
+      : [\"account_number\"], \"accountnumber\": [\"account_number\"], \"acctno\"\
+      : [\"account_number\"], \"acctnumber\": [\"account_number\"], \"addr\": [\"\
+      address\"], \"address\": [\"address\"], \"alienregistrationnumber\": [\"foreign_id\"\
+      ], \"alienregno\": [\"foreign_id\"], \"apikey\": [\"api_key\"], \"aspnetsessionid\"\
+      : [\"session_cookie\"], \"bankaccount\": [\"account_number\"], \"bankaccountnumber\"\
+      : [\"account_number\"], \"bearertoken\": [\"access_token\"], \"birthdate\":\
+      \ [\"birth_date\"], \"birthday\": [\"birth_date\"], \"brthymd\": [\"birth_date\"\
+      ], \"cardno\": [\"card_number\"], \"cardnumber\": [\"card_number\"], \"ci\"\
+      : [\"ci\"], \"cival\": [\"ci\"], \"clientapikey\": [\"api_key\"], \"clientsecret\"\
+      : [\"secret\"], \"connectinginfo\": [\"ci\"], \"connectioninfo\": [\"ci\"],\
+      \ \"connectioninformation\": [\"ci\"], \"connectsid\": [\"session_cookie\"],\
+      \ \"conninfo\": [\"ci\"], \"contactemail\": [\"email\"], \"contactno\": [\"\
+      phone\"], \"contactnumber\": [\"phone\"], \"creditcardno\": [\"card_number\"\
+      ], \"creditcardnumber\": [\"card_number\"], \"custnm\": [\"name\"], \"customeremail\"\
+      : [\"email\"], \"customername\": [\"name\"], \"dateofbirth\": [\"birth_date\"\
+      ], \"deliveryaddress\": [\"address\"], \"depositaccount\": [\"account_number\"\
+      ], \"detailaddr\": [\"address\"], \"di\": [\"di\"], \"dival\": [\"di\"], \"\
+      dob\": [\"birth_date\"], \"driverlicense\": [\"driver_license\"], \"driverlicenseno\"\
+      : [\"driver_license\"], \"driverlicensenumber\": [\"driver_license\"], \"drivinglicensenumber\"\
+      : [\"driver_license\"], \"dupinfo\": [\"di\"], \"duplicationinfo\": [\"di\"\
+      ], \"duplicationinformation\": [\"di\"], \"email\": [\"email\"], \"emailaddress\"\
+      : [\"email\"], \"emladdr\": [\"email\"], \"familyname\": [\"name\"], \"fgnregno\"\
+      : [\"foreign_id\"], \"firstname\": [\"name\"], \"foreignerno\": [\"foreign_id\"\
+      ], \"foreignerregistrationnumber\": [\"foreign_id\"], \"foreignid\": [\"foreign_id\"\
+      ], \"foreignregistrationnumber\": [\"foreign_id\"], \"frn\": [\"foreign_id\"\
+      ], \"fromaccount\": [\"account_number\"], \"fullname\": [\"name\"], \"givenname\"\
+      : [\"name\"], \"homeaddr\": [\"address\"], \"homeaddress\": [\"address\"], \"\
+      hpno\": [\"phone\"], \"ihidnum\": [\"rrn\"], \"jsessionid\": [\"session_cookie\"\
+      ], \"jumin\": [\"rrn\"], \"juminno\": [\"rrn\"], \"lastname\": [\"name\"], \"\
+      mobile\": [\"phone\"], \"mobileno\": [\"phone\"], \"mobilenumber\": [\"phone\"\
+      ], \"name\": [\"name\"], \"pan\": [\"card_number\"], \"passport\": [\"passport\"\
+      ], \"passportno\": [\"passport\"], \"passportnumber\": [\"passport\"], \"passwd\"\
+      : [\"password\"], \"password\": [\"password\"], \"personname\": [\"name\"],\
+      \ \"phone\": [\"phone\"], \"phonenumber\": [\"phone\"], \"phpsessid\": [\"session_cookie\"\
+      ], \"postaladdress\": [\"address\"], \"primaryaccountnumber\": [\"card_number\"\
+      ], \"privatekey\": [\"secret\"], \"pwd\": [\"password\"], \"rcvrnm\": [\"name\"\
+      ], \"refreshtoken\": [\"refresh_token\"], \"renewaltoken\": [\"refresh_token\"\
+      ], \"residentno\": [\"rrn\"], \"residentregistrationnumber\": [\"rrn\"], \"\
+      roadaddr\": [\"address\"], \"rrn\": [\"rrn\"], \"secret\": [\"secret\"], \"\
+      secretkey\": [\"secret\"], \"sessioncookie\": [\"session_cookie\"], \"sessionid\"\
+      : [\"session_cookie\"], \"shippingaddress\": [\"address\"], \"signingkey\":\
+      \ [\"secret\"], \"signingsecret\": [\"secret\"], \"tel\": [\"phone\"], \"telephone\"\
+      : [\"phone\"], \"telephonenumber\": [\"phone\"], \"telno\": [\"phone\"], \"\
+      toaccount\": [\"account_number\"], \"userci\": [\"ci\"], \"userdi\": [\"di\"\
+      ], \"useremail\": [\"email\"], \"userpassword\": [\"password\"], \"withdrawalaccount\"\
+      : [\"account_number\"], \"xapikey\": [\"api_key\"]}\npcredentials = [\"access_token\"\
+      , \"api_key\", \"password\", \"refresh_token\", \"secret\", \"session_cookie\"\
+      ]\npscheme = \"unknown\"\npurl = to_string(out.\"url.path\") ?? \"\"\npbase\
+      \ = to_string(split(purl, \"?\")[0])\nppath = to_string(split(pbase, \"#\")[0])\n\
+      pquery = \"\"\nif contains(purl, \"?\") { pq = to_string(split(purl, \"?\")[1]);\
+      \ pquery = to_string(split(pq, \"#\")[0]) }\npurl_ok = true\nif match(purl,\
+      \ r'^[A-Za-z][A-Za-z0-9+.-]*://') {\n  pu, pe = parse_url(purl)\n  if pe ==\
+      \ null {\n    ppath = pu.path\n    if includes([\"http\", \"https\"], pu.scheme)\
+      \ { pscheme = pu.scheme }\n  } else { purl_ok = false }\n}\npexplicit = string(get(out,\
+      \ [\"url.scheme\"]) ?? null) ?? \"\"\nif includes([\"http\", \"https\"], pexplicit)\
+      \ {\n  pscheme = if pscheme == \"unknown\" || pscheme == pexplicit { pexplicit\
+      \ } else { \"unknown\" }\n}\npunits = []\nfor_each([\"request\", \"response\"\
+      ]) -> |_i, pd| {\n  pb = get(out, [\"http.\" + pd + \".body.content\"]) ?? null\n\
+      \  if pb != null {\n    pt = if is_string(pb) { string!(pb) } else { encode_json(pb)\
+      \ }\n    pj, perr = parse_json(pt)\n    structured = perr == null && (is_object(pj)\
+      \ || is_array(pj))\n    pstate = if structured { \"partial\" } else { \"partial\"\
+      \ }\n    pcov = set!(pcov, [pd + \"_body\"], pstate)\n    if structured {\n\
+      \      for_each(parse_regex_all!(encode_json(pj), r'\"(?P<s>(?:[^\"\\\\]|\\\\\
+      .)*)\"(?P<k>\\s*:)?|(?P<n>-?[0-9][0-9.eE+-]*)')) -> |_j, tok| {\n        if\
+      \ tok.s != null {\n          pv = string(parse_json(\"\\\"\" + string!(tok.s)\
+      \ + \"\\\"\") ?? \"\") ?? string!(tok.s)\n          punits = push(punits, {\"\
+      v\": pv, \"direction\": pd, \"location\": \"body\", \"name\": tok.k != null\
+      \ && tok.k != \"\", \"present\": null, \"all\": true})\n        } else if tok.n\
+      \ != null {\n          punits = push(punits, {\"v\": string!(tok.n), \"direction\"\
+      : pd, \"location\": \"body\", \"name\": false, \"present\": null, \"all\": match(string!(tok.n),\
+      \ r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n      punits = push(punits,\
+      \ {\"v\": pt, \"direction\": pd, \"location\": \"body\", \"name\": false, \"\
+      present\": null, \"all\": true})\n    }\n  }\n}\nif purl != \"\" {\n  pcov.path\
+      \ = if purl_ok { \"partial\" } else { \"unsupported\" }\n  pcov.query = pcov.path\n\
+      \  if purl_ok {\n    punits = push(punits, {\"v\": decode_percent(to_string(ppath)),\
+      \ \"direction\": \"request\", \"location\": \"path\", \"name\": false, \"present\"\
+      : null, \"all\": true})\n    for_each(split(pquery, \"&\")) -> |_i, pair| {\n\
+      \      if pair != \"\" {\n        parts = split(pair, \"=\", limit: 2)\n   \
+      \     pk = decode_percent(replace(to_string(parts[0]), \"+\", \" \"))\n    \
+      \    pv = decode_percent(replace(to_string(parts[1]), \"+\", \" \"))\n     \
+      \   punits = push(punits, {\"v\": pk, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": true, \"present\": pv != \"\", \"all\": true})\n    \
+      \    punits = push(punits, {\"v\": pv, \"direction\": \"request\", \"location\"\
+      : \"query\", \"name\": false, \"present\": null, \"all\": true})\n      }\n\
+      \    }\n  }\n}\nfor_each(punits) -> |_i, unit| {\n  v = string(get(unit, [\"\
+      v\"]) ?? null) ?? \"\"\n  for_each([\"name\", \"value\", \"format\"]) -> |_j,\
+      \ mode| {\n    found = {}\n    if mode == \"name\" && unit.name == true {\n\
+      \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
+      \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
+      \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
+      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
+      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
+      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
+      \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
+      \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
+      \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
+      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
+      \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
+      \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
+      ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
+      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
+      d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
+      \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
+      \ |i, ch| {\n            d = to_int(ch) ?? 0\n            if mod(n - 1 - i,\
+      \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
+      \            }\n            total = total + d\n          }\n          if mod(total,\
+      \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      access_token\"], true) }\n    }\n    if mode == \"format\" && unit.name == false\
+      \ {\n      if match(v, r'^(?:DEMO-[0-9]{4})$$') { found = set!(found, [\"api_key\"\
+      ], true) }\n    }\n    for_each(found) -> |id, _yes| {\n      kind = if id ==\
+      \ \"password\" { \"password\" } else if includes(pcredentials, id) { \"unknown\"\
+      \ } else { \"not_credential\" }\n      present = if mode == \"name\" { unit.present\
+      \ } else { v != \"\" }\n      pm = {\"type_id\": id, \"location\": unit.location,\
+      \ \"detection\": mode, \"value_present\": present, \"credential_kind\": kind,\
+      \ \"context_confirmed\": null}\n      pd = string!(unit.direction)\n      old\
+      \ = array!(get!(pmarks, [pd]))\n      if !includes(old, pm) { pmarks = set!(pmarks,\
+      \ [pd], push(old, pm)) }\n    }\n  }\n}\npobs = []\npbasis = if pscheme != \"\
+      unknown\" { \"observed\" } else { \"unknown\" }\nfor_each([\"request\", \"response\"\
+      ]) -> |_i, pd| {\n  pobs = push(pobs, {\"point_id\": null, \"point_kind\": \"\
+      unknown\", \"direction\": pd, \"scheme\": pscheme, \"scheme_basis\": pbasis,\
+      \ \"external\": null, \"sensitive\": get!(pmarks, [pd])})\n}\nout.\"sade.priority_evidence\"\
+      \ = {\"schema_version\": \"priority-evidence-v1\", \"coverage\": pcov, \"observations\"\
+      : pobs}\nout = remove!(out, [\"url.scheme\"])\n\n. = merge(compact(_d), out)\n\
+      if .\"service.name\" == null && .\"host.name\" == null { .\"service.name\" =\
+      \ _topic }\n.\"sade.line\" = sha2(line, variant: \"SHA-256\")"
+tests:
+- name: csv priority parity
+  inputs:
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0",
+      "http.request.body.content": "{}"}, "priority_evidence": {"schema_version":
+      "priority-evidence-v1", "coverage": {"request_body": "complete", "response_body":
+      "not_available", "path": "complete", "query": "complete"}, "observations": [{"point_id":
+      null, "point_kind": "unknown", "direction": "request", "scheme": "https", "scheme_basis":
+      "observed", "external": null, "sensitive": [{"type_id": "email", "location":
+      "query", "detection": "value", "value_present": true, "credential_kind": "not_credential",
+      "context_confirmed": null}, {"type_id": "password", "location": "query", "detection":
+      "name", "value_present": true, "credential_kind": "password", "context_confirmed":
+      null}]}, {"point_id": null, "point_kind": "unknown", "direction": "response",
+      "scheme": "https", "scheme_basis": "observed", "external": null, "sensitive":
+      []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/users/a@b.co?case=1", "http.request.body.content": "{\"email\":\"x\",\"password\":\"\"}",
+      "http.response.body.content": "{\"memo\":\"010-1234-5678\"}"}, "priority_evidence":
+      {"schema_version": "priority-evidence-v1", "coverage": {"request_body": "complete",
+      "response_body": "complete", "path": "complete", "query": "complete"}, "observations":
+      [{"point_id": null, "point_kind": "unknown", "direction": "request", "scheme":
+      "unknown", "scheme_basis": "unknown", "external": null, "sensitive": [{"type_id":
+      "email", "location": "body", "detection": "name", "value_present": null, "credential_kind":
+      "not_credential", "context_confirmed": null}, {"type_id": "email", "location":
+      "path", "detection": "value", "value_present": true, "credential_kind": "not_credential",
+      "context_confirmed": null}, {"type_id": "password", "location": "body", "detection":
+      "name", "value_present": null, "credential_kind": "password", "context_confirmed":
+      null}]}, {"point_id": null, "point_kind": "unknown", "direction": "response",
+      "scheme": "unknown", "scheme_basis": "unknown", "external": null, "sensitive":
+      [{"type_id": "phone", "location": "body", "detection": "value", "value_present":
+      true, "credential_kind": "not_credential", "context_confirmed": null}]}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?case=2", "http.request.body.content": "not JSON: a@b.co"}, "priority_evidence":
+      {"schema_version": "priority-evidence-v1", "coverage": {"request_body": "partial",
+      "response_body": "not_available", "path": "complete", "query": "complete"},
+      "observations": [{"point_id": null, "point_kind": "unknown", "direction": "request",
+      "scheme": "unknown", "scheme_basis": "unknown", "external": null, "sensitive":
+      [{"type_id": "email", "location": "body", "detection": "value", "value_present":
+      true, "credential_kind": "not_credential", "context_confirmed": null}]}, {"point_id":
+      null, "point_kind": "unknown", "direction": "response", "scheme": "unknown",
+      "scheme_basis": "unknown", "external": null, "sensitive": []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?api_key=example&plain=ok&case=3", "http.request.body.content":
+      "[{\"cardNo\":\"x\"},4111111111111111]"}, "priority_evidence": {"schema_version":
+      "priority-evidence-v1", "coverage": {"request_body": "complete", "response_body":
+      "not_available", "path": "complete", "query": "complete"}, "observations": [{"point_id":
+      null, "point_kind": "unknown", "direction": "request", "scheme": "unknown",
+      "scheme_basis": "unknown", "external": null, "sensitive": [{"type_id": "card_number",
+      "location": "body", "detection": "name", "value_present": null, "credential_kind":
+      "not_credential", "context_confirmed": null}, {"type_id": "card_number", "location":
+      "body", "detection": "value", "value_present": true, "credential_kind": "not_credential",
+      "context_confirmed": null}, {"type_id": "api_key", "location": "query", "detection":
+      "name", "value_present": true, "credential_kind": "unknown", "context_confirmed":
+      null}]}, {"point_id": null, "point_kind": "unknown", "direction": "response",
+      "scheme": "unknown", "scheme_basis": "unknown", "external": null, "sensitive":
+      []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?pwd=&case=4", "http.request.body.content": "[]", "http.response.body.content":
+      "{}"}, "priority_evidence": {"schema_version": "priority-evidence-v1", "coverage":
+      {"request_body": "complete", "response_body": "complete", "path": "complete",
+      "query": "complete"}, "observations": [{"point_id": null, "point_kind": "unknown",
+      "direction": "request", "scheme": "unknown", "scheme_basis": "unknown", "external":
+      null, "sensitive": [{"type_id": "password", "location": "query", "detection":
+      "name", "value_present": false, "credential_kind": "password", "context_confirmed":
+      null}]}, {"point_id": null, "point_kind": "unknown", "direction": "response",
+      "scheme": "unknown", "scheme_basis": "unknown", "external": null, "sensitive":
+      []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?pwd=first=second&customerName=demo&case=5"}, "priority_evidence":
+      {"schema_version": "priority-evidence-v1", "coverage": {"request_body": "not_available",
+      "response_body": "not_available", "path": "complete", "query": "complete"},
+      "observations": [{"point_id": null, "point_kind": "unknown", "direction": "request",
+      "scheme": "unknown", "scheme_basis": "unknown", "external": null, "sensitive":
+      [{"type_id": "name", "location": "query", "detection": "name", "value_present":
+      true, "credential_kind": "not_credential", "context_confirmed": null}, {"type_id":
+      "password", "location": "query", "detection": "name", "value_present": true,
+      "credential_kind": "password", "context_confirmed": null}]}, {"point_id": null,
+      "point_kind": "unknown", "direction": "response", "scheme": "unknown", "scheme_basis":
+      "unknown", "external": null, "sensitive": []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?%70assword=example&case=6", "http.request.body.content": "{\"password\":true}"},
+      "priority_evidence": {"schema_version": "priority-evidence-v1", "coverage":
+      {"request_body": "complete", "response_body": "not_available", "path": "complete",
+      "query": "complete"}, "observations": [{"point_id": null, "point_kind": "unknown",
+      "direction": "request", "scheme": "unknown", "scheme_basis": "unknown", "external":
+      null, "sensitive": [{"type_id": "password", "location": "body", "detection":
+      "name", "value_present": null, "credential_kind": "password", "context_confirmed":
+      null}, {"type_id": "password", "location": "query", "detection": "name", "value_present":
+      true, "credential_kind": "password", "context_confirmed": null}]}, {"point_id":
+      null, "point_kind": "unknown", "direction": "response", "scheme": "unknown",
+      "scheme_basis": "unknown", "external": null, "sensitive": []}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?case=7", "http.response.body.content": "{\"n\":12.25,\"email\":null}"},
+      "priority_evidence": {"schema_version": "priority-evidence-v1", "coverage":
+      {"request_body": "not_available", "response_body": "complete", "path": "complete",
+      "query": "complete"}, "observations": [{"point_id": null, "point_kind": "unknown",
+      "direction": "request", "scheme": "unknown", "scheme_basis": "unknown", "external":
+      null, "sensitive": []}, {"point_id": null, "point_kind": "unknown", "direction":
+      "response", "scheme": "unknown", "scheme_basis": "unknown", "external": null,
+      "sensitive": [{"type_id": "email", "location": "body", "detection": "name",
+      "value_present": null, "credential_kind": "not_credential", "context_confirmed":
+      null}]}]}}'
+  - insert_at: csv_mapping
+    type: vrl
+    source: '. = {"row": {"service.name": "sample", "http.request.method": "POST",
+      "url.path": "/a?case=8", "headers.x-forwarded-proto": "http", "sade.priority_evidence":
+      {"raw": "discard"}}, "priority_evidence": {"schema_version": "priority-evidence-v1",
+      "coverage": {"request_body": "not_available", "response_body": "not_available",
+      "path": "complete", "query": "complete"}, "observations": [{"point_id": null,
+      "point_kind": "unknown", "direction": "request", "scheme": "unknown", "scheme_basis":
+      "unknown", "external": null, "sensitive": []}, {"point_id": null, "point_kind":
+      "unknown", "direction": "response", "scheme": "unknown", "scheme_basis": "unknown",
+      "external": null, "sensitive": []}]}}'
+  outputs:
+  - extract_from: csv_mapping
+    conditions:
+    - type: vrl
+      source: '."url.path" == "https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0"
+        && ."sade.priority_evidence".coverage == {"request_body": "complete", "response_body":
+        "not_available", "path": "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "https" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "query", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "https" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/users/a@b.co?case=1" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "email", "location": "path", "detection": "value", "value_present": true,
+        "credential_kind": "not_credential", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "phone", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=2" && ."sade.priority_evidence".coverage ==
+        {"request_body": "partial", "response_body": "not_available", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+    - type: vrl
+      source: '."url.path" == "/a?api_key=example&plain=ok&case=3" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "card_number", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "card_number", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "api_key", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "unknown", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=&case=4" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        false, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=first=second&customerName=demo&case=5" && ."sade.priority_evidence".coverage
+        == {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "name", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?%70assword=example&case=6" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?case=7" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=8" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+- name: kafka priority parity
+  inputs:
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0\",
+      \"http.request.body.content\": \"{}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/users/a@b.co?case=1\", \"http.request.body.content\":
+      \"{\\\"email\\\":\\\"x\\\",\\\"password\\\":\\\"\\\"}\", \"http.response.body.content\":
+      \"{\\\"memo\\\":\\\"010-1234-5678\\\"}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=2\", \"http.request.body.content\": \"not
+      JSON: a@b.co\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?api_key=example&plain=ok&case=3\", \"http.request.body.content\":
+      \"[{\\\"cardNo\\\":\\\"x\\\"},4111111111111111]\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?pwd=&case=4\", \"http.request.body.content\": \"[]\",
+      \"http.response.body.content\": \"{}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?pwd=first=second&customerName=demo&case=5\"}",
+      "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?%70assword=example&case=6\", \"http.request.body.content\":
+      \"{\\\"password\\\":true}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=7\", \"http.response.body.content\": \"{\\\"n\\\":12.25,\\\"email\\\":null}\"}",
+      "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: kafka_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=8\", \"headers.x-forwarded-proto\": \"http\",
+      \"sade.priority_evidence\": {\"raw\": \"discard\"}}", "timestamp": "2026-11-15T10:00:00Z"}'
+  outputs:
+  - extract_from: kafka_mapping
+    conditions:
+    - type: vrl
+      source: '."url.path" == "https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0"
+        && ."sade.priority_evidence".coverage == {"request_body": "complete", "response_body":
+        "not_available", "path": "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "https" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "query", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "https" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/users/a@b.co?case=1" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "email", "location": "path", "detection": "value", "value_present": true,
+        "credential_kind": "not_credential", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "phone", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=2" && ."sade.priority_evidence".coverage ==
+        {"request_body": "partial", "response_body": "not_available", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+    - type: vrl
+      source: '."url.path" == "/a?api_key=example&plain=ok&case=3" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "card_number", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "card_number", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "api_key", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "unknown", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=&case=4" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        false, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=first=second&customerName=demo&case=5" && ."sade.priority_evidence".coverage
+        == {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "name", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?%70assword=example&case=6" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?case=7" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=8" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+- name: syslog priority parity
+  inputs:
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0\",
+      \"http.request.body.content\": \"{}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/users/a@b.co?case=1\", \"http.request.body.content\":
+      \"{\\\"email\\\":\\\"x\\\",\\\"password\\\":\\\"\\\"}\", \"http.response.body.content\":
+      \"{\\\"memo\\\":\\\"010-1234-5678\\\"}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=2\", \"http.request.body.content\": \"not
+      JSON: a@b.co\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?api_key=example&plain=ok&case=3\", \"http.request.body.content\":
+      \"[{\\\"cardNo\\\":\\\"x\\\"},4111111111111111]\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?pwd=&case=4\", \"http.request.body.content\": \"[]\",
+      \"http.response.body.content\": \"{}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?pwd=first=second&customerName=demo&case=5\"}",
+      "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?%70assword=example&case=6\", \"http.request.body.content\":
+      \"{\\\"password\\\":true}\"}", "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=7\", \"http.response.body.content\": \"{\\\"n\\\":12.25,\\\"email\\\":null}\"}",
+      "timestamp": "2026-11-15T10:00:00Z"}'
+  - insert_at: syslog_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/a?case=8\", \"headers.x-forwarded-proto\": \"http\",
+      \"sade.priority_evidence\": {\"raw\": \"discard\"}}", "timestamp": "2026-11-15T10:00:00Z"}'
+  outputs:
+  - extract_from: syslog_mapping
+    conditions:
+    - type: vrl
+      source: '."url.path" == "https://sample.test/a?password=made-up&token=&memo=a%40b.co&case=0"
+        && ."sade.priority_evidence".coverage == {"request_body": "complete", "response_body":
+        "not_available", "path": "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "https" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "query", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "https" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/users/a@b.co?case=1" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "email", "location": "path", "detection": "value", "value_present": true,
+        "credential_kind": "not_credential", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "phone", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=2" && ."sade.priority_evidence".coverage ==
+        {"request_body": "partial", "response_body": "not_available", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "email", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+    - type: vrl
+      source: '."url.path" == "/a?api_key=example&plain=ok&case=3" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        3 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "card_number", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "card_number", "location": "body", "detection": "value", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "api_key", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "unknown", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=&case=4" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        false, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?pwd=first=second&customerName=demo&case=5" && ."sade.priority_evidence".coverage
+        == {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "name", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "not_credential", "context_confirmed": null}) &&
+        includes(array!(."sade.priority_evidence".observations[0].sensitive), {"type_id":
+        "password", "location": "query", "detection": "name", "value_present": true,
+        "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?%70assword=example&case=6" && ."sade.priority_evidence".coverage
+        == {"request_body": "complete", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        2 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "password", "context_confirmed": null}) && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "password", "location": "query", "detection": "name", "value_present":
+        true, "credential_kind": "password", "context_confirmed": null}) && ."sade.priority_evidence".observations[1].scheme
+        == "unknown" && ."sade.priority_evidence".observations[1].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[1].sensitive)) ==
+        0'
+    - type: vrl
+      source: '."url.path" == "/a?case=7" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "complete", "path": "complete",
+        "query": "complete"} && ."sade.priority_evidence".observations[0].scheme ==
+        "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 1 && includes(array!(."sade.priority_evidence".observations[1].sensitive),
+        {"type_id": "email", "location": "body", "detection": "name", "value_present":
+        null, "credential_kind": "not_credential", "context_confirmed": null})'
+    - type: vrl
+      source: '."url.path" == "/a?case=8" && ."sade.priority_evidence".coverage ==
+        {"request_body": "not_available", "response_body": "not_available", "path":
+        "complete", "query": "complete"} && ."sade.priority_evidence".observations[0].scheme
+        == "unknown" && ."sade.priority_evidence".observations[0].point_kind == "unknown"
+        && length(array!(."sade.priority_evidence".observations[0].sensitive)) ==
+        0 && ."sade.priority_evidence".observations[1].scheme == "unknown" && ."sade.priority_evidence".observations[1].point_kind
+        == "unknown" && length(array!(."sade.priority_evidence".observations[1].sensitive))
+        == 0'
+- name: custom value-format metadata parity
+  inputs:
+  - insert_at: custom_mapping
+    type: vrl
+    source: '. = {"message": "{\"service.name\": \"sample\", \"http.request.method\":
+      \"POST\", \"url.path\": \"/custom\", \"http.request.body.content\": \"{\\\"memo\\\":\\\"DEMO-1234\\\"}\"}"}'
+  outputs:
+  - extract_from: custom_mapping
+    conditions:
+    - type: vrl
+      source: 'length(array!(."sade.priority_evidence".observations[0].sensitive))
+        == 1 && includes(array!(."sade.priority_evidence".observations[0].sensitive),
+        {"type_id": "api_key", "location": "body", "detection": "format", "value_present":
+        true, "credential_kind": "unknown", "context_confirmed": null})'

@@ -10,8 +10,9 @@ Everything is read from files: declarations, not proof of traffic.
 
 import re
 
+from sade_code_worker.scan.compose_config import analyze_compose
 from sade_code_worker.scan.routing.gateway_routes import extract_route_map
-from sade_code_worker.scan.routing.routing_ir import exposure
+from sade_code_worker.scan.routing.routing_ir import edge_of, exposure
 
 CONFIG_FILE = re.compile(r"\.(?:ya?ml|properties)$")
 ROUTE_KEYS = ("env", "stage", "host", "host_pattern", "listen", "tls", "ingress_class", "route_id")
@@ -31,7 +32,7 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "_", text).strip("_")
 
 
-def _route_edge(rule: dict, nodes: dict[str, dict]) -> dict:
+def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     """One route-map rule as a code_flow route edge between a gateway service node and its target."""
     first = rule["evidence"][0]
     evidence = [{"file": e["file"], "line": e["line"] if isinstance(e.get("line"), int) and e["line"] >= 1 else None}
@@ -71,6 +72,36 @@ def _route_edge(rule: dict, nodes: dict[str, dict]) -> dict:
         rewrite = {"kind": "replace_prefix", "from": change["replace_prefix"], "to": change["with"]}
     route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": rule.get("payload_passthrough"),
              "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first}}
+    if match_value:
+        edge_scope, why = edge_of(gateway, rule, route_map["gateways"], route_map["catalog"])
+        scope = "unknown"
+        if first["kind"] == "nginx" and basis == "service_name" and rule.get("target_confirmed") and edge_scope is not None:
+            scope = "public" if edge_scope else "internal"
+            basis, resolution = "route_rule", "resolved"
+        host = first.get("host") or first.get("host_pattern") or first.get("host_unresolved")
+        forward = {"scope": scope, "environment": first.get("env"), "host": host,
+                   "host_independent": bool(first.get("host_independent")),
+                   "disposition": "blocked" if first.get("denied") else "forward",
+                   "reason": "gateway deny all" if first.get("denied") else why if first["kind"] == "nginx" else "forwarding candidate",
+                   "match": match_value, "source": evidence[0]}
+        if first.get("access_controls"):
+            forward["controls"] = first["access_controls"]
+        if first.get("local_response"):
+            status = first["local_response"]
+            forward.update(disposition="blocked" if status in ("403", "404") else "local",
+                           reason=f"gateway return {status}" if status.isdigit() else "handled by gateway")
+        records = [forward]
+        for excluded in [*rule.get("shadowed", ()), *first.get("peer_stops", ())]:
+            kind = "exact" if "exact" in excluded else "prefix"
+            status = excluded.get("status")
+            overridden = excluded.get("overridden")
+            records.append({"scope": "unknown", "environment": first.get("env"), "host": excluded.get("host", host),
+                            "disposition": "blocked" if status else "overridden" if overridden else "local",
+                            "reason": f"gateway return {status}" if status else
+                                      "more specific forwarding rule" if overridden else "handled by gateway",
+                            "match": {"kind": kind, "path": excluded[kind], "methods": ["*"]},
+                            "source": {"file": excluded["file"], "line": excluded["line"]}})
+        route["access_scope_evidence"] = records
     edge = {"from": from_id, "to": to_id, "kind": "route", "resolution": resolution, "evidence": evidence, "route": route}
     if basis:
         edge["basis"] = basis
@@ -90,11 +121,21 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
     if extra:      # rules a language analyzer read from code (Express proxy middleware): same shape, same handling
         route_map["rules"] = [*route_map["rules"], *extra.get("rules", [])]
         route_map["skipped"] = [*(route_map.get("skipped") or []), *extra.get("skipped", [])]
+    compose = analyze_compose(files)
+    for rule in route_map["rules"]:
+        source = rule["evidence"][0]
+        if source["kind"] != "nginx":
+            continue
+        gateway, target = rule["from_service"], rule.get("target_service")
+        rule["target_confirmed"] = bool(target and (
+            compose.host_candidates(gateway, target) == {target}
+            or any(row.get("kind") == "declared" and row.get("name") == target and row.get("service") == target
+                   for row in route_map["catalog"])))
     for rule in route_map["rules"]:
         first = rule["evidence"][0]
         if first["kind"] in ("spring-cloud-gateway", "zuul") and CONFIG_FILE.search(first["file"]):
             continue               # the analyzer's _gateway_edges / _zuul_edges already wrote it
-        edges.append(_route_edge(rule, nodes))
+        edges.append(_route_edge(rule, nodes, route_map))
     for op_id, value in exposure(route_map, operations).items():
         apis[int(op_id)]["exposure"] = _drop_nulls(value)
     skipped = route_map.get("skipped") or []

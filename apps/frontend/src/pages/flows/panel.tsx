@@ -124,7 +124,7 @@ function Marks({ v }: { v: PlainNode }) {
   return (
     <>
       {publicMark && (
-        <Hint hint={t('Reachable from outside: one of its APIs is Public, or Clients call it.')}>
+        <Hint hint={t('Marked Public in the selected analysis.')}>
           <span className={toneClass.public}>{t('Public')}</span>
         </Hint>
       )}
@@ -299,8 +299,8 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
 }
 const SUMMARY_VIEW: Record<SummaryRow, { label: string; hint: string }> = {
   discovered: { label: 'APIs Discovered', hint: 'All APIs discovered in this run, across code, specifications and logs.' },
-  public: { label: 'External Access APIs', hint: 'Legacy external access count may include Partner APIs. It does not verify Public-only internet access or a vulnerability.' },
-  partner: { label: 'Partner Access APIs', hint: 'APIs classified as Partner access. Partner APIs may also be included in the external access count.' },
+  external: { label: 'External Access APIs', hint: 'APIs classified as Public or Partner in Inventory Access Scope.' },
+  partner: { label: 'Partner Access APIs', hint: 'APIs classified as Partner in Inventory Access Scope.' },
   sensitive: { label: 'Sensitive APIs', hint: 'APIs with recorded classification labels. Runtime value transfer and absence of sensitive data in unclassified APIs are not verified.' },
   bypass: { label: 'Gateway Bypass APIs', hint: 'Confirmed Gateway Bypass classifications only. Unclassified counts are unavailable; zero does not establish that every API uses a gateway.' },
 };
@@ -314,7 +314,7 @@ export function SummaryBar({ items, picked, onPick }: { items: SummaryItem[]; pi
   return (
     <div role="list" aria-label={t('Summary')} className="flex flex-wrap items-center gap-1 border-b border-line px-5 py-1.5">
       {shown.map(({ row, count, lights, note, ready }) => {
-        const lazy = row === 'public' || row === 'partner';
+        const lazy = row === 'external' || row === 'partner';
         const on = picked === row && (!ready || lights.nodes.size > 0);
         return (
           <div role="listitem" key={row} className="min-w-0" data-summary={row}>

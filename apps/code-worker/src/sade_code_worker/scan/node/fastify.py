@@ -25,6 +25,8 @@ from sade_code_worker.scan.node.engine.node_eval import (
 from sade_code_worker.scan.node.engine.node_index import (
     FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text,
 )
+from sade_code_worker.scan.node.fastify_startup import Instance, Startup, literal_branch
+from .fastify_responses import handler_responses
 
 VERBS = {"get", "post", "put", "patch", "delete", "head", "options", "all"}
 # methods that return the same instance (or a typed view of it): const typed = app.withTypeProvider<…>()
@@ -34,6 +36,10 @@ WRAPPERS = ("await_expression", "parenthesized_expression", "as_expression", "no
             "satisfies_expression", "type_assertion")
 AUTOLOAD = {"@fastify/autoload", "fastify-autoload"}
 PLUGIN_WRAPPERS = {"fastify-plugin"}
+_NON_ROUTING_PLUGINS = {
+    "@fastify/cookie", "@fastify/cors", "@fastify/env", "@fastify/helmet", "@fastify/multipart",
+    "@fastify/rate-limit", "@fastify/sensible", "@fastify/session", "@fastify/swagger",
+}
 SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts)$")
 
 
@@ -79,6 +85,8 @@ def _path(prefix: str, url: str) -> str:
 
 
 class FastifyReader:
+    startup_alias_methods = SAME_INSTANCE | {"register", "addSchema"}
+
     def __init__(self, adapter, files: dict[str, str]):
         self.a, self.ev, self.files = adapter, adapter.ev, files
         self.ops: list[dict] = []
@@ -89,6 +97,9 @@ class FastifyReader:
         self.decorations: dict = {}
         self.shared_schemas: dict = {}        # fastify.addSchema({ $id, … }): $id -> schema, for { $ref: 'id#' }
         self.instance = ObjV(None, None, None, self.decorations, complete=False)
+        self.startup_instance = None
+        self.startup_frame = None
+        self.invocations = ()
 
     # ---------- values ----------
     def _value(self, node, ctx):
@@ -146,76 +157,11 @@ class FastifyReader:
         return (value, False) if isinstance(value, FuncV) and value.node is not None else (None, False)
 
     # ---------- traversal ----------
-    def root_instances(self):
-        for rel in sorted(self.a.ix.files):
-            f = self.a.ix.files[rel]
-            if b"fastify" not in f.src.lower():
-                continue
-            stack = [f.root]
-            while stack:
-                node = stack.pop()
-                stack.extend(node.named_children)
-                if node.type != "variable_declarator":
-                    continue
-                value = node.child_by_field_name("value")
-                name = node.child_by_field_name("name")
-                while value is not None and value.type in ("await_expression", "parenthesized_expression"):
-                    value = value.named_children[0] if value.named_children else None
-                if value is None or value.type != "call_expression" or name is None or name.type != "identifier":
-                    continue
-                callee = self._value(value.child_by_field_name("function"), Ctx(f, {}))
-                if isinstance(callee, ExtV) and callee.module == "fastify" and tuple(callee.path) in ((), ("default",), ("fastify",), ("Fastify",)):
-                    scope = node
-                    while scope.parent is not None and scope.type not in ("program", "statement_block"):
-                        scope = scope.parent
-                    yield f, scope, {text(name, f.src)}
-
-    def caller_ctx(self, f, scope) -> Ctx:
-        """The application is built inside a function (buildApp(deps)): bind its parameters to the values of the
-        place that calls it (server.ts: buildApp(await buildDeps(config))), so dependencies handed to the route
-        modules (deps.db, deps.kv) are known in the handlers. Without a caller in the scan: unbound."""
-        function = scope.parent
-        while function is not None and function.type not in FUNCTION_TYPES:
-            function = function.parent
-        if function is None:
-            return Ctx(f, {})
-        name_node = function.child_by_field_name("name")
-        if name_node is None and function.parent is not None and function.parent.type == "variable_declarator":
-            name_node = function.parent.child_by_field_name("name")
-        if name_node is None:
-            return Ctx(f, {})
-        name = text(name_node, f.src)
-        target = FuncV(function, f, {}, None, name)
-        for rel in sorted(self.a.ix.files):
-            caller_file = self.a.ix.files[rel]
-            if name.encode() not in caller_file.src or "/test" in "/" + rel or ".spec." in rel or ".test." in rel:
-                continue
-            stack = [caller_file.root]
-            while stack:
-                node = stack.pop()
-                stack.extend(node.named_children)
-                if node.type != "call_expression":
-                    continue
-                fn = node.child_by_field_name("function")
-                if fn is None or text(fn, caller_file.src).rsplit(".", 1)[-1] != name:
-                    continue
-                enclosing = node.parent
-                while enclosing is not None and enclosing.type not in FUNCTION_TYPES:
-                    enclosing = enclosing.parent
-                outer = Ctx(caller_file, {})
-                if enclosing is not None:
-                    holder = FuncV(enclosing, caller_file, {}, None, "")
-                    outer = Ctx(caller_file, activate({}, caller_file, enclosing), None, 1)
-                    del holder
-                callee = self._value(fn, outer)
-                if isinstance(callee, FuncV) and callee.node is not None and callee.node.id == function.id:
-                    values = [self._value(arg, outer) for arg in self.ev.args_of(node)]
-                    return self.bind(target, values, 0)
-        return Ctx(f, {})
-
     def cli_roots(self, packages):
         """fastify-cli: "fastify start [options] app.js" runs the default export of app.js as the root plugin."""
         for package in packages:
+            if "fastify" not in package.frameworks:
+                continue
             scripts = package.manifest.get("scripts") if isinstance(package.manifest.get("scripts"), dict) else {}
             for script in scripts.values():
                 match = re.search(r"fastify\s+start\s+(?:-\S+(?:\s+[^-\s]\S*)?\s+)*([\w./-]+\.[cm]?[jt]s)", str(script))
@@ -229,12 +175,29 @@ class FastifyReader:
                     function, _ = self._plugin(ModuleV(f))
                     if function is not None:
                         yield function
+                        continue
+                anchor = next((index for index, line in enumerate(self.files.get(package.manifest_file, "").splitlines(), 1)
+                               if "fastify start" in line), 1)
+                self.issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                                    "detail": f"{package.manifest_file}:{anchor}: Fastify CLI entry plugin is not available"})
 
     def run(self, packages) -> None:
-        for f, scope, names in self.root_instances():
-            self.visit(scope, f, names, "", self.caller_ctx(f, scope), 0)
+        for frame in Startup(self).run(packages):
+            for instance, names in frame.aliases.items():
+                if instance in frame.parameters:
+                    continue  # the caller's existing instance-argument traversal owns this function
+                self.startup_instance = instance
+                self.startup_frame = frame
+                self.invocations = frame.chain
+                self.ev.begin_unit()
+                self.visit(frame.scope, frame.ctx.file, names, "", frame.ctx, len(frame.chain))
+        self.startup_frame = None
         for function in self.cli_roots(packages):
+            self.startup_instance = Instance(function.file.rel, line_of(function.node), mode="cli")
+            self.invocations = ((function.file.rel, function.node.start_byte),)
             self.visit_function(function, "", 0, {0}, [self.instance])
+        self.startup_instance = None
+        self.invocations = ()
 
     def bind(self, function: FuncV, values: list, depth: int) -> Ctx:
         """A context for one execution of `function` with the call site's argument values (as the evaluator's own
@@ -264,7 +227,7 @@ class FastifyReader:
             return
         signature = tuple(self.ev.sig(value) if value is not None else None for value in values) \
             if hasattr(self.ev, "sig") else ()
-        key = (function.file.rel, function.node.start_byte, prefix, signature)
+        key = (function.file.rel, function.node.start_byte, prefix, signature, self.invocations)
         if key in self.seen or depth > 16 or len(self.seen) > 20000:
             return
         self.seen.add(key)
@@ -303,10 +266,16 @@ class FastifyReader:
         stack = list(reversed(scope.named_children)) if scope.type != "call_expression" else [scope]
         while stack:
             node = stack.pop()
-            if node.type in FUNCTION_TYPES and node is not scope and (
-                    node.type in ("function_declaration", "generator_function_declaration", "method_definition")
-                    or node.parent is not None and node.parent.type in ("return_statement", "variable_declarator")):
-                continue          # defined here, run elsewhere (a factory's returned route function): read at its calls
+            if node.type in FUNCTION_TYPES and node is not scope:
+                continue          # functions are read at modeled call sites, never at their declaration
+            if node.type in {"return_statement", "throw_statement"} and node.parent == scope:
+                stack.clear()     # keep the return/throw expression, but not following sibling statements
+            if node.type == "if_statement":
+                branch = literal_branch(node)
+                if branch != node:
+                    if branch is not None:
+                        stack.append(branch)
+                    continue
             if node.type == "for_in_statement" and self.each_item(node, f, names, prefix, ctx, depth, factories):
                 continue          # read once per item of a collection known statically
             if node.type == "call_expression" and self.each_call(node, f, names, prefix, ctx, depth, factories):
@@ -338,14 +307,19 @@ class FastifyReader:
             if fn is None:
                 continue
             args = self.ev.args_of(node)
-            if fn.type == "member_expression" and self._instance_expr(fn.child_by_field_name("object"), f, names):
+            if self.startup_frame is not None and node.id in self.startup_frame.values:
+                receiver_matches = self.startup_frame.receivers.get(node.id) is self.startup_instance
+            else:
+                receiver_matches = fn.type == "member_expression" and self._instance_expr(
+                    fn.child_by_field_name("object"), f, names)
+            if fn.type == "member_expression" and receiver_matches:
                 method = text(fn.child_by_field_name("property"), f.src)
                 if method in VERBS:
-                    self.shorthand(node, f, method, args, prefix, ctx)
+                    self.with_registration(node, f, self.shorthand, method, args, prefix, ctx)
                 elif method == "route" and args:
-                    self.route(node, f, args[0], prefix, ctx)
+                    self.with_registration(node, f, self.route, args[0], prefix, ctx)
                 elif method == "register" and args:
-                    self.register(node, f, args, prefix, ctx, depth)
+                    self.with_invocation(node, f, self.register, node, f, args, prefix, ctx, depth)
                 elif method == "addSchema" and args:
                     shared = self._py(self._value(args[0], ctx))
                     if isinstance(shared, dict) and isinstance(shared.get("$id"), str):
@@ -363,14 +337,16 @@ class FastifyReader:
                 if isinstance(produced, FuncV) and produced.node is not None and produced.node is not factory.node:
                     inner_names = self.closure_names(factory, indexes, produced)
                     values = [self._value(arg, ctx) for arg in args]
-                    self.visit_closure(produced, inner_names, prefix, depth + 1, values, node, f)
+                    self.with_invocation(node, f, self.visit_closure, produced, inner_names, prefix,
+                                         depth + 1, values, node, f)
                 continue
             # a helper that receives the instance: routes(app) / setup(fastify, deps)
             indexes = {index for index, arg in enumerate(args) if self._instance_expr(arg, f, names)}
             if indexes:
                 target = self._value(fn, ctx)
                 if isinstance(target, FuncV) and target.node is not None:
-                    self.visit_function(target, prefix, depth + 1, indexes, [self._value(arg, ctx) for arg in args])
+                    self.with_invocation(node, f, self.visit_function, target, prefix, depth + 1, indexes,
+                                         [self._value(arg, ctx) for arg in args])
                 elif isinstance(target, ExtV):
                     # a library function handed the instance and a route prefix (file-based routers such as
                     # routes(app, { prefix: '/api' })): it registers routes the scan cannot see
@@ -383,6 +359,37 @@ class FastifyReader:
                                                 "detail": f"{f.rel}:{line_of(node)}: {target.module} registers routes "
                                                           f"under {where} that are not in the source; they are not listed"})
                             break
+
+    def with_invocation(self, node, f, action, *args, iteration=None):
+        enclosing = self.invocations
+        site = (f.rel, node.start_byte) if iteration is None else (f.rel, node.start_byte, iteration)
+        self.invocations = (*enclosing, site)
+        try:
+            action(*args)
+        finally:
+            self.invocations = enclosing
+
+    def with_registration(self, node, f, action, *args):
+        start = len(self.ops)
+        action(node, f, *args)
+        for op in self.ops[start:]:
+            original = op["id"]
+            site = (*self.invocations, (f.rel, node.start_byte))
+            op["registration_site"] = site
+            op["id"] = original + ":" + repr(site)
+            for registry in (self.a.handler_funcs, self.a.wrapper_funcs, self.a.hook_funcs):
+                if original in registry:
+                    registry[op["id"]] = registry.pop(original)
+            if self.startup_instance is not None:
+                op["registration"] = {
+                    **self.startup_instance.evidence(),
+                    "site": {"file": f.rel, "line": line_of(node), "column": node.start_point.column + 1},
+                    "invocations": [{"file": entry[0], "byte_offset": entry[1],
+                                     **({"iteration": entry[2]} if len(entry) == 3 else {})}
+                                    for entry in self.invocations],
+                }
+                if self.startup_instance.owner_file is not None:
+                    op["service"] = self.a.service_of(self.startup_instance.owner_file)
 
     def items_of(self, collection, keys: bool = False):
         """The items of a collection known statically: an array literal, an object's values (keys with for..in), a
@@ -432,14 +439,15 @@ class FastifyReader:
             items = None
         if items is None:
             return False
-        for item in items[:500]:
+        for index, item in enumerate(items[:500]):
             env = activate(ctx.env, f, node)
             for name, path, default, _ in pattern_names(left, f.src):
                 try:
                     env[(f.rel, node.id, name)] = self.ev.destructure(item, path, default, ctx)
                 except Exception:
                     env[(f.rel, node.id, name)] = Unknown("loop item")
-            self.visit(body, f, names, prefix, Ctx(f, env, ctx.this, ctx.depth, ctx.conditions), depth, factories)
+            self.with_invocation(node, f, self.visit, body, f, names, prefix,
+                                 Ctx(f, env, ctx.this, ctx.depth, ctx.conditions), depth, factories, iteration=index)
         return True
 
     def each_call(self, node, f, names, prefix, ctx, depth, factories) -> bool:
@@ -457,8 +465,8 @@ class FastifyReader:
         for index, item in enumerate(items[:500]):
             inner = self.bind(callback, [item, Const(index)], depth)
             body = callback.node.child_by_field_name("body")
-            self.visit(body if body.type == "statement_block" else callback.node, callback.file, names, prefix, inner,
-                       depth, factories)
+            self.with_invocation(node, f, self.visit, body if body.type == "statement_block" else callback.node,
+                                 callback.file, names, prefix, inner, depth, factories, iteration=index)
         return True
 
     def closure_names(self, factory: FuncV, indexes: set[int], produced: FuncV) -> set[str]:
@@ -481,7 +489,7 @@ class FastifyReader:
         return names
 
     def visit_closure(self, produced: FuncV, names: set[str], prefix: str, depth: int, values: list, call, f) -> None:
-        key = (produced.file.rel, produced.node.start_byte, prefix, f.rel, call.start_byte)
+        key = (produced.file.rel, produced.node.start_byte, prefix, self.invocations)
         if key in self.seen or depth > 16:
             return
         self.seen.add(key)
@@ -508,19 +516,21 @@ class FastifyReader:
             # a library plugin (@fastify/cors …): no routes in source. One given a route prefix serves routes of its
             # own (a tRPC / GraphQL adapter, an auth handler): say they are not listed rather than nothing
             for key in ("prefix", "routePrefix"):
-                given = self._py(self.ev.obj_get(options, key)) if isinstance(options, ObjV) and key in options.props else None
-                if key in (options.props if isinstance(options, ObjV) else {}):
+                if isinstance(options, ObjV) and key in options.props:
+                    given = self._py(self.ev.obj_get(options, key))
                     where = _path(prefix, given) if isinstance(given, str) else "a prefix the scan cannot compute"
                     self.issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
                                         "detail": f"{f.rel}:{line_of(node)}: {plugin_value.module} registered under "
-                                                  f"{where} serves routes of its own; they are not listed"})
-                    break
+                                                  f"{where} may serve routes outside scanned source"})
+                    return
+            if plugin_value.module not in _NON_ROUTING_PLUGINS:
+                self.unresolved(node, f, "External Fastify plugin registration is outside scanned source")
             return
         function, wrapped = self._plugin(plugin_value)
         if function is None:
             self.issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
-                                "detail": f"{f.rel}:{line_of(node)}: Fastify plugin {text(args[0], f.src)[:80]} is not "
-                                          f"statically known; its routes are not listed"})
+                                "detail": f"{f.rel}:{line_of(node)}: Fastify plugin is not statically known; "
+                                          "its routes are not listed"})
             return
         own = self._py(self.ev.obj_get(options, "prefix")) if isinstance(options, ObjV) and "prefix" in options.props else None
         if isinstance(options, ObjV) and "prefix" in options.props and not isinstance(own, str):
@@ -556,6 +566,9 @@ class FastifyReader:
             alt = re.sub(r"(^|/)dist(/|$)", r"\1src\2", directory)
             candidates = sorted(rel for rel in self.a.ix.files if rel.startswith(alt + "/") and SOURCE.search(rel))
             directory = alt
+        if not candidates:
+            self.unresolved(node, f, "@fastify/autoload has no scanned plugin files")
+            return
         # @fastify/autoload options: dirNameRoutePrefix (false: the folder is not part of the path), matchFilter /
         # ignoreFilter (a function of the file path, evaluated per file; a result the scan cannot compute keeps it)
         folder_prefix = True
@@ -592,11 +605,15 @@ class FastifyReader:
                 own = self._py(self.ev.export_value(rel, "autoPrefix"))
             function, wrapped = self._plugin(module)
             if function is None:
+                self.issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                                    "detail": f"{rel}:1: @fastify/autoload plugin export is not statically known "
+                                              f"(registration at {f.rel}:{line_of(node)})"})
                 continue
             plugin_prefix = base if wrapped else _path(base, "/" + folder) if folder else base
             if isinstance(own, str) and not wrapped:
                 plugin_prefix = _path(plugin_prefix, own)
-            self.visit_function(function, plugin_prefix, depth + 1, {0}, [self.instance])
+            self.with_invocation(target.root, target, self.visit_function, function, plugin_prefix,
+                                 depth + 1, {0}, [self.instance])
 
     # ---------- routes ----------
     def shorthand(self, node, f, verb, args, prefix, ctx) -> None:
@@ -633,14 +650,20 @@ class FastifyReader:
 
     def emit(self, node, f, methods, url, options, handler, prefix) -> None:
         self.ev.assume_present = []
+        self.ev.response_alternatives = []
         try:
-            schema = self._py(self.ev.obj_get(options, "schema")) if options is not None and "schema" in options.props else None
+            value = self.ev.obj_get(options, "schema") if options is not None and "schema" in options.props else None
+            if isinstance(value, ObjV):
+                self._py(self.ev.obj_get(value, "response"))
+            alternatives = self.ev.response_alternatives
+            self.ev.response_alternatives = None
             assumed = list(dict.fromkeys(self.ev.assume_present))
+            schema = self._py(value)
         finally:
-            self.ev.assume_present = None
+            self.ev.assume_present = self.ev.response_alternatives = None
         schema = self.shared(schema) if isinstance(schema, dict) else {}
         hooks = []
-        for hook in ("onRequest", "preValidation", "preHandler"):
+        for hook in ("onRequest", "preParsing", "preValidation", "preHandler"):
             if options is not None and hook in options.props:
                 raw = options.props[hook]
                 items = raw.named_children if hasattr(raw, "type") and raw.type == "array" else [raw] if hasattr(raw, "type") else []
@@ -662,6 +685,35 @@ class FastifyReader:
                 if chosen is not handler and isinstance(handler, FuncV) and handler.node is not None:
                     wrapper = handler       # route('x', h) wraps h: what the wrapper itself calls (loadUser …) also runs
                 handler = chosen
+        declared_responses = self.responses(schema)
+        response_evidence = handler_responses(self.a, handler, wrapper)
+        if not declared_responses:
+            for file, line, guard, candidate in alternatives:
+                branch = self._py(candidate)
+                if not isinstance(branch, dict):
+                    continue
+                responses = self.responses(self.shared({"response": branch.get("response", branch)}))
+                if responses:
+                    record = {"basis": "conditional", "source": {"file": file, "line": line},
+                              "conditions": [guard], "responses": responses}
+                    if record not in response_evidence:
+                        response_evidence.append(record)
+        if declared_responses:
+            declaration = {"basis": "conditional" if assumed else "declared",
+                           "source": {"file": f.rel, "line": line_of(node)}, "responses": declared_responses}
+            if assumed:
+                declaration["conditions"] = assumed
+            response_evidence.insert(0, declaration)
+        effective_responses = {}
+        for evidence in response_evidence:
+            if evidence["basis"] == "conditional":
+                continue
+            for status, variants in evidence["responses"].items():
+                if evidence["basis"] == "handler" and not assumed and status in declared_responses:
+                    continue
+                for variant in variants:
+                    if variant not in effective_responses.setdefault(status, []):
+                        effective_responses[status].append(variant)
         for method in methods:
             method = "*" if method == "ALL" else method
             where = {"file": site[0], "line": site[1]} if site is not None else {"file": f.rel, "line": line_of(node)}
@@ -669,15 +721,17 @@ class FastifyReader:
                   "method": method, "path": path, "source": where,
                   "handler": (handler.name if isinstance(handler, FuncV) and handler.name else "(inline handler)"),
                   "framework": "fastify", "parameters": self.parameters(schema), "request_bodies": self.body(schema),
-                  "responses": self.responses(schema), "diagnostics": [],
+                  "responses": effective_responses, "response_evidence": response_evidence, "diagnostics": [],
                   "access": {"wrappers": [{"name": text(hook, f.src)[:120], "kind": "other", "values": [],
                                            "evidence": {"file": f.rel, "line": line_of(hook)}, "scope": "route"}
                                           for hook in hooks] + declared}}
+            roots = [value for value in [wrapper, handler, *hook_functions] if isinstance(value, FuncV)]
+            op["auth_evidence"] = self.auth_evidence(roots, declared, len(hook_functions) < len(hooks))
             if assumed:
                 op["diagnostics"].append({"code": "SCHEMA_ASSUMED", "at": "/fields/responses" if "response" in schema else "",
                                           "file": f.rel, "line": line_of(node), "shared": True,
                                           "message": "The route schema is chosen by a condition the scan cannot compute ("
-                                                     + "; ".join(assumed) + "); the schema it would add is shown."})
+                                                     + "; ".join(assumed) + "); the schema is a conditional candidate."})
             if isinstance(handler, FuncV) and handler.node is not None:
                 self.a.handler_funcs[op["id"]] = self.as_route_handler(handler)
                 if wrapper is not None:
@@ -781,6 +835,213 @@ class FastifyReader:
                           "scope": "route"})
         return found
 
+    def auth_evidence(self, roots, declarations, unresolved_hooks):
+        """Use request data and rejecting control flow, independently of project symbol names."""
+        checks, conditions = set(), set()
+        inspected = {}
+        remaining = 1800
+
+        def location(function, node, kind):
+            return function.file.rel, line_of(node), kind
+
+        def known(node, ctx):
+            if node is None:
+                return None
+            if node.type == "parenthesized_expression" and node.named_children:
+                return known(node.named_children[0], ctx)
+            if node.type == "binary_expression":
+                op = text(node.child_by_field_name("operator"), ctx.file.src)
+                if op in {"&&", "||"}:
+                    left = known(node.child_by_field_name("left"), ctx)
+                    right = known(node.child_by_field_name("right"), ctx)
+                    if (op == "&&" and False in (left, right)) or (op == "||" and True in (left, right)):
+                        return op == "||"
+                    return left if left is right else None
+            value = self._value(node, ctx)
+            return value.value if isinstance(value, Const) and type(value.value) is bool else None
+
+        def inspect(function, req_indices, reply_index, depth, reachable=True, conditional=False):
+            nonlocal remaining
+            if not function.node or not req_indices or depth > 4 or remaining <= 0:
+                return False, False
+            key = (function.file.rel, function.node.id, req_indices, reply_index, reachable, conditional)
+            if key in inspected:
+                return inspected[key]
+            inspected[key] = False, False
+            ctx = Ctx(function.file, function.env or {}, function.this)
+            src = function.file.src
+            params = {i: text(pattern, src) for i, pattern, *_ in param_patterns(function.node)
+                      if pattern is not None and pattern.type == "identifier"}
+            requests = {params[i] for i in req_indices if i in params}
+            reply = params.get(reply_index)
+            aliases = set()
+            used = denied = skipped = False
+
+            def credential_source(node):
+                if node is None or node.type not in {"member_expression", "subscript_expression"}:
+                    return None
+                base = text(node.child_by_field_name("object"), src)
+                prop = node.child_by_field_name("property") or node.child_by_field_name("index")
+                name = text(prop, src).strip("'\"").lower()
+                if name == "authorization" and any(base == req + ".headers" for req in requests):
+                    return "authorization_header"
+                if any(base == req + ".cookies" for req in requests):
+                    return "request_cookie"
+                return None
+
+            def cred(node, active, conditional):
+                nonlocal denied
+                if node is None or node.type in FUNCTION_TYPES:
+                    return False
+                if node.type == "identifier":
+                    return text(node, src) in aliases
+                if source := credential_source(node):
+                    if active:
+                        conditions.add(source)
+                    return True
+                if node.type == "call_expression":
+                    args = node.child_by_field_name("arguments")
+                    items = [arg for arg in args.named_children if arg.type != "comment"] if args else []
+                    passed = tuple(i for i, arg in enumerate(items) if text(arg, src) in requests)
+                    if passed:
+                        callee = self._value(node.child_by_field_name("function"), ctx)
+                        if isinstance(callee, FuncV):
+                            reads, rejects = inspect(callee, passed, None, depth + 1, active, conditional)
+                            denied |= rejects and active
+                            if reads:
+                                return True
+                return any(cred(child, active, conditional) for child in node.named_children)
+
+            def missing_value(predicate):
+                """Truth of this predicate for a request without the inspected credential."""
+                if predicate is None:
+                    return None
+                if predicate.type == "parenthesized_expression" and predicate.named_children:
+                    return missing_value(predicate.named_children[0])
+                if predicate.type == "identifier" and text(predicate, src) in aliases:
+                    return False
+                if credential_source(predicate):
+                    return False
+                if predicate.type == "unary_expression" and text(predicate.child_by_field_name("operator"), src) == "!":
+                    value = missing_value(predicate.child_by_field_name("argument"))
+                    return None if value is None else not value
+                if predicate.type == "binary_expression":
+                    op = text(predicate.child_by_field_name("operator"), src)
+                    if op in {"&&", "||"}:
+                        left = missing_value(predicate.child_by_field_name("left"))
+                        right = missing_value(predicate.child_by_field_name("right"))
+                        if (op == "&&" and False in (left, right)) or (op == "||" and True in (left, right)):
+                            return op == "||"
+                        return left if left is right else None
+                return known(predicate, ctx)
+
+            def reject(node):
+                if node.type == "throw_statement" and node.named_children:
+                    value = self._value(node.named_children[0], ctx)
+                    if value is not None:
+                        status = self.ev.member(value, "status")
+                        if isinstance(status, Const) and status.value in (401, 403):
+                            return status.value
+                if node.type in {"return_statement", "expression_statement"} and reply:
+                    send = node.named_children[0] if node.named_children else None
+                    member = send.child_by_field_name("function") if send is not None else None
+                    if member is None or text(member.child_by_field_name("property"), src) != "send":
+                        return None
+                    call = member.child_by_field_name("object")
+                    method = call.child_by_field_name("function") if call is not None else None
+                    if method is None or text(method.child_by_field_name("object"), src) != reply:
+                        return None
+                    if text(method.child_by_field_name("property"), src) not in {"code", "status"}:
+                        return None
+                    args = call.child_by_field_name("arguments")
+                    value = self._value(args.named_children[0], ctx) if args and args.named_children else None
+                    if isinstance(value, Const) and value.value in (401, 403):
+                        return value.value
+                return None
+
+            def visit(node, active, credential_guard=False, conditional=False):
+                nonlocal remaining, used, denied, skipped
+                if node is None or node.type in FUNCTION_TYPES or remaining <= 0:
+                    return
+                remaining -= 1
+                if node.type in {"statement_block", "else_clause", "lexical_declaration", "variable_declaration"}:
+                    for child in node.named_children:
+                        visit(child, active, credential_guard, conditional)
+                        if child.type in {"throw_statement", "return_statement"}:
+                            break
+                        if child.type == "if_statement":
+                            predicate = child.child_by_field_name("condition")
+                            decision = missing_value(predicate)
+                            for branch, branch_value in (("consequence", True), ("alternative", False)):
+                                branch_node = child.child_by_field_name(branch)
+                                if branch_node is not None and decision is not (not branch_value):
+                                    conditional |= any(part.type == "return_statement" for part in _walk(branch_node))
+                    return
+                if node.type == "if_statement":
+                    predicate = node.child_by_field_name("condition")
+                    reads = cred(predicate, active, conditional)
+                    decision = known(predicate, ctx)
+                    if reads:
+                        used |= active
+                        skipped |= not active
+                        if active:
+                            checks.add(location(function, predicate, "credential_check"))
+                    # A runtime predicate involving something other than credential presence
+                    # may still admit an unauthenticated request.
+                    missing = missing_value(predicate) if reads else decision
+                    for branch, branch_value in (("consequence", True), ("alternative", False)):
+                        visit(node.child_by_field_name(branch), active and decision is not (not branch_value),
+                              credential_guard or reads,
+                              conditional or missing is not branch_value)
+                    return
+                assignment = node.named_children[0] if node.type == "expression_statement" and node.named_children else node
+                if assignment.type == "variable_declarator":
+                    name, expr = assignment.child_by_field_name("name"), assignment.child_by_field_name("value")
+                elif assignment.type == "assignment_expression":
+                    name, expr = assignment.child_by_field_name("left"), assignment.child_by_field_name("right")
+                else:
+                    name, expr = None, node
+                reads = cred(expr, active, conditional)
+                if reads:
+                    used |= active
+                    skipped |= not active
+                    if active:
+                        checks.add(location(function, node, "credential_read"))
+                if active and name is not None and name.type == "identifier":
+                    if reads and expr.type != "unary_expression":
+                        aliases.add(text(name, src))
+                    elif not conditional:
+                        aliases.discard(text(name, src))
+                if credential_guard or reads:
+                    status = reject(node)
+                    if status is not None:
+                        denied |= active and not conditional
+                        skipped |= not active
+                        if active:
+                            checks.add(location(function, node, str(status)))
+
+            visit(function.node.child_by_field_name("body"), reachable, conditional=conditional)
+            if skipped:
+                conditions.add("credential_branch_skipped")
+            inspected[key] = used or skipped, denied
+            return inspected[key]
+
+        read, denied = False, False
+        for root in roots:
+            used, rejects = inspect(root, (0,), 1, 0)
+            read |= used
+            denied |= rejects
+        active = bool(checks)
+        bypass = bool(declarations and "credential_branch_skipped" in conditions)
+        mode = "required" if denied else "unknown"
+        if not denied and not unresolved_hooks and remaining > 0 and bypass:
+            mode = "optional" if active and not any(kind in {"401", "403"} for _, _, kind in checks) else (
+                "anonymous" if read and not active else "unknown")
+        return {"mode": mode, "conditions": sorted(conditions),
+                "declarations": [{"name": item["name"], "values": item["values"], "source": item["evidence"]}
+                                 for item in declarations],
+                "checks": [{"kind": kind, "file": file, "line": line} for file, line, kind in sorted(checks)]}
+
     @staticmethod
     def parameters(schema: dict) -> list[dict]:
         out = []
@@ -817,7 +1078,7 @@ def fastify_operations(adapter, files, packages) -> tuple[list[dict], list[dict]
     reader.run(packages)
     unique, seen = [], set()
     for op in reader.ops:
-        key = (op["service"], op["method"], op["path"], op["source"]["file"], op["source"]["line"])
+        key = (op["service"], op["method"], op["path"], op["registration_site"])
         if key not in seen:
             seen.add(key)
             unique.append(op)

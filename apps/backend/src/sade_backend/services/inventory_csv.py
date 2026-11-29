@@ -66,7 +66,7 @@ STATUS_WORDS = _words(
     shadow=("Shadow", "Shadow"),
     unknown=("No Spec", "Spec 없음"),
 )
-EXTERNAL_WORDS = _words(public=("Public", "외부 노출"), none=("Internal", "내부"), unknown=(DASH, DASH))
+ACCESS_SCOPE_WORDS = _words(public=("Public", "공개"), partner=("Partner", "파트너"), internal=("Internal", "내부"))
 GATEWAY_WORDS = _words(via=("Via Gateway", "경유"), bypass=("Bypasses Gateway", "우회"))
 BASE_URL_FROM = _words(
     settings=("Settings", "설정"), log=("Logs", "로그"), code_route=("Gateway route", "게이트웨이 라우트"),
@@ -173,7 +173,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         payload.get("sade.service"),
         *(CHECK if sources.get(source) else "" for source in ("code", "spec", "log")),
         _base_urls(payload, lang),
-        EXTERNAL_WORDS[lang].get(payload.get("sade.external") or "unknown", DASH),
+        ACCESS_SCOPE_WORDS[lang].get(payload.get("sade.access_scope"), DASH),
         _evidence(payload, lang),
         STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
         _differences(payload),

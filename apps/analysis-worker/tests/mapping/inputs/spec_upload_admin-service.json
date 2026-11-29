@@ -1,0 +1,9 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "admin", "version": "1" },
+  "servers": [ { "url": "http://10.0.0.20:8080" } ],
+  "paths": {
+    "/admin/stats": { "get": { "summary": "Usage stats", "responses": { "200": { "description": "ok" } } } },
+    "/admin/jobs": { "get": { "summary": "Batch jobs", "responses": { "200": { "description": "ok" } } } }
+  }
+}

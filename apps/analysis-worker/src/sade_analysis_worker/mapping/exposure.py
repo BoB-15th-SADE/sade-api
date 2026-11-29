@@ -4,9 +4,11 @@ import ipaddress
 from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
+from sade_common.paths import make_path_key
+
 from .model import Json, MappingInputs
 from .names import ServiceNames
-from .paths import GatewayRoute
+from .paths import GatewayRoute, _key_matches_route, _route_path_match
 
 DEFAULT_INTERNAL = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10")
 EXPOSURE_FROM_ORDER = ("log_ip", "log_service", "code_route", "settings_gateway", "spec_servers", "spec_x_internal")
@@ -35,6 +37,43 @@ def _ip(value: str):
 def _in(ip, networks: list[Network]) -> bool:
     return any(ip.version == n.version and ip in n for n in networks)
 
+def _text(value):
+    return value if isinstance(value, str) and 0 < len(value) <= 512 and value == value.strip() and value.isprintable() else None
+
+
+def _match(rule, method):
+    match = rule.get("match")
+    if not isinstance(match, dict) or not _text(match.get("path")) or not match["path"].startswith("/"):
+        return False
+    methods = match.get("methods")
+    return isinstance(methods, list) and bool(methods) and ("*" in methods or method in methods)
+
+
+def _overlaps(match, path):
+    if path.endswith("/**"):
+        prefix = path[:-3] or "/"
+        pattern = match["path"]
+        return pattern.startswith(prefix.rstrip("/") + "/") or _key_matches_route(make_path_key(prefix, "declared"), match) is True
+    return _key_matches_route(make_path_key(path, "declared"), match) is True
+
+
+def _rank(match):
+    segments = [s for s in make_path_key(match["path"], "declared").split("/") if s]
+    return (len(segments), sum(s != "{}" for s in segments),
+            match.get("kind") in ("exact", "template"), "*" not in match["methods"])
+
+
+def _same_boundary(left, right):
+    a, b = _text(left.get("environment")), _text(right.get("environment"))
+    if a and b and a != b:
+        return False
+    a, b = _text(left.get("host")), _text(right.get("host"))
+    return not a or not b or a.lower() == b.lower() or any(c in a + b for c in "{*$")
+
+
+def _literal_host(host: str | None) -> bool:
+    return host is not None and not any(c in "{*$/?#" or c.isspace() for c in host)
+
 
 class ExposureJudge:
     def __init__(
@@ -47,6 +86,7 @@ class ExposureJudge:
         settings_routes: list[GatewayRoute],
     ):
         settings = inputs.settings
+        self.inputs = inputs
         self.names = names
         self.routes = routes
         self.settings_routes = settings_routes
@@ -82,6 +122,104 @@ class ExposureJudge:
             if route.target == group and route.gateway in self.client_ips and route.reaches(method, path_key) is True:
                 ips |= self.client_ips[route.gateway]
         return ips
+
+
+    def _log_scope(self, entry, log_indices):
+        seen = set()
+        partners = {}
+        for row, ambiguous in entry.priority_logs:
+            index = log_indices.get(id(row))
+            observations = row.get("sade.access_observations")
+            if ambiguous or index is None or not isinstance(observations, list):
+                continue
+            for offset, observation in enumerate(observations):
+                if not isinstance(observation, dict):
+                    continue
+                outcome = observation.get("outcome")
+                response_from = observation.get("response_from")
+                if outcome not in ("reached", "gateway_blocked", "unknown") or response_from not in ("app", "gateway", "unknown"):
+                    continue
+                environment = _text(observation.get("environment"))
+                raw_ip = observation.get("ip")
+                ip = _ip(raw_ip) if isinstance(raw_ip, str) and "%" not in raw_ip else None
+                confirmed = (outcome == "reached" and environment is not None and ip is not None
+                             and str(ip) == raw_ip and self.inputs.settings_version is not None)
+                scope = "unknown"
+                if confirmed:
+                    if environment not in partners:
+                        partners[environment] = _networks(p["cidr"] for p in self.inputs.settings.get("partner_ips") or []
+                            if p.get("cidr") and p.get("environment") in (None, environment))
+                    scope = ("partner" if _in(ip, partners[environment]) else
+                             "internal" if _in(ip, self.internal) else "public")
+                status = observation.get("status")
+                status = status if type(status) is int and 100 <= status <= 599 else None
+                identity = (scope, environment, outcome, response_from, status)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                yield {"scope": scope, "environment": environment, "source": "log",
+                       "host": None, "disposition": {"reached": "forward", "gateway_blocked": "blocked", "unknown": "unknown"}[outcome],
+                       "reason": "api_reached" if confirmed else "gateway_blocked" if outcome == "gateway_blocked" else "api_access_unverified",
+                       "state": "confirmed" if confirmed else "unresolved",
+                       "input_ref": self.inputs.log_input_ref or "log:" + str((self.inputs.log_inventory or {}).get("sade.job_id") or "unknown"),
+                       "pointer": f"/sade.apis/{index}/sade.access_observations/{offset}",
+                       "response_from": response_from, "status": status}
+
+    def _gateway_scope(self, entry, path_template):
+        if not path_template:
+            return
+        for route in self.routes:
+            if route.target != entry.group:
+                continue
+            raw = (route.edge.get("route") or {}).get("access_scope_evidence")
+            if not isinstance(raw, list) or not raw:
+                continue
+            candidates = route.outside_paths(entry.method, entry.path_key, path_template)
+            known = [(i, r) for i, r in enumerate(raw) if isinstance(r, dict)
+                     and r.get("scope") in ("public", "partner", "internal", "unknown")
+                     and r.get("disposition") in ("forward", "blocked", "local", "overridden")
+                     and _text(r.get("reason")) and _match(r, entry.method)]
+            matched = [(i, r) for i, r in known if any(_overlaps(r["match"], p) for p in candidates)]
+            for i, rule in matched:
+                environment, host = _text(rule.get("environment")), _text(rule.get("host"))
+                host_independent = (rule.get("host") is None and rule.get("host_independent") is True)
+                disposition = rule["disposition"]
+                covers = _route_path_match(rule["match"])
+                forward_paths = [p for p in candidates if covers and "**" not in p and covers(make_path_key(p, "declared"))]
+                masked = any(other["disposition"] != "forward"
+                             and _same_boundary(rule, other)
+                             and _rank(other["match"]) >= _rank(rule["match"])
+                             and any(_overlaps(other["match"], p) for p in forward_paths)
+                             for _, other in matched)
+                location = rule.get("source")
+                if not (isinstance(location, dict) and _text(location.get("file"))
+                        and type(location.get("line")) is int and location["line"] > 0):
+                    location = None
+                confirmed = (
+                    disposition == "forward" and not masked and bool(forward_paths)
+                    and route.edge.get("resolution") == "resolved" and route.edge.get("basis") == "route_rule"
+                    and entry.method != "*" and location is not None and environment is not None
+                    and (_literal_host(host) or host_independent) and rule["scope"] != "unknown"
+                )
+                yield {"scope": rule["scope"], "environment": environment, "source": "code",
+                       "host": host, "disposition": disposition,
+                       "reason": "overridden_by_gateway_rule" if disposition == "forward" and masked else rule["reason"],
+                       "state": "confirmed" if confirmed else "candidate" if disposition == "forward" else "unresolved",
+                       "input_ref": route.input_ref,
+                       "pointer": f"/edges/{route.index}/route/access_scope_evidence/{i}" if route.index is not None else None,
+                       **({"host_independent": True} if host_independent else {}),
+                       **({"location": {"file": location["file"], "line": location["line"]}} if location else {})}
+
+    def access_scope(self, entry, path_template, log_indices):
+        evidence = [*self._gateway_scope(entry, path_template), *self._log_scope(entry, log_indices)]
+        environments = {r["environment"] for r in evidence if r["state"] == "confirmed"}
+        environment = next(iter(environments)) if len(environments) == 1 else None
+        for row in evidence:
+            row["selected"] = row["state"] == "confirmed" and row["environment"] == environment
+        scopes = {r["scope"] for r in evidence if r["selected"]}
+        scope = next((s for s in ("public", "partner", "internal") if s in scopes), "unknown")
+        return {"sade.access_scope": scope, "sade.access_scope_evidence": evidence,
+                "sade.external_access_unconfirmed": scope not in EXPOSED}
 
     # ---- configured: reachable ---------------------------------------------------------------
 
@@ -187,7 +325,3 @@ def external(exposure: str, reachable: bool | None) -> str:
     if exposure == "internal" and reachable is False:
         return "none"
     return "unknown"
-
-
-def is_exposed(api: Mapping[str, Any]) -> bool:
-    return api["sade.external"] == "public"

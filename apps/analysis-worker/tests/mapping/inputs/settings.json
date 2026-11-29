@@ -1,0 +1,14 @@
+{
+  "version": 3,
+  "updated_at": "2026-11-05T09:00:00Z",
+  "internal_networks": ["10.0.0.0/8"],
+  "partner_ips": [ { "name": "acme", "cidr": "198.51.100.0/24" } ],
+  "service_aliases": [ { "alias": "order", "service": "order-service" }, { "alias": "users", "service": "user-service" } ],
+  "gateway_rules": [ { "prefix": "/api/users", "service": "user-service", "rewrite_to": "/v1/users" } ],
+  "context_paths": [],
+  "address_services": [
+    { "address": "legacy-billing:9000", "service": "order-service" },
+    { "address": "shop.example.com", "service": "order-service" },
+    { "address": "10.0.0.5:8080", "service": "payment-service" }
+  ]
+}

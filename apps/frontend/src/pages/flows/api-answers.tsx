@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { ApiDetail, ApiImpact } from '../../api/types';
+import type { AccessScope, ApiDetail, ApiImpact } from '../../api/types';
 import { SensitiveLabels } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { cn } from '@/lib/utils';
@@ -18,18 +18,30 @@ function longestChain(service: string, steps: readonly Step[]): string[] {
 
 const unique = (values: readonly string[]) => [...new Set(values)].sort();
 
+const ACCESS_SCOPE: Record<AccessScope, string> = {
+  public: 'Public access scope.',
+  partner: 'Partner access scope.',
+  internal: 'Internal access scope.',
+  unknown: 'Access scope is unconfirmed.',
+};
+
 export type Answer = { question: string; answer: string; labels?: string[]; tone: 'danger' | 'warn' | 'plain' };
 
 // The four things a reviewer wants to know about one API, from its detail and its impact (GET /apis/{ref}/impact):
 // where requests come from, how far they go, what data stores they reach, and what the API sends back.
 export function apiAnswers(api: ApiDetail, impact: ApiImpact, t: T): Answer[] {
   const callers = unique(impact.upstream.flatMap(s => s.api_key ? [s.api_key] : []));
-  const fromClients = impact.upstream.some(s => s.node_kind === 'clients');
-  const inbound: Answer = api.external === 'public' || fromClients
-    ? { question: t('Where do requests come from?'), answer: t(callers.length ? 'Called from outside, and by {n} other APIs' : 'Called from outside', { n: callers.length }), tone: 'danger' }
-    : api.external === 'unknown'
-      ? { question: t('Where do requests come from?'), answer: t('Not known whether it is called from outside. Called by {n} APIs inside.', { n: callers.length }), tone: 'warn' }
-      : { question: t('Where do requests come from?'), answer: callers.length ? t('Only from inside, by {n} APIs', { n: callers.length }) : t('No caller found'), tone: 'plain' };
+  const scope = api.access_scope ?? 'unknown';
+  const observedClients = impact.upstream.some(s => s.parent === api.api_key && s.node_kind === 'clients' && s.evidence.observed);
+  const inbound: Answer = {
+    question: t('Where do requests come from?'),
+    answer: [
+      t(ACCESS_SCOPE[scope]),
+      observedClients && t('Direct client calls were observed.'),
+      callers.length > 0 && t('{n} upstream APIs identified.', { n: callers.length }),
+    ].filter(Boolean).join(' '),
+    tone: scope === 'unknown' ? 'warn' : 'plain',
+  };
 
   const calls = unique(impact.downstream.flatMap(s => s.api_key ? [s.api_key] : []));
   const depth = Math.max(0, ...impact.downstream.map(s => s.depth));

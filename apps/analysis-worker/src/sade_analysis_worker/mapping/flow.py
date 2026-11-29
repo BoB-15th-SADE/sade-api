@@ -3,7 +3,7 @@
 import base64
 import ipaddress
 
-from .exposure import DEFAULT_INTERNAL, is_exposed
+from .exposure import DEFAULT_INTERNAL
 from .links import ApiIndex
 from .model import Json, MappingInputs, OriginAddress, OriginAddressSink
 from .names import ServiceNames
@@ -29,6 +29,7 @@ class FlowBuilder:
         self.edges: dict[tuple, Json] = {}
         self.code_edges: dict[tuple, list[Json]] = {}  # code_flow edges behind each result edge
         self.unresolved: dict[tuple, int] = {}
+        self.unresolved_db_details: dict[str, dict[tuple, Json]] = {}
         self._outside_apis: dict[str, list[Json]] = {}  # outside target label -> its Inventory APIs (#154)
 
     # ---- node ids -----------------------------------------------------------------------------
@@ -99,6 +100,8 @@ class FlowBuilder:
             source = self._service(source_node["name"])
             if edge.get("resolution") == "unresolved" or edge.get("to") is None:
                 self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
+                if kind == "database":
+                    self._record_unresolved_db(source, edge)
                 continue
             target = self._code_node(edge["to"])
             if target is None:
@@ -111,6 +114,40 @@ class FlowBuilder:
                 db = self.code_nodes[edge["to"]]
                 db_access.append((self.names.group(source_node["name"]), target, db))
         return db_access
+
+    def _record_unresolved_db(self, source: str, edge: Json) -> None:
+        entry = edge.get("entry_api") or {}
+        database = edge.get("database") or {}
+        location = next(iter(edge.get("evidence") or []), {})
+        tables = sorted({table["name"] for table in database.get("tables") or [] if table.get("name")})
+        scan_id = (self.code_flow.get("scan") or {}).get("id")
+        origin = edge.get("entry_origin") or {}
+        origin_source = origin.get("source") or {}
+        conditional = edge.get("conditional_call")
+        key = (scan_id, entry.get("method"), entry.get("path"), database.get("operation"),
+               tuple(tables), location.get("file"), location.get("line"), origin.get("kind"),
+               origin_source.get("file"), origin_source.get("line"), conditional)
+        records = self.unresolved_db_details.setdefault(source, {})
+        if key not in records:
+            records[key] = {
+                "scan_id": scan_id, "method": entry.get("method"), "path": entry.get("path"),
+                "operation": database.get("operation"), "tables": tables, "file": location.get("file"),
+                "line": location.get("line"), "reason": "database_destination_unresolved", "count": 0,
+            }
+            if origin:
+                records[key]["entry_origin"] = origin
+            if conditional is not None:
+                records[key]["conditional_call"] = conditional
+        records[key]["count"] += 1
+
+    def _unresolved_rows(self) -> list[Json]:
+        rows = []
+        for (source, kind), count in sorted(self.unresolved.items()):
+            row = {"from": source, "kind": kind, "count": count}
+            if kind == "database" and source in self.unresolved_db_details:
+                row["evidence"] = list(self.unresolved_db_details[source].values())
+            rows.append(row)
+        return rows
 
     def _log_db(self, caller: str, target: str, system: str | None, db_access, log_dbs: dict[tuple[str, str], set[str]]) -> str:
         """The DB node of a log database call (chapter 9). First the address or name rule; else (#153) one code DB and
@@ -418,18 +455,15 @@ class FlowBuilder:
         db_access = self._add_code_edges()
         self._add_log_edges(db_access)
 
-        sensitive_groups, exposed_groups, bypass_groups = set(), set(), set()
+        sensitive_groups, public_groups, bypass_groups = set(), set(), set()
         for api in inventory["sade.apis"]:
             group = self.names.group(api["sade.service"])
             if api["sade.sensitive_labels"]:
                 sensitive_groups.add(group)
-            if is_exposed(api):
-                exposed_groups.add(group)
+            if api.get("sade.access_scope") == "public":
+                public_groups.add(group)
             if api["sade.gateway_bypass"] is True:
                 bypass_groups.add(group)
-        # a node Clients send a line to is an entrance, even a gateway with no APIs of its own
-        called_by_clients = {target for (source, target, _) in self.edges if self.nodes[source]["type"] == "clients"}
-
         nodes = []
         for node_id in sorted(self.nodes):
             node = self.nodes[node_id]
@@ -437,7 +471,7 @@ class FlowBuilder:
                 sources = self.names.sources(node["label"])
                 group = node["group"]
                 sensitive, bypass = group in sensitive_groups, group in bypass_groups
-                exposed = group in exposed_groups or node_id in called_by_clients
+                exposed = group in public_groups
             else:
                 sources = {s: s in node["sources"] for s in ("code", "spec", "log")}
                 sensitive = exposed = bypass = False
@@ -487,7 +521,7 @@ class FlowBuilder:
             "sade.run_id": self.inputs.run_id,
             "nodes": nodes,
             "edges": edges,
-            "unresolved": [{"from": s, "kind": k, "count": c} for (s, k), c in sorted(self.unresolved.items())],
+            "unresolved": self._unresolved_rows(),
             "layers": self._layers(nodes, edges),
         }
 

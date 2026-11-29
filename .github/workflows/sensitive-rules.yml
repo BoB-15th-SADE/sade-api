@@ -1,0 +1,51 @@
+# Sensitive data rules: the engines agree on fixtures/sensitive/cases.yaml.
+#   python: the rules and their cases (sade-common), log_upload (backend CSV detection), and that the vector test is
+#           generated from the cases
+#   vector: the stream engine (the syslog/Kafka mapping transform backend writes) on the same cases
+# A built-in type without cases, or an engine that disagrees, fails here.
+name: sensitive-rules
+
+on:
+  pull_request:
+    paths: &paths
+      - libs/sade-common/src/sade_common/sensitive/**
+      - libs/sade-common/tests/test_sensitive.py
+      - fixtures/sensitive/**
+      - apps/backend/src/sade_backend/services/log_detection.py
+      - apps/backend/src/sade_backend/services/log_mapping.py
+      - apps/backend/src/sade_backend/services/policy_engine.py
+      - apps/backend/tests/sensitive_cases_vector.py
+      - apps/backend/tests/test_sensitive_cases.py
+      - apps/backend/tests/test_log_detection.py
+      - apps/code-worker/src/sade_code_worker/analysis/sensitive/**
+      - deploy/vector-tests/sensitive_cases_test.yaml
+      - .github/workflows/sensitive-rules.yml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    container: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv sync --frozen --all-packages
+      - run: >-
+          uv run pytest -q
+          libs/sade-common/tests/test_sensitive.py
+          apps/backend/tests/test_sensitive_cases.py
+          apps/backend/tests/test_log_detection.py
+          apps/backend/tests/test_policy_engine.py
+
+  vector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: >-
+          docker run --rm -v "$PWD/deploy:/deploy:ro" timberio/vector:0.43.1-alpine
+          test /deploy/vector-tests/sensitive_cases_test.yaml

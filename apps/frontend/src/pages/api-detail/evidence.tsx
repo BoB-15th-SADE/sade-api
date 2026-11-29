@@ -1,0 +1,106 @@
+import type { AccessScopeEvidence, ApiDetail, AuthFinding, SourceLocation } from '../../api/types';
+import { useT } from '../../i18n/i18n';
+import { accessScopeLook } from '../inventory/display';
+
+const DISPOSITION: Record<string, string> = {
+  forward: 'Configured forwarding', local: 'Handled by the gateway', blocked: 'Blocked at the gateway',
+  overridden: 'Overridden by another gateway rule', unknown: 'Unverified',
+};
+const SCOPE_REASON = new Map([
+  ['api_reached', 'Reached the API'],
+  ['api_access_unverified', 'API access unconfirmed'],
+  ['gateway_blocked', 'Blocked at the gateway'],
+  ['overridden_by_gateway_rule', 'Overridden by another gateway rule'],
+  ['gateway deny all', 'Gateway rule denies all requests'],
+  ['handled by gateway', 'Handled by the gateway'],
+  ['more specific forwarding rule', 'A more specific forwarding rule takes precedence'],
+  ['forwarding candidate', 'Forwarding candidate'],
+  ['deployment target not confirmed', 'Deployment target unconfirmed'],
+  ['applicable environment unknown', 'Applicable environment unknown'],
+  ['virtual host unresolved', 'Virtual host unresolved'],
+  ['host-dependent virtual servers', 'Route depends on the virtual host'],
+  ['gateway access conditions require verification', 'Gateway access conditions need verification'],
+  ['declared role edge', 'Gateway declared as an external entry'],
+  ['declared role internal', 'Gateway declared as internal'],
+  ['internal gateway in this environment', 'Internal gateway in this environment'],
+  ['declared public entry', 'Public entry declared in configuration'],
+  ['gateway entry scope unknown', 'Gateway entry scope unknown'],
+]);
+const AUTH_CONDITION = new Map([
+  ['authorization_header', 'Authorization header read'],
+  ['request_cookie', 'Request cookie read'],
+  ['credential_branch_skipped', 'Code skips a credential handling branch'],
+]);
+const MODE: Record<string, string> = {
+  optional: 'Optional authentication', required: 'Authentication required',
+  anonymous: 'Anonymous access declared', unknown: 'Unverified',
+  credential_read: 'Credential read', credential_check: 'Credential check',
+  '401': '401 branch', '403': '403 branch',
+};
+
+export function evidenceLocation(source: SourceLocation | null | undefined): string | null {
+  return source?.file ? source.file + (source.line != null ? ':' + source.line : '') : null;
+}
+
+export function AccessScopeEvidenceList({ entries }: { entries: AccessScopeEvidence[] }) {
+  const t = useT();
+  return <details className="mt-1">
+    <summary className="cursor-pointer text-[13px] text-primary-text">{t('Access scope evidence')}</summary>
+    <ul className="mt-1 grid list-none gap-1 p-0 text-[13px] text-muted-foreground">
+      {entries.map((item, i) => {
+        const source = t(item.source === 'code' ? 'Code' : 'Log');
+        const location = evidenceLocation(item.location);
+        const disposition = item.source === 'log' && item.disposition === 'forward' && item.state === 'confirmed'
+          ? 'Reached the API' : DISPOSITION[item.disposition] ?? 'Unverified';
+        const dispositionLabel = t(disposition);
+        const knownReason = SCOPE_REASON.get(item.reason);
+        const status = /^gateway return ([1-5]\d{2})$/.exec(item.reason)?.[1];
+        const reason = status ? t('Gateway configured to return HTTP {status}', { status })
+          : knownReason ? t(knownReason) : item.reason;
+        return <li key={i} className="border-t border-line pt-1">
+          <div>{dispositionLabel}
+            {item.scope && <> / {t(accessScopeLook(item.scope).text)}</>}
+            {item.environment && <> / <code>{item.environment}</code></>}
+            {item.state === 'candidate' && <> / {t('Routing candidate')}</>}
+            {item.state === 'unresolved' && <> / {t('Unverified')}</>}
+          </div>
+          {item.host && <code>{item.host}</code>}
+          {(source || location || item.input_ref || item.pointer) && <div>{[source, location, item.input_ref, item.pointer].filter(Boolean).join(' / ')}</div>}
+          {item.status != null && <div>{t('Response status')}: {item.status}
+            {item.response_from === 'app' && <> / {t('Application response')}</>}
+            {item.response_from === 'gateway' && <> / {t('Gateway response')}</>}
+          </div>}
+          {reason && reason !== dispositionLabel && <div>{reason}</div>}
+        </li>;
+      })}
+    </ul>
+  </details>;
+}
+
+function Finding({ value }: { value: AuthFinding }) {
+  const t = useT();
+  const location = evidenceLocation('source' in value ? value.source : value);
+  return <>{'kind' in value ? t(MODE[value.kind] ?? value.kind) : <>
+    {value.name}{value.values.length > 0 && <> <code>{value.values.join(', ')}</code></>}
+  </>}{location && <> <code className="text-muted-foreground">{location}</code></>}</>;
+}
+
+export function AuthEvidence({ evidence }: { evidence: NonNullable<ApiDetail['auth_evidence']> }) {
+  const t = useT();
+  const conditions = evidence.conditions.map(condition => {
+    const label = AUTH_CONDITION.get(condition);
+    return label ? t(label) : condition;
+  });
+  return <div className="space-y-2 [overflow-wrap:anywhere]">
+    <p>{t(MODE[evidence.mode] ?? evidence.mode)}</p>
+    {conditions.length > 0 && <p>{t('Conditions')}: {conditions.join(', ')}</p>}
+    {([
+      ['Authentication declarations', evidence.declarations],
+      ['Authentication checks found in code', evidence.checks],
+    ] as const).map(([label, findings]) => findings.length > 0 && (
+      <div key={label}><p className="font-medium">{t(label)}</p>
+        <ul className="m-0 list-disc pl-5">{findings.map((value, i) => <li key={i}><Finding value={value} /></li>)}</ul>
+      </div>
+    ))}
+  </div>;
+}

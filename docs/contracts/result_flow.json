@@ -1,0 +1,55 @@
+// 매퍼(5번) 출력: result.flow (매핑 1회 = 행 하나, payload = 이 모양)
+// 바탕: 노션 "11/2 매핑기 — 최종 스키마" 3장. 입력이 code_flow.json 1.0.0, log_flow.json으로 정해져 11-05에 고친 곳은 "11-05" 주석
+{
+  "sade.run_id": "<string>",                      // 필수
+  "nodes": [
+    {
+      "id": "<string>",                           // 'svc:{서비스}', 'client:clients', DB는 mapping_rules.md 9장 (11-06), 'ext:{주소}'
+      "type": "<'service' | 'clients' | 'database' | 'external'>",
+      "label": "<string>",
+      "sources": { "code": "<bool>", "spec": "<bool>", "log": "<bool>" },
+      "hosts": ["<string>"],                      // 서비스만. 없으면 []  [화면: 호스트 묶음]
+      "ips": ["<string>"],                        // Clients만. 없으면 []
+      "system": "<string | null>",                // 11-05 추가. DB만 (code_flow database 노드 system, log_flow db_system)
+      "sensitive": "<bool>",                      // 민감 API가 있는 서비스  [화면: Flow 노드 위 민감 표시]
+      "exposed": "<bool>",                        // 새 결과의 Public 배지. 서비스에 sade.access_scope=public인 API가 하나 이상 있으면 true.
+      "bypass": "<bool>"                          // 11-06 v1.2. 서비스만. API 중 하나라도 게이트웨이 우회. 다른 노드는 false
+    }
+  ],
+  "edges": [
+    {
+      "id": "<string>",                           // '{source}->{target}#{kind}' (11-06: kind 추가)
+      "source": "<string>",
+      "target": "<string>",
+      "kind": "<'http' | 'route' | 'database'>",  // 11-05 추가. code_flow kind, log_flow to_type에서
+      "code": "<'resolved' | 'candidate' | null>",
+      // 11-05: bool에서 바꿈. code_flow 선의 resolution. 코드에 없으면 null
+      // unresolved(목적지 미확정, to=null)는 선을 만들지 않고 시작 서비스 노드의 미해결 개수로만 센다 (아래 unresolved)
+      "observed": "<bool>",                       // log_flow에 있나
+      "count": "<int>",                           // 로그 호출 수. 없으면 0
+      // 11-06 v1.2 추가 (mapping_rules.md 9장 "선별 API와 민감 정보 방향")
+      "apis": [                                   // http, route 선. 모르면 []. database 선은 []
+        {
+          "from_api": "<api_key | null>",         // 부르는 API
+          "to_api": "<api_key | null>",           // 불리는 API
+          "request_labels": ["<string>"],         // 보내는 민감 정보 (받는 쪽에 쌓임)
+          "response_labels": ["<string>"],        // 되돌아오는 민감 정보 (부르는 쪽으로 나감)
+          "estimated": "<bool>"                   // 외부 목적지 추정이면 true
+        }
+      ],
+      "tables": [                                 // database 선만. 다른 선은 []
+        { "name": "<string>", "schema": "<string | null>", "operation": "<'read' | 'write' | 'read_write' | null>", "by_api": ["<api_key>"] }
+      ],
+      "labels": ["<string>"],                     // database 선만. 접근한 API 필드로 추정한 라벨. 다른 선은 []
+      "labels_estimated": "<bool>"                // database 선은 늘 true
+    }
+  ],
+  "unresolved": [                                 // 11-05 추가. 코드에서 호출은 찾았지만 목적지를 못 정한 것
+    { "from": "<node id>", "kind": "<'http' | 'route' | 'database'>", "count": "<int>" }   // 11-06: database 추가 (목적지를 모르는 DB 접근)
+  ],
+  "layers": {                                     // 화면 토글
+    "code": { "nodes": ["<node id>"], "edges": ["<edge id>"] },
+    "spec": { "nodes": ["<node id>"], "edges": ["<edge id>"] },
+    "log":  { "nodes": ["<node id>"], "edges": ["<edge id>"] }
+  }
+}

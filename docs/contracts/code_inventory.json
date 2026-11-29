@@ -1,0 +1,206 @@
+{
+  "schema_version": "1.0.0",                 // 필수 string: 계약 버전
+
+  "scan": {                                 // 필수 object
+    "id": "<string>",                       // 필수: 스캔 ID
+    "status": "<completed|partial|failed>",  // 필수: 산출물 처리 상태
+
+    "issues": [                             // 필수 array: 문제 없으면 []
+      {
+        "code": "<string>",                 // 필수: 공통으로 정의한 문제 코드
+        "at": "<string>",                   // 필수: 이 파일 기준 JSON Pointer
+        "detail": "<string>"                // 필수: 구체적인 원인·분석 한계
+      }
+    ]
+  },
+  // at 예:
+  // /apis/3/fields/responses/0/headers
+  // /repo/commit
+  // /$defs/Order/properties/email
+  //
+  // /apis/3은 네 번째 API
+  // at는 API뿐 아니라 저장소·타입·필드 위치도 가리킴
+  // "." 표기로 변경하지 않음
+
+  "repo": {                                 // 필수 object
+    "name": "<string>",                     // 필수: 저장소 이름
+    "commit": "<string|null>",              // 필수: 분석 버전, 미확인 시 null
+    "url": "<string>",                      // 선택: 저장소 URI
+    "scan_root": "<string>"                 // 선택: 저장소 내 분석 경로
+  },
+  // scan_root 생략 시 저장소 전체 범위
+  // code.file과 access.source.file은 항상 저장소 기준 상대 경로
+
+  "apis": [                                 // 필수 array: API 없으면 []
+    {
+      "service": {                          // 필수 object
+        "name": "<string>"                  // 필수: 소속 서비스명
+      },
+
+      "method": "<string|null>",            // 필수: 대문자 Method 또는 *
+      "path": "<string|null>",              // 필수: 코드에서 식별한 원본 경로
+      // 공통 API 식별: 서비스명 + Method + 원본 경로
+      // 대소문자·끝 슬래시·경로 제약을 임의로 제거하지 않음
+      // 미확정 Method·경로는 null로 보존하고 확정 API로 임의 매핑하지 않음
+
+      "fields": {                           // 필수 object
+        "request": {                        // 필수 object
+          "parameters": [                   // 필수 array|null
+            {
+              "in": "<path|query|header|cookie>", // 필수: 전달 위치
+              "name": "<string>",           // 필수: 파라미터 이름
+              "schema": "<TypeNode>"        // 필수: 타입·구조
+            }
+          ],
+          // []=파라미터 없음 확인
+          // null=파라미터 정의 미해석
+          // in은 전달 위치, schema.type은 데이터 타입
+          // Header 이름은 소문자로 저장
+
+          "body": {                         // 필수: Body
+            "content": [                    // 1개 이상: 미디어 타입별 본문 구조
+              {
+                "media_type": "<string|null>", // 필수: 형식 미확인 시 null
+                "schema": "<TypeNode>"      // 필수
+              }
+            ]
+          }
+          // Body의 다른 허용 형태:
+          // {"state": "absent"}              본문 없음 확인
+          // {"state": "unresolved"}          본문 정의 미해석
+        },
+
+        "responses": [                      // 필수 array|null
+          // 같은 상태 코드에도 본문·헤더 형태가 다른 변형은 별도 항목으로 보존한다.
+          // null은 상태 미확정이며 여러 변형에서 나올 수 있다. 완전히 같은 항목만 중복이다.
+          {
+            "status_code": "<string|null>", // 필수: 200, 4XX, default 등
+            "headers": [                    // 필수 array|null
+              {
+                "name": "<string>",         // 필수: 소문자 Header 이름
+                "schema": "<TypeNode>"      // 필수: 타입·구조
+              }
+            ],
+            "body": "<Body>"                // 필수: 해당 응답의 본문 정의
+          }
+        ]
+        // fields.response_evidence (optional) records declared, conditional and handler sources.
+        // Each record carries its source file/line, response variants, and any unresolved conditions.
+        // Conditional-only response variants stay in response_evidence.
+        // 응답 정의를 식별했으면 1개 이상의 객체
+        // 응답 정의 미해석이면 null
+        // 상태 코드·미디어 타입이 다른 정의를 무조건 합치지 않음
+      },
+
+      "code": {                             // 필수 object: API 선언 근거
+        "file": "<string|null>",            // 필수: 저장소 상대 파일 경로
+        "line": "<integer|null>",           // 필수: 1 이상, 미확인 시 null
+        "handler": "<string|null>",         // 필수: 처리 함수·메서드명
+        // handler는 코드 상세 표시용 근거
+        // API 식별자로 사용하지 않으며 추측해서 채우지 않음
+
+        "access": [                         // 필수 array|null
+          {
+            "name": "<string>",             // 필수: 접근 제어 선언 이름
+            "arguments": ["<string>"],       // 필수 array<string>|null
+            "source": {                     // 필수: 접근 제어 선언의 위치
+              "file": "<string|null>",      // 필수: 저장소 상대 경로
+              "line": "<integer|null>"      // 필수: 1 이상, 미확인 시 null
+            }
+          }
+        ],
+        // []=접근 제어 선언 없음 확인
+        // null=접근 제어 선언 미해석
+        // arguments: []=인자 없음 확인, null=인자 미해석
+        // 기업별 커스텀 선언을 위해 name은 문자열 유지
+        // access.source는 API의 code.file·line과 다를 수 있음
+        // 선언 근거이며 실제 인증 동작·집행 결과를 뜻하지 않음
+
+        "access_declarations": {            // 선택: 기존 access의 의미·순서 유지
+          "schema_version": "code-access-declarations-v1",
+          "items": [                        // 필수 array: []도 최종 익명 허용을 뜻하지 않음
+            {
+              "name": "<string>",          // 필수: 비어 있지 않은 선언 이름
+              "arguments": ["<string>"],    // 필수 키: array<nonempty string>|null, [] 허용
+              "source": {                  // 실제 접근 제어 annotation 정의 위치
+                "file": "<string>",        // 필수: nonempty 저장소 상대 경로, null 불가
+                "line": "<integer|null>"   // 필수 키: 1 이상 정수 또는 null
+              },
+              "scope": "<handler_class|handler_method|route_class|route_method|callee_class|callee_method>",
+              "declared_at": {             // 해당 scope에 annotation을 사용한 위치
+                "file": "<string>",        // 필수: nonempty 저장소 상대 경로, null 불가
+                "line": "<integer|null>"   // 필수 키: 1 이상 정수 또는 null
+              }
+            }
+          ]
+        }
+        // handler=실제 handler, route=분리된 interface 등 route 선언, callee=도달한 호출 대상.
+        // composed annotation은 source에 meta 정의, declared_at에 사용 위치를 보존한다.
+        // scope는 provenance이며 모든 선언을 OR/마지막 항목 우선으로 계산하지 않는다.
+        // 같은 family의 class/method override도 지원 의미를 해석한 소비자만 판단한다.
+        // 전역 filter-chain 정책은 이 필드의 지원 범위가 아니며 실제 집행은 미확인이다.
+        // 선택 필드가 없는 구 산출물, 빈 items, 미지원 선언·추출 실패는 unknown이다.
+
+        "registration": {                   // 선택: 저장소 컨트롤러가 아닌 라이브러리가 등록한 API
+          "kind": "<library-generated|library-controller|functional-route|openapi-generated>", // 필수
+          "library": "<string>",            // library-generated: spring-boot-actuator, spring-data-rest, springdoc,
+                                            //   springfox, spring-security, spring-authorization-server, spring-boot-error
+          "dependency": {"file": "<string>", "line": "<integer>", "artifact": "<string>"}, // 라이브러리를 넣은 빌드 줄
+          "settings": [{"key": "<string>", "value": "<string>", "file": "<string>", "line": "<integer>"}]
+          // 결정에 쓴 설정값. library-controller는 by(auto-configuration|@Import), configuration, file 등을 둔다.
+          // 기타 키(endpoint_id, sensitive, management_port, repository, domain_type ...)는 라이브러리별 설명
+        }
+        // library-generated API의 code.file·line은 그 라이브러리를 넣은 빌드 파일 줄이다.
+        // functional-route: code.file·line은 RouterFunction의 라우트 줄, handler {file, line, name}, conditions(선택).
+        // openapi-generated: spec {file, line}은 생성기가 읽는 명세의 operationId 줄, code.file은 구현 컨트롤러.
+        // 런타임 등록을 소스로 추정한 선언이며 실제 노출 증거가 아니다.
+        "path_prefix": {"prefix": "<string>", "file": "<string>", "line": "<integer>"}
+        // 선택: addPathPrefix가 붙인 접두어. path에는 이미 포함돼 있다.
+      },
+
+      "exposure": {                         // 선택: 게이트웨이 규칙을 거꾸로 따라간 바깥 진입 경로
+        "status": "<EXPOSED|INTERNAL_ONLY|UNKNOWN>", // 필수
+        "urls": [{"url": "<string>", "path": "<string>", "gateways": ["<string>"], "edge": "<boolean>",
+                  "basis": "<string>", "evidence": {"file": "<string>", "line": "<integer>"}}], // 필수 array
+        "direct": [{"kind": "<compose|kubernetes-service|declared>", "name": "<string>",
+                    "exposure": "<public|internal>"}], // 필수 array: 서비스 자체의 배포 선언
+        "reason": "<string>"                // 선택: UNKNOWN의 이유 (개발 설정에만 공개된 포트 등)
+      }
+      // INTERNAL_ONLY는 내부 전용이 선언되었거나 모든 경로가 내부 게이트웨이일 때만 쓴다.
+      // 파일에 적힌 선언이며 실제 트래픽 증거가 아니다.
+    }
+  ],
+
+  "$defs": {                                // 선택: 공통·재귀 타입 정의
+    "<type_name>": {
+      "type": "<표준 타입명 또는 타입명 배열>",
+      // string, integer, number, boolean, object, array, null
+      // 예: "string" 또는 ["string", "null"]
+
+      "format": "<string>",                 // 선택: 선언된 형식 힌트
+
+      "properties": {                       // object의 하위 속성
+        "<field_name>": "<TypeNode>"
+      },
+      "items": "<TypeNode>",                // array의 요소 구조
+      "additionalProperties": "<boolean|TypeNode>", // Map 등 동적 속성
+
+      "allOf": ["<TypeNode>"],               // 조합 타입
+      "anyOf": ["<TypeNode>"],
+      "oneOf": ["<TypeNode>"]
+
+      // 모든 키를 동시에 작성하는 것은 아님
+      // 이 TypeNode 구조를 각 schema에 직접 작성해도 됨
+    }
+  }
+  // 공통 타입 참조 TypeNode:
+  // {"$ref": "#/$defs/<type_name>"}
+  //
+  // 구조 미해석 TypeNode:
+  // {"state": "open"}  Intentionally unconstrained schema (e.g. z.unknown()).
+  // {"state": "unresolved"}
+  // {"state": "unresolved", "type": "object"}
+  //
+  // $defs는 enum 목록 전용 영역이 아니라 공통 구조의 재사용 영역
+  // 요청·응답의 필수 여부·상세 검증 제약은 생성 OpenAPI에서 관리
+}

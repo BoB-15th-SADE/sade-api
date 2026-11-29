@@ -1,8 +1,10 @@
 """code_flow nodes and edges of Node.js services, from the FlowTracer's sinks (same shapes as the Spring analyzer)."""
 
 import re
+from hashlib import sha256
 
-from sade_code_worker.scan.node.databases import DatabaseFinder
+from sade_code_worker.scan.database_deployments import compose_deployment
+from sade_code_worker.scan.node.databases import Database, DatabaseFinder, _node
 from sade_code_worker.scan.node.flows import FlowTracer, http_target
 
 GRAPH_SCOPE = ("Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / "
@@ -13,7 +15,36 @@ def _slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "_", value).strip("_")
 
 
-def build_flows(adapter, starts, services, files, nodes, edges, issues, service_node_id) -> dict:
+class _DatabaseFlowTracer(FlowTracer):
+    def sink(self, call, value, ctx):
+        sink = super().sink(call, value, ctx)
+        if sink is not None and sink.kind == "db":
+            root = self.library_root(value)
+            sink.connection_creator = root[2] if root else None
+        return sink
+
+
+def _deployed_database(database, settings, facts):
+    deployment = compose_deployment(settings)
+    if not deployment or not database.connection_id:
+        return database
+    fact = facts.get((settings.name, *deployment, database.connection_id))
+    if fact is None:
+        return database
+    values, evidence = fact
+    configured = database.node or {}
+    if any(configured.get(a) is not None and values[b] is not None and configured[a] != values[b]
+           for a, b in (("system", "system"), ("host", "host"), ("port", "port"), ("name", "database"))):
+        return Database(database.library, None, database.evidence, "Source and deployment connection fields conflict",
+                        database.connection_id)
+    node = _node(values["system"], values["host"], values["port"], values["database"], evidence)
+    if node:
+        node["evidence"].append(database.evidence)
+    return Database(database.library, node, evidence, "Partial deployment database facts",
+                    database.connection_id, partial=any(value is None for value in values.values()))
+
+
+def build_flows(adapter, starts, services, files, nodes, edges, issues, service_node_id, deployment_databases=None) -> dict:
     """starts: (entry api {service, method, path}, handler FuncV, service name). Returns call_graph."""
     by_name = {settings.name: (directory, settings) for directory, settings in services.items()}
     roots = sorted(services, key=len, reverse=True)
@@ -22,14 +53,20 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
         owner = next((root for root in roots if root == "." or path.startswith(root + "/")), None)
         return services[owner].name if owner is not None else next(iter(by_name), "service")
 
-    tracer = FlowTracer(adapter)
+    tracer = _DatabaseFlowTracer(adapter)
     for entry, func, service, wrapper, hooks in starts:
         if func is not None:
             tracer.trace(entry, func, service, wrapper, hooks)
     tracer.orphan_sites(files, service_of)
-    issues.extend(tracer.result.issues)
+    # Function diagnostics refer to source locations shared by all API callers.
+    seen_issues = set()
+    for issue in tracer.result.issues:
+        key = (issue["code"], issue["at"], issue["detail"])
+        if key not in seen_issues:
+            seen_issues.add(key)
+            issues.append(issue)
 
-    databases: dict[str, list] = {}
+    databases: dict[str, tuple] = {}
     reported: set = set()
     unresolved: dict = {}       # (directory, library) -> [DATABASE_UNRESOLVED issue, unresolved edge count]
     for entry, sink, site, via, service in tracer.result.edges:
@@ -37,6 +74,10 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
         service_id = service_node_id(directory, service)
         nodes.setdefault(service_id, {"kind": "service", "name": service, "evidence": [site]})
         base = {"from": service_id, "evidence": [site], "via": via}
+        if sink.entry_origin:
+            base["entry_origin"] = sink.entry_origin
+        if sink.conditional:
+            base["conditional_call"] = True
         if entry:
             # the code_flow contract's api reference is {method, path}; the service is the edge's `from` node
             base["entry_api"] = {"method": entry["method"], "path": entry["path"]}
@@ -58,9 +99,18 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
         else:
             if directory not in databases:
                 env = settings.env if settings is not None else {}
-                databases[directory] = DatabaseFinder(adapter, files, env).find(directory)
+                finder = DatabaseFinder(adapter, files, env)
+                databases[directory] = (finder, finder.find(directory))
+            finder, available = databases[directory]
             family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
-            found = [database for database in databases[directory] if database.library in family]
+            direct = finder.for_creator(getattr(sink, "connection_creator", None))
+            found = [direct] if direct and direct.library in family else [db for db in available if db.library in family]
+            if len(found) == 1:
+                database = found[0]
+                # A constructor reused with different argument values does not
+                # identify one deployment connection by source location alone.
+                if not any(db.connection_id == database.connection_id and db != database for db in available):
+                    found = [_deployed_database(database, settings, deployment_databases or {})]
             targets = [database for database in found if database.node is not None]
             detail = {"operation": sink.operation,
                       "tables": [{"name": sink.table}] if sink.table else None,
@@ -81,19 +131,20 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                     unresolved[key] = [issue, 0]
                 unresolved[key][1] += 1
             else:
-                resolution = "resolved" if len(targets) == 1 else "candidate"
-                if len(targets) > 1 and (directory, sink.library, "candidate") not in reported:
+                resolution = "resolved" if len(found) == 1 and not targets[0].partial else "candidate"
+                if resolution == "candidate" and (directory, sink.library, "candidate") not in reported:
                     reported.add((directory, sink.library, "candidate"))
                     issues.append({"code": "DATABASE_CANDIDATE", "at": "/nodes",
-                                   "detail": f"Multiple {sink.library} datasource destinations for {service}"})
+                                   "detail": f"Partial or ambiguous {sink.library} datasource destination for {service}"})
                 for database in targets:
                     node = database.node
-                    target = "database_" + _slug(f"{directory}_{node['system']}_{node['host'] or ''}_{node['name'] or ''}")
+                    identity = (directory, database.connection_id, node["system"], node["host"], node["port"], node["name"])
+                    target = "database_" + sha256(repr(identity).encode()).hexdigest()[:24]
                     nodes.setdefault(target, node)
                     edges.append({**base, "to": target, "kind": "database_access", "resolution": resolution,
                                   "basis": "configured_address", "evidence": [site, database.evidence],
                                   "database": detail})
-        if not entry:
+        if not entry and not sink.entry_origin:
             issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
                            "detail": f"No API handler path confirmed for call at {site['file']}:{site['line']}"})
     for issue, count in unresolved.values():

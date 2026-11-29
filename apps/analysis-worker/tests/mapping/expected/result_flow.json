@@ -1,0 +1,640 @@
+{
+  "sade.run_id": "run-test-1",
+  "nodes": [
+    {
+      "id": "client:clients",
+      "type": "clients",
+      "label": "clients",
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [
+        "10.20.0.5",
+        "198.51.100.7",
+        "203.0.113.10",
+        "203.0.113.24"
+      ],
+      "system": null,
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false,
+      "client_origin": {
+        "scope": "legacy",
+        "partner_name": null,
+        "partner_cidrs": [],
+        "settings_version": null,
+        "complete": false,
+        "reasons": [
+          "legacy_input"
+        ],
+        "ip_count": null,
+        "ips_truncated": null,
+        "ip_snapshot": {
+          "status": "legacy",
+          "total": null,
+          "unattributed_count": 106,
+          "reanalysis_required": true
+        }
+      }
+    },
+    {
+      "id": "db:log/user-service/mysql/userdb",
+      "type": "database",
+      "label": "userdb",
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": "mysql",
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "db:postgresql/orders-db:5432/orders",
+      "type": "database",
+      "label": "orders",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": "postgresql",
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "db:scan-1/db_payments",
+      "type": "database",
+      "label": "payments",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": "postgresql",
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "ext:api.stripe.com",
+      "type": "external",
+      "label": "api.stripe.com",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": null,
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "ext:hooks.slack.com",
+      "type": "external",
+      "label": "hooks.slack.com",
+      "sources": {
+        "code": false,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": null,
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "svc:admin-service",
+      "type": "service",
+      "label": "admin-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [],
+      "ips": [],
+      "system": null,
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "svc:gateway",
+      "type": "service",
+      "label": "gateway",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "gw1"
+      ],
+      "ips": [],
+      "system": null,
+      "sensitive": false,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "svc:order-service",
+      "type": "service",
+      "label": "order-service",
+      "sources": {
+        "code": true,
+        "spec": false,
+        "log": true
+      },
+      "hosts": [
+        "pc1",
+        "pc3"
+      ],
+      "ips": [],
+      "system": null,
+      "sensitive": true,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "svc:payment-service",
+      "type": "service",
+      "label": "payment-service",
+      "sources": {
+        "code": true,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc2"
+      ],
+      "ips": [],
+      "system": null,
+      "sensitive": true,
+      "exposed": false,
+      "bypass": false
+    },
+    {
+      "id": "svc:user-service",
+      "type": "service",
+      "label": "user-service",
+      "sources": {
+        "code": false,
+        "spec": true,
+        "log": true
+      },
+      "hosts": [
+        "pc4"
+      ],
+      "ips": [],
+      "system": null,
+      "sensitive": true,
+      "exposed": false,
+      "bypass": true
+    }
+  ],
+  "edges": [
+    {
+      "id": "client:clients->svc:gateway#http",
+      "source": "client:clients",
+      "target": "svc:gateway",
+      "kind": "http",
+      "code": null,
+      "observed": true,
+      "count": 100,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "client:clients->svc:user-service#http",
+      "source": "client:clients",
+      "target": "svc:user-service",
+      "kind": "http",
+      "code": null,
+      "observed": true,
+      "count": 6,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:gateway->svc:order-service#route",
+      "source": "svc:gateway",
+      "target": "svc:order-service",
+      "kind": "route",
+      "code": "resolved",
+      "observed": true,
+      "count": 40,
+      "apis": [
+        {
+          "from_api": null,
+          "to_api": "order-service:*:/shop/orders/legacy/{}",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "order-service:GET:/shop/internal/debug",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "order-service:GET:/shop/orders/{}",
+          "request_labels": [],
+          "response_labels": [
+            "email"
+          ],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "order-service:GET:/shop/reports/2024",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "order-service:GET:/shop/reports/{}",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "order-service:GET:/shop/wp-login.php",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        }
+      ],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:gateway->svc:payment-service#route",
+      "source": "svc:gateway",
+      "target": "svc:payment-service",
+      "kind": "route",
+      "code": "resolved",
+      "observed": true,
+      "count": 35,
+      "apis": [
+        {
+          "from_api": null,
+          "to_api": "payment-service:DELETE:/payments/{}",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "payment-service:GET:/payments/health",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "payment-service:GET:/payments/{}",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "payment-service:POST:/payments",
+          "request_labels": [
+            "card_number",
+            "name",
+            "pan"
+          ],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "payment-service:POST:/payments/refund",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": null,
+          "to_api": "payment-service:PUT:/payments/{}/memo",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        }
+      ],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:gateway->svc:user-service#http",
+      "source": "svc:gateway",
+      "target": "svc:user-service",
+      "kind": "http",
+      "code": null,
+      "observed": true,
+      "count": 25,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:order-service->db:postgresql/orders-db:5432/orders#database",
+      "source": "svc:order-service",
+      "target": "db:postgresql/orders-db:5432/orders",
+      "kind": "database",
+      "code": "resolved",
+      "observed": true,
+      "count": 70,
+      "apis": [],
+      "tables": [
+        {
+          "name": "order_items",
+          "schema": null,
+          "operation": "read",
+          "by_api": [
+            "order-service:GET:/shop/orders/{}"
+          ]
+        },
+        {
+          "name": "orders",
+          "schema": "public",
+          "operation": "read",
+          "by_api": [
+            "order-service:GET:/shop/orders/{}"
+          ]
+        }
+      ],
+      "labels": [
+        "email"
+      ],
+      "labels_estimated": true
+    },
+    {
+      "id": "svc:order-service->svc:payment-service#http",
+      "source": "svc:order-service",
+      "target": "svc:payment-service",
+      "kind": "http",
+      "code": "candidate",
+      "observed": true,
+      "count": 5,
+      "apis": [
+        {
+          "from_api": null,
+          "to_api": "payment-service:POST:/payments",
+          "request_labels": [
+            "card_number",
+            "name",
+            "pan"
+          ],
+          "response_labels": [],
+          "estimated": false
+        },
+        {
+          "from_api": "order-service:GET:/shop/orders/{}",
+          "to_api": "payment-service:GET:/payments/{}",
+          "request_labels": [],
+          "response_labels": [],
+          "estimated": false
+        }
+      ],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:order-service->svc:user-service#http",
+      "source": "svc:order-service",
+      "target": "svc:user-service",
+      "kind": "http",
+      "code": "resolved",
+      "observed": false,
+      "count": 0,
+      "apis": [
+        {
+          "from_api": "order-service:GET:/shop/orders/{}",
+          "to_api": "user-service:GET:/v1/users/{}",
+          "request_labels": [],
+          "response_labels": [
+            "phone"
+          ],
+          "estimated": false
+        }
+      ],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:payment-service->db:scan-1/db_payments#database",
+      "source": "svc:payment-service",
+      "target": "db:scan-1/db_payments",
+      "kind": "database",
+      "code": "resolved",
+      "observed": true,
+      "count": 9,
+      "apis": [],
+      "tables": [
+        {
+          "name": "payments",
+          "schema": null,
+          "operation": "write",
+          "by_api": [
+            "payment-service:POST:/payments"
+          ]
+        }
+      ],
+      "labels": [
+        "card_number",
+        "name",
+        "pan"
+      ],
+      "labels_estimated": true
+    },
+    {
+      "id": "svc:payment-service->ext:api.stripe.com#http",
+      "source": "svc:payment-service",
+      "target": "ext:api.stripe.com",
+      "kind": "http",
+      "code": "resolved",
+      "observed": true,
+      "count": 4,
+      "apis": [
+        {
+          "from_api": "payment-service:POST:/payments",
+          "to_api": null,
+          "request_labels": [
+            "card_number",
+            "name",
+            "pan"
+          ],
+          "response_labels": [],
+          "estimated": true
+        }
+      ],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:payment-service->ext:hooks.slack.com#http",
+      "source": "svc:payment-service",
+      "target": "ext:hooks.slack.com",
+      "kind": "http",
+      "code": null,
+      "observed": true,
+      "count": 1,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:payment-service->svc:order-service#http",
+      "source": "svc:payment-service",
+      "target": "svc:order-service",
+      "kind": "http",
+      "code": "resolved",
+      "observed": false,
+      "count": 0,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": false
+    },
+    {
+      "id": "svc:user-service->db:log/user-service/mysql/userdb#database",
+      "source": "svc:user-service",
+      "target": "db:log/user-service/mysql/userdb",
+      "kind": "database",
+      "code": null,
+      "observed": true,
+      "count": 33,
+      "apis": [],
+      "tables": [],
+      "labels": [],
+      "labels_estimated": true
+    }
+  ],
+  "unresolved": [
+    {
+      "from": "svc:gateway",
+      "kind": "route",
+      "count": 1
+    },
+    {
+      "from": "svc:order-service",
+      "kind": "http",
+      "count": 1
+    },
+    {
+      "from": "svc:payment-service",
+      "kind": "database",
+      "count": 1,
+      "evidence": [
+        {
+          "scan_id": "scan-1",
+          "method": "GET",
+          "path": "/payments/{paymentId}",
+          "operation": "read",
+          "tables": [
+            "payments"
+          ],
+          "file": "payment/PaymentReader.java",
+          "line": 14,
+          "reason": "database_destination_unresolved",
+          "count": 1
+        }
+      ]
+    }
+  ],
+  "layers": {
+    "code": {
+      "nodes": [
+        "db:postgresql/orders-db:5432/orders",
+        "db:scan-1/db_payments",
+        "ext:api.stripe.com",
+        "svc:gateway",
+        "svc:order-service",
+        "svc:payment-service",
+        "svc:user-service"
+      ],
+      "edges": [
+        "svc:gateway->svc:order-service#route",
+        "svc:gateway->svc:payment-service#route",
+        "svc:order-service->db:postgresql/orders-db:5432/orders#database",
+        "svc:order-service->svc:payment-service#http",
+        "svc:order-service->svc:user-service#http",
+        "svc:payment-service->db:scan-1/db_payments#database",
+        "svc:payment-service->ext:api.stripe.com#http",
+        "svc:payment-service->svc:order-service#http"
+      ]
+    },
+    "spec": {
+      "nodes": [
+        "svc:admin-service",
+        "svc:payment-service",
+        "svc:user-service"
+      ],
+      "edges": []
+    },
+    "log": {
+      "nodes": [
+        "client:clients",
+        "db:log/user-service/mysql/userdb",
+        "db:postgresql/orders-db:5432/orders",
+        "db:scan-1/db_payments",
+        "ext:api.stripe.com",
+        "ext:hooks.slack.com",
+        "svc:admin-service",
+        "svc:gateway",
+        "svc:order-service",
+        "svc:payment-service",
+        "svc:user-service"
+      ],
+      "edges": [
+        "client:clients->svc:gateway#http",
+        "client:clients->svc:user-service#http",
+        "svc:gateway->svc:order-service#route",
+        "svc:gateway->svc:payment-service#route",
+        "svc:gateway->svc:user-service#http",
+        "svc:order-service->db:postgresql/orders-db:5432/orders#database",
+        "svc:order-service->svc:payment-service#http",
+        "svc:payment-service->db:scan-1/db_payments#database",
+        "svc:payment-service->ext:api.stripe.com#http",
+        "svc:payment-service->ext:hooks.slack.com#http",
+        "svc:user-service->db:log/user-service/mysql/userdb#database"
+      ]
+    }
+  }
+}

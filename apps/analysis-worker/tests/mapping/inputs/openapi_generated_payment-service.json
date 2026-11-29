@@ -1,0 +1,9 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "payment-service", "version": "scan-1" },
+  "paths": {
+    "/payments": { "post": { "summary": "Create payment (generated)", "responses": { "201": { "description": "" } } } },
+    "/payments/{paymentId}": { "get": { "summary": "Get payment (generated)", "responses": { "200": { "description": "" } } } }
+  },
+  "x-sade": { "schema_version": "1.0.0", "scan": { "id": "scan-1", "status": "partial", "issues": [] }, "repo": { "name": "shop", "commit": "abc1234" } }
+}

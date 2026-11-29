@@ -1,0 +1,164 @@
+"""Local declaration semantics, independent of repositories and API names."""
+import copy
+from datetime import date
+
+import pytest
+
+from sade_code_worker.analysis.sensitive.extraction import Declaration
+from sade_code_worker.analysis.sensitive.rules import classify, validate_config
+from sade_code_worker.analysis.sensitive.types import TYPES
+from sade_code_worker.analysis.sensitive.pipeline import analyze, _for_storage
+from sade_analysis_worker.mapping.build import build_results
+from sade_analysis_worker.mapping.model import MappingInputs
+from .test_sensitive_boundaries import sample_bundle
+
+
+def decision(tokens, peers=(), *, cfg=None, schema=None, unresolved=False):
+    declaration = Declaration(
+        {'api': {'service': 'arbitrary', 'method': 'POST', 'path': '/arbitrary'},
+         'location': 'response.body', 'path': [{'property': t} if isinstance(t, str)
+            else {'items': True} for t in tokens], 'inventory_at': '/apis/0',
+         'schema_at': '/$defs/Anything/properties/field'},
+        schema if schema is not None else {'type': 'string'}, [{'artifact': 'code_inventory.json',
+            'at': '/$defs/Anything/properties/field', 'via': []}],
+        tokens, peers, unresolved)
+    before = copy.deepcopy(declaration)
+    result = classify(declaration, validate_config(cfg or {}), date(2026, 11, 9))
+    assert declaration == before
+    return result
+
+
+def labels(result):
+    return {m['type_id'] for m in result['matches'] if not m['excluded']} if result['state'] == 'detected' else set()
+
+
+@pytest.mark.parametrize('owner', ['posts', 'badges', 'tags', 'roles', 'permissions',
+    'favorites', 'sections', 'arbitraryBusinessObjects'])
+def test_person_ancestor_does_not_name_descendant_business_objects(owner):
+    assert 'name' not in labels(decision(('user', owner, 0, 'name'), ('id', 'name')))
+
+
+@pytest.mark.parametrize('tokens,peers', [
+    (('user', 'name'), ('name',)),
+    (('user', 'contacts', 0, 'name'), ('name',)),
+    (('arbitrary', 'name'), ('name', 'firstName')),
+    (('user', 'connections', 0, 'name'), ('name', 'dateOfBirth')),
+    (('contactName',), ('contactName', 'phone')),
+    (('recipientName',), ('recipientName',)),
+])
+def test_person_name_requires_direct_role_or_local_contact_evidence(tokens, peers):
+    assert 'name' in labels(decision(tokens, peers))
+
+
+@pytest.mark.parametrize('field', ['addressLine1', 'addressLine2', 'city', 'zipCode',
+    'districtName', 'stateOrProvinceName', 'countryName'])
+def test_postal_components_require_local_postal_structure(field):
+    result = decision(('user', field), ('contactName', 'addressLine1', 'addressLine2', 'city', 'zipCode', 'phone'))
+    assert 'address' in labels(result)
+    assert 'POSTAL_ADDRESS_CONTEXT' in next(m['reasons'] for m in result['matches'] if m['type_id'] == 'address')
+
+
+@pytest.mark.parametrize('field', ['city', 'zipCode', 'countryName', 'districtName', 'countryId', 'districtId'])
+def test_geography_and_identifiers_alone_are_not_postal_addresses(field):
+    assert 'address' not in labels(decision((field,), (field, 'id', 'name')))
+
+
+def test_business_ancestor_does_not_hide_nested_contact_address():
+    assert 'address' in labels(decision(('order', 'delivery', 'city'), ('dateOfBirth', 'contactName', 'city', 'street', 'postalCode')))
+    assert 'address' not in labels(decision(('product', 'city'), ('city', 'addressLine1')))
+
+
+def test_business_contact_details_do_not_prove_person_name_or_residential_address():
+    peers = ('name', 'email', 'phone', 'addressLine1', 'addressLine2', 'city', 'zipCode')
+    for key in ('name', 'addressLine1', 'addressLine2', 'city', 'zipCode'):
+        assert not labels(decision((key,), peers))
+    assert 'email' in labels(decision(('email',), peers))
+    assert 'phone' in labels(decision(('phone',), peers))
+
+
+def test_separate_contact_does_not_decide_containing_records_role():
+    peers = ('name', 'contactName', 'phone', 'addressLine1', 'city', 'zipCode')
+    assert labels(decision(('contactName',), peers)) == {'name'}
+    for key in ('name', 'addressLine1', 'city', 'zipCode'):
+        result = decision((key,), peers)
+        assert result['state'] == 'unresolved'
+        assert not labels(result)
+
+
+@pytest.mark.parametrize('field,kind', [
+    ('billingPhoneNumber', 'phone'), ('recipientPhone', 'phone'), ('homeTelephone', 'phone'),
+    ('oldPassword', 'password'), ('newPwd', 'password'), ('confirmPassword', 'password')])
+def test_qualified_fields_reuse_existing_types(field, kind):
+    assert kind in labels(decision((field,), (field,)))
+
+
+@pytest.mark.parametrize('field', ['oldPassword', 'passwordPolicy', 'hasPassword', 'phoneEnabled'])
+def test_flags_and_policy_metadata_are_not_new_qualified_matches(field):
+    assert not labels(decision((field,), (field,), schema={'type': 'boolean'}))
+
+
+@pytest.mark.parametrize('tokens,peers', [
+    (('user', 'token'), ('token', 'username', 'email')),
+    (('token',), ('token', 'tokenType', 'expiresIn')),
+    (('token',), ('token', 'refreshToken')),
+    (('authentication', 'token'), ('token',)),
+])
+def test_generic_token_role_is_not_defined_by_local_neighbor_names(tokens, peers):
+    result = decision(tokens, peers)
+    assert not labels(result)
+    assert result['state'] == 'unresolved'
+
+
+@pytest.mark.parametrize('tokens,peers', [
+    (('token',), ('token',)),
+    (('user', 'posts', 0, 'token'), ('token', 'title')),
+    (('page', 'token'), ('token', 'next', 'expiresIn')),
+    (('token',), ('token', 'id', 'expDays')),
+    (('accessKey',), ('accessKey', 'name')),
+])
+def test_ambiguous_tokens_and_access_keys_are_not_guessed(tokens, peers):
+    assert not labels(decision(tokens, peers))
+
+
+def test_configured_names_bindings_exceptions_and_enabled_types_remain_authoritative():
+    assert 'password' not in labels(decision(('newPassword',), cfg={'enabled_types': ['email']}))
+    assert 'password' not in labels(decision(('newPassword',), cfg={'rules': [{
+        'id': 'builtin:password', 'type': 'password', 'mode': 'builtin', 'names': ['pin']}]}))
+    assert labels(decision(('pin',), cfg={'aliases': [{'type': 'password', 'key': 'pin'}]})) == {'password'}
+    assert labels(decision(('user', 'posts', 0, 'name'), cfg={'bindings': [{
+        'type': 'name', 'path': '$.user.posts[*].name'}]})) == {'name'}
+    result = decision(('contactName',), cfg={'exceptions': [{'type': 'name',
+        'api': '*', 'path': '$.contactName', 'reason': 'approved non-person field', 'expires': '2099-01-01'}]})
+    assert result['state'] == 'excluded'
+    assert not labels(decision(('contactName',), unresolved=True))
+    assert len(TYPES) == 19
+
+
+def test_context_decisions_keep_source_paths_and_reach_mapper_without_business_names():
+    bundle = sample_bundle()
+    bundle['inventory'].setdefault('$defs', {})['Shared'] = {'type': 'object',
+        'properties': {'name': {'type': 'string'}}}
+    schema = {'type': 'object', 'properties': {
+        'profile': {'$ref': '#/$defs/Shared'},
+        'user': {'type': 'object', 'properties': {
+            'items': {'type': 'array', 'items': {'$ref': '#/$defs/Shared'}}}},
+        'delivery': {'type': 'object', 'properties': {k: {'type': 'string'}
+            for k in ('dateOfBirth', 'contactName', 'city', 'street', 'postalCode', 'billingPhoneNumber')}},
+        'newPassword': {'type': 'string'}}}
+    bundle['inventory']['apis'][0]['fields']['request']['body'] = {
+        'content': [{'media_type': 'application/json', 'schema': schema}]}
+    original = copy.deepcopy(bundle)
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert bundle == original
+    def found(path):
+        return next(p for p in payload if p['field_path'] == path and p['direction'] == 'request')
+    assert found(['profile', 'name'])['labels'] == ['name']
+    assert not found(['user', 'items', '[]', 'name'])['labels']
+    assert found(['delivery', 'city'])['labels'] == ['address']
+    assert found(['delivery', 'contactName'])['labels'] == ['name']
+    assert found(['delivery', 'billingPhoneNumber'])['labels'] == ['phone']
+    assert found(['newPassword'])['labels'] == ['password']
+    result, _ = build_results(MappingInputs('local-context', code_inventory=bundle['inventory'],
+        code_flow=bundle['flow'], code_sensitive=payload))
+    assert set(result['sade.apis'][0]['sade.sensitive_labels']) >= {'name', 'address', 'phone', 'password'}

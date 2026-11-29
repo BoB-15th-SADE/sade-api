@@ -86,7 +86,7 @@ export function ApiFlowList({ data, selected, onSelect }: { data: ReturnType<typ
           <span className="mt-1 flex flex-wrap items-center gap-1.5">
             <span className="mr-1 truncate text-[12px] text-muted-foreground">{a.service}</span>
             <PriorityBadge priority={a.priority} />
-            {a.external === 'public' && <Flag tone="neutral">{t('Exposed externally')}</Flag>}
+            {a.access_scope === 'public' && <Flag tone="neutral">{t('Public')}</Flag>}
             {a.sensitive_labels.length > 0 && <Flag tone="amber">{t('Handles sensitive data')}</Flag>}
             {n > 0 && <Flag tone="danger">{t('Vulnerable {n}', { n })}</Flag>}
             {linked > 0 ? <Flag tone="link">{t('Linked {n}', { n: linked })}</Flag> : <Flag tone="neutral">{t('No links')}</Flag>}

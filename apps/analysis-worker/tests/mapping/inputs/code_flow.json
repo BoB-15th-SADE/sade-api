@@ -1,0 +1,98 @@
+{
+  "schema_version": "1.0.0",
+  "scan": { "id": "scan-1", "status": "partial", "issues": [] },
+  "repo": { "name": "shop", "commit": "abc1234" },
+  "nodes": {
+    "svc_gateway": { "kind": "service", "name": "gateway", "evidence": [ { "file": "gateway/application.yml", "line": 1 } ] },
+    "svc_order": { "kind": "service", "name": "order-service", "evidence": [ { "file": "order/OrderApp.java", "line": 1 } ] },
+    "svc_payment": { "kind": "service", "name": "payment-service", "evidence": [ { "file": "payment/PaymentApp.java", "line": 1 } ] },
+    "db_orders": { "kind": "database", "system": "postgresql", "name": "orders", "host": "orders-db", "port": 5432, "evidence": [ { "file": "order/application.yml", "line": 4 } ] },
+    "db_orders_replica": { "kind": "database", "system": "postgresql", "name": "orders", "host": "orders-db", "port": 5432, "evidence": [ { "file": "order/application-replica.yml", "line": 4 } ] },
+    "db_payments": { "kind": "database", "system": "postgresql", "name": "payments", "host": null, "port": null, "evidence": [ { "file": "payment/application.yml", "line": 6 } ] },
+    "http_user": { "kind": "http_endpoint", "scheme": "http", "host": "user-service", "port": 8080, "evidence": [ { "file": "order/UserClient.java", "line": 3 } ] },
+    "http_billing": { "kind": "http_endpoint", "scheme": "http", "host": "legacy-billing", "port": 9000, "evidence": [ { "file": "payment/BillingClient.java", "line": 3 } ] },
+    "http_stripe": { "kind": "http_endpoint", "scheme": "https", "host": "api.stripe.com", "port": null, "evidence": [ { "file": "payment/StripeClient.java", "line": 3 } ] }
+  },
+  "edges": [
+    {
+      "from": "svc_gateway", "to": "svc_order", "kind": "route", "resolution": "resolved", "basis": "route_rule",
+      "evidence": [ { "file": "gateway/application.yml", "line": 10 } ],
+      "route": { "match": { "kind": "segment_prefix", "path": "/shop", "methods": ["*"], "host": "*.shop.example.com" }, "rewrite": { "kind": "identity" }, "payload_passthrough": true }
+    },
+    {
+      "from": "svc_gateway", "to": "svc_payment", "kind": "route", "resolution": "resolved", "basis": "route_rule",
+      "evidence": [ { "file": "gateway/application.yml", "line": 20 } ],
+      "route": { "match": { "kind": "prefix", "path": "/pay/", "methods": null, "host": "pay.example.com" }, "rewrite": { "kind": "replace_prefix", "from": "/pay", "to": "" }, "payload_passthrough": null }
+    },
+    {
+      "from": "svc_order", "to": "http_user", "kind": "http_call", "resolution": "resolved", "basis": "configured_address",
+      "entry_api": { "method": "GET", "path": "/orders/{orderId}" },
+      "evidence": [ { "file": "order/UserClient.java", "line": 12 } ],
+      "http_call": { "method": "GET", "path": "/users/{id}", "library": "RestTemplate" }
+    },
+    {
+      "from": "svc_order", "to": "svc_payment", "kind": "http_call", "resolution": "candidate", "basis": "api_match",
+      "evidence": [ { "file": "order/PaymentClient.java", "line": 9 } ],
+      "http_call": { "method": "POST", "path": "/payments" }
+    },
+    {
+      "from": "svc_order", "to": "svc_payment", "kind": "http_call", "resolution": "candidate", "basis": "api_match",
+      "entry_api": { "method": "GET", "path": "/orders/{orderId}" },
+      "target_api": { "method": "GET", "path": "/payments/{paymentId}" },
+      "evidence": [ { "file": "order/PaymentClient.java", "line": 21 } ],
+      "http_call": { "method": "GET", "path": null }
+    },
+    {
+      "from": "svc_order", "to": null, "kind": "http_call", "resolution": "unresolved",
+      "evidence": [ { "file": "order/NotifyClient.java", "line": 7 } ],
+      "target_candidates": [ { "to": "svc_payment" }, { "to": "http_user" } ],
+      "http_call": { "method": "POST", "path": null }
+    },
+    {
+      "from": "svc_gateway", "to": null, "kind": "route", "resolution": "unresolved",
+      "evidence": [ { "file": "gateway/application.yml", "line": 30 } ],
+      "route": { "match": null, "rewrite": null, "payload_passthrough": null }
+    },
+    {
+      "from": "svc_order", "to": "db_orders", "kind": "database_access", "resolution": "resolved",
+      "entry_api": { "method": "GET", "path": "/orders/{orderId}" },
+      "evidence": [ { "file": "order/OrderRepository.java", "line": 15, "handler": "OrderRepository.findById" } ],
+      "database": {
+        "operation": "read",
+        "tables": [ { "name": "orders", "schema": "public" }, { "name": "order_items" } ],
+        "entity_type": "Order",
+        "repository_call": { "type_name": "OrderRepository", "method_name": "findById" },
+        "query": { "language": "sql", "statement": "select * from orders where id = ?" }
+      }
+    },
+    {
+      "from": "svc_order", "to": "db_orders_replica", "kind": "database_access", "resolution": "candidate",
+      "entry_api": { "method": "GET", "path": "/reports/{year}" },
+      "evidence": [ { "file": "order/ReportRepository.java", "line": 9 } ],
+      "database": { "operation": null, "tables": null }
+    },
+    {
+      "from": "svc_payment", "to": "db_payments", "kind": "database_access", "resolution": "resolved",
+      "entry_api": { "method": "POST", "path": "/payments" },
+      "evidence": [ { "file": "payment/PaymentRepository.java", "line": 20 } ],
+      "database": { "operation": "write", "tables": [ { "name": "payments" } ], "repository_call": { "type_name": "PaymentRepository", "method_name": "save" } }
+    },
+    {
+      "from": "svc_payment", "to": null, "kind": "database_access", "resolution": "unresolved",
+      "entry_api": { "method": "GET", "path": "/payments/{paymentId}" },
+      "evidence": [ { "file": "payment/PaymentReader.java", "line": 14, "handler": "PaymentReader.load" } ],
+      "database": { "operation": "read", "tables": [ { "name": "payments" } ] }
+    },
+    {
+      "from": "svc_payment", "to": "http_billing", "kind": "http_call", "resolution": "resolved", "basis": "configured_address",
+      "evidence": [ { "file": "payment/BillingClient.java", "line": 11 } ],
+      "http_call": { "method": "POST", "path": "/invoices" }
+    },
+    {
+      "from": "svc_payment", "to": "http_stripe", "kind": "http_call", "resolution": "resolved", "basis": "code_reference",
+      "entry_api": { "method": "POST", "path": "/payments" },
+      "evidence": [ { "file": "payment/StripeClient.java", "line": 20 } ],
+      "http_call": { "method": "POST", "path": "/v1/charges" }
+    }
+  ]
+}

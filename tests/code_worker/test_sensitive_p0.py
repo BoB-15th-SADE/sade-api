@@ -1,0 +1,123 @@
+"""P0 input isolation: preserve provenance and reject broken core references."""
+import copy
+
+import pytest
+
+from .test_sensitive_boundaries import sample_bundle
+from sade_code_worker.analysis.sensitive.pipeline import analyze, _for_storage
+from sade_code_worker.analysis.sensitive.validation import validate_bundle
+
+
+def database_bundle():
+    bundle = sample_bundle()
+    flow = bundle['flow']
+    source = next(k for k, n in flow['nodes'].items() if n['kind'] == 'service')
+    flow['edges'] = [{'from': source, 'to': None, 'kind': 'database_access',
+        'resolution': 'unresolved', 'evidence': [{'file': 'R.java', 'line': 1}],
+        'database': {'operation': 'read', 'tables': []}}]
+    flow['scan']['status'] = 'partial'
+    flow['scan']['issues'] = [
+        {'code': 'EDGE_UNRESOLVED', 'at': '/edges/0', 'detail': 'Destination is unknown.'},
+        {'code': 'QUERY_UNRESOLVED', 'at': '/edges/0/database/query', 'detail': 'Query is unknown.'}]
+    bundle['inventory']['apis'][0]['fields']['responses'][0]['body'] = {
+        'content': [{'media_type': 'application/json', 'schema': {'type': 'object',
+            'properties': {'email': {'type': 'string'}}}}]}
+    return bundle
+
+
+def test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input():
+    bundle = database_bundle()
+    original = copy.deepcopy(bundle)
+    with pytest.raises(ValueError, match='JSON Pointer'):
+        validate_bundle(bundle)  # The producer contract remains invalid.
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert report['status'] == 'partial'
+    assert report['coverage']['apis_processed'] == 1
+    assert report['coverage']['apis_unprocessed'] == 0
+    assert any(p['labels'] for p in payload)
+    assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' for i in report['issues'])
+    assert bundle == original
+
+
+@pytest.mark.parametrize('at', ['/edges/99/database/query', '/nodes/missing',
+    '/edges/0/entry_api/path', '/edges/0/database/query/statement'])
+def test_other_invalid_diagnostic_locations_still_reject(at):
+    bundle = database_bundle()
+    bundle['flow']['scan']['issues'][1]['at'] = at
+    with pytest.raises(ValueError):
+        analyze(bundle, {}, '2026-11-09T00:00:00Z')
+
+
+@pytest.mark.parametrize('defect', ['scan', 'repo', 'node', 'schema', 'rules'])
+def test_optional_diagnostic_never_hides_integrity_errors(defect):
+    bundle = database_bundle()
+    rules = {}
+    if defect == 'scan':
+        bundle['flow']['scan']['id'] = 'different'
+    elif defect == 'repo':
+        bundle['flow']['repo']['commit'] = 'b' * 40
+    elif defect == 'node':
+        bundle['flow']['edges'][0]['from'] = 'missing'
+    elif defect == 'schema':
+        bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema'] = {'$ref': '#/$defs/Missing'}
+    else:
+        rules = {'enabled_types': ['not_a_type']}
+    with pytest.raises(ValueError):
+        analyze(bundle, rules, '2026-11-09T00:00:00Z')
+
+
+def unresolved_http_bundle():
+    bundle = database_bundle()
+    flow = bundle['flow']
+    flow['edges'][0].update(kind='http_call', http_call={'method': 'GET', 'path': '${backend.url}/items'})
+    del flow['edges'][0]['database']
+    flow['scan']['issues'] = flow['scan']['issues'][:1]
+    return bundle
+
+
+def test_unresolved_http_setting_preserves_original_and_classifies_all_apis():
+    bundle = unresolved_http_bundle()
+    original = copy.deepcopy(bundle)
+    with pytest.raises(ValueError, match='flow contract'):
+        validate_bundle(bundle)
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert bundle == original
+    assert report['status'] == 'partial'
+    assert report['coverage']['apis_unprocessed'] == 0
+    assert any(row['labels'] for row in payload)
+    assert any(i['code'] == 'HTTP_PATH_SETTING_UNRESOLVED' for i in report['issues'])
+
+
+@pytest.mark.parametrize('defect', ['plain_path', 'resolved', 'node', 'scan', 'schema', 'rules'])
+def test_http_setting_exception_keeps_core_validation(defect):
+    bundle = unresolved_http_bundle()
+    rules = {}
+    if defect == 'plain_path':
+        bundle['flow']['edges'][0]['http_call']['path'] = 'items'
+    elif defect == 'resolved':
+        bundle['flow']['edges'][0]['resolution'] = 'resolved'
+    elif defect == 'node':
+        bundle['flow']['edges'][0]['from'] = 'missing'
+    elif defect == 'scan':
+        bundle['flow']['scan']['id'] = 'another'
+    elif defect == 'schema':
+        bundle['inventory']['apis'][0]['fields']['request']['body'] = {'content': [
+            {'media_type': 'application/json', 'schema': {'$ref': '#/$defs/Missing'}}]}
+    else:
+        rules = {'enabled_types': ['invalid']}
+    with pytest.raises(ValueError):
+        analyze(bundle, rules, '2026-11-09T00:00:00Z')
+
+
+def test_contract_error_has_safe_location_without_source_value():
+    from sade_code_worker.analysis.sensitive.validation import validate
+    bundle = unresolved_http_bundle()
+    bundle['flow']['edges'][0]['http_call']['path'] = 'private-value-do-not-log'
+    with pytest.raises(ValueError) as caught:
+        validate('flow', bundle['flow'])
+    assert caught.value.code == 'INPUT_CONTRACT_INVALID'
+    assert caught.value.artifact == 'code_flow.json'
+    assert caught.value.at == '/edges/0/http_call/path'
+    assert 'private-value-do-not-log' not in str(caught.value)

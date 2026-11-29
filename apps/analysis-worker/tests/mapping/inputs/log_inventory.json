@@ -1,0 +1,72 @@
+{
+  "sade.job_id": "log-1",
+  "sade.window": { "from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z" },
+  "sade.apis": [
+    {
+      "sade.api_key": "admin-service:GET:/admin/stats", "sade.service": "admin-service", "http.request.method": "GET",
+      "sade.path_template": "/admin/stats", "sade.kind": "http", "sade.calls": 4,
+      "sade.status_counts": { "200": 4 }, "sade.first_seen": "2026-11-01T15:00:00Z", "sade.last_seen": "2026-11-01T16:00:00Z",
+      "sade.client_ips": { "ips": ["10.0.5.6"], "truncated": false }
+    },
+    {
+      "sade.api_key": "order:GET:/shop/orders/{}", "sade.service": "order", "http.request.method": "GET",
+      "sade.path_template": "/shop/orders/{id}", "sade.kind": "http", "sade.calls": 12,
+      "sade.status_counts": { "200": 11, "500": 1 }, "sade.first_seen": "2026-11-01T01:00:00Z", "sade.last_seen": "2026-11-01T20:00:00Z"
+    },
+    {
+      "sade.api_key": "order:GET:/shop/reports/{}", "sade.service": "order", "http.request.method": "GET",
+      "sade.path_template": "/shop/reports/{}", "sade.kind": "http", "sade.calls": 9,
+      "sade.status_counts": { "200": 8, "500": 1 }, "sade.first_seen": "2026-11-01T02:00:00Z", "sade.last_seen": "2026-11-01T22:00:00Z"
+    },
+    {
+      "sade.api_key": "order:POST:/shop/orders/legacy/{}", "sade.service": "order", "http.request.method": "POST",
+      "sade.path_template": "/shop/orders/legacy/{}", "sade.kind": "http", "sade.calls": 2,
+      "sade.status_counts": { "200": 2 }, "sade.first_seen": "2026-11-01T03:00:00Z", "sade.last_seen": "2026-11-01T03:30:00Z"
+    },
+    {
+      "sade.api_key": "order:GET:/shop/internal/debug", "sade.service": "order", "http.request.method": "GET",
+      "sade.path_template": "/shop/internal/debug", "sade.kind": "http", "sade.calls": 3,
+      "sade.status_counts": { "200": 2, "401": 1 }, "sade.first_seen": "2026-11-01T04:00:00Z", "sade.last_seen": "2026-11-01T05:00:00Z",
+      "sade.sensitive_labels": { "jwt": 2 },
+      "sade.client_ips": { "ips": ["10.0.3.4"], "truncated": false }
+    },
+    {
+      "sade.api_key": "order:GET:/shop/wp-login.php", "sade.service": "order", "http.request.method": "GET",
+      "sade.path_template": "/shop/wp-login.php", "sade.kind": "http", "sade.calls": 7,
+      "sade.status_counts": { "404": 6, "405": 1 }, "sade.first_seen": "2026-11-01T06:00:00Z", "sade.last_seen": "2026-11-01T07:00:00Z"
+    },
+    {
+      "sade.api_key": "payment-service:GET:/payments/{}", "sade.service": "payment-service", "http.request.method": "GET",
+      "sade.path_template": "/payments/3fa85f64-5717-4562-b3fc-2c963f66afa6", "sade.kind": "http", "sade.calls": 4,
+      "sade.status_counts": { "200": 4 }, "sade.first_seen": "2026-11-01T08:00:00Z", "sade.last_seen": "2026-11-01T09:00:00Z",
+      "sade.sensitive_labels": { "card_number": 1 },
+      "sade.base_urls": [
+        { "scheme": "https", "domain": "pay.example.com", "calls": 2 },
+        { "scheme": "http", "domain": "pay.example.com", "calls": 1 },
+        { "scheme": null, "domain": "localhost", "calls": 1 },
+        { "scheme": "http", "domain": "10.0.0.7", "calls": 1 }
+      ]
+    },
+    {
+      "sade.api_key": "payment-service:GET:/pay/payments/health", "sade.service": "payment-service", "http.request.method": "GET",
+      "sade.path_template": "/pay/payments/health", "sade.kind": "http", "sade.calls": 30,
+      "sade.status_counts": { "200": 30 }, "sade.first_seen": "2026-11-01T00:00:10Z", "sade.last_seen": "2026-11-01T23:59:00Z"
+    },
+    {
+      "sade.api_key": "payment-service:POST:/payments/refund", "sade.service": "payment-service", "http.request.method": "POST",
+      "sade.path_template": "/payments/refund", "sade.kind": "http", "sade.calls": 1,
+      "sade.status_counts": { "403": 1 }, "sade.first_seen": "2026-11-01T10:00:00Z", "sade.last_seen": "2026-11-01T10:00:00Z"
+    },
+    {
+      "sade.api_key": "users:GET:/api/users/{}", "sade.service": "users", "http.request.method": "GET",
+      "sade.path_template": "/api/users/{}", "sade.kind": "http", "sade.calls": 20,
+      "sade.status_counts": { "200": 18, "404": 2 }, "sade.first_seen": "2026-11-01T11:00:00Z", "sade.last_seen": "2026-11-01T12:00:00Z",
+      "sade.client_ips": { "ips": ["203.0.113.10"], "truncated": false }
+    },
+    {
+      "sade.api_key": "users:GET:/api/users/me", "sade.service": "users", "http.request.method": "GET",
+      "sade.path_template": "/api/users/me", "sade.kind": "http", "sade.calls": 5,
+      "sade.status_counts": { "200": 5 }, "sade.first_seen": "2026-11-01T13:00:00Z", "sade.last_seen": "2026-11-01T14:00:00Z"
+    }
+  ]
+}

@@ -319,6 +319,264 @@
         "title": "AnalysisView",
         "type": "object"
       },
+      "ApiAccessScopeEvidence": {
+        "properties": {
+          "disposition": {
+            "enum": [
+              "forward",
+              "blocked",
+              "local",
+              "overridden",
+              "unknown"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Host"
+          },
+          "host_independent": {
+            "default": false,
+            "title": "Host Independent",
+            "type": "boolean"
+          },
+          "input_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Ref"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pointer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pointer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "response_from": {
+            "anyOf": [
+              {
+                "enum": [
+                  "app",
+                  "gateway",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response From"
+          },
+          "scope": {
+            "enum": [
+              "public",
+              "partner",
+              "internal",
+              "unknown"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "selected": {
+            "default": false,
+            "title": "Selected",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "code",
+              "log"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "confirmed",
+              "candidate",
+              "unresolved"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "scope",
+          "environment",
+          "source",
+          "disposition",
+          "reason",
+          "state"
+        ],
+        "title": "ApiAccessScopeEvidence",
+        "type": "object"
+      },
+      "ApiAuthCheck": {
+        "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "kind": {
+            "enum": [
+              "credential_read",
+              "credential_check",
+              "401",
+              "403"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          }
+        },
+        "required": [
+          "file",
+          "line",
+          "kind"
+        ],
+        "title": "ApiAuthCheck",
+        "type": "object"
+      },
+      "ApiAuthDeclaration": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceLocation"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "values",
+          "source"
+        ],
+        "title": "ApiAuthDeclaration",
+        "type": "object"
+      },
+      "ApiAuthEvidence": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/ApiAuthCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "declarations": {
+            "items": {
+              "$ref": "#/components/schemas/ApiAuthDeclaration"
+            },
+            "title": "Declarations",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "required",
+              "optional",
+              "anonymous",
+              "unknown"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "conditions",
+          "declarations",
+          "checks"
+        ],
+        "title": "ApiAuthEvidence",
+        "type": "object"
+      },
       "ApiCode": {
         "properties": {
           "access": {
@@ -513,6 +771,24 @@
           "access": {
             "$ref": "#/components/schemas/Access"
           },
+          "access_scope": {
+            "default": "unknown",
+            "enum": [
+              "public",
+              "partner",
+              "internal",
+              "unknown"
+            ],
+            "title": "Access Scope",
+            "type": "string"
+          },
+          "access_scope_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ApiAccessScopeEvidence"
+            },
+            "title": "Access Scope Evidence",
+            "type": "array"
+          },
           "api_key": {
             "title": "Api Key",
             "type": "string"
@@ -520,6 +796,16 @@
           "api_ref": {
             "title": "Api Ref",
             "type": "string"
+          },
+          "auth_evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiAuthEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "base_urls": {
             "items": {
@@ -571,6 +857,11 @@
             ],
             "title": "External",
             "type": "string"
+          },
+          "external_access_unconfirmed": {
+            "default": true,
+            "title": "External Access Unconfirmed",
+            "type": "boolean"
           },
           "external_paths": {
             "items": {
@@ -667,6 +958,13 @@
             ],
             "title": "Reachable"
           },
+          "response_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ApiResponseEvidence"
+            },
+            "title": "Response Evidence",
+            "type": "array"
+          },
           "sensitive_analysis": {
             "additionalProperties": {
               "$ref": "#/components/schemas/SensitiveAnalysis"
@@ -735,12 +1033,16 @@
           "external_target",
           "hosts",
           "access",
+          "auth_evidence",
           "base_urls",
           "sensitive_labels",
           "sensitive_state",
           "sensitive_analysis",
           "external",
           "exposure",
+          "access_scope",
+          "access_scope_evidence",
+          "external_access_unconfirmed",
           "reachable",
           "gateway_bypass",
           "usage",
@@ -752,6 +1054,7 @@
           "log_via",
           "mismatch",
           "fields",
+          "response_evidence",
           "code",
           "owner_assignment"
         ],
@@ -1041,6 +1344,24 @@
           "access": {
             "$ref": "#/components/schemas/Access"
           },
+          "access_scope": {
+            "default": "unknown",
+            "enum": [
+              "public",
+              "partner",
+              "internal",
+              "unknown"
+            ],
+            "title": "Access Scope",
+            "type": "string"
+          },
+          "access_scope_evidence": {
+            "items": {
+              "$ref": "#/components/schemas/ApiAccessScopeEvidence"
+            },
+            "title": "Access Scope Evidence",
+            "type": "array"
+          },
           "api_key": {
             "title": "Api Key",
             "type": "string"
@@ -1048,6 +1369,16 @@
           "api_ref": {
             "title": "Api Ref",
             "type": "string"
+          },
+          "auth_evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiAuthEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "base_urls": {
             "items": {
@@ -1074,6 +1405,11 @@
             ],
             "title": "External",
             "type": "string"
+          },
+          "external_access_unconfirmed": {
+            "default": true,
+            "title": "External Access Unconfirmed",
+            "type": "boolean"
           },
           "external_target": {
             "default": false,
@@ -1196,12 +1532,16 @@
           "external_target",
           "hosts",
           "access",
+          "auth_evidence",
           "base_urls",
           "sensitive_labels",
           "sensitive_state",
           "sensitive_analysis",
           "external",
           "exposure",
+          "access_scope",
+          "access_scope_evidence",
+          "external_access_unconfirmed",
           "reachable",
           "gateway_bypass",
           "usage",
@@ -1375,6 +1715,110 @@
           "reference"
         ],
         "title": "ApiPriority",
+        "type": "object"
+      },
+      "ApiResponseEvidence": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "declared",
+              "conditional",
+              "handler"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "responses": {
+            "items": {
+              "$ref": "#/components/schemas/ApiResponseShape"
+            },
+            "title": "Responses",
+            "type": "array"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceLocation"
+          }
+        },
+        "required": [
+          "basis",
+          "source",
+          "responses"
+        ],
+        "title": "ApiResponseEvidence",
+        "type": "object"
+      },
+      "ApiResponseHeader": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schema": {
+            "additionalProperties": true,
+            "title": "Schema",
+            "type": "object"
+          }
+        },
+        "required": [
+          "name",
+          "schema"
+        ],
+        "title": "ApiResponseHeader",
+        "type": "object"
+      },
+      "ApiResponseShape": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "headers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ApiResponseHeader"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headers"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "status_code",
+          "headers",
+          "body"
+        ],
+        "title": "ApiResponseShape",
         "type": "object"
       },
       "AppliedEngine": {
@@ -1795,6 +2239,9 @@
       },
       "AssetOverview": {
         "properties": {
+          "access_scope_counts": {
+            "$ref": "#/components/schemas/AssetExposureCounts"
+          },
           "assessment_score": {
             "$ref": "#/components/schemas/AssessmentScore"
           },
@@ -1850,6 +2297,7 @@
           "counts",
           "source_counts",
           "exposure_counts",
+          "access_scope_counts",
           "log_window",
           "assessment_score",
           "metric_history"
@@ -3346,6 +3794,27 @@
           "evidence"
         ],
         "title": "DbAccess",
+        "type": "object"
+      },
+      "DbEntryOrigin": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "startup",
+              "scheduled"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceLocation"
+          }
+        },
+        "required": [
+          "kind",
+          "source"
+        ],
+        "title": "DbEntryOrigin",
         "type": "object"
       },
       "DbTable": {
@@ -11007,6 +11476,13 @@
             "title": "Count",
             "type": "integer"
           },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedDbEvidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
           "from": {
             "title": "From",
             "type": "string"
@@ -11027,6 +11503,119 @@
           "count"
         ],
         "title": "Unresolved",
+        "type": "object"
+      },
+      "UnresolvedDbEvidence": {
+        "properties": {
+          "conditional_call": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditional Call"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "entry_origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DbEntryOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Id"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables",
+          "reason",
+          "count"
+        ],
+        "title": "UnresolvedDbEvidence",
         "type": "object"
       },
       "Usage": {
@@ -12195,6 +12784,8 @@
                 "-base_url",
                 "external",
                 "-external",
+                "access_scope",
+                "-access_scope",
                 "sensitive",
                 "-sensitive",
                 "auth",
@@ -12438,6 +13029,25 @@
               ],
               "description": "Exposure seen in logs, comma separated",
               "title": "Exposure"
+            }
+          },
+          {
+            "description": "Verified access scopes, comma separated",
+            "in": "query",
+            "name": "access_scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(public|partner|internal|unknown)(,(public|partner|internal|unknown))*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Verified access scopes, comma separated",
+              "title": "Access Scope"
             }
           },
           {
@@ -12700,6 +13310,8 @@
                 "-base_url",
                 "external",
                 "-external",
+                "access_scope",
+                "-access_scope",
                 "sensitive",
                 "-sensitive",
                 "auth",
@@ -12946,6 +13558,25 @@
               ],
               "description": "Exposure seen in logs, comma separated",
               "title": "Exposure"
+            }
+          },
+          {
+            "description": "Verified access scopes, comma separated",
+            "in": "query",
+            "name": "access_scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(public|partner|internal|unknown)(,(public|partner|internal|unknown))*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Verified access scopes, comma separated",
+              "title": "Access Scope"
             }
           },
           {

@@ -241,6 +241,30 @@ def unrewrite(rule, path):
 def edge_of(gateway, rule, gateways, entries):
     """(True | False | None, why) for 'is this gateway reachable from outside'."""
     g = next((x for x in gateways if x['name'] == gateway), {})
+    first = rule['evidence'][0]
+    if first.get('kind') == 'nginx':
+        if rule.get('target_confirmed') is False:
+            return None, 'deployment target not confirmed'
+        if not first.get('env'):
+            return None, 'applicable environment unknown'
+        if first.get('host_unresolved'):
+            return None, 'virtual host unresolved'
+        if not (first.get('host') or first.get('host_pattern') or first.get('host_independent')):
+            return None, 'host-dependent virtual servers'
+        if not first.get('unrestricted'):
+            return None, 'gateway access conditions require verification'
+        if first.get('entry_role'):
+            return first['entry_role'] == 'edge', 'declared role ' + first['entry_role']
+        configured = {c.get('exposure') for c in entries if c.get('name') == gateway
+                      and c.get('env') == first['env'] and c.get('exposure')}
+        if configured == {'internal'}:
+            return False, 'internal gateway in this environment'
+        # A container port alone can be bound on a private machine; its published address
+        # is not proof of a public network entry. Use an explicitly declared public entry.
+        if any(c.get('kind') == 'declared' and c.get('name') == gateway and c.get('exposure') == 'public'
+               for c in entries):
+            return True, 'declared public entry'
+        return None, 'gateway entry scope unknown'
     if g.get('role'): return g['role'] == 'edge', 'declared role ' + g['role']
     # compose override files (docker-compose.prod.yml) do not remove the base file's ports: one public entry is enough
     own = [c for c in entries if c['name'] == gateway and c.get('exposure')]
@@ -269,7 +293,7 @@ def exposure(route_map, operations):
         if r.get('target_service'): into.setdefault(name(r['target_service']), []).append(i)
 
     def back(target, method, path, chain, depth):
-        """Ways a request reaches `target` at `path`: [(entry rule, outside path, gateway chain, last rule)]."""
+        """Return the outside path and exact rule indices, in entry-to-service order."""
         found = []
         for i in into.get(name(target), []):
             r = rules[i]
@@ -277,8 +301,7 @@ def exposure(route_map, operations):
             if outside is None or i in chain or not matches(r, method, re.sub(r'\{[^}]+\}', 'x', outside)): continue
             upstream = depth < MAX_HOPS and bool(into.get(name(r['from_service'])))
             deeper = back(r['from_service'], method, outside, chain + [i], depth + 1) if upstream else []
-            found += deeper or [(i, outside, [r['from_service']] + [rules[c]['from_service'] for c in reversed(chain)],
-                                 (chain + [i])[0])]
+            found += deeper or [(outside, [i, *reversed(chain)])]
         return found
 
     out = {}
@@ -286,11 +309,20 @@ def exposure(route_map, operations):
         if not op.get('id') or not op.get('path') or not op.get('service'): continue
         method = op.get('method') if op.get('method') not in (None, '*') else 'GET'
         urls = []
-        for i, outside, chain, last in back(op['service'], method, op['path'], [], 0)[:20]:
-            r = rules[i]
+        for outside, indices in back(op['service'], method, op['path'], [], 0)[:20]:
+            r = rules[indices[0]]
             e = r['evidence'][0]
-            hop = rules[last]['evidence'][0]        # the rule that hands the request to the service
+            hop = rules[indices[-1]]['evidence'][0]
+            chain = [rules[j]['from_service'] for j in indices]
             edge, why = edge_of(r['from_service'], r, gateways, entries)
+            for j in indices[1:]:
+                next_rule = rules[j]
+                evidence = next_rule['evidence'][0]
+                if ((e.get('env') and evidence.get('env') and e['env'] != evidence['env'])
+                        or (evidence['kind'] == 'nginx' and (not evidence.get('unrestricted')
+                            or evidence.get('host_unresolved') or next_rule.get('target_confirmed') is False))):
+                    edge, why = None, 'downstream forwarding conditions unverified'
+                    break
             host = e.get('host') or e.get('host_pattern')
             scheme = 'https' if e.get('tls') else 'http'
             urls.append({'url': (f'{scheme}://{host}' if host else '') + outside, 'path': outside, 'host': host,

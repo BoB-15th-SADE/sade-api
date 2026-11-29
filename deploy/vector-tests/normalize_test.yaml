@@ -1,0 +1,458 @@
+# Unit tests for transforms/normalize. Run from the repository root:
+#   docker run --rm -e CLICKHOUSE_DB=t -e CLICKHOUSE_USER=t -e CLICKHOUSE_PASSWORD=t \
+#     -v <repository>/deploy:/deploy:ro timberio/vector:0.43.1-alpine \
+#     test --config-dir /deploy/vector /deploy/vector-tests/normalize_test.yaml
+# csv_mapping is written by the backend at run time; here it passes rows through unchanged.
+transforms:
+  csv_mapping:
+    type: remap
+    inputs: []
+    source: "."
+
+tests:
+  - name: xff keeps the client before the customer's proxy
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "198.51.100.7, 10.0.0.5"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "198.51.100.7")'
+
+  - name: xff skips internal proxies from the right
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "10.0.0.1, 203.0.113.9, 10.0.0.5, 10.0.0.6"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "203.0.113.9")'
+
+  - name: xff all private keeps the leftmost
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "10.0.0.8, 10.0.0.5"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "10.0.0.8")'
+
+  - name: xff skips values that are not IPs
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "abc, 10.0.0.5"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "10.0.0.5")'
+
+  - name: xff empty stays empty
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = ""; ."url.path" = "/a"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."network.forwarded_ip"))'
+
+  - name: xff without any IP is dropped
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "unknown"; ."url.path" = "/a"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."network.forwarded_ip"))'
+
+  - name: xff single public IP and IPv6
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "2001:db8::1, fd00::2, ::1"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "2001:db8::1")'
+
+  - name: xff 172.32 is public, 172.16 to 172.31 is not
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."network.forwarded_ip" = "172.32.0.1,172.31.255.255"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["network.forwarded_ip"]), "172.32.0.1")'
+
+  # content_hash: sha256 of the normalized schema fields as compact JSON with sorted keys, without log.source and
+  # sade.detections. The query value is removed, while its parameter name participates in the hash.
+  - name: content hash is the same whichever input the line came from
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/a?x=1"; ."log.source" = "kafka"; ."sade.detections" = ["email"]'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.content_hash, "85bab7d39f3d2f6f680aa2c8f63492fe9b794282ee5e34706979c4e9d668e1b1")
+              assert_eq!(get!(., ["url.path"]), "/a")
+              assert_eq!(get!(., ["url.query.names"]), ["x"])
+              assert!(!contains(encode_json(.), "x=1"))
+
+  - name: content hash is taken before masking, so bodies that differ only in masked values stay apart
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/a"; ."http.request.body.content" = "{\"email\":\"a@b.c\"}"'
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.content_hash, "e579b89b1e31a43b627c691a281988f84ca218966411c10d6bd4a0a0c853edac")
+              assert_eq!(get!(., ["http.request.body.content"]), "{\"email\":\"<string>\"}")
+
+  - name: full URL keeps distinct query names and discards every query value
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "https://shop.example/items?page=1&sort=secret&sort=again#part"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["url.path"]), "/items")
+              assert_eq!(get!(., ["url.query.names"]), ["page", "sort"])
+              assert!(!contains(encode_json(.), "secret"))
+              assert!(!contains(encode_json(.), "again"))
+
+  - name: a question mark inside a fragment is not a query parameter
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/items#view?token=secret"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["url.path"]), "/items")
+              assert!(!exists(."url.query.names"))
+
+  - name: a bare query token without equals is never stored as a parameter name
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/verify?abc123token"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["url.path"]), "/verify")
+              assert!(!exists(."url.query.names"))
+              assert!(!contains(encode_json(.), "abc123token"))
+
+  # 11-09: destination.address is the host only for every input, so log_inventory and log_flow name it alike.
+  - name: destination drops scheme, user, path and port, and the port goes to destination.port
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."destination.address" = "http://svc@payment:8080/pay?x=1"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["destination.address"]), "payment") && assert_eq!(get!(., ["destination.port"]), 8080)'
+
+  - name: destination port column wins over the port in the address
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."destination.address" = "cart-db:5433"; ."destination.port" = "6432"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["destination.address"]), "cart-db") && assert_eq!(get!(., ["destination.port"]), 6432)'
+
+  - name: destination in brackets loses them, a plain IPv6 address stays
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."destination.address" = "[fd00::5]:5432"; ."client.ip" = "fe80::1"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["destination.address"]), "fd00::5") && assert_eq!(get!(., ["destination.port"]), 5432) && assert_eq!(get!(., ["client.ip"]), "fe80::1")'
+
+  - name: client ip with a port keeps the address only
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."client.ip" = "203.0.113.7:51234"; ."destination.address" = "shop.example.com"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["client.ip"]), "203.0.113.7") && assert_eq!(get!(., ["destination.address"]), "shop.example.com") && !exists(."destination.port")'
+
+  # 11-09 review: placeholders for "none" are dropped, and IPv4 written as IPv6 is read as IPv4.
+  - name: placeholder ids and addresses are dropped
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."trace.id" = "-"; ."span.id" = "0000000000000000"; ."parent.id" = "null"; ."http.request.id" = "-"; ."destination.address" = "-"; ."service.name" = "order"; ."url.path" = "/x"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."trace.id") && !exists(."span.id") && !exists(."parent.id") && !exists(."http.request.id") && !exists(."destination.address") && assert_eq!(get!(., ["service.name"]), "order")'
+
+  - name: real ids that contain zeros stay
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."trace.id" = "00f067aa0ba902b7"; ."http.request.id" = "0a"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "00f067aa0ba902b7") && assert_eq!(get!(., ["http.request.id"]), "0a")'
+
+  - name: ipv4 written as ipv6 is read as ipv4
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."client.ip" = "::ffff:10.0.0.5"; ."network.forwarded_ip" = "::ffff:203.0.113.9, 10.0.0.1"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["client.ip"]), "10.0.0.5") && assert_eq!(get!(., ["network.forwarded_ip"]), "203.0.113.9")'
+
+  # 11-09: the original line (sade.line, from the mapping transform) goes into content_hash and is not stored.
+  - name: two lines that differ only outside the mapped fields keep different hashes
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/a?x=1"; ."log.source" = "kafka"; ."sade.detections" = ["email"]; ."sade.line" = "other bytes and user agent"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."sade.line") && .content_hash != "26c57f0d8ef1c3fdd9a3f6c21abf4a30bd1623d2de54679517dd7a9b6be30ffc" && length(string!(.content_hash)) == 64'
+
+  - name: matrix parameters are not part of the path
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/cart;jsessionid=1A2B3C/items;v=2"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["url.path"]), "/cart/items")'
+
+  - name: an upstream list keeps the server that answered, a kubernetes name loses its domain
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."destination.address" = "10.0.0.1:80, orders.default.svc.cluster.local:8080"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["destination.address"]), "orders") && assert_eq!(get!(., ["destination.port"]), 8080)'
+
+  - name: a unix socket is not a destination
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."destination.address" = "unix:/run/php-fpm.sock"; ."url.path" = "/x"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."destination.address") && assert_eq!(get!(., ["url.path"]), "/x")'
+
+  # Issue #169: a W3C traceparent the mapping found (sade.traceparent) fills the trace fields and is not stored.
+  # Made-up IDs: trace 4bf92f3577b34da6a3ce929d0e0e4736, the caller's span 00f067aa0ba902b7.
+  - name: traceparent on a received row fills the trace and the parent span
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."network.direction" = "INBOUND"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "4bf92f3577b34da6a3ce929d0e0e4736") && assert_eq!(get!(., ["parent.id"]), "00f067aa0ba902b7") && !exists(."span.id") && !exists(."sade.traceparent")'
+
+  - name: traceparent on a sent row fills the trace and the row's span
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."network.direction" = "OUTBOUND"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "4bf92f3577b34da6a3ce929d0e0e4736") && assert_eq!(get!(., ["span.id"]), "00f067aa0ba902b7") && !exists(."parent.id")'
+
+  - name: traceparent on a row with no direction is read as received
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."sade.traceparent" = "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "4bf92f3577b34da6a3ce929d0e0e4736") && assert_eq!(get!(., ["parent.id"]), "00f067aa0ba902b7")'
+
+  - name: traceparent equal to the row's own span is not its parent
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."network.direction" = "ingress"; ."span.id" = "00f067aa0ba902b7"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "4bf92f3577b34da6a3ce929d0e0e4736") && assert_eq!(get!(., ["span.id"]), "00f067aa0ba902b7") && !exists(."parent.id")'
+
+  - name: trace fields the log carries are kept
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."trace.id" = "4bf92f3577b34da6a3ce929d0e0e4736"; ."parent.id" = "aaaaaaaaaaaaaaaa"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["parent.id"]), "aaaaaaaaaaaaaaaa") && !exists(."span.id")'
+
+  - name: traceparent of another trace than the row's is not used
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."trace.id" = "11111111111111111111111111111111"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["trace.id"]), "11111111111111111111111111111111") && !exists(."parent.id") && !exists(."span.id")'
+
+  - name: traceparent that is not the format is dropped
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."trace.id") && !exists(."parent.id") && !exists(."sade.traceparent") && assert_eq!(get!(., ["url.path"]), "/media/1")'
+
+  - name: traceparent with version ff, a zero trace or a zero span is dropped
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."sade.traceparent" = "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/2"; ."sade.traceparent" = "00-00000000000000000000000000000000-00f067aa0ba902b7-01"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/3"; ."sade.traceparent" = "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."trace.id") && !exists(."parent.id")'
+
+  - name: a later traceparent version may carry more parts, version 00 may not
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/media/1"; ."sade.traceparent" = "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["parent.id"]), "00f067aa0ba902b7")'
+
+  - name: a {param} route is kept as it is
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/orders/7"; ."http.route" = "/orders/{orderId}"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["http.route"]), "/orders/{orderId}")'
+
+  - name: an Express or Fastify :param route becomes {param}
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/api/news/hello"; ."http.route" = "/api/news/:slug"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/api/items/3/parts"; ."http.route" = "/api/items/:id/parts"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'r = get!(., ["http.route"]); r == "/api/news/{slug}" || r == "/api/items/{id}/parts"'
+
+  - name: a Fastify regex or optional :param and a trailing * are read as {name}
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/u/7"; ."http.route" = "/u/:id(^\\d+)"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/p"; ."http.route" = "/p/:page?"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/static/a/b.js"; ."http.route" = "/static/*"'
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/files/a/b"; ."http.route" = "/files/*rest"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: 'includes(["/u/{id}", "/p/{page}", "/static/{wildcard}", "/files/{rest}"], get!(., ["http.route"]))'
+
+  - name: a route that is not a path template is dropped
+    inputs:
+      - insert_at: normalize
+        type: vrl
+        source: '."url.path" = "/x"; ."http.route" = "orders by id"'
+    outputs:
+      - extract_from: normalize
+        conditions:
+          - type: vrl
+            source: '!exists(."http.route")'

@@ -53,7 +53,7 @@ export function useAssetOverview(runId: string | null, enabled = true) {
     queryFn: async ({ signal }) => {
       const data = await apiGet<AssetOverview>('/overview/assets', { run_id: runId }, signal);
       if (runId !== null && data.run?.run_id !== runId) throw new Error('The asset summary does not match the selected analysis.');
-      const scope = data.exposure_counts;
+      const scope = data.access_scope_counts ?? { public: 0, partner: 0, internal: 0, unknown: data.counts.apis };
       if (!scope || !['public', 'partner', 'internal', 'unknown'].every(key => {
         const value = scope[key as keyof typeof scope];
         return Number.isInteger(value) && value >= 0;
@@ -85,7 +85,7 @@ export function useAssetOverview(runId: string | null, enabled = true) {
           last.external_apis !== data.counts.exposed_apis || last.sensitive_apis !== data.counts.sensitive_apis)) {
         throw new ApiError('invalid_response', { type: 'about:blank', title: 'Invalid metric history', status: 200 });
       }
-      return data;
+      return { ...data, access_scope_counts: scope };
     },
   });
 }

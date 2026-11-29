@@ -1,0 +1,25 @@
+{
+  "sade.job_id": "log-20261104-001",
+  "sade.window": {
+    "from": "2026-10-29T10:39:00Z",
+    "to": "2026-10-30T10:34:00Z"
+  },
+  "sade.services": [
+    { "sade.service": "gateway", "hosts": ["pc1"] },
+    { "sade.service": "storefront-bff", "hosts": ["pc1"] },
+    { "sade.service": "cart", "hosts": ["pc2"] },
+    { "sade.service": "order", "hosts": ["pc3"] },
+    { "sade.service": "promotion", "hosts": ["pc3"] }
+  ],
+  "sade.calls": [
+    { "from": "clients", "to": "gateway", "to_type": "service", "count": 540 },
+    { "from": "gateway", "to": "storefront-bff", "to_type": "service", "count": 312 },
+    { "from": "storefront-bff", "to": "cart", "to_type": "service", "count": 4 },
+    { "from": "order", "to": "promotion", "to_type": "service", "count": 2 },
+    { "from": "cart", "to": "cart", "to_type": "database", "db_system": "postgresql", "count": 780 },
+    { "from": "storefront-bff", "to": "auth.5zzy.shop", "to_type": "external", "count": 18 }
+  ],
+  "sade.clients": [
+    { "to": "gateway", "ips": ["203.0.113.10", "203.0.113.24"], "count": 540 }
+  ]
+}

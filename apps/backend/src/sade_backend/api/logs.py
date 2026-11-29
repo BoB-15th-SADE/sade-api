@@ -120,6 +120,7 @@ EVENT_ID_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `event_id` UUID DEF
 # Value-free priority evidence per log line (202611151100_log_priority_evidence.sql). Log analysis selects it, so an
 # install from before it failed every log analysis until the column existed. Empty means no evidence, never "no".
 PRIORITY_EVIDENCE_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `sade.priority_evidence` String DEFAULT ''"
+ACCESS_EVENT_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `sade.access_event` String DEFAULT ''"
 ROUTE_EVIDENCE_COLUMNS = (
     "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `http.route` String DEFAULT ''",
     "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `service.version` String DEFAULT ''",
@@ -172,6 +173,7 @@ def apply_columns(cfg) -> None:
     clickhouse.execute(DETECTIONS_COLUMN, cfg=cfg)
     clickhouse.execute(EVENT_ID_COLUMN, cfg=cfg)
     clickhouse.execute(PRIORITY_EVIDENCE_COLUMN, cfg=cfg)
+    clickhouse.execute(ACCESS_EVENT_COLUMN, cfg=cfg)
     for sql in ROUTE_EVIDENCE_COLUMNS:
         clickhouse.execute(sql, cfg=cfg)
     if "event_id" not in had:

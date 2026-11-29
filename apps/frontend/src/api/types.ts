@@ -29,7 +29,14 @@ export type ImpactStep = ApiImpact['upstream'][number];
 export type FrameworkCheck = FrameworkChecks['areas'][number]['items'][number]['checks'][number];
 export type CheckFinding = FrameworkCheck['findings'][number];
 export type CheckStatus = FrameworkCheck['status'];
-export type ApiDetail = Ok<'/api/v1/apis/{api_ref}'>;
+// Older responses may omit the Fastify evidence fields.
+type DetailResult = Ok<'/api/v1/apis/{api_ref}'>;
+type ScopeKeys = 'access_scope' | 'access_scope_evidence' | 'external_access_unconfirmed' | 'auth_evidence';
+export type ApiDetail = Omit<DetailResult, ScopeKeys | 'response_evidence'> &
+  Partial<Pick<DetailResult, ScopeKeys | 'response_evidence'>>;
+export type AccessScope = DetailResult['access_scope'];
+export type AccessScopeEvidence = Schemas['ApiAccessScopeEvidence'];
+export type AuthFinding = Schemas['ApiAuthDeclaration'] | Schemas['ApiAuthCheck'];
 export type FlowGraph = Ok<'/api/v1/flow'>;
 export type FlowExplore = Ok<'/api/v1/flow/explore'>;
 export type TableReach = Ok<'/api/v1/flow/table-reach'>;
@@ -39,7 +46,8 @@ export type Problem = Schemas['Problem'];
 export type RunRef = Schemas['RunRef'];
 export type InputState = Schemas['InputState'];
 export type Sources = Schemas['Sources'];
-export type ApiListItem = Schemas['ApiListItem'];
+type ListResult = Schemas['ApiListItem'];
+export type ApiListItem = Omit<ListResult, ScopeKeys> & Partial<Pick<ListResult, ScopeKeys>>;
 export type ApiPriority = Schemas['ApiPriority'];
 export type PriorityGrade = NonNullable<ApiPriority['grade']>;
 export type PriorityStatus = ApiPriority['status'];
@@ -65,6 +73,7 @@ export type EdgeApi = Schemas['EdgeApi'];
 export type EdgeTable = Schemas['EdgeTable'];
 // A call found in code whose destination could not be decided. It has no edge.
 export type FlowUnresolved = Schemas['Unresolved'];
+export type UnresolvedDatabaseEvidence = Schemas['UnresolvedDbEvidence'];
 export type FlowLayer = Schemas['LayerIds'];
 export type TraceItem = Schemas['TraceItem'];
 export type ApiFacets = Schemas['ApiFacets'];
@@ -94,6 +103,8 @@ export type ExploreDirection = NonNullable<ExploreParams['direction']>;
 export type ApiSort = NonNullable<NonNullable<operations['list_apis_api_v1_apis_get']['parameters']['query']>['sort']>;
 export type SortKey = Exclude<ApiSort, `-${string}`>;
 
+export const ACCESS_SCOPES = ['public', 'partner', 'internal', 'unknown'] as const;
+same<(typeof ACCESS_SCOPES)[number], AccessScope>(true);
 export const API_STATUSES = ['documented', 'not_in_spec', 'shadow', 'unknown'] as const;
 export const SOURCES = ['code', 'spec', 'log'] as const;
 export const SOURCE_FILTERS = [...SOURCES, 'unknown'] as const satisfies readonly SourceFilter[];
@@ -101,7 +112,7 @@ export const AUTH_SUMMARIES = ['required', 'none', 'mismatch', 'unknown'] as con
 export const EXTERNALS = ['public', 'none', 'unknown'] as const;
 export const EXPOSURES = ['public', 'partner', 'internal', 'unknown'] as const satisfies readonly Exposure[];
 export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service'] as const;
-export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
+export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'access_scope', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
 export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4'] as const satisfies readonly PriorityGrade[];
 export const PRIORITY_STATUSES = ['evaluated', 'provisional', 'unassessed'] as const satisfies readonly PriorityStatus[];
 export const FLOW_NODE_TYPES = ['clients', 'service', 'database', 'external'] as const;
@@ -133,7 +144,7 @@ export interface Page<T> {
 export interface ApiPage extends Page<ApiListItem> {
   total: number;
 }
-same<ApiPage, Schemas['ApiPage']>(true);
+same<Page<ListResult> & Pick<ApiPage, 'total'>, Schemas['ApiPage']>(true);
 same<Page<ServiceItem>, Schemas['ServicePage']>(true);
 same<Page<TraceItem>, Schemas['TracePage']>(true);
 
@@ -149,6 +160,7 @@ export interface ApiListQuery {
   analysis_status?: import('./analysis').AnalysisState;
   source?: SourceFilter[];
   external?: External[];
+  access_scope?: AccessScope[];
   exposure?: Exposure[];
   auth?: AuthSummary[];
   usage?: UsageReason[];

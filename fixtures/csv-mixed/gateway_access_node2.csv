@@ -1,0 +1,5 @@
+time,app,app_type,upstream,client_ip,x_forwarded_for,method,uri,status,request_id
+2026-11-07T11:00:01+09:00,api-gateway,gateway,order:8080,10.0.1.2,198.51.100.20,GET,/orders/1002,200,req-0005
+2026-11-07T11:00:02+09:00,api-gateway,gateway,cart:8080,10.0.1.2,198.51.100.21,POST,/cart/items,500,req-0006
+2026-09-01T09:00:01+09:00,api-gateway,gateway,review,10.0.1.2,198.51.100.22,GET,/reviews/13,200,req-0901
+2026-11-07T11:30:00+09:00,api-gateway,gateway,order:8080,10.0.1.2,198.51.100.23,GET,/orders/1003,200,req-0007

@@ -1,0 +1,4 @@
+[
+  { "service": "order-service", "method": "GET", "path": "/orders/{orderId}", "direction": "response", "part": "body", "field_path": ["customer", "email"], "status_code": "200", "mime_type": "application/json", "labels": ["email"], "field_matched": true },
+  { "service": "payment-service", "method": "POST", "path": "/payments", "direction": "request", "part": "body", "field_path": ["card", "number"], "status_code": null, "mime_type": null, "labels": ["card_number"], "field_matched": true }
+]

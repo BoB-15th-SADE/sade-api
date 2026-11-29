@@ -15,6 +15,7 @@ export interface DrawnLine {
   external: boolean;
   externalGroup?: boolean;
   callsUnknown?: boolean;
+  unresolvedDatabase?: boolean;
 }
 
 export function drawnLines(view: FlowView): DrawnLine[] {
@@ -46,6 +47,7 @@ export function drawnLines(view: FlowView): DrawnLine[] {
       external: edges.some(e => isExternal(e.target)),
       externalGroup: edges.some(e => e.externalGroup),
       callsUnknown: edges.some(e => e.callsUnknown),
+      unresolvedDatabase: edges.some(e => e.unresolvedDatabase),
     });
   }
   return out.sort((x, y) => (x.id < y.id ? -1 : 1));

@@ -3,6 +3,7 @@ import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
 import { decodeApiRef, encodeApiRef } from '../api/client';
 import {
+  ACCESS_SCOPES,
   API_STATUSES,
   AUTH_SUMMARIES,
   EXTERNALS,
@@ -229,6 +230,8 @@ function compareBy(key: SortKey): (x: ApiDetail, y: ApiDetail) => number {
       return (x, y) => (x.base_urls[0]?.url ?? '').localeCompare(y.base_urls[0]?.url ?? '');
     case 'external':
       return (x, y) => rank(WATCH_FIRST.external, x.external) - rank(WATCH_FIRST.external, y.external);
+    case 'access_scope':
+      return (x, y) => rank(ACCESS_SCOPES, x.access_scope ?? 'unknown') - rank(ACCESS_SCOPES, y.access_scope ?? 'unknown');
     case 'auth':
       return (x, y) => rank(WATCH_FIRST.auth, x.access.auth_summary) - rank(WATCH_FIRST.auth, y.access.auth_summary);
     case 'status':
@@ -244,12 +247,16 @@ function compareBy(key: SortKey): (x: ApiDetail, y: ApiDetail) => number {
 // Rows that stay at the end whichever way the column is sorted.
 const lastAlways = (key: SortKey, a: ApiDetail) =>
   (key === 'priority' && !a.priority?.grade) ||
+  (key === 'access_scope' && (a.access_scope ?? 'unknown') === 'unknown') ||
   (key === 'base_url' && a.base_urls.length === 0) || (key === 'sensitive' && a.sensitive_state === 'not_analyzed');
 
 const rowKind = (a: ApiDetail) => (a.external_target ? 'external_target' : a.gateway_probe ? 'gateway_probe' : 'api');
 const hiddenCounts = () => Object.fromEntries(HIDDEN_KINDS.map(k => [k, HIDDEN_DETAILS.filter(a => rowKind(a) === k).length])) as StatusResponse['counts']['hidden'];
 
 function filterApis(url: URL): ApiDetail[] | Response {
+  const accessScope = list(url, 'access_scope');
+  if (accessScope.some(scope => !['public', 'internal', 'partner', 'unknown'].includes(scope)))
+    return problem(422, 'Validation error', 'Invalid access scope filter');
   const grades = list(url, 'priority_grade'), assessments = list(url, 'priority_status');
   if (grades.some(v => !(PRIORITY_GRADES as readonly string[]).includes(v)) || assessments.some(v => !(PRIORITY_STATUSES as readonly string[]).includes(v)))
     return problem(422, 'Validation error', 'Invalid priority filter');
@@ -292,6 +299,7 @@ function filterApis(url: URL): ApiDetail[] | Response {
       (!source.length || source.some(s => s === 'unknown' ? !SOURCES.some(k => a.sources[k]) : a.sources[s as keyof typeof a.sources])) &&
       (!external.length || external.includes(a.external)) &&
       (!exposure.length || exposure.includes(a.exposure ?? 'unknown')) &&
+      (!accessScope.length || accessScope.includes(a.access_scope ?? 'unknown')) &&
       (!auth.length || auth.includes(a.access.auth_summary)) &&
       (!usage.length || usage.includes(a.usage.reason)) &&
       (!label.length || a.sensitive_labels.some(l => label.includes(l))) &&
@@ -465,6 +473,10 @@ export const handlers = [
     const body: AssetOverview = run ? {
       state: 'ready', run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null },
       counts: statusBody(run).counts, assessment_score: mockCheckScore(), metric_history: [],
+      access_scope_counts: API_DETAILS.reduce((counts, api) => {
+        counts[api.access_scope ?? 'unknown'] += 1;
+        return counts;
+      }, { public: 0, partner: 0, internal: 0, unknown: 0 }),
       exposure_counts: {
         public: API_DETAILS.filter(a => a.exposure === 'public').length,
         partner: API_DETAILS.filter(a => a.exposure === 'partner').length,
@@ -484,7 +496,7 @@ export const handlers = [
       by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 },
       by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },
       hidden: { gateway_probe: 0, external_target: 0 },
-    }, source_counts: { code: 0, spec: 0, log: 0, unknown: 0 }, exposure_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, log_window: null };
+    }, source_counts: { code: 0, spec: 0, log: 0, unknown: 0 }, access_scope_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, exposure_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, log_window: null };
     return HttpResponse.json(body, { headers: run ? runHeaders(run.run_id) : {} });
   }),
   http.get(`${BASE}/flow/client-ips`, ({ request }) => {

@@ -678,6 +678,88 @@ export interface components {
       /** Status */
       status: string | null;
     };
+    /** ApiAccessScopeEvidence */
+    ApiAccessScopeEvidence: {
+      /**
+       * Disposition
+       * @enum {string}
+       */
+      disposition: "forward" | "blocked" | "local" | "overridden" | "unknown";
+      /** Environment */
+      environment: string | null;
+      /** Host */
+      host?: string | null;
+      /**
+       * Host Independent
+       * @default false
+       */
+      host_independent?: boolean;
+      /** Input Ref */
+      input_ref?: string | null;
+      location?: components["schemas"]["SourceLocation"] | null;
+      /** Pointer */
+      pointer?: string | null;
+      /** Reason */
+      reason: string;
+      /** Response From */
+      response_from?: ("app" | "gateway" | "unknown") | null;
+      /**
+       * Scope
+       * @enum {string}
+       */
+      scope: "public" | "partner" | "internal" | "unknown";
+      /**
+       * Selected
+       * @default false
+       */
+      selected?: boolean;
+      /**
+       * Source
+       * @enum {string}
+       */
+      source: "code" | "log";
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "confirmed" | "candidate" | "unresolved";
+      /** Status */
+      status?: number | null;
+    };
+    /** ApiAuthCheck */
+    ApiAuthCheck: {
+      /** File */
+      file: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "credential_read" | "credential_check" | "401" | "403";
+      /** Line */
+      line: number | null;
+    };
+    /** ApiAuthDeclaration */
+    ApiAuthDeclaration: {
+      /** Name */
+      name: string;
+      source: components["schemas"]["SourceLocation"];
+      /** Values */
+      values: string[];
+    };
+    /** ApiAuthEvidence */
+    ApiAuthEvidence: {
+      /** Checks */
+      checks: components["schemas"]["ApiAuthCheck"][];
+      /** Conditions */
+      conditions: string[];
+      /** Declarations */
+      declarations: components["schemas"]["ApiAuthDeclaration"][];
+      /**
+       * Mode
+       * @enum {string}
+       */
+      mode: "required" | "optional" | "anonymous" | "unknown";
+    };
     /** ApiCode */
     ApiCode: {
       /** Access */
@@ -714,10 +796,19 @@ export interface components {
     /** ApiDetail */
     ApiDetail: {
       access: components["schemas"]["Access"];
+      /**
+       * Access Scope
+       * @default unknown
+       * @enum {string}
+       */
+      access_scope: "public" | "partner" | "internal" | "unknown";
+      /** Access Scope Evidence */
+      access_scope_evidence: components["schemas"]["ApiAccessScopeEvidence"][];
       /** Api Key */
       api_key: string;
       /** Api Ref */
       api_ref: string;
+      auth_evidence: components["schemas"]["ApiAuthEvidence"] | null;
       /** Base Urls */
       base_urls: components["schemas"]["BaseUrl"][];
       code: components["schemas"]["ApiCode"] | null;
@@ -733,6 +824,11 @@ export interface components {
        * @enum {string}
        */
       external: "public" | "none" | "unknown";
+      /**
+       * External Access Unconfirmed
+       * @default true
+       */
+      external_access_unconfirmed: boolean;
       /** External Paths */
       external_paths: components["schemas"]["ExternalPath"][];
       /**
@@ -766,6 +862,8 @@ export interface components {
       priority: components["schemas"]["ApiPriority"];
       /** Reachable */
       reachable: boolean | null;
+      /** Response Evidence */
+      response_evidence: components["schemas"]["ApiResponseEvidence"][];
       /** Sensitive Analysis */
       sensitive_analysis: {
         [key: string]: components["schemas"]["SensitiveAnalysis"];
@@ -877,10 +975,19 @@ export interface components {
     /** ApiListItem */
     ApiListItem: {
       access: components["schemas"]["Access"];
+      /**
+       * Access Scope
+       * @default unknown
+       * @enum {string}
+       */
+      access_scope: "public" | "partner" | "internal" | "unknown";
+      /** Access Scope Evidence */
+      access_scope_evidence: components["schemas"]["ApiAccessScopeEvidence"][];
       /** Api Key */
       api_key: string;
       /** Api Ref */
       api_ref: string;
+      auth_evidence: components["schemas"]["ApiAuthEvidence"] | null;
       /** Base Urls */
       base_urls: components["schemas"]["BaseUrl"][];
       /**
@@ -893,6 +1000,11 @@ export interface components {
        * @enum {string}
        */
       external: "public" | "none" | "unknown";
+      /**
+       * External Access Unconfirmed
+       * @default true
+       */
+      external_access_unconfirmed: boolean;
       /**
        * External Target
        * @default false
@@ -977,6 +1089,39 @@ export interface components {
        * @enum {string}
        */
       status: "evaluated" | "provisional" | "unassessed";
+    };
+    /** ApiResponseEvidence */
+    ApiResponseEvidence: {
+      /**
+       * Basis
+       * @enum {string}
+       */
+      basis: "declared" | "conditional" | "handler";
+      /** Conditions */
+      conditions?: string[];
+      /** Responses */
+      responses: components["schemas"]["ApiResponseShape"][];
+      source: components["schemas"]["SourceLocation"];
+    };
+    /** ApiResponseHeader */
+    ApiResponseHeader: {
+      /** Name */
+      name: string;
+      /** Schema */
+      schema: {
+        [key: string]: unknown;
+      };
+    };
+    /** ApiResponseShape */
+    ApiResponseShape: {
+      /** Body */
+      body: {
+        [key: string]: unknown;
+      } | null;
+      /** Headers */
+      headers: components["schemas"]["ApiResponseHeader"][] | null;
+      /** Status Code */
+      status_code: string | null;
     };
     /** AppliedEngine */
     AppliedEngine: {
@@ -1109,6 +1254,7 @@ export interface components {
     };
     /** AssetOverview */
     AssetOverview: {
+      access_scope_counts: components["schemas"]["AssetExposureCounts"];
       assessment_score: components["schemas"]["AssessmentScore"];
       counts: components["schemas"]["Counts"];
       exposure_counts: components["schemas"]["AssetExposureCounts"];
@@ -1629,6 +1775,15 @@ export interface components {
       system: string | null;
       /** Tables */
       tables: components["schemas"]["DbTable"][] | null;
+    };
+    /** DbEntryOrigin */
+    DbEntryOrigin: {
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "startup" | "scheduled";
+      source: components["schemas"]["SourceLocation"];
     };
     /** DbTable */
     DbTable: {
@@ -4030,6 +4185,8 @@ export interface components {
     Unresolved: {
       /** Count */
       count: number;
+      /** Evidence */
+      evidence?: components["schemas"]["UnresolvedDbEvidence"][];
       /** From */
       from: string;
       /**
@@ -4037,6 +4194,30 @@ export interface components {
        * @enum {string}
        */
       kind: "http" | "route" | "database";
+    };
+    /** UnresolvedDbEvidence */
+    UnresolvedDbEvidence: {
+      /** Conditional Call */
+      conditional_call?: boolean | null;
+      /** Count */
+      count: number;
+      entry_origin?: components["schemas"]["DbEntryOrigin"] | null;
+      /** File */
+      file?: string | null;
+      /** Line */
+      line?: number | null;
+      /** Method */
+      method?: string | null;
+      /** Operation */
+      operation?: string | null;
+      /** Path */
+      path?: string | null;
+      /** Reason */
+      reason: string;
+      /** Scan Id */
+      scan_id?: string | null;
+      /** Tables */
+      tables: string[];
     };
     /** Usage */
     Usage: {
@@ -4672,7 +4853,7 @@ export interface operations {
         /** @description Result run to read. Default: latest completed run */
         run_id?: string | null;
         /** @description Column to sort by; a leading `-` reverses it. Missing values stay last */
-        sort?: "priority" | "-priority" | "path" | "-path" | "service" | "-service" | "base_url" | "-base_url" | "external" | "-external" | "sensitive" | "-sensitive" | "auth" | "-auth" | "status" | "-status" | "calls" | "-calls" | "last_seen" | "-last_seen";
+        sort?: "priority" | "-priority" | "path" | "-path" | "service" | "-service" | "base_url" | "-base_url" | "external" | "-external" | "access_scope" | "-access_scope" | "sensitive" | "-sensitive" | "auth" | "-auth" | "status" | "-status" | "calls" | "-calls" | "last_seen" | "-last_seen";
         limit?: number;
         cursor?: string | null;
         /** @description Rows to skip first, for page numbers. Not with `cursor` */
@@ -4696,6 +4877,8 @@ export interface operations {
         external?: string | null;
         /** @description Exposure seen in logs, comma separated */
         exposure?: string | null;
+        /** @description Verified access scopes, comma separated */
+        access_scope?: string | null;
         /** @description Reachable by gateway route or spec servers. APIs with null match neither */
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
@@ -4762,7 +4945,7 @@ export interface operations {
         /** @description Result run to read. Default: latest completed run */
         run_id?: string | null;
         /** @description Column to sort by; a leading `-` reverses it. Missing values stay last */
-        sort?: "priority" | "-priority" | "path" | "-path" | "service" | "-service" | "base_url" | "-base_url" | "external" | "-external" | "sensitive" | "-sensitive" | "auth" | "-auth" | "status" | "-status" | "calls" | "-calls" | "last_seen" | "-last_seen";
+        sort?: "priority" | "-priority" | "path" | "-path" | "service" | "-service" | "base_url" | "-base_url" | "external" | "-external" | "access_scope" | "-access_scope" | "sensitive" | "-sensitive" | "auth" | "-auth" | "status" | "-status" | "calls" | "-calls" | "last_seen" | "-last_seen";
         /** @description Words of the header and values, as on the screen */
         lang?: "en" | "ko";
         /** @description Minutes east of UTC for Last Seen, the viewer's time zone */
@@ -4788,6 +4971,8 @@ export interface operations {
         external?: string | null;
         /** @description Exposure seen in logs, comma separated */
         exposure?: string | null;
+        /** @description Verified access scopes, comma separated */
+        access_scope?: string | null;
         /** @description Reachable by gateway route or spec servers. APIs with null match neither */
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */

@@ -16,7 +16,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from sade_code_worker.scan.node.engine.node_eval import ArrV, Const, Ctx, ExtV, ObjV
+from sade_code_worker.scan.database_deployments import _host
+from sade_code_worker.scan.node.engine.node_eval import CallV, Const, Ctx, EnvDefault, ExtV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_index import line_of, text
 
 SCHEMES = {"postgres": "postgresql", "postgresql": "postgresql", "mysql": "mysql", "mariadb": "mariadb",
@@ -28,6 +29,15 @@ TYPEORM_TYPES = {"postgres": "postgresql", "mysql": "mysql", "mariadb": "mariadb
 KNEX_CLIENTS = {"pg": "postgresql", "postgres": "postgresql", "postgresql": "postgresql", "mysql": "mysql",
                 "mysql2": "mysql", "sqlite3": "sqlite", "better-sqlite3": "sqlite", "mssql": "sqlserver",
                 "oracledb": "oracle"}
+CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"),
+           "typeorm": ("typeorm", None), "@nestjs/typeorm": ("typeorm", None),
+           "sequelize": ("sequelize", None), "sequelize-typescript": ("sequelize", None),
+           "knex": ("knex", None), "pg": ("pg", "postgresql"), "mysql2": ("mysql2", "mysql"),
+           "mysql2/promise": ("mysql2", "mysql"), "mysql": ("mysql2", "mysql"),
+           "postgres": ("postgres", "postgresql"), "ioredis": ("redis", "redis"), "redis": ("redis", "redis")}
+CONNECTION_MODULES = frozenset(CLIENTS)
+CONSTRUCTORS = {"connect", "forRoot", "DataSource", "createConnection", "Sequelize", "knex", "Knex", "Pool",
+                "Client", "createPool", "initialize", "postgres", "sql", "Redis", "createClient"}
 
 
 @dataclass
@@ -36,6 +46,8 @@ class Database:
     node: dict | None            # code_flow database node, or None when the connection is not static
     evidence: dict
     problem: str | None = None
+    connection_id: str | None = None
+    partial: bool = False
 
 
 def _from_url(url: str, system: str | None = None) -> tuple[str | None, str | None, int | None, str | None]:
@@ -44,7 +56,10 @@ def _from_url(url: str, system: str | None = None) -> tuple[str | None, str | No
         port = parsed.port
     except ValueError:
         return system, None, None, None
-    scheme = SCHEMES.get(parsed.scheme.lower(), system)
+    scheme = SCHEMES.get(parsed.scheme.lower())
+    if scheme is None and system != "sqlite":
+        return system, None, None, None
+    scheme = scheme or system
     name = parsed.path.lstrip("/").split("?")[0] or None
     if scheme == "sqlite":
         return scheme, None, None, (parsed.path or url).split("/")[-1] or None
@@ -52,10 +67,14 @@ def _from_url(url: str, system: str | None = None) -> tuple[str | None, str | No
 
 
 def _node(system, host, port, name, evidence) -> dict | None:
+    host = host if _host(host) else None
+    name = name if isinstance(name, str) and re.fullmatch(r"[\w.-]{1,128}", name) else None
+    if isinstance(port, str) and re.fullmatch(r"[0-9]{1,5}", port):
+        port = int(port)
     if not host and not name:
         return None
     return {"kind": "database", "system": system, "name": name or None, "host": host or None,
-            "port": port if isinstance(port, int) and 1 <= port <= 65535 else None, "evidence": [evidence]}
+            "port": port if type(port) is int and 1 <= port <= 65535 else None, "evidence": [evidence]}
 
 
 class DatabaseFinder:
@@ -64,12 +83,12 @@ class DatabaseFinder:
 
     def _const(self, value):
         value = self.ev.deref(value) if value is not None else None
-        if isinstance(value, Const) and isinstance(value.value, (str, int)):
+        if isinstance(value, Const) and not isinstance(value, EnvDefault) and type(value.value) in (str, int):
             return value.value
         return None
 
     def _get(self, obj, key):
-        if isinstance(obj, ObjV) and key in obj.props:
+        if isinstance(obj, ObjV):
             return self._const(self.ev.obj_get(obj, key))
         return None
 
@@ -91,9 +110,13 @@ class DatabaseFinder:
                 node = stack.pop()
                 stack.extend(node.named_children)
                 if node.type in ("call_expression", "new_expression"):
-                    database = self._call(node, f)
-                    if database is not None:
-                        found.append(database)
+                    contexts = self.ev.connection_calls.get((f.rel, node.id), [])
+                    if len(contexts) > 32:
+                        contexts = []  # More invocation contexts than the bounded evaluator retains.
+                    candidates = [self._call(node, f, call.ctx, call.callee) for call in contexts] or [self._call(node, f)]
+                    for database in candidates:
+                        if database is not None and database not in found:
+                            found.append(database)
         return found
 
     def _prisma(self, path: str, content: str) -> list[Database]:
@@ -118,37 +141,57 @@ class DatabaseFinder:
         scheme, host, port, name = _from_url(value, system)
         return [Database("prisma", _node(scheme or system, host, port, name, evidence), evidence)]
 
-    def _call(self, node, f) -> Database | None:
+    def for_creator(self, creator, depth=0) -> Database | None:
+        if depth >= 12:
+            return None
+        if isinstance(creator, MemberV):
+            return self.for_creator(creator.base, depth+1)
+        if not isinstance(creator, CallV):
+            return None
+        callee = self.ev.deref(creator.callee)
+        if isinstance(callee, MemberV):
+            return self.for_creator(callee.base, depth+1)
+        if isinstance(callee, ExtV) and callee.module.startswith("drizzle-orm/"):
+            if callee.module == "drizzle-orm/pglite":
+                return Database("drizzle", None, {"file": creator.file.rel, "line": line_of(creator.node)},
+                                "Embedded PGlite destination is not a network database")
+            try:
+                client = self.ev.deref(self.ev.ev(creator.args[0], creator.ctx)) if creator.args else None
+                if isinstance(client, ObjV):
+                    client = self.ev.deref(self.ev.obj_get(client, "client"))
+            except Exception:
+                client = None
+            return self.for_creator(client, depth+1)
+        return self._call(creator.node, creator.file, creator.ctx, callee)
+
+    def _call(self, node, f, ctx=None, target=None) -> Database | None:
         fn = node.child_by_field_name("function") or node.child_by_field_name("constructor")
         if fn is None:
             return None
         callee = text(fn, f.src).replace(" ", "")
-        last = callee.rsplit(".", 1)[-1]
-        if last not in {"connect", "forRoot", "DataSource", "createConnection", "Sequelize", "knex", "Knex", "Pool",
-                        "Client", "createPool", "initialize", "postgres", "sql", "Redis", "createClient"}:
+        syntax_name = callee.rsplit(".", 1)[-1]
+        if target is None and syntax_name not in CONSTRUCTORS:
             return None
+        ctx = ctx or Ctx(f, {})
         try:
-            target = self.ev.deref(self.ev.ev(fn, Ctx(f, {})))
+            target = target if target is not None else self.ev.deref(self.ev.ev(fn, ctx))
         except Exception:
             return None
         module = target.module if isinstance(target, ExtV) else None
-        if module is None:
+        if module not in CLIENTS:
+            return None
+        last = target.path[-1] if target.path and target.path[-1] != "default" else syntax_name
+        if last not in CONSTRUCTORS and not (
+                module == "postgres" and tuple(target.path) in ((), ("default",))):
             return None
         args = self.ev.args_of(node)
         evidence = {"file": f.rel, "line": line_of(node)}
+        connection_id = f"{f.rel}:{line_of(node)}:{node.start_point.column + 1}"
         try:
-            first = self.ev.deref(self.ev.ev(args[0], Ctx(f, {}))) if args else None
+            first = self.ev.deref(self.ev.ev(args[0], ctx)) if args else None
         except Exception:
             first = None
-        library, system = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"),
-                           "typeorm": ("typeorm", None), "@nestjs/typeorm": ("typeorm", None),
-                           "sequelize": ("sequelize", None), "sequelize-typescript": ("sequelize", None),
-                           "knex": ("knex", None), "pg": ("pg", "postgresql"), "mysql2": ("mysql2", "mysql"),
-                           "mysql2/promise": ("mysql2", "mysql"), "mysql": ("mysql2", "mysql"),
-                           "postgres": ("postgres", "postgresql"), "ioredis": ("redis", "redis"),
-                           "redis": ("redis", "redis")}.get(module, (None, None))
-        if library is None:
-            return None
+        library, system = CLIENTS[module]
         if library == "mongoose" and last not in ("connect", "forRoot", "createConnection"):
             return None
         if library == "typeorm" and last not in ("forRoot", "DataSource", "createConnection"):
@@ -174,7 +217,7 @@ class DatabaseFinder:
                 system = SCHEMES.get(str(self._get(first, "dialect")), system)
         if library == "sequelize" and len(args) >= 3 and not url:
             try:
-                options = self.ev.deref(self.ev.ev(args[3], Ctx(f, {}))) if len(args) > 3 else None
+                options = self.ev.deref(self.ev.ev(args[3], ctx)) if len(args) > 3 else None
             except Exception:
                 options = None
             name = self._const(first)
@@ -182,7 +225,7 @@ class DatabaseFinder:
             system = SCHEMES.get(str(self._get(options, "dialect")), system) if isinstance(options, ObjV) else system
             node_value = _node(system, host, self._get(options, "port") if isinstance(options, ObjV) else None,
                                name, evidence)
-            return Database(library, node_value, evidence, None if node_value else "Sequelize connection is not static")
+            return Database(library, node_value, evidence, None if node_value else "Sequelize connection is not static", connection_id)
         if url:
             scheme, host, port, name = _from_url(str(url), system)
             node_value = _node(scheme or system, host, port, name, evidence)
@@ -191,6 +234,5 @@ class DatabaseFinder:
                                self._get(first, "database") or self._get(first, "dbName"), evidence)
         else:
             node_value = None
-        problem = None if node_value else (f"{callee}(…) at {f.rel}:{line_of(node)}: connection settings are not "
-                                           f"statically known")
-        return Database(library, node_value, evidence, problem)
+        problem = None if node_value else f"Connection settings are not statically known for {connection_id}"
+        return Database(library, node_value, evidence, problem, connection_id)

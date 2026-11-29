@@ -1,0 +1,1779 @@
+"""One test per mapping rule, on small inline inputs (mapping_rules.md chapter numbers in names)."""
+
+import pytest
+
+from sade_analysis_worker.mapping import MappingInputs, MappingRetryableError, SpecUpload, build_results
+
+
+def test_multiscan_service_collision_includes_nodes_without_apis():
+    def code(scan):
+        return MappingInputs('run', code_inventory={'scan': {'id': scan}, 'apis': []},
+            code_flow={'scan': {'id': scan}, 'nodes': {'gateway': {'kind': 'service', 'name': 'gateway'}}, 'edges': []})
+    with pytest.raises(ValueError, match='Ambiguous service ownership'):
+        build_results(MappingInputs('run', code_bundles=(code('scan-a'), code('scan-b'))))
+
+WINDOW = {"from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z"}
+NO_FIELDS = {"request": {"parameters": [], "body": {"state": "absent"}}, "responses": [{"status_code": "200", "headers": [], "body": {"state": "absent"}}]}
+
+
+def code_api(service, method, path, fields=None, access=()):
+    return {
+        "service": {"name": service},
+        "method": method,
+        "path": path,
+        "fields": fields or NO_FIELDS,
+        "code": {"file": "A.java", "line": 1, "handler": "A.h", "access": None if access is None else list(access)},
+    }
+
+
+def inventory(*apis, status="completed", issues=(), defs=None):
+    doc = {"schema_version": "1.0.0", "scan": {"id": "s1", "status": status, "issues": list(issues)}, "repo": {"name": "r", "commit": "c"}, "apis": list(apis)}
+    if defs:
+        doc["$defs"] = defs
+    return doc
+
+
+def log_api(service, method, template, calls=1, status_counts=None, **extra):
+    return {
+        "sade.service": service,
+        "http.request.method": method,
+        "sade.path_template": template,
+        "sade.calls": calls,
+        "sade.status_counts": status_counts or {"200": calls},
+        "sade.first_seen": "2026-11-01T01:00:00Z",
+        "sade.last_seen": "2026-11-01T02:00:00Z",
+        **extra,
+    }
+
+
+def logs(*apis):
+    return {"sade.window": WINDOW, "sade.apis": list(apis)}
+
+
+def spec(paths, **extra):
+    return {"openapi": "3.1.0", "info": {"title": "x", "version": "1"}, "paths": paths, **extra}
+
+
+def generated(service, servers=None, paths=None):
+    doc = {"openapi": "3.1.0", "info": {"title": service, "version": "s1"}, "paths": paths or {}}
+    if servers is not None:
+        doc["servers"] = [{"url": url} for url in servers]
+    return doc
+
+
+def run(count=None, **kwargs):
+    return build_results(MappingInputs(run_id="r", **kwargs), count)
+
+
+def apis(inventory_result):
+    return {api["sade.api_key"]: api for api in inventory_result["sade.apis"]}
+
+
+def test_code_provenance_stays_with_its_api():
+    payment = code_api("shop", "POST", "/payments")
+    payment["code"].update({
+        "owner_candidates": [{"handle": "@team/payments", "source_file": ".github/CODEOWNERS",
+                              "pattern": "/payments/", "line": 3}],
+        "first_change": {"author_login": "alice", "commit": "a" * 40, "at": "2024-01-01T00:00:00Z"},
+        "last_change": {"author_login": "bob", "commit": "b" * 40, "at": "2024-02-01T00:00:00Z"},
+    })
+    orders = code_api("shop", "GET", "/orders")
+    orders["code"].update({"owner_candidates": [], "first_change": None, "last_change": None})
+
+    result, _ = run(code_inventory=inventory(payment, orders))
+    mapped = apis(result)
+    payment_code = mapped["shop:POST:/payments"]["sade.code"]
+    assert payment_code["owner_candidates"] == payment["code"]["owner_candidates"]
+    assert payment_code["first_change"] == payment["code"]["first_change"]
+    assert payment_code["last_change"] == payment["code"]["last_change"]
+    assert mapped["shop:GET:/orders"]["sade.code"]["owner_candidates"] == []
+    assert mapped["shop:GET:/orders"]["sade.code"]["first_change"] is None
+    assert mapped["shop:GET:/orders"]["sade.code"]["last_change"] is None
+
+
+def test_log_query_names_mark_declared_and_log_only_fields_without_mismatch():
+    declared = {"request": {"parameters": [{"in": "query", "name": "page", "schema": {"type": "integer"}}],
+                            "body": {"state": "absent"}}, "responses": []}
+    inv, _ = run(code_inventory=inventory(code_api("shop", "GET", "/items", declared)),
+                 log_inventory=logs(log_api("shop", "GET", "/items",
+                                            **{"sade.query_parameters": ["page", "sort"]})))
+    api = apis(inv)["shop:GET:/items"]
+    fields = {f["name"]: f for f in api["sade.fields"]}
+    assert fields["page"]["in"] == {"code": True, "spec": False, "log": True}
+    assert fields["sort"]["in"] == {"code": False, "spec": False, "log": True}
+    assert fields["sort"]["type"] == "unknown"
+    assert api["sade.mismatch"] is None
+
+
+# ---- chapter 2: service names -------------------------------------------------------------------
+
+
+def test_2_alias_joins_services_and_code_name_wins():
+    inv, _ = run(
+        code_inventory=inventory(code_api("order-service", "GET", "/a")),
+        log_inventory=logs(log_api("order", "GET", "/a")),
+        settings={"service_aliases": [{"alias": "order", "service": "order-service"}]},
+    )
+    assert list(apis(inv)) == ["order-service:GET:/a"]
+    assert apis(inv)["order-service:GET:/a"]["sade.sources"] == {"code": True, "spec": False, "log": True}
+
+
+def test_2_no_guessing_without_alias():
+    inv, _ = run(code_inventory=inventory(code_api("order-service", "GET", "/a")), log_inventory=logs(log_api("Order-Service", "GET", "/a")))
+    assert sorted(apis(inv)) == ["Order-Service:GET:/a", "order-service:GET:/a"]
+
+
+def test_2_spec_name_used_when_no_code():
+    inv, _ = run(
+        spec_uploads=[SpecUpload("users", spec({"/u": {"get": {"responses": {"200": {"description": ""}}}}}))],
+        log_inventory=logs(log_api("user-svc", "GET", "/u")),
+        settings={"service_aliases": [{"alias": "user-svc", "service": "users"}]},
+    )
+    assert list(apis(inv)) == ["users:GET:/u"]
+
+
+# ---- chapter 3: API identity, context-path, attaching logs -------------------------------------
+
+
+def stats(calls, status_counts=None, first="2026-11-01T01:00:00Z", last="2026-11-01T02:00:00Z"):
+    return {"calls": calls, "status_counts": status_counts or {"200": calls}, "first_seen": first, "last_seen": last}
+
+
+def test_3_fixed_and_param_paths_are_split_by_exact_and_other():
+    def count(*, service, method, path_key, exact_paths, window):
+        assert (service, method, path_key, exact_paths, window) == ("s", "GET", "/reports/{}", ["/reports/2024"], WINDOW)
+        return {"exact": {"/reports/2024": stats(2)}, "other": stats(1, {"500": 1}, last="2026-11-01T09:00:00Z")}
+
+    inv, _ = run(
+        count,
+        code_inventory=inventory(code_api("s", "GET", "/reports/2024"), code_api("s", "GET", "/reports/{year}")),
+        log_inventory=logs(log_api("s", "GET", "/reports/{}", calls=3)),
+    )
+    found = apis(inv)
+    assert found["s:GET:/reports/2024"]["sade.usage"]["calls"] == 2
+    assert found["s:GET:/reports/{}"]["sade.usage"]["calls"] == 1
+    assert found["s:GET:/reports/{}"]["sade.usage"]["status_counts"] == {"500": 1}
+    assert found["s:GET:/reports/{}"]["sade.usage"]["last_seen"] == "2026-11-01T09:00:00Z"
+
+
+def test_3_remainder_without_param_api_becomes_log_only():
+    def count(*, exact_paths, **_):
+        assert exact_paths == ["/reports/2023", "/reports/2024"]
+        return {"exact": {"/reports/2024": stats(2)}, "other": stats(1)}
+
+    inv, _ = run(
+        count,
+        code_inventory=inventory(code_api("s", "GET", "/reports/2024"), code_api("s", "GET", "/reports/2023")),
+        log_inventory=logs(log_api("s", "GET", "/reports/{}", calls=3)),
+    )
+    found = apis(inv)
+    assert found["s:GET:/reports/2024"]["sade.usage"]["calls"] == 2
+    assert found["s:GET:/reports/2023"]["sade.usage"]["calls"] == 0
+    assert found["s:GET:/reports/{}"]["sade.sources"] == {"code": False, "spec": False, "log": True}
+    assert found["s:GET:/reports/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_3_exact_paths_are_sent_in_log_shape_before_gateway_rewrite():
+    def count(*, service, path_key, exact_paths, **_):
+        assert (service, path_key, exact_paths) == ("s", "/api/users/{}", ["/api/users/0"])
+        return {"exact": {"/api/users/0": stats(3)}, "other": stats(7)}
+
+    inv, _ = run(
+        count,
+        code_inventory=inventory(code_api("s", "GET", "/users/0"), code_api("s", "GET", "/users/{id}"), code_api("s", "GET", "/users/me")),
+        log_inventory=logs(log_api("s", "GET", "/api/users/{}", calls=10), log_api("s", "GET", "/api/users/me", calls=4)),
+        settings={"gateway_rules": [{"prefix": "/api/users", "service": "s", "rewrite_to": "/users"}]},
+    )
+    found = apis(inv)
+    assert [found[k]["sade.usage"]["calls"] for k in ("s:GET:/users/0", "s:GET:/users/{}", "s:GET:/users/me")] == [3, 7, 4]
+
+
+def test_3_count_failure_stops_mapping():
+    def count(**_):
+        raise TimeoutError("clickhouse")
+
+    with pytest.raises(MappingRetryableError):
+        run(count, code_inventory=inventory(code_api("s", "GET", "/r/1"), code_api("s", "GET", "/r/{n}")), log_inventory=logs(log_api("s", "GET", "/r/{}")))
+
+
+def test_3_trailing_slash_is_one_api():
+    inv, _ = run(
+        code_inventory=inventory(code_api("order", "GET", "/api/orders"), code_api("order", "POST", "/api/carts/")),
+        spec_uploads=[SpecUpload("order", spec({"/api/carts": {"post": {}}}), None)],
+        log_inventory=logs(log_api("order", "GET", "/api/orders/", calls=3), log_api("order", "GET", "/api/orders", calls=2)),
+    )
+    found = apis(inv)
+    assert set(found) == {"order:GET:/api/orders", "order:POST:/api/carts"}
+    orders = found["order:GET:/api/orders"]
+    assert orders["sade.sources"] == {"code": True, "spec": False, "log": True}
+    assert orders["sade.usage"]["calls"] == 5
+    assert orders["sade.path_template"] == "/api/orders"
+    carts = found["order:POST:/api/carts"]
+    assert carts["sade.sources"] == {"code": True, "spec": True, "log": False}
+    assert carts["sade.path_template"] == "/api/carts/"  # the template keeps the code's own spelling
+
+
+def test_3_log_only_trailing_slash_is_one_api_and_root_stays():
+    inv, _ = run(log_inventory=logs(log_api("order", "GET", "/x/", calls=1), log_api("order", "GET", "/x", calls=4), log_api("order", "GET", "/")))
+    found = apis(inv)
+    assert set(found) == {"order:GET:/x", "order:GET:/"}
+    assert found["order:GET:/x"]["sade.usage"]["calls"] == 5
+
+
+def test_3_trailing_slash_rows_are_split_once():
+    asked = []
+
+    def count(**kwargs):
+        asked.append(kwargs)
+        return {"exact": {"/reports/2024": {"calls": 4, "status_counts": {"200": 4}, "first_seen": "2026-11-01T01:00:00Z", "last_seen": "2026-11-01T02:00:00Z"}},
+                "other": {"calls": 3, "status_counts": {"200": 3}, "first_seen": "2026-11-01T01:00:00Z", "last_seen": "2026-11-01T02:00:00Z"}}
+
+    inv, _ = run(
+        count,
+        code_inventory=inventory(code_api("order", "GET", "/reports/2024"), code_api("order", "GET", "/reports/{year}")),
+        log_inventory=logs(log_api("order", "GET", "/reports/{id}", calls=5), log_api("order", "GET", "/reports/{id}/", calls=2)),
+    )
+    assert [(c["path_key"], c["exact_paths"]) for c in asked] == [("/reports/{}", ["/reports/2024"])]
+    found = apis(inv)
+    assert found["order:GET:/reports/2024"]["sade.usage"]["calls"] == 4
+    assert found["order:GET:/reports/{}"]["sade.usage"]["calls"] == 3
+
+
+def test_3_case_counts_by_default():
+    inv, _ = run(
+        code_inventory=inventory(code_api("order", "GET", "/api/Orders")),
+        log_inventory=logs(log_api("order", "GET", "/api/orders")),
+    )
+    assert set(apis(inv)) == {"order:GET:/api/Orders", "order:GET:/api/orders"}
+
+
+@pytest.mark.parametrize("setting", ["order", "pay, order", "*"])
+def test_3_case_is_ignored_for_services_named_in_the_environment(monkeypatch, setting):
+    monkeypatch.setenv("SADE_PATH_CASE_INSENSITIVE_SERVICES", setting)
+    inv, _ = run(
+        code_inventory=inventory(code_api("order", "GET", "/api/Orders/{id}"), code_api("other", "GET", "/A")),
+        spec_uploads=[SpecUpload("order", spec({"/API/orders/{orderId}": {"get": {}}}), None)],
+        log_inventory=logs(log_api("order", "GET", "/api/orders/{id}", calls=2), log_api("order", "GET", "/api/ORDERS/{id}", calls=1),
+                           log_api("other", "GET", "/a")),
+    )
+    found = apis(inv)
+    order = found["order:GET:/api/Orders/{}"]  # the code's spelling names the API
+    assert order["sade.sources"] == {"code": True, "spec": True, "log": True}
+    assert order["sade.usage"]["calls"] == 3
+    assert [key for key in found if key.startswith("order:")] == ["order:GET:/api/Orders/{}"]
+    assert ("other:GET:/a" in found) == (setting != "*")  # a service that is not named still compares case
+
+
+def test_3_single_match_needs_no_count_call():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/r/{n}")), log_inventory=logs(log_api("s", "GET", "/r/42")))
+    assert apis(inv)["s:GET:/r/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_3_plain_log_value_joins_the_declared_param():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/products/{slug}")),
+        log_inventory=logs(log_api("s", "GET", "/products/iphone-15", calls=2), log_api("s", "GET", "/products/galaxy", calls=3)),
+    )
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/products/{}"]
+    assert found["s:GET:/products/{}"]["sade.sources"] == {"code": True, "spec": False, "log": True}
+    assert found["s:GET:/products/{}"]["sade.usage"]["calls"] == 5
+
+
+def test_3_fixed_path_wins_over_param_for_a_plain_log_value():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/products/new"), code_api("s", "GET", "/products/{slug}")),
+        log_inventory=logs(log_api("s", "GET", "/products/new", calls=4), log_api("s", "GET", "/products/iphone-15", calls=1)),
+    )  # no count function: nothing has to be split by exact path
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/products/new", "s:GET:/products/{}"]
+    assert found["s:GET:/products/new"]["sade.usage"]["calls"] == 4
+    assert found["s:GET:/products/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_3_closest_declared_path_takes_a_plain_log_value():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/{a}/{b}"), code_api("s", "GET", "/shop/{b}"), code_api("s", "GET", "/{a}/detail"),
+                                 code_api("s", "*", "/shop/iphone")),
+        log_inventory=logs(log_api("s", "GET", "/shop/galaxy"), log_api("s", "GET", "/brand/detail"), log_api("s", "GET", "/shop/detail"),
+                           log_api("s", "GET", "/x/y"), log_api("s", "GET", "/shop/iphone"), log_api("s", "POST", "/shop/galaxy")),
+    )
+    calls = {key: api["sade.usage"]["calls"] for key, api in apis(inv).items()}
+    assert calls == {
+        "s:*:/shop/iphone": 1,  # a fixed path of any method before a parameter of the same method
+        "s:GET:/shop/{}": 2,  # /shop/galaxy, and /shop/detail: the fixed segment further left wins
+        "s:GET:/{}/detail": 1,
+        "s:GET:/{}/{}": 0,  # no fixed segment: never takes a plain value (11-11)
+        "s:GET:/x/y": 1,
+        "s:POST:/shop/galaxy": 1,  # another method: stays log-only
+    }
+
+
+def test_3_param_only_path_does_not_take_a_plain_log_value():
+    # A route of only {param}s would swallow probes; they stay log-only and show as Shadow (11-11).
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/{slug}")),
+        log_inventory=logs(log_api("s", "GET", "/admin", calls=2), log_api("s", "GET", "/actuator", calls=1)),
+    )
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/actuator", "s:GET:/admin", "s:GET:/{}"]
+    assert found["s:GET:/admin"]["sade.status"] == "shadow" and found["s:GET:/admin"]["sade.usage"]["calls"] == 2
+    assert found["s:GET:/{}"]["sade.sources"]["log"] is False
+
+
+def test_3_two_params_only_path_does_not_take_plain_log_values():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/{a}/{b}")), log_inventory=logs(log_api("s", "GET", "/x/y")))
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/x/y", "s:GET:/{}/{}"]
+    assert found["s:GET:/x/y"]["sade.status"] == "shadow"
+
+
+def test_3_param_only_path_still_takes_an_id_shaped_log_value():
+    # The 11-06 rule is unchanged: log analysis already wrote an ID-looking value as {}, which meets any {}.
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/{slug}")), log_inventory=logs(log_api("s", "GET", "/{id}", calls=3)))
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/{}"] and found["s:GET:/{}"]["sade.usage"]["calls"] == 3
+
+
+def test_3_gateway_rewrite_to_a_fixed_path_wins_over_a_param_on_the_path_as_seen():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/{a}/{b}/{c}"), code_api("s", "GET", "/orders/list")),
+        log_inventory=logs(log_api("s", "GET", "/api/orders/list")),
+        settings={"gateway_rules": [{"prefix": "/api/", "service": "s", "rewrite_to": "/"}]},
+    )
+    assert apis(inv)["s:GET:/orders/list"]["sade.usage"]["calls"] == 1
+
+
+def test_3_param_takes_one_segment_unless_the_environment_says_rest(monkeypatch):
+    inputs = dict(code_inventory=inventory(code_api("s", "GET", "/files/{name}")), log_inventory=logs(log_api("s", "GET", "/files/a/b")))
+    assert sorted(apis(run(**inputs)[0])) == ["s:GET:/files/a/b", "s:GET:/files/{}"]
+    monkeypatch.setenv("SADE_PATH_LAST_PARAM_MATCHES_REST", "true")
+    found = apis(run(**inputs)[0])
+    assert sorted(found) == ["s:GET:/files/{}"] and found["s:GET:/files/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_3_log_id_tokens_match_declared_fixed_segment_or_param():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/orders/507f1f77bcf86cd799439011"), code_api("s", "GET", "/carts/{cartId}")),
+        log_inventory=logs(log_api("s", "GET", "/orders/507f1f77bcf86cd799439011", calls=2), log_api("s", "GET", "/carts/abcDEF_ghiJKL-mnoPQR_stu1", calls=3)),
+    )
+    found = apis(inv)
+    assert found["s:GET:/orders/507f1f77bcf86cd799439011"]["sade.usage"]["calls"] == 2
+    assert found["s:GET:/carts/{}"]["sade.usage"]["calls"] == 3
+    assert len(found) == 2
+
+
+def test_3_null_method_or_path_is_skipped():
+    inv, _ = run(code_inventory=inventory(code_api("s", None, "/a"), code_api("s", "GET", None)))
+    assert inv["sade.apis"] == []
+
+
+def test_3_star_method_takes_only_calls_without_exact_method():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "*", "/any"), code_api("s", "GET", "/any")),
+        log_inventory=logs(log_api("s", "GET", "/any", calls=2), log_api("s", "POST", "/any", calls=5)),
+    )
+    found = apis(inv)
+    assert found["s:GET:/any"]["sade.usage"]["calls"] == 2
+    assert found["s:*:/any"]["sade.usage"]["calls"] == 5
+    assert found["s:*:/any"]["http.request.method"] == "*"
+
+
+def test_3_context_path_from_servers_matching_logs():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/orders")),
+        generated_specs=[generated("s", ["http://h:8080/api", "https://h/shop/"])],
+        log_inventory=logs(log_api("s", "GET", "/shop/orders")),
+    )
+    api = apis(inv)["s:GET:/shop/orders"]
+    assert api["sade.path_template"] == "/shop/orders" and api["sade.usage"]["calls"] == 1
+
+
+def test_3_context_path_first_server_without_logs_and_none_without_servers():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/o"), code_api("t", "GET", "/o")), generated_specs=[generated("s", ["http://h/api", "http://h/shop"]), generated("t")])
+    assert sorted(apis(inv)) == ["s:GET:/api/o", "t:GET:/o"]
+
+
+def test_3_customer_spec_gets_its_own_servers_path():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/orders")),
+        generated_specs=[generated("s", ["http://h:8080/shop"])],
+        spec_uploads=[SpecUpload("s", spec({"/orders": {"get": {"responses": {}}}}, servers=[{"url": "https://api.example.com/shop"}]))],
+    )
+    api = apis(inv)["s:GET:/shop/orders"]
+    assert api["sade.sources"] == {"code": True, "spec": True, "log": False} and api["sade.status"] == "documented"
+
+
+def test_3_settings_context_path_beats_spec_servers():
+    inv, _ = run(
+        spec_uploads=[SpecUpload("s", spec({"/o": {"get": {"responses": {}}}}, servers=[{"url": "https://h/v9"}]))],
+        settings={"context_paths": [{"service": "s", "path": "/ctx/"}]},
+    )
+    assert list(apis(inv)) == ["s:GET:/ctx/o"] and apis(inv)["s:GET:/ctx/o"]["sade.path_template"] == "/ctx/o"
+
+
+def test_3_settings_context_path_is_used():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/o")), settings={"context_paths": [{"service": "s", "path": "/ctx"}]})
+    assert list(apis(inv)) == ["s:GET:/ctx/o"]
+
+
+# ---- chapter 4: rewriting gateway log paths ----------------------------------------------------
+
+
+def route_flow(rewrite, match=None):
+    return {
+        "scan": {"id": "s1"},
+        "nodes": {"gw": {"kind": "service", "name": "gw"}, "svc": {"kind": "service", "name": "s"}},
+        "edges": [
+            {
+                "from": "gw", "to": "svc", "kind": "route", "resolution": "resolved",
+                "route": {"match": match or {"kind": "prefix", "path": "/front/", "methods": ["GET"]}, "rewrite": rewrite, "payload_passthrough": True},
+            }
+        ],
+    }
+
+
+def test_4_route_rewrite_replace_prefix():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/items/{id}")),
+        code_flow=route_flow({"kind": "replace_prefix", "from": "/front", "to": ""}),
+        log_inventory=logs(log_api("s", "GET", "/front/items/7")),
+    )
+    assert apis(inv)["s:GET:/items/{}"]["sade.usage"]["calls"] == 1
+
+
+def test_4_route_method_filter_and_null_rewrite():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "POST", "/items")),
+        code_flow=route_flow({"kind": "replace_prefix", "from": "/front", "to": ""}),
+        log_inventory=logs(log_api("s", "POST", "/front/items")),
+    )
+    assert "s:POST:/front/items" in apis(inv)  # route allows GET only
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/items")), code_flow=route_flow(None), log_inventory=logs(log_api("s", "GET", "/front/items")))
+    assert "s:GET:/front/items" in apis(inv)
+
+
+def test_4_set_path_and_template_match():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/health")),
+        code_flow=route_flow({"kind": "set_path", "path": "/health"}, {"kind": "template", "path": "/ping/{x}", "methods": ["*"]}),
+        log_inventory=logs(log_api("s", "GET", "/ping/abc")),
+    )
+    assert apis(inv)["s:GET:/health"]["sade.usage"]["calls"] == 1
+
+
+def test_4_settings_rule_beats_route_rule():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/v2/items"), code_api("s", "GET", "/items")),
+        code_flow=route_flow({"kind": "replace_prefix", "from": "/front", "to": ""}),
+        log_inventory=logs(log_api("s", "GET", "/front/items")),
+        settings={"gateway_rules": [{"prefix": "/front", "service": "s", "rewrite_to": "/v2"}]},
+    )
+    assert apis(inv)["s:GET:/v2/items"]["sade.usage"]["calls"] == 1
+    assert apis(inv)["s:GET:/items"]["sade.usage"]["calls"] == 0
+
+
+def test_4_no_rewrite_when_path_already_matches():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/front/items"), code_api("s", "GET", "/items")),
+        code_flow=route_flow({"kind": "replace_prefix", "from": "/front", "to": ""}),
+        log_inventory=logs(log_api("s", "GET", "/front/items")),
+    )
+    assert apis(inv)["s:GET:/front/items"]["sade.usage"]["calls"] == 1
+
+
+# ---- chapter 4: rows a gateway or BFF recorded go to the owner service (11-11, #155) ---------------
+
+
+def calls_flow(*pairs):
+    """log_flow with service-to-service calls (source, target, count)."""
+    return {"sade.services": [], "sade.calls": [{"from": s, "to": t, "to_type": "service", "count": c} for s, t, c in pairs]}
+
+
+def test_4_bff_row_joins_owner_by_route_from_bff():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/items")),
+        code_flow=route_flow({"kind": "replace_prefix", "from": "/front", "to": ""}),
+        log_inventory=logs(log_api("gw", "GET", "/front/items", calls=4,
+                                   **{"sade.api_key": "gw:GET:/front/items"})),
+    )
+    found = apis(inv)
+    assert sorted(found) == ["s:GET:/items"]  # no gw:GET:/front/items row
+    assert found["s:GET:/items"]["sade.usage"]["calls"] == 4
+    assert found["s:GET:/items"]["sade.source_log_keys"] == ["gw:GET:/front/items"]
+    assert found["s:GET:/items"]["sade.log_via"] == [{"service": "gw", "calls": 4, "matched_by": "route"}]
+    assert {"path": "/front/items", "from": "log", "configured_by": "code_route"} in found["s:GET:/items"]["sade.external_paths"]
+
+
+def test_4_gateway_row_joins_owner_by_settings_rule():
+    inv, _ = run(
+        code_inventory=inventory(code_api("cart", "POST", "/items")),
+        log_inventory=logs(log_api("gateway", "POST", "/cart/items", calls=3)),
+        settings={"gateway_rules": [{"prefix": "/cart/", "service": "cart", "rewrite_to": "/"}]},
+    )
+    found = apis(inv)
+    assert sorted(found) == ["cart:POST:/items"]
+    assert found["cart:POST:/items"]["sade.usage"]["calls"] == 3
+    assert found["cart:POST:/items"]["sade.log_via"] == [{"service": "gateway", "calls": 3, "matched_by": "settings"}]
+
+
+def test_4_bff_row_joins_the_one_called_owner_with_same_path():
+    path = "/product/storefront/products/featured"
+    inv, _ = run(
+        code_inventory=inventory(code_api("product", "GET", path)),
+        log_inventory=logs(log_api("storefront-bff", "GET", path, calls=55)),
+        log_flow=calls_flow(("storefront-bff", "product", 55)),
+    )
+    found = apis(inv)
+    assert sorted(found) == [f"product:GET:{path}"]  # the BFF row no longer shows as its own (Shadow) API
+    owner = found[f"product:GET:{path}"]
+    assert owner["sade.usage"]["calls"] == 55 and owner["sade.sources"]["log"] is True  # was 0, code only
+    assert owner["sade.log_via"] == [{"service": "storefront-bff", "calls": 55, "matched_by": "same_path_and_call"}]
+    assert owner["sade.external_paths"] == []  # same path: nothing was rewritten
+
+
+def test_4_owner_own_log_count_is_not_doubled():
+    path = "/customer/backoffice/customers"
+    inv, _ = run(
+        code_inventory=inventory(code_api("customer", "GET", path)),
+        log_inventory=logs(log_api("customer", "GET", path, calls=12), log_api("backoffice-bff", "GET", path, calls=12)),
+        log_flow=calls_flow(("backoffice-bff", "customer", 12)),
+    )
+    owner = apis(inv)[f"customer:GET:{path}"]
+    assert sorted(apis(inv)) == [f"customer:GET:{path}"]
+    assert owner["sade.usage"]["calls"] == 12  # the service's own log, not 12 + 12
+    assert owner["sade.log_via"] == [{"service": "backoffice-bff", "calls": 12, "matched_by": "same_path_and_call"}]
+
+
+def test_4_two_hops_count_the_busiest_passing_service_once():
+    # gateway -> storefront-bff -> product: the same requests are in both their logs, so the owner takes the busiest
+    # passing service (with its statuses and times), not the sum; log_via keeps both
+    path = "/product/storefront/products/featured"
+    inv, _ = run(
+        code_inventory=inventory(code_api("product", "GET", path)),
+        log_inventory=logs(log_api("gateway", "GET", path, calls=1, status_counts={"500": 1}),
+                           log_api("storefront-bff", "GET", path, calls=55)),
+        log_flow=calls_flow(("gateway", "storefront-bff", 56), ("gateway", "product", 1), ("storefront-bff", "product", 55)),
+    )
+    owner = apis(inv)[f"product:GET:{path}"]
+    assert sorted(apis(inv)) == [f"product:GET:{path}"]
+    assert owner["sade.usage"]["calls"] == 55 and owner["sade.usage"]["status_counts"] == {"200": 55}
+    assert owner["sade.log_via"] == [
+        {"service": "gateway", "calls": 1, "matched_by": "same_path_and_call"},
+        {"service": "storefront-bff", "calls": 55, "matched_by": "same_path_and_call"},
+    ]
+
+
+def test_4_same_path_in_two_called_services_stays():
+    inv, _ = run(
+        code_inventory=inventory(code_api("a", "GET", "/health"), code_api("b", "GET", "/health")),
+        log_inventory=logs(log_api("bff", "GET", "/health", calls=2)),
+        log_flow=calls_flow(("bff", "a", 1), ("bff", "b", 1)),
+    )
+    found = apis(inv)
+    assert found["bff:GET:/health"]["sade.usage"]["calls"] == 2
+    assert found["a:GET:/health"]["sade.usage"]["calls"] == 0 and found["b:GET:/health"]["sade.usage"]["calls"] == 0
+
+
+def test_4_not_called_service_or_bff_own_api_stays():
+    path = "/product/storefront/products/featured"
+    # the BFF never called product in logs: no evidence that it passed the request on
+    inv, _ = run(code_inventory=inventory(code_api("product", "GET", path)), log_inventory=logs(log_api("storefront-bff", "GET", path, calls=5)))
+    assert apis(inv)[f"storefront-bff:GET:{path}"]["sade.usage"]["calls"] == 5
+    # the BFF declares the same path itself: its own API is found first
+    inv, _ = run(
+        code_inventory=inventory(code_api("product", "GET", path), code_api("storefront-bff", "GET", path)),
+        log_inventory=logs(log_api("storefront-bff", "GET", path, calls=5)),
+        log_flow=calls_flow(("storefront-bff", "product", 5)),
+    )
+    found = apis(inv)
+    assert found[f"storefront-bff:GET:{path}"]["sade.usage"]["calls"] == 5
+    assert found[f"product:GET:{path}"]["sade.usage"]["calls"] == 0 and found[f"product:GET:{path}"]["sade.log_via"] == []
+
+
+def test_4_same_path_forwarding_uses_fixed_comparison_only():
+    # #110 lets a declared {} take a plain value inside one service; across services that is not evidence enough
+    inv, _ = run(
+        code_inventory=inventory(code_api("product", "GET", "/products/{slug}")),
+        log_inventory=logs(log_api("bff", "GET", "/products/iphone-15")),
+        log_flow=calls_flow(("bff", "product", 1)),
+    )
+    assert apis(inv)["bff:GET:/products/iphone-15"]["sade.usage"]["calls"] == 1
+
+
+# ---- chapters 5 and 7: fields and mismatch -----------------------------------------------------
+
+
+def body_fields(schema, media):
+    return {"request": {"parameters": [], "body": {"content": [{"media_type": media, "schema": schema}]}}, "responses": [{"status_code": "200", "headers": [], "body": {"state": "absent"}}]}
+
+
+def spec_with_body(content):
+    return spec({"/p": {"post": {"requestBody": {"content": content}, "responses": {"200": {"description": ""}}}}})
+
+
+OBJ_A = {"type": "object", "properties": {"a": {"type": "string"}}}
+
+
+def test_5_null_mime_merges_with_single_other_mime():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "POST", "/p", body_fields(OBJ_A, None))),
+        spec_uploads=[SpecUpload("s", spec_with_body({"application/json": {"schema": OBJ_A}}))],
+    )
+    api = apis(inv)["s:POST:/p"]
+    assert [(f["name"], f["mime_type"], f["in"]["code"], f["in"]["spec"]) for f in api["sade.fields"]] == [("a", "application/json", True, True)]
+    assert api["sade.mismatch"] == []
+
+
+def test_5_null_mime_stays_apart_when_other_side_has_two():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "POST", "/p", body_fields(OBJ_A, None))),
+        spec_uploads=[SpecUpload("s", spec_with_body({"application/json": {"schema": OBJ_A}, "application/xml": {"schema": OBJ_A}}))],
+    )
+    api = apis(inv)["s:POST:/p"]
+    assert [(f["mime_type"], f["in"]["code"], f["in"]["spec"]) for f in api["sade.fields"]] == [(None, True, False), ("application/json", False, True), ("application/xml", False, True)]
+    assert [(m["mime_type"], m["kind"]) for m in api["sade.mismatch"]] == [(None, "not_in_spec"), ("application/json", "not_in_code"), ("application/xml", "not_in_code")]
+
+
+def test_5_type_differs_uses_code_type():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "POST", "/p", body_fields({"type": "object", "properties": {"a": {"type": "integer"}}}, "application/json"))),
+        spec_uploads=[SpecUpload("s", spec_with_body({"application/json": {"schema": OBJ_A}}))],
+    )
+    api = apis(inv)["s:POST:/p"]
+    assert api["sade.fields"][0]["type"] == "int"
+    assert api["sade.mismatch"] == [
+        {"direction": "request", "part": "body", "name": "a", "field_path": ["a"], "status_code": None, "mime_type": "application/json", "kind": "type_differs"}
+    ]
+
+
+def test_7_mismatch_null_when_not_compared():
+    unresolved = {"request": {"parameters": None, "body": {"state": "absent"}}, "responses": []}
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/a"), code_api("s", "GET", "/b", unresolved)), spec_uploads=[SpecUpload("s", spec({"/b": {"get": {"responses": {"200": {"description": ""}}}}}))])
+    assert apis(inv)["s:GET:/a"]["sade.mismatch"] is None  # code only
+    assert apis(inv)["s:GET:/b"]["sade.mismatch"] is None  # code fields unresolved
+
+
+def test_1_partial_scan_issue_skips_mismatch_only():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "POST", "/p", body_fields(OBJ_A, "application/json")), status="partial", issues=[{"code": "x", "at": "/apis/0/fields", "detail": ""}]),
+        spec_uploads=[SpecUpload("s", spec_with_body({"application/json": {"schema": {"type": "object"}}}))],
+    )
+    api = apis(inv)["s:POST:/p"]
+    assert api["sade.mismatch"] is None
+    assert api["sade.sources"]["code"] and api["sade.fields"]
+
+
+# ---- chapter 6: sensitive ----------------------------------------------------------------------
+
+
+def test_6_labels_follow_field_key_not_shared_type():
+    defs = {"User": {"type": "object", "properties": {"email": {"type": "string"}}}}
+    fields = {
+        "request": {"parameters": [], "body": {"content": [{"media_type": "application/json", "schema": {"$ref": "#/$defs/User"}}]}},
+        "responses": [{"status_code": "200", "headers": [], "body": {"content": [{"media_type": "application/json", "schema": {"$ref": "#/$defs/User"}}]}}],
+    }
+    item = {"service": "s", "method": "POST", "path": "/u", "direction": "request", "part": "body", "field_path": ["email"], "status_code": None, "mime_type": "application/json", "labels": ["email"], "field_matched": True}
+    inv, _ = run(code_inventory=inventory(code_api("s", "POST", "/u", fields), defs=defs), code_sensitive=[item])
+    api = apis(inv)["s:POST:/u"]
+    by_direction = {f["direction"]: f for f in api["sade.fields"]}
+    assert by_direction["request"]["sensitive"] == {"labels": ["email"], "field_matched": True, "value_matched": False}
+    assert by_direction["request"]["sensitive_from"] == {"code": True, "spec": False, "log": False}
+    assert by_direction["response"]["sensitive"]["labels"] == []
+    assert api["sade.sensitive_labels"] == ["email"] and api["sade.sensitive_state"] == "analyzed"
+
+
+def test_6_sensitive_states():
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/code")),
+        log_inventory=logs(log_api("s", "GET", "/plain"), log_api("s", "GET", "/labelled", **{"sade.sensitive_labels": {"phone": 3}})),
+    )
+    found = apis(inv)
+    assert found["s:GET:/code"]["sade.sensitive_state"] == "not_analyzed"
+    assert found["s:GET:/plain"]["sade.sensitive_state"] == "value_unavailable"
+    assert found["s:GET:/labelled"]["sade.sensitive_state"] == "analyzed"
+    assert found["s:GET:/labelled"]["sade.sensitive_labels"] == ["phone"]
+
+
+# ---- chapter 7: auth ---------------------------------------------------------------------------
+
+
+def test_7_auth_from_code_and_spec():
+    access = [{"name": "Secured", "arguments": [], "source": {"file": None, "line": None}}]
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/a", access=access), code_api("s", "GET", "/b", access=None), code_api("s", "GET", "/c")),
+        spec_uploads=[SpecUpload("s", spec({"/a": {"get": {"responses": {}}}, "/b": {"get": {"security": [], "responses": {}}}}, security=[{"k": []}]))],
+    )
+    found = apis(inv)
+    assert found["s:GET:/a"]["sade.access"]["auth"] == {"spec": "declared", "code": "declared", "log": "unknown"}
+    assert found["s:GET:/b"]["sade.access"]["auth"] == {"spec": "not_declared", "code": "unknown", "log": "unknown"}
+    assert found["s:GET:/c"]["sade.access"]["auth"] == {"spec": "unknown", "code": "unknown", "log": "unknown"}
+
+
+@pytest.mark.parametrize(
+    ("code", "spec_auth", "summary"),
+    [
+        ("declared", "not_declared", "mismatch"),  # spec has auth, code declares none (or the other way)
+        ("not_declared", "declared", "required"),
+        ("declared", "declared", "required"),
+        ("declared", "unknown", "required"),  # only one source decided
+        ("not_declared", "unknown", "unknown"),
+        ("unknown", "not_declared", "none"),
+        ("unknown", "unknown", "unknown"),
+    ],
+)
+def test_7_auth_summary(code, spec_auth, summary):
+    access = {"declared": [{"name": "Secured", "arguments": [], "source": {"file": None, "line": None}}], "not_declared": [], "unknown": None}[code]
+    uploads = []
+    if spec_auth != "unknown":
+        security = [{"k": []}] if spec_auth == "declared" else []
+        uploads = [SpecUpload("s", spec({"/a": {"get": {"security": security, "responses": {}}}}))]
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/a", access=access)), spec_uploads=uploads)
+    got = apis(inv)["s:GET:/a"]["sade.access"]
+    assert got["auth"]["code"] == ("unknown" if code == "not_declared" else code) and got["auth"]["spec"] == spec_auth
+    assert got["auth_summary"] == summary and got["scope"] is None
+
+
+# ---- chapter 8: status and usage ---------------------------------------------------------------
+
+
+def test_8_status_order_and_usage_reason():
+    inv, _ = run(
+        code_inventory=inventory(code_api("withspec", "GET", "/code-only"), code_api("codeonly", "GET", "/c")),
+        spec_uploads=[SpecUpload("withspec", spec({"/doc": {"get": {"responses": {}}}}))],
+        log_inventory=logs(
+            log_api("withspec", "GET", "/log-only"),
+            log_api("codeonly", "GET", "/shadow", status_counts={"401": 1}),
+            log_api("codeonly", "GET", "/missing", status_counts={"404": 2, "405": 1}, calls=3),
+            log_api("logonly", "GET", "/x"),
+        ),
+    )
+    found = apis(inv)
+    assert found["withspec:GET:/doc"]["sade.status"] == "documented"
+    assert found["withspec:GET:/code-only"]["sade.status"] == "not_in_spec"
+    assert found["withspec:GET:/log-only"]["sade.status"] == "shadow"  # shadow comes before not_in_spec
+    assert found["codeonly:GET:/shadow"]["sade.status"] == "shadow"
+    assert found["codeonly:GET:/missing"]["sade.status"] == "unknown"
+    assert found["codeonly:GET:/c"]["sade.status"] == "unknown"
+    assert found["logonly:GET:/x"]["sade.status"] == "unknown"
+    assert found["codeonly:GET:/c"]["sade.usage"]["reason"] == "not_called"
+    assert found["withspec:GET:/doc"]["sade.usage"]["reason"] == "not_called"
+
+
+def test_8_no_logs_for_service():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/a")), log_inventory=logs(log_api("other", "GET", "/a")))
+    assert apis(inv)["s:GET:/a"]["sade.usage"] == {"calls": 0, "first_seen": None, "last_seen": None, "status_counts": {}, "reason": "no_logs_for_service"}
+
+
+# ---- chapter 9: flow ---------------------------------------------------------------------------
+
+
+def db_flow(*db_nodes, edges=()):
+    nodes = {"a": {"kind": "service", "name": "a"}, "b": {"kind": "service", "name": "b"}}
+    nodes.update({node_id: {"kind": "database", **node} for node_id, node in db_nodes})
+    return {"scan": {"id": "s1"}, "nodes": nodes, "edges": list(edges)}
+
+
+def db_edge(source, target, resolution="resolved"):
+    return {"from": source, "to": target, "kind": "database_access", "resolution": resolution, "database": {"operation": "read", "tables": None}}
+
+
+def node_ids(flow):
+    return [node["id"] for node in flow["nodes"]]
+
+
+def test_9_db_nodes_merge_only_when_all_four_known():
+    full = {"system": "postgresql", "host": "h", "port": 5432, "name": "shop"}
+    partial = {"system": "postgresql", "host": None, "port": None, "name": "shop"}
+    _, flow = run(code_flow=db_flow(("d1", full), ("d2", full), ("d3", partial), ("d4", partial), edges=[db_edge("a", "d1"), db_edge("b", "d2"), db_edge("a", "d3"), db_edge("b", "d4")]))
+    assert [n for n in node_ids(flow) if n.startswith("db:")] == ["db:postgresql/h:5432/shop", "db:s1/d3", "db:s1/d4"]
+
+
+def outbound(target, path, calls, *, writers=("customer",), to_type="external"):
+    """customer's outbound log names an API row after `target`; log_flow calls `target` as `to_type`."""
+    log_inventory = logs(log_api(target, "GET", path, calls=calls, **{"sade.sensitive_labels": ["email"]}))
+    log_flow = {"sade.services": [{"sade.service": w, "hosts": [f"{w}-1"]} for w in writers],
+                "sade.calls": [{"from": "customer", "to": target, "to_type": to_type, "count": calls}]}
+    return log_inventory, log_flow
+
+
+def test_9_egress_only_target_is_one_external_node():
+    log_inventory, log_flow = outbound("api.tosspayments.com", "/v1/payments/confirm", 1)
+    inv, flow = run(code_inventory=inventory(code_api("customer", "GET", "/me")), log_inventory=log_inventory, log_flow=log_flow)
+    assert [n["id"] for n in flow["nodes"] if "tosspayments" in n["id"]] == ["ext:api.tosspayments.com"]  # no svc: node
+    edge = {e["id"]: e for e in flow["edges"]}["svc:customer->ext:api.tosspayments.com#http"]
+    key = "api.tosspayments.com:GET:/v1/payments/confirm"
+    assert edge["count"] == 1 and edge["apis"] == [
+        {"from_api": None, "to_api": key, "request_labels": ["email"], "response_labels": [], "estimated": True}]
+    api = apis(inv)[key]  # the Inventory row stays, marked as an outside target
+    assert api["sade.external_target"] is True and api["sade.usage"]["calls"] == 1 and api["sade.sensitive_labels"] == ["email"]
+    assert [s["sade.service"] for s in inv["sade.services"]] == ["customer"]
+    assert apis(inv)["customer:GET:/me"]["sade.external_target"] is False
+
+
+def test_9_address_services_makes_log_external_target_a_service():
+    # identity is an internal service whose logs are not collected: people name it a service
+    log_inventory, log_flow = outbound("identity", "/admin/realms/Yas/users/{id}", 35)
+    inv, flow = run(code_inventory=inventory(code_api("customer", "GET", "/me")), log_inventory=log_inventory, log_flow=log_flow,
+                    settings={"address_services": [{"address": "identity", "service": "identity"}]})
+    assert [n["id"] for n in flow["nodes"] if "identity" in n["id"]] == ["svc:identity"]
+    assert {e["id"]: e for e in flow["edges"]}["svc:customer->svc:identity#http"]["count"] == 35
+    assert apis(inv)["identity:GET:/admin/realms/Yas/users/{}"]["sade.external_target"] is False
+    assert "identity" in [s["sade.service"] for s in inv["sade.services"]]
+
+
+def test_9_log_writer_or_code_service_stays_a_service():
+    # writes logs of its own
+    log_inventory, log_flow = outbound("identity", "/users", 3, writers=("customer", "identity"))
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert "svc:identity" in [n["id"] for n in flow["nodes"]]
+    # has code
+    log_inventory, log_flow = outbound("identity", "/users", 3)
+    inv, flow = run(code_inventory=inventory(code_api("identity", "GET", "/users")), log_inventory=log_inventory, log_flow=log_flow)
+    assert "svc:identity" in [n["id"] for n in flow["nodes"]]
+    assert apis(inv)["identity:GET:/users"]["sade.external_target"] is False
+
+
+def test_9_called_as_service_stays_a_service():
+    log_inventory, log_flow = outbound("identity", "/users", 3, to_type="service")
+    inv, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert "svc:identity" in [n["id"] for n in flow["nodes"]] and "ext:identity" not in [n["id"] for n in flow["nodes"]]
+    assert apis(inv)["identity:GET:/users"]["sade.external_target"] is False
+
+
+def test_9_log_db_attaches_only_to_one_code_db_of_same_caller():
+    shop = {"system": "postgresql", "host": None, "port": None, "name": "shop"}
+    log_flow = {
+        "sade.services": [],
+        "sade.calls": [
+            {"from": "a", "to": "shop", "to_type": "database", "db_system": "PostgreSQL", "count": 3},
+            {"from": "b", "to": "shop", "to_type": "database", "db_system": "postgresql", "count": 4},
+        ],
+    }
+    _, flow = run(code_flow=db_flow(("d1", shop), edges=[db_edge("a", "d1")]), log_flow=log_flow)
+    edges = {e["id"]: e for e in flow["edges"]}
+    assert edges["svc:a->db:s1/d1#database"]["observed"] and edges["svc:a->db:s1/d1#database"]["count"] == 3
+    assert edges["svc:b->db:log/b/postgresql/shop#database"] == {
+        "id": "svc:b->db:log/b/postgresql/shop#database", "source": "svc:b", "target": "db:log/b/postgresql/shop",
+        "kind": "database", "code": None, "observed": True, "count": 4,
+        "apis": [], "tables": [], "labels": [], "labels_estimated": True,
+    }
+
+
+def db_calls(*calls):
+    """log_flow database calls (caller, address, db_system, count)."""
+    return {"sade.services": [], "sade.calls": [
+        {"from": f, "to": t, "to_type": "database", "db_system": s, "count": c} for f, t, s, c in calls]}
+
+
+CUSTOMER_DB = {"system": "postgresql", "host": "postgres", "port": 5432, "name": "customer"}
+
+
+def test_9_log_db_one_per_service_merges():
+    # the code knows one postgresql DB for a, the logs one postgresql address: the same DB (11-11, #153)
+    _, flow = run(code_flow=db_flow(("d1", CUSTOMER_DB), edges=[db_edge("a", "d1")]),
+                  log_flow=db_calls(("a", "customer-postgresql", "postgresql", 76)))
+    node_id = "db:postgresql/postgres:5432/customer"
+    dbs = [n for n in flow["nodes"] if n["type"] == "database"]
+    assert [n["id"] for n in dbs] == [node_id]
+    assert dbs[0]["label"] == "customer" and dbs[0]["hosts"] == ["customer-postgresql"]
+    assert dbs[0]["sources"] == {"code": True, "spec": False, "log": True}
+    edge = {e["id"]: e for e in flow["edges"]}[f"svc:a->{node_id}#database"]
+    assert edge["code"] == "resolved" and edge["observed"] and edge["count"] == 76
+
+
+def test_9_log_db_other_system_stays_apart():
+    _, flow = run(code_flow=db_flow(("d1", CUSTOMER_DB), edges=[db_edge("a", "d1")]),
+                  log_flow=db_calls(("a", "cart-redis", "redis", 5)))
+    dbs = {n["id"]: n for n in flow["nodes"] if n["type"] == "database"}
+    assert sorted(dbs) == ["db:log/a/redis/cart-redis", "db:postgresql/postgres:5432/customer"]
+    assert dbs["db:postgresql/postgres:5432/customer"]["sources"]["log"] is False
+
+
+def test_9_log_db_two_code_dbs_stays_apart():
+    other = {**CUSTOMER_DB, "name": "audit"}
+    _, flow = run(code_flow=db_flow(("d1", CUSTOMER_DB), ("d2", other), edges=[db_edge("a", "d1"), db_edge("a", "d2")]),
+                  log_flow=db_calls(("a", "customer-postgresql", "postgresql", 3)))
+    assert "db:log/a/postgresql/customer-postgresql" in [n["id"] for n in flow["nodes"]]
+    assert all(not n["sources"]["log"] for n in flow["nodes"] if n["id"].startswith("db:postgresql/"))
+
+
+def test_9_log_db_two_log_addresses_stays_apart():
+    _, flow = run(code_flow=db_flow(("d1", CUSTOMER_DB), edges=[db_edge("a", "d1")]),
+                  log_flow=db_calls(("a", "customer-postgresql", "postgresql", 3), ("a", "customer-replica", "postgresql", 2)))
+    ids = [n["id"] for n in flow["nodes"]]
+    assert "db:log/a/postgresql/customer-postgresql" in ids and "db:log/a/postgresql/customer-replica" in ids
+    code_db = {n["id"]: n for n in flow["nodes"]}["db:postgresql/postgres:5432/customer"]
+    assert code_db["sources"]["log"] is False and code_db["hosts"] == []
+
+
+def test_9_unresolved_edges_are_counted_not_drawn():
+    flow_in = {
+        "scan": {"id": "s1"},
+        "nodes": {"a": {"kind": "service", "name": "a"}, "b": {"kind": "service", "name": "b"}},
+        "edges": [
+            {"from": "a", "to": None, "kind": "http_call", "resolution": "unresolved", "target_candidates": [{"to": "b"}, {"to": "a"}], "http_call": {}},
+            {"from": "a", "to": "b", "kind": "http_call", "resolution": "unresolved", "http_call": {}},
+            {"from": "a", "to": "b", "kind": "http_call", "resolution": "candidate", "http_call": {}},
+            {"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "http_call": {}},
+        ],
+    }
+    _, flow = run(code_flow=flow_in)
+    assert flow["unresolved"] == [{"from": "svc:a", "kind": "http", "count": 2}]
+    assert [(e["id"], e["code"]) for e in flow["edges"]] == [("svc:a->svc:b#http", "resolved")]
+
+
+def test_only_unresolved_database_relations_contribute_to_placeholder_evidence():
+    pending = {
+        "from": "a", "to": None, "kind": "database_access", "resolution": "unresolved",
+        "entry_api": {"method": "GET", "path": "/orders"},
+        "database": {"operation": "read", "tables": [{"name": "orders"}]},
+        "evidence": [{"file": "order.ts", "line": 42}],
+    }
+    confirmed = {**pending, "to": "db1", "resolution": "resolved"}
+    _, flow = run(code_flow=db_flow(("db1", CUSTOMER_DB), edges=[pending, pending, confirmed]))
+    group, = flow["unresolved"]
+    assert (group["from"], group["kind"], group["count"]) == ("svc:a", "database", 2)
+    record, = group["evidence"]
+    assert (record["method"], record["path"], record["operation"], record["tables"]) == (
+        "GET", "/orders", "read", ["orders"],
+    )
+    assert (record["file"], record["line"], record["count"]) == ("order.ts", 42, 2)
+    assert [(edge["code"], edge["count"]) for edge in flow["edges"]] == [("resolved", 0)]
+
+
+def test_unresolved_database_groups_preserve_entry_origin_and_conditional_calls():
+    edge = {"from": "a", "to": None, "kind": "database_access", "resolution": "unresolved",
+            "evidence": [{"file": "store.ts", "line": 15}], "database": {"operation": "write"}}
+    startup = {"kind": "startup", "source": {"file": "main.ts", "line": 1}}
+    scheduled = {"kind": "scheduled", "source": {"file": "jobs.ts", "line": 3}}
+    other_timer = {"kind": "scheduled", "source": {"file": "jobs.ts", "line": 4}}
+    edges = [edge, {**edge, "entry_origin": startup}, {**edge, "entry_origin": scheduled},
+             {**edge, "entry_origin": other_timer}, {**edge, "entry_origin": scheduled, "conditional_call": True}]
+    _, flow = run(code_flow=db_flow(edges=[*edges, edges[-1]]))
+    group, = flow["unresolved"]
+    assert group["count"] == 6
+    records = group["evidence"]
+    assert [(r.get("entry_origin"), r.get("conditional_call"), r["count"]) for r in records] == [
+        (None, None, 1), (startup, None, 1), (scheduled, None, 1), (other_timer, None, 1), (scheduled, True, 2)]
+    assert "entry_origin" not in records[0] and "conditional_call" not in records[0]
+
+
+def test_9_endpoint_hosts_and_layers():
+    flow_in = {
+        "scan": {"id": "s1"},
+        "nodes": {
+            "a": {"kind": "service", "name": "a"},
+            "e1": {"kind": "http_endpoint", "scheme": "http", "host": "b", "port": 80},
+            "e2": {"kind": "http_endpoint", "scheme": "https", "host": "pay.example.com", "port": 8443},
+            "e3": {"kind": "http_endpoint", "scheme": "http", "host": "10.0.0.5", "port": 9000},
+        },
+        "edges": [{"from": "a", "to": t, "kind": "http_call", "resolution": "resolved", "http_call": {}} for t in ("e1", "e2", "e3")],
+    }
+    _, flow = run(
+        code_flow=flow_in,
+        spec_uploads=[SpecUpload("c", spec({}))],
+        log_inventory=logs(log_api("b", "GET", "/x")),
+        log_flow={"sade.services": [{"sade.service": "b", "hosts": ["h2", "h1"]}], "sade.calls": [{"from": "clients", "to": "b", "to_type": "service", "count": 9}], "sade.clients": [{"to": "b", "ips": ["1.1.1.1"], "count": 9}]},
+        settings={"address_services": [{"address": "10.0.0.5:9000", "service": "c"}]},
+    )
+    assert node_ids(flow) == ["client:clients", "ext:pay.example.com:8443", "svc:a", "svc:b", "svc:c"]
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    assert nodes["svc:b"]["hosts"] == ["h1", "h2"] and nodes["client:clients"]["ips"] == ["1.1.1.1"]
+    assert flow["layers"]["spec"] == {"nodes": ["svc:c"], "edges": []}
+    assert flow["layers"]["log"] == {"nodes": ["client:clients", "svc:b"], "edges": ["client:clients->svc:b#http"]}
+    assert flow["layers"]["code"]["edges"] == ["svc:a->ext:pay.example.com:8443#http", "svc:a->svc:b#http", "svc:a->svc:c#http"]
+
+
+def test_9_log_call_goes_to_one_code_edge_http_route_database():
+    nodes = {"a": {"kind": "service", "name": "a"}, "b": {"kind": "service", "name": "b"}, "d": {"kind": "database", "system": "pg", "name": "b", "host": None, "port": None}}
+    edges = [
+        {"from": "a", "to": "b", "kind": "route", "resolution": "resolved", "route": {"match": None, "rewrite": None, "payload_passthrough": None}},
+        {"from": "a", "to": "b", "kind": "http_call", "resolution": "candidate", "http_call": {}},
+        {"from": "a", "to": "d", "kind": "database_access", "resolution": "resolved", "database": {"operation": None, "tables": None}},
+    ]
+    log_flow = {"sade.services": [], "sade.calls": [{"from": "a", "to": "b", "to_type": "service", "count": 3}, {"from": "a", "to": "b", "to_type": "database", "db_system": "mysql", "count": 2}]}
+    _, flow = run(code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": edges}, log_flow=log_flow)
+    got = {e["id"]: (e["code"], e["observed"], e["count"]) for e in flow["edges"]}
+    assert got["svc:a->svc:b#http"] == ("candidate", True, 3)
+    assert got["svc:a->svc:b#route"] == ("resolved", False, 0)
+    assert got["svc:a->db:log/a/mysql/b#database"] == (None, True, 2)
+
+
+def test_9_unknown_db_target_is_counted_and_kept_in_db_access():
+    flow_in = {
+        "scan": {"id": "s1"},
+        "nodes": {"a": {"kind": "service", "name": "a"}},
+        "edges": [{"from": "a", "to": None, "kind": "database_access", "resolution": "unresolved", "entry_api": {"method": "GET", "path": "/x"}, "evidence": [{"file": "R.java", "line": 3}], "database": {"operation": "read", "tables": [{"name": "t"}]}}],
+    }
+    inv, flow = run(code_inventory=inventory(code_api("a", "GET", "/x")), code_flow=flow_in)
+    assert flow["unresolved"] == [{
+        "from": "svc:a", "kind": "database", "count": 1,
+        "evidence": [{"scan_id": "s1", "method": "GET", "path": "/x",
+                      "operation": "read", "tables": ["t"], "file": "R.java", "line": 3,
+                      "reason": "database_destination_unresolved", "count": 1}],
+    }]
+    assert apis(inv)["a:GET:/x"]["sade.code"]["db_access"] == [
+        {"database": None, "system": None, "operation": "read", "tables": [{"name": "t", "schema": None}], "entity_type": None, "repository_call": None, "resolution": "unresolved", "evidence": [{"file": "R.java", "line": 3, "handler": None}]}
+    ]
+
+
+def test_9_database_candidates_are_separate_links_without_observed_calls():
+    flow_in = {
+        "scan": {"id": "s1"},
+        "nodes": {
+            "a": {"kind": "service", "name": "a"},
+            "d1": {"kind": "database", "system": "postgresql", "name": "shop", "host": "db1", "port": 5432},
+            "d2": {"kind": "database", "system": "postgresql", "name": "shop", "host": "db2", "port": 5432},
+        },
+        "edges": [{"from": "a", "to": target, "kind": "database_access", "resolution": "candidate",
+                   "entry_api": {"method": "GET", "path": "/x"},
+                   "evidence": [{"file": "R.java", "line": 3}],
+                   "database": {"operation": "read", "tables": None}}
+                  for target in ("d1", "d2")],
+    }
+    inv, flow = run(code_inventory=inventory(code_api("a", "GET", "/x")), code_flow=flow_in)
+    db_edges = [edge for edge in flow["edges"] if edge["kind"] == "database"]
+    assert len(db_edges) == 2
+    assert {(edge["code"], edge["observed"], edge["count"]) for edge in db_edges} == {
+        ("candidate", False, 0)}
+    assert len(apis(inv)["a:GET:/x"]["sade.code"]["db_access"]) == 2
+    assert {row["resolution"] for row in apis(inv)["a:GET:/x"]["sade.code"]["db_access"]} == {"candidate"}
+
+
+def test_9_log_call_on_code_edge_of_other_kind():
+    flow_in = {
+        "scan": {"id": "s1"},
+        "nodes": {"gw": {"kind": "service", "name": "gw"}, "a": {"kind": "service", "name": "a"}},
+        "edges": [{"from": "gw", "to": "a", "kind": "route", "resolution": "candidate", "route": {"match": None, "rewrite": None, "payload_passthrough": None}}],
+    }
+    _, flow = run(code_flow=flow_in, log_flow={"sade.services": [], "sade.calls": [{"from": "gw", "to": "a", "to_type": "service", "count": 7}]})
+    assert [(e["id"], e["code"], e["observed"], e["count"]) for e in flow["edges"]] == [("svc:gw->svc:a#route", "candidate", True, 7)]
+
+
+def test_9_service_node_sensitive_flag():
+    item = {"service": "a", "method": "GET", "path": "/x", "direction": "request", "part": "query", "field_path": ["q"], "status_code": None, "mime_type": None, "labels": ["ssn"], "field_matched": True}
+    fields = {"request": {"parameters": [{"in": "query", "name": "q", "schema": {"type": "string"}}], "body": {"state": "absent"}}, "responses": []}
+    _, flow = run(code_inventory=inventory(code_api("a", "GET", "/x", fields), code_api("b", "GET", "/y")), code_sensitive=[item])
+    assert {n["id"]: n["sensitive"] for n in flow["nodes"]} == {"svc:a": True, "svc:b": False}
+
+
+# ---- chapter 9 (v1.2): APIs, tables and labels on edges -----------------------------------------
+
+
+def sensitive(service, method, path, direction, field, label):
+    return {"service": service, "method": method, "path": path, "direction": direction, "part": "body", "field_path": [field], "status_code": "200" if direction == "response" else None, "mime_type": "application/json", "labels": [label], "field_matched": True}
+
+
+def body(direction, field):
+    content = [{"media_type": "application/json", "schema": {"type": "object", "properties": {field: {"type": "string"}}}}]
+    if direction == "request":
+        return {"request": {"parameters": [], "body": {"content": content}}, "responses": []}
+    return {"request": {"parameters": [], "body": {"state": "absent"}}, "responses": [{"status_code": "200", "headers": [], "body": {"content": content}}]}
+
+
+def link_inputs(edges, extra_nodes=None):
+    nodes = {"a": {"kind": "service", "name": "a"}, "b": {"kind": "service", "name": "b"}, **(extra_nodes or {})}
+    code = inventory(
+        code_api("a", "POST", "/in", body("request", "card")),
+        code_api("b", "GET", "/items/{id}", body("response", "phone")),
+        code_api("b", "POST", "/items", body("request", "email")),
+    )
+    labels = [sensitive("a", "POST", "/in", "request", "card", "card_number"), sensitive("b", "GET", "/items/{id}", "response", "phone", "phone"), sensitive("b", "POST", "/items", "request", "email", "email")]
+    return {"code_inventory": code, "code_sensitive": labels, "code_flow": {"scan": {"id": "s1"}, "nodes": nodes, "edges": edges}}
+
+
+def edge_by_id(flow, edge_id):
+    return next(e for e in flow["edges"] if e["id"] == edge_id)
+
+
+def test_9_http_edge_apis_from_entry_and_target_api():
+    edges = [
+        {"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "entry_api": {"method": "POST", "path": "/in"}, "target_api": {"method": "GET", "path": "/items/{itemId}"}, "http_call": {"method": "GET", "path": None}},
+        # target_api left out: it equals http_call
+        {"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "entry_api": {"method": "POST", "path": "/in"}, "http_call": {"method": "POST", "path": "/items"}},
+        # neither: service-level only
+        {"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "http_call": {"method": "GET", "path": "/items/1"}},
+    ]
+    _, flow = run(**link_inputs(edges))
+    assert edge_by_id(flow, "svc:a->svc:b#http")["apis"] == [
+        {"from_api": "a:POST:/in", "to_api": "b:GET:/items/{}", "request_labels": [], "response_labels": ["phone"], "estimated": False},
+        {"from_api": "a:POST:/in", "to_api": "b:POST:/items", "request_labels": ["email"], "response_labels": [], "estimated": False},
+    ]
+
+
+def test_9_http_call_alone_finds_the_called_api():
+    # v1.3: target_api left out means it equals http_call, even without entry_api
+    _, flow = run(**link_inputs([{"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "http_call": {"method": "POST", "path": "/items"}}]))
+    assert edge_by_id(flow, "svc:a->svc:b#http")["apis"] == [{"from_api": None, "to_api": "b:POST:/items", "request_labels": ["email"], "response_labels": [], "estimated": False}]
+
+
+def test_9_explicit_target_is_preferred_and_equal_call_is_not_counted_twice():
+    edge = {"from": "a", "to": "b", "kind": "http_call", "resolution": "candidate",
+        "entry_api": {"method": "POST", "path": "/in"},
+        "target_api": {"method": "GET", "path": "/items/{id}"},
+        "http_call": {"method": "POST", "path": "/items"}}
+    _, explicit = run(**link_inputs([edge]))
+    line = edge_by_id(explicit, "svc:a->svc:b#http")
+    assert line["code"] == "candidate"  # API metadata does not establish resolution.
+    assert [a['to_api'] for a in line['apis']] == ['b:GET:/items/{}']
+    equal = {**edge, 'http_call': dict(edge['target_api'])}
+    _, equal_flow = run(**link_inputs([equal, equal]))
+    assert edge_by_id(equal_flow, "svc:a->svc:b#http")['apis'] == line['apis']
+
+
+def test_9_no_api_found_leaves_a_service_level_edge():
+    edges = [{"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "http_call": {"method": "GET", "path": None}}, {"from": "a", "to": "b", "kind": "http_call", "resolution": "resolved", "http_call": {"method": "PUT", "path": "/nothing"}}]
+    _, flow = run(**link_inputs(edges))
+    assert edge_by_id(flow, "svc:a->svc:b#http")["apis"] == []
+
+
+def test_9_external_edge_labels_are_estimated_from_calling_api():
+    ext = {"x": {"kind": "http_endpoint", "scheme": "https", "host": "api.pay.com", "port": None}}
+    edges = [{"from": "a", "to": "x", "kind": "http_call", "resolution": "resolved", "entry_api": {"method": "POST", "path": "/in"}, "http_call": {"method": "POST", "path": "/v1/charge"}}]
+    _, flow = run(**link_inputs(edges, ext))
+    edge = edge_by_id(flow, "svc:a->ext:api.pay.com#http")
+    assert edge["apis"] == [{"from_api": "a:POST:/in", "to_api": None, "request_labels": ["card_number"], "response_labels": [], "estimated": True}]
+    assert edge["tables"] == [] and edge["labels"] == [] and edge["labels_estimated"] is False
+
+
+def test_9_route_edge_apis_are_the_routed_service_apis():
+    edges = [{"from": "a", "to": "b", "kind": "route", "resolution": "resolved", "route": {"match": {"kind": "exact", "path": "/gw/items/{x}", "methods": ["GET"]}, "rewrite": {"kind": "replace_prefix", "from": "/gw", "to": ""}}}]
+    _, flow = run(**link_inputs(edges))
+    assert edge_by_id(flow, "svc:a->svc:b#route")["apis"] == [{"from_api": None, "to_api": "b:GET:/items/{}", "request_labels": [], "response_labels": ["phone"], "estimated": False}]
+
+
+def test_9_database_edge_tables_and_estimated_labels():
+    db = {"d": {"kind": "database", "system": "pg", "name": "shop", "host": None, "port": None}}
+    edges = [
+        {"from": "b", "to": "d", "kind": "database_access", "resolution": "resolved", "entry_api": {"method": "GET", "path": "/items/{id}"}, "database": {"operation": "read", "tables": [{"name": "items", "schema": "public"}]}},
+        {"from": "b", "to": "d", "kind": "database_access", "resolution": "resolved", "entry_api": {"method": "POST", "path": "/items"}, "database": {"operation": "write", "tables": [{"name": "items", "schema": "public"}]}},
+    ]
+    _, flow = run(**link_inputs(edges, db))
+    edge = edge_by_id(flow, "svc:b->db:s1/d#database")
+    assert edge["tables"] == [
+        {"name": "items", "schema": "public", "operation": "read", "by_api": ["b:GET:/items/{}"]},
+        {"name": "items", "schema": "public", "operation": "write", "by_api": ["b:POST:/items"]},
+    ]
+    # read takes response labels, write takes request labels
+    assert edge["labels"] == ["email", "phone"] and edge["labels_estimated"] is True and edge["apis"] == []
+
+
+# ---- chapter 11: external exposure -------------------------------------------------------------
+
+
+def route_edge(match, rewrite=None, to="b", resolution="resolved"):
+    return {"from": "gw", "to": to, "kind": "route", "resolution": resolution, "route": {"match": match, "rewrite": rewrite or {"kind": "identity"}}}
+
+
+CALLED = (log_api("b", "GET", "/b/items"), log_api("b", "POST", "/b/items"), log_api("c", "GET", "/c/x"))
+
+
+def exposure_run(edges, clients=None, settings=None, spec_uploads=(), log_rows=CALLED):
+    """Services gw, b, c. By default every code API was called once (the fallback needs calls)."""
+    nodes = {"gw": {"kind": "service", "name": "gw"}, "b": {"kind": "service", "name": "b"}, "c": {"kind": "service", "name": "c"}}
+    code = inventory(code_api("b", "GET", "/b/items"), code_api("b", "POST", "/b/items"), code_api("c", "GET", "/c/x"))
+    log_flow = {"sade.services": [], "sade.calls": [], "sade.clients": clients or []}
+    inv, flow = run(
+        code_inventory=code,
+        code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": edges},
+        log_inventory=logs(*log_rows),
+        log_flow=log_flow,
+        settings=settings or {},
+        spec_uploads=list(spec_uploads),
+    )
+    return apis(inv), {n["id"]: n for n in flow["nodes"]}
+
+
+def exposure_of(api):
+    return api["sade.exposure"], api["sade.reachable"], api["sade.gateway_bypass"], api["sade.exposure_from"]
+
+
+def test_11_route_makes_api_reachable_without_logs():
+    got, nodes = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})], log_rows=())
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", True, None, ["code_route"])
+    assert exposure_of(got["b:POST:/b/items"]) == ("unknown", False, None, ["code_route"])  # method filter
+    assert exposure_of(got["c:GET:/c/x"]) == ("unknown", False, None, ["code_route"])  # no route to c
+    assert nodes["svc:b"]["exposed"] is False and nodes["svc:c"]["exposed"] is False
+
+
+@pytest.mark.parametrize(
+    ("match", "rewrite", "reached"),
+    [
+        ({"kind": "prefix", "path": "/api/"}, {"kind": "replace_prefix", "from": "/api", "to": ""}, True),
+        ({"kind": "prefix", "path": "/api/"}, {"kind": "replace_prefix", "from": "/api", "to": "/b"}, True),
+        ({"kind": "exact", "path": "/z"}, {"kind": "set_path", "path": "/b/items"}, True),
+        ({"kind": "exact", "path": "/z"}, {"kind": "set_path", "path": "/b/other"}, False),
+        ({"kind": "template", "path": "/{seg}/items"}, {"kind": "identity"}, True),
+        ({"kind": "exact", "path": "/b/items/more"}, {"kind": "identity"}, False),
+    ],
+)
+def test_11_route_conditions_are_read_backwards(match, rewrite, reached):
+    got, _ = exposure_run([route_edge(match, rewrite)])
+    assert got["b:GET:/b/items"]["sade.reachable"] is reached
+
+
+def test_11_unreadable_or_open_route_gives_null_not_false():
+    got, _ = exposure_run([route_edge({"kind": "exact", "path": "/b/items"}), route_edge(None, None, to=None, resolution="unresolved")])
+    assert got["b:GET:/b/items"]["sade.reachable"] is True
+    assert got["c:GET:/c/x"]["sade.reachable"] is None and got["c:GET:/c/x"]["sade.exposure_from"] == ["code_route"]  # uncertain route was considered
+    got, _ = exposure_run([{"from": "gw", "to": "b", "kind": "route", "resolution": "resolved", "route": {"match": None, "rewrite": None}}])
+    assert got["b:GET:/b/items"]["sade.reachable"] is None
+
+
+def test_11_no_gateway_gives_null_reachable_and_bypass():
+    got, _ = exposure_run([], clients=[{"to": "b", "ips": ["8.8.8.8"], "count": 1}])
+    assert exposure_of(got["b:GET:/b/items"]) == ("public", None, None, ["log_service"])
+
+
+def test_11_service_level_exposure_and_bypass():
+    clients = [{"to": "gw", "ips": ["8.8.8.8"], "count": 5}, {"to": "c", "ips": ["10.0.0.9", "203.0.113.5"], "count": 2}]
+    settings = {"internal_networks": ["10.0.0.0/8"], "partner_ips": [{"name": "p", "cidr": "203.0.113.0/24"}]}
+    got, nodes = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})], clients, settings)
+    # behind the gateway: gets the gateway's Clients IPs only where the route reaches
+    assert exposure_of(got["b:GET:/b/items"]) == ("public", True, False, ["log_service", "code_route"])
+    assert exposure_of(got["b:POST:/b/items"]) == ("unknown", False, False, ["code_route"])
+    # called by Clients directly while a gateway exists: bypass
+    assert exposure_of(got["c:GET:/c/x"]) == ("partner", False, True, ["log_service", "code_route"])
+    assert nodes["svc:c"]["bypass"] is True and nodes["svc:c"]["exposed"] is False and nodes["svc:b"]["bypass"] is False
+
+
+@pytest.mark.parametrize(
+    ("ips", "settings", "expected"),
+    [
+        (["10.1.1.1", "192.168.0.3", "127.0.0.1", "172.20.0.1"], {}, "internal"),  # default private ranges
+        (["192.168.0.3"], {"internal_networks": ["10.0.0.0/8"]}, "public"),  # settings replace the default
+        (["10.1.1.1", "198.51.100.2"], {"partner_ips": [{"name": "p", "cidr": "198.51.100.0/24"}]}, "partner"),
+        (["198.51.100.2", "8.8.8.8"], {"partner_ips": [{"name": "p", "cidr": "198.51.100.0/24"}]}, "public"),
+        (["::1", "fd00::5", "fe80::1"], {}, "internal"),  # v1.3 IPv6 defaults
+        (["2001:4860:4860::8888"], {}, "public"),
+        (["fd00::5"], {"internal_networks": ["10.0.0.0/8"]}, "public"),
+        ([], {}, "unknown"),
+    ],
+)
+def test_11_exposure_from_client_ips(ips, settings, expected):
+    got, _ = exposure_run([], clients=[{"to": "c", "ips": ips, "count": 1}], settings=settings)
+    assert got["c:GET:/c/x"]["sade.exposure"] == expected
+
+
+def test_11_fallback_only_for_called_apis():
+    clients = [{"to": "b", "ips": ["8.8.8.8"], "count": 1}, {"to": "c", "ips": ["8.8.8.8"], "count": 1}]
+    got, nodes = exposure_run([], clients, log_rows=(log_api("c", "GET", "/c/x"),))
+    assert exposure_of(got["c:GET:/c/x"]) == ("public", None, None, ["log_service"])
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", None, None, [])  # never called
+    assert nodes["svc:b"]["exposed"] is False
+
+
+def test_11_per_api_client_ips_beat_the_fallback():
+    rows = (log_api("c", "GET", "/c/x", **{"sade.client_ips": {"ips": ["10.0.0.1"], "truncated": False}}), log_api("b", "GET", "/b/items", **{"sade.client_ips": {"ips": [], "truncated": False}}))
+    got, _ = exposure_run([], [{"to": "c", "ips": ["8.8.8.8"], "count": 1}], log_rows=rows)
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", None, None, ["log_ip"])
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", None, None, ["log_ip"])
+
+
+def test_11_forwarded_client_ips_reach_owner_exposure():
+    # The BFF saw the outside caller; the owner's own row has only the BFF's private address (11-11, #155).
+    path = "/product/items"
+    inv, _ = run(
+        code_inventory=inventory(code_api("product", "GET", path)),
+        log_inventory=logs(log_api("product", "GET", path, calls=3, **{"sade.client_ips": {"ips": ["10.0.0.9"], "truncated": False}}),
+                           log_api("bff", "GET", path, calls=3, **{"sade.client_ips": {"ips": ["8.8.8.8"], "truncated": False}})),
+        log_flow=calls_flow(("bff", "product", 3)),
+    )
+    owner = apis(inv)[f"product:GET:{path}"]
+    assert owner["sade.exposure"] == "public" and owner["sade.exposure_from"] == ["log_ip"]
+    assert owner["sade.external"] == "public" and owner["sade.usage"]["calls"] == 3
+
+
+def test_11_settings_gateway_rule_is_a_reachable_basis():
+    settings = {"gateway_rules": [{"prefix": "/api/c", "service": "c", "rewrite_to": "/c"}]}
+    got, _ = exposure_run([], settings=settings, log_rows=())
+    assert exposure_of(got["c:GET:/c/x"]) == ("unknown", True, None, ["settings_gateway"])
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", None, None, [])  # b is not named in a rule
+    # with a code gateway too: either basis true is enough, both are kept
+    got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], settings=settings, log_rows=())
+    assert exposure_of(got["c:GET:/c/x"])[1:] == (True, None, ["code_route", "settings_gateway"])
+    assert exposure_of(got["b:GET:/b/items"])[1:] == (True, None, ["code_route"])
+    # a rule for c that does not reach this path: false
+    got, _ = exposure_run([], settings={"gateway_rules": [{"prefix": "/api/c", "service": "c", "rewrite_to": "/other"}]}, log_rows=())
+    assert exposure_of(got["c:GET:/c/x"]) == ("unknown", False, None, ["settings_gateway"])
+
+
+@pytest.mark.parametrize(
+    ("ips", "rule_to", "external"),
+    [
+        (["8.8.8.8"], "/other", "public"),  # called from outside
+        (["198.51.100.2"], "/other", "public"),  # partner is outside the organization
+        (["10.0.0.1"], "/c", "public"),  # only internal calls, but a gateway rule reaches it
+        (["10.0.0.1"], "/other", "none"),  # internal calls and no path in: both bases agree
+        (None, "/other", "unknown"),  # no calls: no observed basis
+        (["10.0.0.1"], None, "unknown"),  # no rule for c: no configured basis
+    ],
+)
+def test_11_external_is_none_only_when_both_bases_say_so(ips, rule_to, external):
+    rows = () if ips is None else (log_api("c", "GET", "/c/x", **{"sade.client_ips": {"ips": ips, "truncated": False}}),)
+    settings = {"partner_ips": [{"name": "p", "cidr": "198.51.100.0/24"}]}
+    if rule_to:
+        settings["gateway_rules"] = [{"prefix": "/api/c", "service": "c", "rewrite_to": rule_to}]
+    got, nodes = exposure_run([], settings=settings, log_rows=rows)
+    assert got["c:GET:/c/x"]["sade.external"] == external
+    assert nodes["svc:c"]["exposed"] is False
+
+
+INTERNAL_SPEC = spec({"/c/x": {"get": {"responses": {}}}}, servers=[{"url": "http://10.0.0.20:8080"}])
+INTERNAL_CALL = (log_api("c", "GET", "/c/x", **{"sade.client_ips": {"ips": ["10.0.0.1"], "truncated": False}}),)
+
+
+def test_11_none_when_every_gateway_route_is_resolved():
+    # gw routes only to b; c is internal by logs and by its spec server: nothing reaches it
+    got, nodes = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", False, None, ["log_ip", "code_route", "spec_servers"])
+    assert got["c:GET:/c/x"]["sade.external"] == "none" and nodes["svc:c"]["exposed"] is False
+
+
+def test_11_uncertain_route_keeps_reachable_null_over_false():
+    # same, plus a route whose target is unknown: it might reach c, so no "not exposed"
+    edges = [route_edge({"kind": "segment_prefix", "path": "/b"}), route_edge(None, None, to=None, resolution="unresolved")]
+    got, _ = exposure_run(edges, spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", None, None, ["log_ip", "code_route", "spec_servers"])
+    assert got["c:GET:/c/x"]["sade.external"] == "unknown"
+    # an unreadable route condition is uncertain too
+    unreadable = [{"from": "gw", "to": "c", "kind": "route", "resolution": "resolved", "route": {"match": None, "rewrite": None}}]
+    got, _ = exposure_run(unreadable, spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
+    assert got["c:GET:/c/x"]["sade.reachable"] is None and got["c:GET:/c/x"]["sade.external"] == "unknown"
+    assert "code_route" in got["c:GET:/c/x"]["sade.exposure_from"]
+
+
+def test_11_uncertain_route_does_not_hide_a_true_basis():
+    edges = [route_edge(None, None, to=None, resolution="unresolved")]
+    public = spec({"/c/x": {"get": {"responses": {}}}}, servers=[{"url": "https://api.example.com"}])
+    got, _ = exposure_run(edges, spec_uploads=[SpecUpload("c", public)], log_rows=INTERNAL_CALL)
+    assert got["c:GET:/c/x"]["sade.reachable"] is True and got["c:GET:/c/x"]["sade.external"] == "public"
+
+
+def test_11_no_gateway_is_not_uncertain():
+    # no route material at all: the spec alone decides
+    got, _ = exposure_run([], spec_uploads=[SpecUpload("c", INTERNAL_SPEC)], log_rows=INTERNAL_CALL)
+    assert exposure_of(got["c:GET:/c/x"]) == ("internal", False, None, ["log_ip", "spec_servers"])
+    assert got["c:GET:/c/x"]["sade.external"] == "none"
+
+
+def test_9_node_called_by_clients_without_public_apis_keeps_its_edge():
+    log_flow = {"sade.services": [], "sade.calls": [{"from": "clients", "to": "gw", "to_type": "service", "count": 3}, {"from": "gw", "to": "b", "to_type": "service", "count": 3}], "sade.clients": []}
+    code_flow = {"scan": {"id": "s1"}, "nodes": {"gw": {"kind": "service", "name": "gw"}, "b": {"kind": "service", "name": "b"}}, "edges": []}
+    _, flow = run(code_inventory=inventory(code_api("b", "GET", "/b")), code_flow=code_flow, log_flow=log_flow)
+    nodes = {n["id"]: n for n in flow["nodes"]}
+    assert nodes["svc:gw"]["exposed"] is False and nodes["svc:b"]["exposed"] is False
+    assert any(edge["target"] == "svc:gw" and nodes[edge["source"]]["type"] == "clients" for edge in flow["edges"])
+
+
+def test_11_spec_servers_and_x_internal():
+    doc = spec({"/c/x": {"get": {"responses": {}}}, "/c/y": {"get": {"x-internal": True, "responses": {}}}}, servers=[{"url": "https://api.example.com"}])
+    local = spec({"/b/items": {"get": {"responses": {}}}}, servers=[{"url": "http://localhost:8080"}, {"url": "http://10.0.0.3"}])
+    got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b"})], spec_uploads=[SpecUpload("c", doc), SpecUpload("b", local)])
+    # code says no route, spec says public domain: true wins, both kept
+    assert exposure_of(got["c:GET:/c/x"])[1:] == (True, None, ["code_route", "spec_servers"])
+    assert exposure_of(got["c:GET:/c/y"])[1:] == (False, None, ["code_route", "spec_x_internal"])
+    assert exposure_of(got["b:GET:/b/items"])[1:] == (True, None, ["code_route", "spec_servers"])
+    got, _ = exposure_run([], spec_uploads=[SpecUpload("b", local), SpecUpload("c", spec({"/c/x": {"get": {"responses": {}}}}))])
+    assert exposure_of(got["b:GET:/b/items"])[1:] == (False, None, ["spec_servers"])  # localhost and internal IP
+    assert exposure_of(got["c:GET:/c/x"])[1:] == (None, None, [])  # no server host to judge
+
+
+# ---- chapter 12: base URLs and outside paths ---------------------------------------------------
+
+
+def address_run(edges=(), settings=None, spec_uploads=(), log_rows=()):
+    nodes = {"gw": {"kind": "service", "name": "gw"}, "b": {"kind": "service", "name": "b"}}
+    code = inventory(code_api("b", "GET", "/b/items/{itemId}"), code_api("b", "POST", "/b/items"))
+    inv, _ = run(
+        code_inventory=code,
+        code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": list(edges)},
+        log_inventory=logs(*log_rows),
+        settings=settings or {},
+        spec_uploads=list(spec_uploads),
+    )
+    return apis(inv)
+
+
+def test_12_base_urls_sources_order_and_filters():
+    settings = {"address_services": [
+        {"address": "b-internal:8080", "service": "b"},  # no dot
+        {"address": "10.0.0.5:8080", "service": "b"},  # IP
+        {"address": "Shop.Example.com:8443", "service": "b"},  # lower case, port dropped
+    ]}
+    route = route_edge({"kind": "segment_prefix", "path": "/b", "host": "api.example.com"})
+    rows = (log_api("b", "GET", "/b/items/1", **{"sade.base_urls": [
+        {"scheme": "https", "domain": "shop.example.com", "calls": 5},  # same domain as settings
+        {"scheme": "https", "domain": "m.example.com", "calls": 9},
+        {"scheme": None, "domain": "localhost", "calls": 7},
+        {"scheme": "http", "domain": "192.168.0.3", "calls": 2},
+    ]}),)
+    public = spec({"/b/items/{id}": {"get": {"responses": {}}}}, servers=[{"url": "https://docs.example.com/v1"}, {"url": "http://localhost:8080"}, {"url": "http://203.0.113.9"}])
+    got = address_run([route], settings, [SpecUpload("b", public)], rows)
+    assert got["b:GET:/b/items/{}"]["sade.base_urls"] == [
+        {"url": "https://shop.example.com", "from": "settings", "calls": 5},  # merged: settings first, scheme and calls from the log
+        {"url": "https://m.example.com", "from": "log", "calls": 9},
+        {"url": "api.example.com", "from": "code_route", "calls": None},  # no scheme is guessed
+        {"url": "https://docs.example.com", "from": "spec", "calls": None},  # path dropped, localhost and IP left out
+    ]
+    # settings and route hosts are per service and per reached API; the spec and logs were only for GET
+    assert got["b:POST:/b/items"]["sade.base_urls"] == [
+        {"url": "shop.example.com", "from": "settings", "calls": None},
+        {"url": "api.example.com", "from": "code_route", "calls": None},
+    ]
+
+
+def test_12_no_address_gives_empty_list():
+    assert address_run()["b:GET:/b/items/{}"]["sade.base_urls"] == []
+
+
+def test_12_external_paths_from_log_route_and_settings():
+    route = route_edge({"kind": "prefix", "path": "/gw/"}, {"kind": "replace_prefix", "from": "/gw", "to": ""})
+    settings = {"gateway_rules": [{"prefix": "/api/b", "service": "b", "rewrite_to": "/b"}]}
+    rows = (log_api("b", "GET", "/gw/b/items/{}"),)  # seen in front of the gateway, rewritten by the route
+    got = address_run([route], settings, log_rows=rows)
+    # v1.6.1: the log path and the route path have one key: one row, named spelling, first source; the route that
+    # also configures the logged path is kept apart as configured_by
+    assert got["b:GET:/b/items/{}"]["sade.external_paths"] == [
+        {"path": "/gw/b/items/{itemId}", "from": "log", "configured_by": "code_route"},
+        {"path": "/api/b/items/{itemId}", "from": "settings_gateway"},
+    ]
+    assert got["b:POST:/b/items"]["sade.external_paths"] == [{"path": "/gw/b/items", "from": "code_route"}, {"path": "/api/b/items", "from": "settings_gateway"}]
+
+
+def test_12_unchanged_path_is_not_an_outside_path():
+    identity = route_edge({"kind": "segment_prefix", "path": "/b"})
+    got = address_run([identity], log_rows=(log_api("b", "GET", "/b/items/1"),))
+    assert got["b:GET:/b/items/{}"]["sade.external_paths"] == []
+    set_path = route_edge({"kind": "exact", "path": "/legacy/add"}, {"kind": "set_path", "path": "/b/items"})
+    assert address_run([set_path])["b:POST:/b/items"]["sade.external_paths"] == [{"path": "/legacy/add", "from": "code_route"}]
+    # the service path itself, spelled with other names, is not an outside path either
+    renamed = route_edge({"kind": "segment_prefix", "path": "/b"})
+    rows = (log_api("b", "GET", "/b/items/{}"),)
+    assert address_run([renamed], log_rows=rows)["b:GET:/b/items/{}"]["sade.external_paths"] == []
+
+
+@pytest.mark.parametrize(
+    ("match", "path"),
+    [
+        ({"kind": "prefix", "path": "/api/"}, "/api/**"),
+        ({"kind": "segment_prefix", "path": "/api"}, "/api/**"),
+        ({"kind": "prefix", "path": "/ap"}, "/ap**"),
+        ({"kind": "template", "path": "/old/{id}"}, "/old/{id}"),
+    ],
+)
+def test_12_set_path_route_from_a_prefix_is_a_pattern(match, path):
+    route = route_edge(match, {"kind": "set_path", "path": "/b/items"})
+    assert address_run([route])["b:POST:/b/items"]["sade.external_paths"] == [{"path": path, "from": "code_route"}]
+
+
+def test_12_external_paths_are_not_cut_after_twenty_routes():
+    routes = [route_edge({"kind": "segment_prefix", "path": f"/outside{i}"},
+                         {"kind": "set_path", "path": "/b/items"}) for i in range(25)]
+    assert len(address_run(routes)["b:POST:/b/items"]["sade.external_paths"]) == 25
+
+
+def test_12_wildcard_host_is_not_a_base_url():
+    route = route_edge({"kind": "segment_prefix", "path": "/b", "host": "*.example.com"})
+    assert address_run([route])["b:GET:/b/items/{}"]["sade.base_urls"] == []
+
+
+def test_12_http_and_https_of_one_domain_stay_two_rows():
+    settings = {"address_services": [{"address": "shop.example.com", "service": "b"}]}
+    route = route_edge({"kind": "segment_prefix", "path": "/b", "host": "shop.example.com"})
+    rows = (log_api("b", "GET", "/b/items/1", **{"sade.base_urls": [
+        {"scheme": "http", "domain": "shop.example.com", "calls": 3},
+        {"scheme": "https", "domain": "shop.example.com", "calls": 8},
+    ]}),)
+    got = address_run([route], settings, log_rows=rows)
+    # the rows without a scheme (settings, route) join https, the one with more calls
+    assert got["b:GET:/b/items/{}"]["sade.base_urls"] == [
+        {"url": "https://shop.example.com", "from": "settings", "calls": 8},
+        {"url": "http://shop.example.com", "from": "log", "calls": 3},
+    ]
+
+
+# ---- chapter 10: code block and summary --------------------------------------------------------
+
+
+def test_10_summary_prefers_customer_spec():
+    gen = generated("s", paths={"/a": {"get": {"summary": "gen a"}}, "/b2": {"get": {"summary": "gen b", "x-sade-inventory-path": "/b"}}})
+    inv, _ = run(
+        code_inventory=inventory(code_api("s", "GET", "/a"), code_api("s", "GET", "/b")),
+        generated_specs=[gen],
+        spec_uploads=[SpecUpload("s", spec({"/a": {"get": {"summary": "customer a", "responses": {}}}}))],
+    )
+    assert apis(inv)["s:GET:/a"]["sade.summary"] == "customer a"
+    assert apis(inv)["s:GET:/b"]["sade.summary"] == "gen b"
+
+
+def test_10_generated_spec_is_not_a_spec_source():
+    inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/a")), generated_specs=[generated("s", paths={"/a": {"get": {}}})])
+    api = apis(inv)["s:GET:/a"]
+    assert api["sade.sources"]["spec"] is False and api["sade.status"] == "unknown"
+    assert inv["sade.services"][0]["sources"]["spec"] is False
+
+
+def test_empty_inputs_give_empty_results():
+    inv, flow = run()
+    assert inv == {"sade.run_id": "r", "sade.services": [], "sade.apis": []}
+    assert flow == {"sade.run_id": "r", "nodes": [], "edges": [], "unresolved": [], "layers": {"code": {"nodes": [], "edges": []}, "spec": {"nodes": [], "edges": []}, "log": {"nodes": [], "edges": []}}}
+
+
+def test_5_log_labels_from_log_analysis_make_log_only_api_analyzed():
+    """log_analysis.aggregate output fed to the mapper: the field turns value_unavailable into analyzed."""
+    from sade_analysis_worker.log_analysis import aggregate
+
+    rows = [{"service": "s", "method": "GET", "path": p, "status": "200", "calls": "2",
+             "first_seen": "2026-11-01 00:00:00", "last_seen": "2026-11-01 01:00:00"} for p in ("/labelled/7", "/plain")]
+    labels = [{"service": "s", "method": "GET", "path": "/labelled/7", "label": "PHONE", "n": "2"}]
+    window = {"from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z"}
+
+    before = aggregate.inventory("log-1", window, rows, labels)
+    for api in before["sade.apis"]:
+        del api["sade.sensitive_labels"]  # a log_inventory row from before 3b-2
+    found = apis(run(log_inventory=before)[0])
+    assert {k: v["sade.sensitive_state"] for k, v in found.items()} == {"s:GET:/labelled/{}": "value_unavailable", "s:GET:/plain": "value_unavailable"}
+
+    after = aggregate.inventory("log-2", window, rows, labels)
+    found = apis(run(log_inventory=after)[0])
+    assert found["s:GET:/labelled/{}"]["sade.sensitive_state"] == "analyzed"
+    assert found["s:GET:/labelled/{}"]["sade.sensitive_labels"] == ["PHONE"]
+    assert found["s:GET:/plain"]["sade.sensitive_state"] == "analyzed"  # looked at, nothing found
+    assert found["s:GET:/plain"]["sade.sensitive_labels"] == []
+
+
+# ---- chapter 4 (11-27): requests a gateway answered itself ---------------------------------------
+
+def answered(service, method, path, kind, calls=1, status="200"):
+    return {"sade.service": service, "http.request.method": method, "sade.path_template": path,
+            "sade.traffic_kind": kind, "sade.calls": calls, "sade.status_counts": {status: calls},
+            "sade.first_seen": "2026-11-01T01:00:00Z", "sade.last_seen": "2026-11-01T02:00:00Z"}
+
+
+def gateway_logs(apis, items, totals=None):
+    doc = logs(*apis)
+    if totals is None:
+        found = {}
+        for item in items:
+            key = (item["sade.service"], item["sade.traffic_kind"])
+            found[key] = found.get(key, 0) + item["sade.calls"]
+        totals = [{"sade.service": s, "sade.traffic_kind": k, "sade.calls": n} for (s, k), n in sorted(found.items())]
+    doc["sade.gateway_answered"] = {"apis": list(items), "truncated": False, "totals": totals}
+    return doc
+
+
+GW = "www.example.com"
+SPEC = {"/api/news/{slug}": {"get": {}}, "/uploads/news/{name}": {"get": {}}, "/files/sanitized/{id}": {"get": {}}}
+
+
+def gateway_run(items, apis=(), settings=None, flow=True):
+    return run(
+        spec_uploads=[SpecUpload("news", spec(SPEC), None)],
+        log_inventory=gateway_logs(list(apis), items),
+        log_flow=calls_flow((GW, "news", 5)) if flow else None,
+        settings=settings or {},
+    )
+
+
+def test_4_gateway_pages_static_files_redirects_and_probes_are_not_apis():
+    items = [answered(GW, "GET", "/", "page", 30), answered(GW, "GET", "/about", "page", 2),
+             answered(GW, "GET", "/assets/app.js", "static", 9), answered(GW, "GET", "/.env", "probe", 3, "503"),
+             answered(GW, "GET", "/.well-known/acme-challenge/x1", "static", 1),
+             answered(GW, "GET", "/news/1", "redirect", 4, "301")]
+    inv, _ = gateway_run(items)
+    assert sorted(apis(inv)) == ["news:GET:/api/news/{}", "news:GET:/files/sanitized/{}", "news:GET:/uploads/news/{}"]
+    service = next(s for s in inv["sade.services"] if s["sade.service"] == GW)
+    assert service["sade.gateway_traffic"] == {"calls": 49, "kinds": {"page": 32, "probe": 3, "redirect": 4, "static": 10},
+                                               "declared_calls": 0, "truncated": False}
+
+
+def test_4_a_declared_path_the_gateway_served_itself_stays_an_api_with_its_calls():
+    # nginx serves /uploads/news/* from disk; the app's spec declares the path, so it is that API's traffic
+    items = [answered(GW, "GET", "/uploads/news/a1.webp", "static", 6), answered(GW, "GET", "/", "page", 3)]
+    inv, _ = gateway_run(items)
+    upload = apis(inv)["news:GET:/uploads/news/{}"]
+    assert upload["sade.usage"]["calls"] == 6 and upload["sade.sources"] == {"code": False, "spec": True, "log": True}
+    assert upload["sade.log_via"] == [{"service": GW, "calls": 6, "matched_by": "gateway_answered"}]
+    service = next(s for s in inv["sade.services"] if s["sade.service"] == GW)
+    assert service["sade.gateway_traffic"]["declared_calls"] == 6
+
+
+def test_4_gateway_answers_do_not_add_to_the_apps_own_calls():
+    # a 503 nginx answered for an API the app also logged: the app's count stays the API's count (chapter 4)
+    items = [answered(GW, "GET", "/api/news/hello", "api", 2, "503")]
+    inv, _ = gateway_run(items, apis=[log_api("news", "GET", "/api/news/{slug}", calls=7)])
+    news = apis(inv)["news:GET:/api/news/{}"]
+    assert news["sade.usage"]["calls"] == 7
+    assert news["sade.log_via"] == [{"service": GW, "calls": 2, "matched_by": "gateway_answered"}]
+
+
+def test_4_gateway_answers_join_a_declared_api_of_its_own_service_first():
+    items = [answered(GW, "GET", "/status/page", "page", 2)]
+    inv, _ = run(spec_uploads=[SpecUpload(GW, spec({"/status/page": {"get": {}}}), None)],
+                 log_inventory=gateway_logs([], items))
+    assert apis(inv)[f"{GW}:GET:/status/page"]["sade.usage"]["calls"] == 2
+
+
+def test_4_undeclared_api_requests_the_gateway_answered_stay_marked():
+    items = [answered(GW, "POST", "/api/graphql", "api", 3, "503"), answered(GW, "POST", "/api", "api", 1, "503")]
+    inv, _ = gateway_run(items)
+    found = apis(inv)
+    probe = found[f"{GW}:POST:/api/graphql"]
+    assert probe["sade.gateway_probe"] is True and probe["sade.usage"]["calls"] == 3
+    assert probe["sade.sources"] == {"code": False, "spec": False, "log": True}
+    assert found[f"{GW}:POST:/api"]["sade.gateway_probe"] is True
+    assert "sade.gateway_probe" not in found["news:GET:/api/news/{}"]
+
+
+def test_4_without_calls_to_the_app_a_gateway_answer_is_not_moved_to_it():
+    # the gateway never passed anything to `news` in the logs: no evidence that /uploads/news/* is its path
+    items = [answered(GW, "GET", "/uploads/news/a1.webp", "static", 6)]
+    inv, _ = gateway_run(items, flow=False)
+    assert apis(inv)["news:GET:/uploads/news/{}"]["sade.usage"]["calls"] == 0
+
+
+def test_4_a_settings_rule_moves_a_gateway_answer_too():
+    items = [answered(GW, "GET", "/media/news/a1.webp", "static", 2)]
+    inv, _ = gateway_run(items, flow=False,
+                         settings={"gateway_rules": [{"prefix": "/media/", "service": "news", "rewrite_to": "/uploads/"}]})
+    assert apis(inv)["news:GET:/uploads/news/{}"]["sade.usage"]["calls"] == 2
+
+
+# ---- chapter 2 (11-27): alias suggestions ------------------------------------------------------
+
+def suggestion_inputs(log_paths, settings=None, spec_paths=None):
+    paths = spec_paths or {f"/api/admin/item{i}": {"get": {}} for i in range(6)}
+    return dict(spec_uploads=[SpecUpload("shop-admin", spec(paths), None)],
+                log_inventory=logs(*(log_api("shop-api", "GET", p) for p in log_paths)),
+                settings=settings or {})
+
+
+def suggestions_of(inv):
+    return {s["sade.service"]: s.get("sade.alias_suggestions") for s in inv["sade.services"]}
+
+
+def test_2_shared_paths_suggest_an_alias_but_do_not_merge():
+    inv, _ = run(**suggestion_inputs([f"/api/admin/item{i}" for i in range(4)] + ["/api/other"]))
+    assert suggestions_of(inv)["shop-api"] == [{
+        "service": "shop-admin", "display": "shop-admin", "shared_apis": 4, "log_apis": 5,
+        "examples": ["GET /api/admin/item0", "GET /api/admin/item1", "GET /api/admin/item2"]}]
+    assert "shop-api:GET:/api/admin/item0" in apis(inv)  # still apart until the alias is set
+    assert suggestions_of(inv)["shop-admin"] is None
+
+
+def test_2_no_suggestion_once_the_alias_is_set():
+    inv, _ = run(**suggestion_inputs([f"/api/admin/item{i}" for i in range(4)],
+                                     settings={"service_aliases": [{"alias": "shop-api", "service": "shop-admin"}]}))
+    assert all(value is None for value in suggestions_of(inv).values())
+
+
+def test_2_too_few_shared_paths_suggest_nothing():
+    # two shared APIs, or three among many other APIs (under 30 %), are not enough
+    assert suggestions_of(run(**suggestion_inputs(["/api/admin/item0", "/api/admin/item1"]))[0]).get("shop-api") is None
+    many = [f"/api/admin/item{i}" for i in range(3)] + [f"/api/mine/x{i}" for i in range(8)]
+    assert suggestions_of(run(**suggestion_inputs(many))[0]).get("shop-api") is None
+
+
+def test_2_ten_shared_paths_are_enough_whatever_the_share():
+    spec_paths = {f"/api/admin/item{i}": {"get": {}} for i in range(10)}
+    many = [f"/api/admin/item{i}" for i in range(10)] + [f"/api/mine/x{i}" for i in range(40)]
+    found = suggestions_of(run(**suggestion_inputs(many, spec_paths=spec_paths))[0])["shop-api"]
+    assert found[0]["shared_apis"] == 10 and found[0]["log_apis"] == 50
+
+
+def test_2_health_paths_and_plain_word_params_do_not_count():
+    spec_paths = {"/health": {"get": {}}, "/metrics": {"get": {}}, "/ready": {"get": {}}, "/api/news/{slug}": {"get": {}},
+                  "/api/tags/{tag}": {"get": {}}}
+    log_paths = ["/health", "/metrics", "/ready", "/api/news/hello", "/api/tags/sports"]
+    assert suggestions_of(run(**suggestion_inputs(log_paths, spec_paths=spec_paths))[0]).get("shop-api") is None
+
+
+def test_2_route_params_count_as_shared():
+    spec_paths = {"/api/news/{slug}": {"get": {}}, "/api/tags/{tag}": {"get": {}}, "/api/items/{id}/parts": {"get": {}}}
+    log_paths = ["/api/news/{slug}", "/api/tags/{tag}", "/api/items/{id}/parts"]
+    found = suggestions_of(run(**suggestion_inputs(log_paths, spec_paths=spec_paths))[0])["shop-api"]
+    assert found[0]["shared_apis"] == 3
+
+
+def test_2_the_same_path_with_another_method_is_not_shared():
+    # GET and PATCH /api/account/settings are two APIs: only method and path together count
+    spec_paths = {f"/api/account/item{i}": {"get": {}} for i in range(4)}
+    log = [log_api("shop-api", "PATCH", f"/api/account/item{i}") for i in range(4)]
+    inv, _ = run(spec_uploads=[SpecUpload("shop-admin", spec(spec_paths), None)], log_inventory=logs(*log))
+    assert suggestions_of(inv).get("shop-api") is None
+    log += [log_api("shop-api", "GET", f"/api/account/item{i}") for i in range(3)]
+    inv, _ = run(spec_uploads=[SpecUpload("shop-admin", spec(spec_paths), None)], log_inventory=logs(*log))
+    assert suggestions_of(inv)["shop-api"][0]["shared_apis"] == 3
+
+
+def test_2_a_code_star_method_does_not_make_a_shared_api():
+    inv, _ = run(code_inventory=inventory(*(code_api("shop-admin", "*", f"/api/account/item{i}") for i in range(4))),
+                 log_inventory=logs(*(log_api("shop-api", "PATCH", f"/api/account/item{i}") for i in range(4))))
+    assert suggestions_of(inv).get("shop-api") is None
+
+
+# The spec was uploaded under the domain, which is also nginx's service.name; the app logs as another name.
+DOMAIN_SPEC = {"/api/account/settings": {"get": {}, "patch": {}}, "/api/news/{slug}": {"get": {}},
+               "/api/notices": {"get": {}}, "/api/events": {"get": {}}}
+
+
+def domain_inputs(settings=None):
+    app_rows = [log_api("shop-app", "GET", "/api/account/settings", calls=1),
+                log_api("shop-app", "GET", "/api/news/{slug}", calls=4),
+                log_api("shop-app", "GET", "/api/notices", calls=2)]
+    nginx = [answered(GW, "GET", "/", "page", 30), answered(GW, "GET", "/assets/app.js", "static", 9),
+             answered(GW, "POST", "/api/graphql", "api", 1, "503")]
+    # nginx's copies of the forwarded requests were dropped by log analysis (same request IDs as the app's lines)
+    return dict(spec_uploads=[SpecUpload(GW, spec(DOMAIN_SPEC), None)], log_inventory=gateway_logs(app_rows, nginx),
+                log_flow=calls_flow((GW, "shop-app", 7)), settings=settings or {})
+
+
+def test_2_spec_under_the_gateway_domain_suggests_the_app_name_not_the_domain():
+    inv, _ = run(**domain_inputs())
+    found = apis(inv)
+    # before the alias: the same API twice, once per name
+    assert found[f"{GW}:GET:/api/account/settings"]["sade.usage"]["calls"] == 0
+    assert found["shop-app:GET:/api/account/settings"]["sade.usage"]["calls"] == 1
+    suggestion, = suggestions_of(inv)["shop-app"]
+    assert suggestion["service"] == GW and suggestion["shared_apis"] == 3
+    # the domain has a spec, so it is never the one suggested to be renamed
+    assert suggestions_of(inv)[GW] is None
+
+
+def test_2_after_the_alias_the_app_rows_join_the_domain_spec_and_nginx_pages_stay_out():
+    inv, _ = run(**domain_inputs({"service_aliases": [{"alias": "shop-app", "service": GW}]}))
+    found = apis(inv)
+    settings = found[f"{GW}:GET:/api/account/settings"]
+    assert settings["sade.usage"]["calls"] == 1 and settings["sade.sources"]["log"] is True  # the app's line, once
+    assert found[f"{GW}:PATCH:/api/account/settings"]["sade.usage"]["calls"] == 0  # another API
+    assert found[f"{GW}:GET:/api/news/{{}}"]["sade.usage"]["calls"] == 4
+    assert not any(k.startswith("shop-app:") for k in found)
+    # nginx's own pages and files are not APIs of the merged service; its undeclared API request stays marked
+    assert f"{GW}:GET:/" not in found and f"{GW}:GET:/assets/app.js" not in found
+    assert found[f"{GW}:POST:/api/graphql"]["sade.gateway_probe"] is True
+    service = next(s for s in inv["sade.services"] if s["sade.service"] == GW)
+    assert service["sade.gateway_traffic"]["kinds"] == {"api": 1, "page": 30, "static": 9}
+    assert "sade.alias_suggestions" not in service
+
+
+def test_4_rows_the_inventory_hides_are_still_stored_with_their_marks():
+    # The inventory list and its counts leave gateway_probe and external_target rows out (backend), so the
+    # mapper must keep both rows and both marks: Flow's External edge and API details read them.
+    import json
+
+    from sade_analysis_worker.mapping.store import inventory_row
+
+    inv, _ = gateway_run([answered(GW, "POST", "/api/graphql", "api", 3, "503")])
+    probe = apis(inv)[f"{GW}:POST:/api/graphql"]
+    assert json.loads(inventory_row("run-1", probe)[-1])["sade.gateway_probe"] is True
+
+    log_inventory, log_flow = outbound("files.example.net", "/api/v1/filescan", 2)
+    inv, flow = run(code_inventory=inventory(code_api("customer", "GET", "/me")), log_inventory=log_inventory, log_flow=log_flow)
+    key = "files.example.net:GET:/api/v1/filescan"
+    row = inventory_row("run-1", apis(inv)[key])
+    assert row[1] == key and json.loads(row[-1])["sade.external_target"] is True
+    edge = {e["id"]: e for e in flow["edges"]}["svc:customer->ext:files.example.net#http"]
+    assert [a["to_api"] for a in edge["apis"]] == [key]
+    assert "sade.gateway_probe" not in json.loads(inventory_row("run-1", apis(inv)["customer:GET:/me"])[-1])

@@ -1,0 +1,194 @@
+"""The javac plugin's call records (deploy/integrations/spring/compiler) resolve calls the source alone cannot."""
+import base64
+import json
+import textwrap
+from hashlib import sha1, sha256
+
+from sade_common.ci_capture import package_compiler_capture
+from sade_common.spring_path_resolution import canonical_sha256
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+
+COMMIT = "a" * 40
+CONTROLLER = "src/main/java/demo/Notify.java"
+FILES = {
+    "build.gradle": 'dependencies { implementation "org.springframework.boot:spring-boot-starter-web" }\n',
+    "src/main/java/demo/App.java": "package demo;\n@org.springframework.boot.autoconfigure.SpringBootApplication class App {}\n",
+    CONTROLLER: textwrap.dedent("""\
+        package demo;
+        import org.springframework.web.bind.annotation.*;
+        @RestController class Notify {
+            private final Clients factory = null;
+            @PostMapping("/notify") String notify(@RequestParam String to) {
+                var client = factory.create();
+                client.send(to);
+                return "ok";
+            }
+        }
+        """),
+    "src/main/java/demo/Clients.java": "package demo;\nclass Clients { Object create() { return null; } }\n",
+    "src/main/java/demo/EmailClient.java": textwrap.dedent("""\
+        package demo;
+        import org.springframework.web.client.RestTemplate;
+        class EmailClient {
+            private final RestTemplate rest = new RestTemplate();
+            void send(String to) { rest.postForObject("http://mailer/send", to, String.class); }
+        }
+        """),
+}
+BUILD = {"repository_id": "github.com/acme/demo", "commit": COMMIT, "module": ".", "build_id": "ci-42",
+         "artifact_sha256": None}
+
+
+def ci_input_file(call_line, column, files=FILES):
+    """What deploy/integrations/spring/ci_scan.py package writes around the plugin's report."""
+    raw = files[CONTROLLER].encode()
+    provenance = {"source_sha256": sha256(raw).hexdigest(),
+                  "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+    report = "\n".join([
+        "sade-javac-symbols-v1",
+        f"F\t{CONTROLLER}\t{provenance['source_sha256']}",
+        "\t".join(["C", CONTROLLER, str(call_line), str(column), provenance["source_sha256"], "demo.EmailClient",
+                   "demo.EmailClient", "send(java.lang.String):void", "module"]),
+    ]) + "\n"
+    manifest_sha = canonical_sha256({path: sha256(text.encode()).hexdigest() for path, text in files.items()})
+    manifest, symbols = package_compiler_capture(
+        build=BUILD, toolchain={"jdk": "21", "spring_boot": "3.3", "build_tool": {"name": "gradle", "version": "8"}},
+        source_manifest_sha256=manifest_sha, approved_sources={CONTROLLER: provenance}, raw_report=report.encode(),
+        resolved_gavs=set(), approved_dependencies=[], approved_attachments={}, symbol_ref="ci-artifact:compiler-symbols")
+    return json.dumps({"build": {k: v for k, v in BUILD.items() if k != "repository_id"},
+                       "ci": {"manifest": manifest, "attachments": {"ci-artifact:compiler-symbols": base64.b64encode(symbols).decode()}}})
+
+
+def scan(extra=None):
+    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", COMMIT, None, {**FILES, **(extra or {})})
+    return scan_snapshot(snapshot, "scan-1")
+
+
+def http_edges(artifacts):
+    return [edge for edge in artifacts["code_flow.json"]["edges"] if edge["kind"] == "http_call"
+            and (edge.get("entry_api") or {}).get("path") == "/notify"]
+
+
+def test_source_alone_stops_at_the_untyped_call():
+    assert not http_edges(scan())
+
+
+def test_plugin_records_continue_the_trace_into_the_called_method():
+    line = 7                                       # client.send(to);  column: first byte of "client"
+    column = FILES[CONTROLLER].splitlines()[line - 1].index("client") + 1
+    artifacts = scan({".sade-ci/sade-ci-input.json": ci_input_file(line, column)})
+    edges = http_edges(artifacts)
+    assert edges and edges[0]["http_call"]["path"] == "/send"
+    assert any(step.get("handler") == "demo.EmailClient#send(java.lang.String)" for step in edges[0]["via"])
+    # this report holds one of the scan's three calls, so the evidence is reported as partial, not complete
+    assert [issue["detail"] for issue in artifacts["code_flow.json"]["scan"]["issues"]
+            if issue["code"] == "COMPILER_PLUGIN_EVIDENCE_PARTIAL"] == ["javac plugin call evidence: callsite_uncovered"]
+
+
+def test_compiler_resolved_call_is_marked_in_call_graph():
+    """When the compiler plugin resolves a call, the call graph edge carries compiler_resolved: true."""
+    line = 7
+    column = FILES[CONTROLLER].splitlines()[line - 1].index("client") + 1
+    artifacts = scan({".sade-ci/sade-ci-input.json": ci_input_file(line, column)})
+    graph = artifacts["code_flow.json"].get("call_graph", {})
+    assert graph.get("functions"), "call graph should have functions"
+    compiler_edges = [e for e in graph.get("edges", []) if e.get("compiler_resolved")]
+    assert compiler_edges, "at least one call graph edge should be compiler_resolved"
+    source_only_edges = [e for e in graph.get("edges", []) if not e.get("compiler_resolved")]
+    assert source_only_edges, "source-only edges should not carry compiler_resolved"
+    assert all("compiler_resolved" not in e for e in source_only_edges)
+
+
+def test_source_only_call_graph_has_no_compiler_resolved():
+    """Without compiler input, no edges carry compiler_resolved."""
+    artifacts = scan()
+    graph = artifacts["code_flow.json"].get("call_graph", {})
+    for edge in graph.get("edges", []):
+        assert "compiler_resolved" not in edge
+
+
+def test_privacy_taint_follows_the_compiler_resolved_call():
+    """The same record lets the privacy trace follow a request email into EmailClient's outbound HTTP call."""
+    controller = FILES[CONTROLLER].replace("String to", "String email").replace("client.send(to)", "client.send(email)")
+    line = 7
+    column = controller.splitlines()[line - 1].index("client") + 1
+
+    def findings(extra):
+        api = next(api for api in scan({CONTROLLER: controller, **extra})["code_inventory.json"]["apis"]
+                   if api["path"] == "/notify")
+        return [(f["source"]["field"], f["sink"]["kind"]) for f in api["code"]["privacy_taint"]["findings"]]
+
+    assert findings({}) == []
+    ci_input = ci_input_file(line, column, {**FILES, CONTROLLER: controller})
+    assert findings({".sade-ci/sade-ci-input.json": ci_input}) == [("email", "http")]
+
+
+def test_records_for_another_commit_are_not_used():
+    line = 7
+    column = FILES[CONTROLLER].splitlines()[line - 1].index("client") + 1
+    body = json.loads(ci_input_file(line, column))
+    body["build"]["commit"] = "b" * 40
+    assert not http_edges(scan({".sade-ci/sade-ci-input.json": json.dumps(body)}))
+
+
+def test_incremental_build_produces_incremental_issue_code():
+    """When the compiler report covers only a subset of approved sources, the issue is INCREMENTAL not PARTIAL."""
+    line = 7
+    column = FILES[CONTROLLER].splitlines()[line - 1].index("client") + 1
+    raw = FILES[CONTROLLER].encode()
+    email_raw = FILES["src/main/java/demo/EmailClient.java"].encode()
+    provenance = {"source_sha256": sha256(raw).hexdigest(),
+                  "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+    email_prov = {"source_sha256": sha256(email_raw).hexdigest(),
+                  "source_blob_hash": sha1(f"blob {len(email_raw)}\0".encode() + email_raw).hexdigest()}
+    report = "\n".join([
+        "sade-javac-symbols-v1",
+        f"F\t{CONTROLLER}\t{provenance['source_sha256']}",
+        "\t".join(["C", CONTROLLER, str(line), str(column), provenance["source_sha256"], "demo.EmailClient",
+                   "demo.EmailClient", "send(java.lang.String):void", "module"]),
+    ]) + "\n"
+    manifest_sha = canonical_sha256({path: sha256(text.encode()).hexdigest() for path, text in FILES.items()})
+    manifest, symbols = package_compiler_capture(
+        build=BUILD, toolchain={"jdk": "21", "spring_boot": "3.3", "build_tool": {"name": "gradle", "version": "8"}},
+        source_manifest_sha256=manifest_sha,
+        approved_sources={CONTROLLER: provenance, "src/main/java/demo/EmailClient.java": email_prov},
+        raw_report=report.encode(),
+        resolved_gavs=set(), approved_dependencies=[], approved_attachments={}, symbol_ref="ci-artifact:compiler-symbols")
+    assert symbols is not None
+    doc = json.loads(symbols)
+    assert doc["coverage"] == "partial"
+    assert doc["uncovered_sources"] == ["src/main/java/demo/EmailClient.java"]
+    ci_body = json.dumps({"build": {k: v for k, v in BUILD.items() if k != "repository_id"},
+                          "ci": {"manifest": manifest, "attachments": {"ci-artifact:compiler-symbols": base64.b64encode(symbols).decode()}}})
+    artifacts = scan({".sade-ci/sade-ci-input.json": ci_body})
+    issues = [i for i in artifacts["code_flow.json"]["scan"]["issues"] if "COMPILER_PLUGIN" in i["code"]]
+    assert len(issues) == 1
+    assert issues[0]["code"] == "COMPILER_PLUGIN_EVIDENCE_INCREMENTAL"
+    assert "incremental_build" in issues[0]["detail"]
+
+
+def test_lombok_project_produces_lombok_issue_code():
+    """When a Lombok dependency is present, the issue code distinguishes Lombok-related partial coverage."""
+    line = 7
+    column = FILES[CONTROLLER].splitlines()[line - 1].index("client") + 1
+    raw = FILES[CONTROLLER].encode()
+    provenance = {"source_sha256": sha256(raw).hexdigest(),
+                  "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+    report = "\n".join([
+        "sade-javac-symbols-v1",
+        f"F\t{CONTROLLER}\t{provenance['source_sha256']}",
+        "\t".join(["C", CONTROLLER, str(line), str(column), provenance["source_sha256"], "demo.EmailClient",
+                   "demo.EmailClient", "send(java.lang.String):void", "module"]),
+    ]) + "\n"
+    manifest_sha = canonical_sha256({path: sha256(text.encode()).hexdigest() for path, text in FILES.items()})
+    lombok_dep = {"gav": "org.projectlombok:lombok:1.18.34", "binary_sha256": None,
+                  "binary_ref": None, "sources_sha256": None, "sources_ref": None}
+    manifest, symbols = package_compiler_capture(
+        build=BUILD, toolchain={"jdk": "21", "spring_boot": "3.3", "build_tool": {"name": "gradle", "version": "8"}},
+        source_manifest_sha256=manifest_sha, approved_sources={CONTROLLER: provenance}, raw_report=report.encode(),
+        resolved_gavs={"org.projectlombok:lombok:1.18.34"},
+        approved_dependencies=[lombok_dep], approved_attachments={}, symbol_ref="ci-artifact:compiler-symbols")
+    assert symbols is not None
+    doc = json.loads(symbols)
+    assert doc.get("lombok") is True

@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sade_backend.models import ApiPriority, read_priority
-from sade_backend.services.inventory_csv import DASH, EXTERNAL_WORDS, STATUS_WORDS, Lang, _words
+from sade_backend.services.inventory_csv import ACCESS_SCOPE_WORDS, DASH, STATUS_WORDS, Lang, _words
 
 # (English, Korean) per column, in sheet order.
 COLUMNS: tuple[tuple[str, str], ...] = (
@@ -162,7 +162,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | No
         ORDER[best - 1] if best and best <= 4 else DASH,
         JOIN.join(needs(priority, lang)) or DASH,
         JOIN.join(SOURCE_WORDS[lang][s] for s in ("code", "spec", "log") if sources.get(s)),
-        EXTERNAL_WORDS[lang].get(payload.get("sade.external") or "unknown", DASH),
+        ACCESS_SCOPE_WORDS[lang].get(payload.get("sade.access_scope"), DASH),
         ", ".join(payload.get("sade.sensitive_labels") or []),
         STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
         usage.get("calls") or 0,

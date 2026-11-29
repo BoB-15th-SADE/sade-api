@@ -14,7 +14,7 @@ source: |
     "http.request.method", "url.path", "http.response.status_code", "client.ip", "network.forwarded_ip",
     "http.route", "service.version", "deployment.environment.name",
     "host.name", "http.request.body.content", "http.response.body.content", "sade.detections",
-    "sade.line", "sade.priority_evidence"
+    "sade.line", "sade.priority_evidence", "sade.access_event"
   ]
   source = ."log.source"
   # W3C traceparent the mapping transform found (log_mapping.traceparent_lines). Read below, never stored.
@@ -265,9 +265,12 @@ source: |
   # log.source and sade.detections are left out: they say how the line arrived, not what it says.
   # sade.logs is a ReplacingMergeTree ordered by (service.name, @timestamp, content_hash): ClickHouse keeps the first
   # stored row of equal lines, and readers use FINAL (db/clickhouse/migrations/202611091200_logs_dedupe.sql).
-  content = filter(.) -> |key, _value| { key != "log.source" && key != "sade.detections" && key != "sade.priority_evidence" }
+  content = filter(.) -> |key, _value| { key != "log.source" && key != "sade.detections" && key != "sade.priority_evidence" && key != "sade.access_event" }
   .content_hash = sha2(encode_json(content), variant: "SHA-256")
   del(."sade.line")
+  if is_object(."sade.access_event") {
+    ."sade.access_event" = encode_json(."sade.access_event")
+  }
   # Metadata is encoded for ClickHouse String storage only after the unchanged identity calculation.
   if exists(."sade.priority_evidence") {
     pe = ."sade.priority_evidence"

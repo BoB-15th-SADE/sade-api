@@ -1,0 +1,159 @@
+# Cases every sensitive data engine must agree on (docs/SENSITIVE_RULES.md). All values are made up.
+#
+# Engines: code = code-worker field declarations (names only, no values), log_upload = backend CSV detection,
+# stream = the syslog/Kafka VRL backend writes. Runners:
+#   libs/sade-common/tests/test_sensitive_cases.py     the cases themselves (every type has cases)
+#   apps/backend/tests/test_sensitive_cases.py         log_upload, and that deploy/vector-tests/sensitive_cases_test.yaml
+#                                                      is generated from this file
+#   deploy/vector-tests/sensitive_cases_test.yaml      stream (vector test, .github/workflows/sensitive-rules.yml)
+#   apps/code-worker/tests/test_sensitive_cases.py     code (field cases only)
+#
+# fields: a JSON key (log_upload, stream: {"<name>": "-"}) or a field declaration (code: request.body, string).
+# values: a JSON string value (log_upload, stream: {"memo": "<value>"}). The code engine has no values.
+# A plain entry expects exactly [<the type>] (fields, values) or [] (no_fields, no_values). A mapping entry says
+# what it expects when that differs: `expect`, and per engine `code` / `log_upload` / `stream` with `why`.
+# Every built-in type needs field cases; a type with value rules also needs values and no_values (CI fails).
+
+schema: 1
+
+types:
+  name:
+    fields:
+      - fullName
+      - first_name
+      - LAST-NAME
+      - customername
+      - CUST_NM
+      - {name: name, code: [], why: "code only: a bare `name` needs a person owner or person peers (code_only context)"}
+    no_fields: [username, nickname, productName]
+  email:
+    fields: [email, eMail, E-Mail, emailAddress, email_address, USER_EMAIL, contactemail, eml_addr]
+    no_fields: [emailVerified, mail]
+    values:
+      - kim@example.com
+      - a.b+c@d-e.co.kr
+      - "contact: kim@example.com."
+    no_values: [kim@example, "@example.com", kim@@example.com, "kim@example.c"]
+  phone:
+    fields: [phone, phoneNumber, phone-number, MOBILE_NO, telNo, hp_no, contactnumber]
+    no_fields: [phonetic, telemetry]
+    values:
+      - 010-1234-5678
+      - "01012345678"
+      - +82 10 1234 5678
+      - 02-123-4567
+      - 070-1234-5678
+      - 1588-1234
+      - "call 031-555-1234 now"
+    no_values: ["010123456789", "12345678", 02-1234, "1588 1234", "2010-12-31"]
+  address:
+    fields: [address, addr, homeAddress, shipping_address, DELIVERY-ADDRESS, roadaddr, detail_addr]
+    no_fields: [ipAddress, mac_address, macaddr]
+  rrn:
+    fields: [rrn, jumin, jumin_no, residentNo, RESIDENT_REGISTRATION_NUMBER, ihidnum]
+    no_fields: [rrnType, juminCheck]
+    values:
+      - 900101-1234567
+      - "9001011234567"
+      - 000229-3234567
+      - "id 850315-2234567."
+    no_values: [901301-1234567, 010229-3234567, 900101-9234567, 900101-12345678, "1900101-1234567"]
+  foreign_id:
+    fields: [foreign_id, foreignId, FRN, foreignerNo, alien-reg-no, fgnregno]
+    no_fields: [foreign, foreignKey]
+    values: [900101-5234567, 050505-7234567]
+    no_values: [900230-5234567]
+  ci:
+    fields: [ci, user_ci, connInfo, CONNECTION_INFO, ci_val]
+    no_fields: [cid, city]
+  di:
+    fields: [di, userDi, dup_info, DUPLICATION-INFO, dival]
+    no_fields: [dir, digest]
+  driver_license:
+    fields: [driver_license, driverLicenseNo, DRIVING_LICENSE_NUMBER, driverlicense]
+    no_fields: [license, licenseKey]
+  passport:
+    fields: [passport, passportNo, PASSPORT_NUMBER, passport-no]
+    no_fields: [passportExpiry, pass]
+  birth_date:
+    fields: [birth_date, birthDate, birthday, DATE_OF_BIRTH, dob, brthYmd]
+    no_fields: [birthPlace, date]
+  account_number:
+    fields: [account_number, accountNo, acct-no, bankAccount, BANK_ACCOUNT_NUMBER, fromAccount, withdrawalaccount]
+    no_fields: [account, accountName, accountType]
+  card_number:
+    fields: [card_number, cardNo, CREDIT_CARD_NUMBER, pan, primaryAccountNumber]
+    no_fields: [cardType, card, panel]
+    values:
+      - 4111 1111 1111 1111
+      - 4111-1111-1111-1111
+      - "4111111111111111"
+      - 5500 0000 0000 0004
+      - "card 378282246310005 ok"
+    no_values: [4111 1111 1111 1112, "1234567890123", "41111111111111111111", "4111--1111-1111-1111", 4111111111111111-1]
+  password:
+    fields: [password, passwd, PWD, userPassword, user-password]
+    no_fields: [passwordPolicy, pass, passwordHint]
+  access_token:
+    fields: [access_token, accessToken, ACCESS-TOKEN, bearerToken]
+    no_fields: [token, accessTokenExpiry]
+    values:
+      - eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl
+      - "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
+    no_values: [eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0, "xeyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln", abc.def.ghi]
+  refresh_token:
+    fields: [refresh_token, refreshToken, RENEWAL_TOKEN]
+    no_fields: [refresh, refreshInterval]
+  api_key:
+    fields: [api_key, apiKey, APIKEY, x-api-key, X_APIKEY, clientApiKey]
+    no_fields: [apiVersion, keyId]
+  session_cookie:
+    fields: [session_id, sessionId, JSESSIONID, PHPSESSID, connect.sid, asp_net_sessionid, session-cookie]
+    no_fields: [session, sessionTimeout]
+  secret:
+    fields: [secret, clientSecret, SECRET_KEY, signing-secret, privateKey, signingkey]
+    no_fields: [secretary, publicKey]
+
+# Bodies as a whole: a JSON array, nesting, numbers, a body that is not JSON. expect is the sorted type list.
+bodies:
+  - {name: nested object and array, body: '{"user": {"contacts": [{"phoneNumber": "-"}, {"email": "-"}]}}', expect: [email, phone]}
+  - {name: a value deep in an array, body: '[[{"memo": "kim@example.com"}]]', expect: [email]}
+  - {name: a phone number as a JSON number is not a phone, body: '{"n": 1588}', expect: []}
+  - {name: a body that is not JSON is one text value, body: 'call 02-123-4567 or mail kim@example.com', expect: [email, phone]}
+  - {name: an escaped quote inside a value, body: '{"memo": "say \"kim@example.com\""}', expect: [email]}
+  - {name: a key with an escaped character, body: '{"password": "-"}', expect: [password]}
+  - {name: both values and names, body: '{"cardNo": "4111 1111 1111 1111", "rrn": "900101-1234567"}', expect: [card_number, rrn]}
+  - {name: nothing sensitive, body: '{"orderId": 123, "items": [1, 2], "ok": true, "note": null}', expect: []}
+  - name: two resident numbers one character apart, the first not a real date
+    body: '{"memo": "901301-1234567 900101-1234567"}'
+    expect: [rrn]
+    stream: []
+    why: "stream only: VRL has no look-around, so the boundary after the first number is consumed and the second has none before it"
+
+# Rules people saved in Data Types (ops.sensitive_rules payload), the same payload for every engine.
+custom:
+  payload:
+    enabled_types: [name, email, phone, address, rrn, foreign_id, ci, di, driver_license, birth_date, account_number, card_number, password, access_token, refresh_token, api_key, session_cookie, secret]
+    custom_rules:
+      - {type_id: secret, mode: field, names: [internalCode, x-signature], enabled: true}
+      - {type_id: account_number, mode: value, pattern: '\d{3}-\d{2}-\d{6}', enabled: true}
+      - {type_id: account_number, mode: value, pattern: '^ACC\d{4}$', enabled: true}
+      - {type_id: name, mode: value, pattern: "O'Brien-\\d{2}", enabled: true}
+      - {type_id: secret, mode: field, names: [email], enabled: true}
+      - {type_id: driver_license, mode: field, names: [dl], enabled: false}
+      - {type_id: birth_date, mode: value, pattern: '\d\.\d+', enabled: true}
+  fields:
+    - {name: internal_code, expect: [secret]}
+    - {name: X-Signature, expect: [secret]}
+    - {name: email, expect: [email, secret]}
+    - {name: passportNo, expect: [], why: "passport is turned off"}
+    - {name: dl, expect: [], why: "the rule is turned off"}
+  values:
+    - {value: 123-45-678901, expect: [account_number], code: []}
+    - {value: "acct 123-45-678901", expect: [], why: "a saved value rule must match the whole value"}
+    - {value: ACC1234, expect: [account_number], code: []}
+    - {value: "O'Brien-12", expect: [name], code: []}
+    - {value: kim@example.com, expect: [email]}
+  bodies:
+    - {name: a float leaf only meets whole-value rules, body: '{"m": 2.5}', expect: [birth_date]}
+    - {name: a body that is not JSON is one value for saved rules, body: 'ACC1234', expect: [account_number]}

@@ -1,0 +1,5 @@
+시각	서비스	요청	응답코드	요청ID	서버	비고
+2026-11-07 10:00:01	order	GET /orders/1001 HTTP/1.1	200	req-0001	pc2	조회
+2026-11-07 10:00:02	order	POST /orders HTTP/1.1	201	req-0002	pc2	주문 생성
+2026-11-07 11:00:01	order	GET /orders/1002 HTTP/1.1	200	req-0005	pc2	조회
+2026-11-07 12:00:00	order	GET /orders/health HTTP/1.1	200		pc2	상태 확인

@@ -1,0 +1,311 @@
+transforms:
+  csv_mapping:
+    type: remap
+    inputs: []
+    source: .
+  normalize:
+    type: remap
+    inputs:
+    - csv_mapping
+    reroute_dropped: true
+    source: "fields = [\n  \"@timestamp\", \"event.category\", \"service.name\", \"\
+      service.type\", \"network.direction\",\n  \"trace.id\", \"span.id\", \"parent.id\"\
+      , \"http.request.id\", \"destination.address\", \"destination.port\",\n  \"\
+      http.request.method\", \"url.path\", \"http.response.status_code\", \"client.ip\"\
+      , \"network.forwarded_ip\",\n  \"http.route\", \"service.version\", \"deployment.environment.name\"\
+      ,\n  \"host.name\", \"http.request.body.content\", \"http.response.body.content\"\
+      , \"sade.detections\",\n  \"sade.line\", \"sade.priority_evidence\"\n]\nsource\
+      \ = .\"log.source\"\n# W3C traceparent the mapping transform found (log_mapping.traceparent_lines).\
+      \ Read below, never stored.\ntraceparent = .\"sade.traceparent\"\n. = filter(.)\
+      \ -> |key, value| { includes(fields, key) && value != null && value != \"\"\
+      \ }\n# Control characters (NUL above all) are removed from every value: PostgreSQL\
+      \ jsonb refuses \\u0000, so one such\n# row would make every later log analysis\
+      \ fail. Tab and line breaks stay (bodies keep their layout).\n. = map_values(.)\
+      \ -> |value| {\n  if is_string(value) { replace(string!(value), r'[\\x00-\\\
+      x08\\x0b\\x0c\\x0e-\\x1f\\x7f]', \"\") } else { value }\n}\n# log.source is\
+      \ set by the mapping transform (csv, syslog, kafka), not by the user's mapping.\n\
+      if is_string(source) { .\"log.source\" = source }\n\n# Placeholders for \"none\"\
+      \ in IDs and addresses (nginx and Envoy write \"-\", some tracers all zeros):\
+      \ the field is\n# dropped. Kept, every \"-\" span would be the parent of every\
+      \ other and one request id would be all requests.\nfor_each([\"trace.id\", \"\
+      span.id\", \"parent.id\", \"http.request.id\", \"destination.address\", \"client.ip\"\
+      ,\n          \"network.forwarded_ip\", \"service.name\", \"host.name\"]) ->\
+      \ |_i, name| {\n  v = get(., [name]) ?? null\n  if is_string(v) && match(downcase(strip_whitespace(string!(v))),\
+      \ r'^(-+|0+|null|nil|none|undefined|n/?a)?$') {\n    . = remove!(., [name])\n\
+      \  }\n}\n\n# @timestamp: epoch seconds, milliseconds, microseconds or nanoseconds\
+      \ (OpenTelemetry timeUnixNano), ISO 8601 and\n# common log formats (logback/log4j\
+      \ \"2026-11-09 10:00:00,123\" too) → ISO 8601 UTC.\n# Times without a zone are\
+      \ read in SADE_LOG_TIMEZONE (timezone in vector.yaml, Asia/Seoul by default).\n\
+      # Without a usable time the field is dropped and ClickHouse keeps the storage\
+      \ time.\nif exists(.\"@timestamp\") {\n  s = strip_whitespace(to_string(.\"\
+      @timestamp\") ?? \"\")\n  s = replace(s, r'^(\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\\
+      d{2}:\\d{2}),(\\d+)', \"$$1.$$2\")\n  t = null\n  if match(s, r'^\\d{19}$')\
+      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"nanoseconds\") ?? null\n\
+      \  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
+      \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
+      \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
+      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
+      \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
+      \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
+      ) ??\n      parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f\") ??\n      parse_timestamp(s,\
+      \ \"%Y/%m/%d %H:%M:%S%.f\") ??\n      parse_timestamp(s, \"%d/%b/%Y:%H:%M:%S\
+      \ %z\") ??\n      null\n  }\n  # Times the table cannot keep. Older than the\
+      \ log retention: the table TTL deletes the row anyway, so it is not\n  # stored\
+      \ (backend tells the person how many). More than a day ahead: not a real log\
+      \ time (an ID in the time\n  # column), read as no time. Without this, rows\
+      \ spread over many months in one insert make ClickHouse refuse the\n  # whole\
+      \ batch (Too many partitions) and every input stops while vector retries it.\n\
+      \  if t != null {\n    ms = to_unix_timestamp(timestamp!(t), unit: \"milliseconds\"\
+      )\n    now_ms = to_unix_timestamp(now(), unit: \"milliseconds\")\n    days =\
+      \ to_int(get_env_var(\"SADE_LOG_RETENTION_DAYS\") ?? \"30\") ?? 30\n    if ms\
+      \ < now_ms - days * 86400000 { abort \"too_old\" }\n    if ms > now_ms + 86400000\
+      \ { t = null }\n  }\n  if t == null {\n    del(.\"@timestamp\")\n  } else {\n\
+      \    .\"@timestamp\" = format_timestamp!(timestamp!(t), \"%Y-%m-%dT%H:%M:%S%.3fZ\"\
+      )\n  }\n}\n\n# network.direction: INBOUND/OUTBOUND and similar → ingress/egress.\
+      \ Unknown values are dropped.\nif exists(.\"network.direction\") {\n  d = upcase(strip_whitespace(to_string(.\"\
+      network.direction\") ?? \"\"))\n  if includes([\"INBOUND\", \"IN\", \"INGRESS\"\
+      , \"SERVER\", \"RECEIVE\", \"RECEIVED\"], d) {\n    .\"network.direction\" =\
+      \ \"ingress\"\n  } else if includes([\"OUTBOUND\", \"OUT\", \"EGRESS\", \"CLIENT\"\
+      , \"SEND\", \"SENT\"], d) {\n    .\"network.direction\" = \"egress\"\n  } else\
+      \ {\n    del(.\"network.direction\")\n  }\n}\n\n# traceparent (issue #169):\
+      \ version-traceid-spanid-flags (W3C Trace Context). The third part is the span\
+      \ of the\n# request the header was sent with: the caller's span. So it is span.id\
+      \ on a call the row sent (egress) and\n# parent.id on a request the row received\
+      \ (ingress, or no direction: log analysis reads those as received too).\n# Values\
+      \ the log carries in trace.id, span.id or parent.id are kept; a traceparent\
+      \ of another trace than the row's\n# trace.id is not used; on a received row\
+      \ a third part equal to the row's own span.id is its own span, not a parent.\n\
+      # A value that is not the format (version ff, a trace or span of zeros) is dropped.\n\
+      if is_string(traceparent) {\n  tp_text = downcase(strip_whitespace(string!(traceparent)))\n\
+      \  tp = parse_regex(tp_text, r'^(?P<v>[0-9a-f]{2})-(?P<t>[0-9a-f]{32})-(?P<s>[0-9a-f]{16})-[0-9a-f]{2}(-.*)?$')\
+      \ ?? null\n  if is_object(tp) {\n    tp_trace = string!(tp.t)\n    tp_span =\
+      \ string!(tp.s)\n    # Version 00 has exactly four parts (55 characters); later\
+      \ versions may add parts after them.\n    ok = tp.v != \"ff\" && !(tp.v == \"\
+      00\" && length(tp_text) != 55) && !match(tp_trace, r'^0+$') && !match(tp_span,\
+      \ r'^0+$')\n    row_trace = downcase(to_string(.\"trace.id\") ?? \"\")\n   \
+      \ if ok && (row_trace == \"\" || row_trace == tp_trace) {\n      if row_trace\
+      \ == \"\" { .\"trace.id\" = tp_trace }\n      if .\"network.direction\" == \"\
+      egress\" {\n        if !exists(.\"span.id\") { .\"span.id\" = tp_span }\n  \
+      \    } else if !exists(.\"parent.id\") && downcase(to_string(.\"span.id\") ??\
+      \ \"\") != tp_span {\n        .\"parent.id\" = tp_span\n      }\n    }\n  }\n\
+      }\n\nif exists(.\"http.request.method\") {\n  .\"http.request.method\" = upcase(strip_whitespace(to_string(.\"\
+      http.request.method\") ?? \"\"))\n}\n\n# Only the server's matched route template\
+      \ can be a build observation. Keep these independent of url.path.\nroute = strip_whitespace(to_string(.\"\
+      http.route\") ?? \"\")\n# Express, Fastify and Koa write parameters as :name\
+      \ (Fastify also :name(regex) and :name?, Express 5 *name and\n# a trailing *):\
+      \ read them as {name} so /api/news/:slug is kept. A bare trailing * is {wildcard}.\n\
+      if length(route) <= 512 && (contains(route, \":\") || contains(route, \"*\"\
+      )) {\n  route = replace(route, r'/:([A-Za-z_][A-Za-z0-9_]*)(?:\\([^)/]*\\))?\\\
+      ??', \"/{$$1}\")\n  route = replace(route, r'/\\*([A-Za-z_][A-Za-z0-9_]*)$',\
+      \ \"/{$$1}\")\n  route = replace(route, r'/\\*$', \"/{wildcard}\")\n}\nif length(route)\
+      \ <= 512 && match(route, r'^/(?:[A-Za-z0-9._~/-]|\\{[A-Za-z_][A-Za-z0-9_.-]*\\\
+      })*$') {\n  .\"http.route\" = route\n} else {\n  del(.\"http.route\")\n}\nfor_each([\"\
+      service.version\", \"deployment.environment.name\"]) -> |_i, name| {\n  label\
+      \ = strip_whitespace(to_string(get(., [name]) ?? \"\") ?? \"\")\n  if match(label,\
+      \ r'^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$') {\n    . = set!(., [name], label)\n\
+      \  } else {\n    . = remove!(., [name])\n  }\n}\n\n# Keep query parameter *names*\
+      \ before removing the query string. Values never enter the output event.\n#\
+      \ Restrict names to ordinary identifier characters so an arbitrary value used\
+      \ as a key cannot be retained.\nif exists(.\"url.path\") {\n  p = strip_whitespace(to_string(.\"\
+      url.path\") ?? \"\")\n  p = to_string(split(p, \"#\")[0])\n  query_parts = split(p,\
+      \ \"?\")\n  if length(query_parts) > 1 {\n    query_text = split(to_string(query_parts[1]),\
+      \ \"#\")[0]\n    names = []\n    for_each(split(to_string(query_text), \"&\"\
+      )) -> |_i, pair| {\n      # A bare query token has no trustworthy name/value\
+      \ boundary. Never persist it.\n      if contains(pair, \"=\") {\n        name\
+      \ = split(pair, \"=\")[0]\n        if match(to_string(name), r'^[A-Za-z_][A-Za-z0-9_.\\\
+      [\\]-]{0,127}$') && !includes(names, name) && length(names) < 50 {\n       \
+      \   names = push(names, name)\n        }\n      }\n    }\n    if length(names)\
+      \ > 0 { .\"url.query.names\" = names }\n  }\n  if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://')\
+      \ {\n    u, err = parse_url(p)\n    if err == null { p = to_string(u.path) }\n\
+      \  }\n  parts = split(p, \"?\")\n  p = to_string(parts[0])\n  parts = split(p,\
+      \ \"#\")\n  p = to_string(parts[0])\n  # Matrix parameters (/cart;jsessionid=1A2B…)\
+      \ are values, not part of the API: each session made a new API.\n  p = replace(p,\
+      \ r';[^/]*', \"\")\n  if p == \"\" { del(.\"url.path\") } else { .\"url.path\"\
+      \ = p }\n}\n\nif exists(.\"http.response.status_code\") {\n  code = to_int(.\"\
+      http.response.status_code\") ?? to_int(to_float(.\"http.response.status_code\"\
+      ) ?? 0.0)\n  if code > 0 { .\"http.response.status_code\" = code } else { del(.\"\
+      http.response.status_code\") }\n}\n# destination.address: the host only, for\
+      \ every input and both log_inventory and log_flow.\n# \"http://user@payment:8080/pay\"\
+      \ → payment (port 8080 into destination.port when that is empty), \"[::1]:5432\"\
+      \ → ::1.\n# A plain IPv6 address (fe80::1) is kept as it is.\nif exists(.\"\
+      destination.address\") {\n  a = strip_whitespace(to_string(.\"destination.address\"\
+      ) ?? \"\")\n  # nginx upstream_addr after retries (\"10.0.0.1:80, 10.0.0.2:80\"\
+      , \"a : b\"): the last server answered.\n  hops = split(a, r'\\s*,\\s*|\\s+:\\\
+      s+')\n  if length(hops) > 1 { a = to_string(hops[-1]) }\n  # A unix socket (unix:/run/php-fpm.sock)\
+      \ is no network destination.\n  if starts_with(a, \"unix:\") { a = \"\" }\n\
+      \  a = replace(a, r'^[A-Za-z][A-Za-z0-9+.-]*://', \"\")\n  a = replace(a, r'^[^/@]*@',\
+      \ \"\")\n  a = replace(a, r'[/?#].*$', \"\")\n  m = parse_regex(a, r'^\\[(?P<h>[^\\\
+      ]]+)\\](?::(?P<p>\\d+))?$') ?? parse_regex(a, r'^(?P<h>[^:]+):(?P<p>\\d+)$')\
+      \ ?? null\n  if is_object(m) {\n    a = string!(m.h)\n    if m.p != null &&\
+      \ m.p != \"\" && (to_int(.\"destination.port\") ?? 0) <= 0 { .\"destination.port\"\
+      \ = m.p }\n  }\n  # A Kubernetes service name without namespace and cluster\
+      \ domain: orders.default.svc.cluster.local → orders.\n  a = replace(a, r'\\\
+      .[a-z0-9-]+\\.svc(\\.cluster\\.local)?\\.?$', \"\")\n  if a == \"\" { del(.\"\
+      destination.address\") } else { .\"destination.address\" = a }\n}\n# client.ip:\
+      \ an address with a port (\"203.0.113.7:51234\", \"[2001:db8::1]:443\") keeps\
+      \ the address only, and an\n# IPv4 address written as IPv6 (Node.js \"::ffff:10.0.0.5\"\
+      ) is read as IPv4, so a private caller is not public.\nif exists(.\"client.ip\"\
+      ) {\n  c = strip_whitespace(to_string(.\"client.ip\") ?? \"\")\n  m = parse_regex(c,\
+      \ r'^\\[(?P<h>[^\\]]+)\\]:\\d+$') ?? parse_regex(c, r'^(?P<h>\\d{1,3}(?:\\.\\\
+      d{1,3}){3}):\\d+$') ?? null\n  if is_object(m) { c = string!(m.h) }\n  c = replace(c,\
+      \ r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")\n  if c == \"\" { del(.\"\
+      client.ip\") } else { .\"client.ip\" = c }\n}\nif exists(.\"destination.port\"\
+      ) {\n  port = to_int(.\"destination.port\") ?? 0\n  if port > 0 && port < 65536\
+      \ { .\"destination.port\" = port } else { del(.\"destination.port\") }\n}\n\n\
+      # network.forwarded_ip: one IP out of an X-Forwarded-For list (ECS keeps a single\
+      \ IP here).\n# From the right, skip values that are not IPs and private or internal\
+      \ addresses (proxies inside\n# the customer); the first public IP is the client.\
+      \ The leftmost value is not trusted first because\n# the client can write anything\
+      \ there. All private: the leftmost valid IP (an internal request).\n# No valid\
+      \ IP: the field is dropped. (Same rule as dev-v2 3b248cd.)\nif exists(.\"network.forwarded_ip\"\
+      ) {\n  internal = [\"10.0.0.0/8\", \"172.16.0.0/12\", \"192.168.0.0/16\", \"\
+      127.0.0.0/8\", \"169.254.0.0/16\",\n              \"fc00::/7\", \"fe80::/10\"\
+      , \"::1/128\"]\n  first = null\n  client = null\n  for_each(split(to_string(.\"\
+      network.forwarded_ip\") ?? \"\", \",\")) -> |_i, v| {\n    s = replace(strip_whitespace(v),\
+      \ r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")\n    if is_ipv4(s)\
+      \ || is_ipv6(s) {\n      if first == null { first = s }\n      # the last public\
+      \ IP from the left is the first one from the right\n      private = false\n\
+      \      for_each(internal) -> |_j, cidr| {\n        if ip_cidr_contains(cidr,\
+      \ s) ?? false { private = true }\n      }\n      if !private { client = s }\n\
+      \    }\n  }\n  if client != null {\n    .\"network.forwarded_ip\" = client\n\
+      \  } else if first != null {\n    .\"network.forwarded_ip\" = first\n  } else\
+      \ {\n    del(.\"network.forwarded_ip\")\n  }\n}\n\n# Rows are stored as they\
+      \ were sent: a gateway row keeps the gateway as service.name and the upstream\
+      \ in\n# destination.address. Log analysis decides which service an API belongs\
+      \ to (log_analysis/run.py).\n\n# content_hash: one value for one log line (the\
+      \ same CSV again, an export that overlaps an earlier one, a Kafka\n# message\
+      \ read again). Taken from the 19 schema fields after the rules above and before\
+      \ masking, so two requests\n# whose bodies differ only in masked values stay\
+      \ apart, and (11-09) from sade.line: a hash of the whole original\n# line the\
+      \ mapping transform sends (the CSV row with every column, the Kafka or syslog\
+      \ message). Without it two\n# real requests that differ only in columns the\
+      \ mapping does not use (response size, user agent) in the same\n# second were\
+      \ stored as one: nginx and Apache log to the second. A line read from Kafka\
+      \ and the same line in a CSV\n# export now stay two rows unless their original\
+      \ lines are equal.\n# log.source and sade.detections are left out: they say\
+      \ how the line arrived, not what it says.\n# sade.logs is a ReplacingMergeTree\
+      \ ordered by (service.name, @timestamp, content_hash): ClickHouse keeps the\
+      \ first\n# stored row of equal lines, and readers use FINAL (db/clickhouse/migrations/202611091200_logs_dedupe.sql).\n\
+      content = filter(.) -> |key, _value| { key != \"log.source\" && key != \"sade.detections\"\
+      \ && key != \"sade.priority_evidence\" }\n.content_hash = sha2(encode_json(content),\
+      \ variant: \"SHA-256\")\ndel(.\"sade.line\")\n# Metadata is encoded for ClickHouse\
+      \ String storage only after the unchanged identity calculation.\nif exists(.\"\
+      sade.priority_evidence\") {\n  pe = .\"sade.priority_evidence\"\n  pc = {}\n\
+      \  po = []\n  valid = is_object(pe) && pe.schema_version == \"priority-evidence-v1\"\
+      \ && is_object(pe.coverage) && is_array(pe.observations)\n  for_each([\"request_body\"\
+      , \"response_body\", \"path\", \"query\"]) -> |_i, name| {\n    state = get(pe.coverage,\
+      \ [name]) ?? null\n    if !includes([\"complete\", \"partial\", \"not_available\"\
+      , \"unsupported\", \"unknown\"], state) { valid = false }\n    pc = set!(pc,\
+      \ [name], state)\n  }\n  for_each(array(pe.observations) ?? []) -> |_i, obs|\
+      \ {\n    point = obs.point_id\n    if point != null && (!is_string(point) ||\
+      \ !match(to_string(point) ?? \"\", r'^[A-Za-z0-9_.:-]{1,128}$$')) { valid =\
+      \ false }\n    if !includes([\"external_http\", \"service_http\", \"unknown\"\
+      ], obs.point_kind) || !includes([\"request\", \"response\", \"unknown\"], obs.direction)\
+      \ || !includes([\"http\", \"https\", \"unknown\"], obs.scheme) || !includes([\"\
+      observed\", \"trusted_forwarded\", \"declared\", \"unknown\"], obs.scheme_basis)\
+      \ || (obs.external != null && !is_boolean(obs.external)) || !is_array(obs.sensitive)\
+      \ { valid = false }\n    pm = []\n    for_each(array(obs.sensitive) ?? []) ->\
+      \ |_j, mark| {\n      if !is_string(mark.type_id) || !match(to_string(mark.type_id)\
+      \ ?? \"\", r'^[a-z][a-z0-9_]{0,63}$$') || !includes([\"path\", \"query\", \"\
+      header\", \"cookie\", \"body\"], mark.location) || !includes([\"name\", \"value\"\
+      , \"format\", \"context\"], mark.detection) || !includes([\"password\", \"long_lived\"\
+      , \"short_lived\", \"unknown\", \"not_credential\"], mark.credential_kind) ||\
+      \ (mark.value_present != null && !is_boolean(mark.value_present)) || (mark.context_confirmed\
+      \ != null && !is_boolean(mark.context_confirmed)) { valid = false }\n      pm\
+      \ = push(pm, {\"type_id\": mark.type_id, \"location\": mark.location, \"detection\"\
+      : mark.detection, \"value_present\": mark.value_present, \"credential_kind\"\
+      : mark.credential_kind, \"context_confirmed\": mark.context_confirmed})\n  \
+      \  }\n    po = push(po, {\"point_id\": point, \"point_kind\": obs.point_kind,\
+      \ \"direction\": obs.direction, \"scheme\": obs.scheme, \"scheme_basis\": obs.scheme_basis,\
+      \ \"external\": obs.external, \"sensitive\": pm})\n  }\n  .\"sade.priority_evidence\"\
+      \ = if valid && length(po) > 0 { encode_json({\"schema_version\": \"priority-evidence-v1\"\
+      , \"coverage\": pc, \"observations\": po}) } else { \"{}\" }\n}\n"
+  mask:
+    type: remap
+    inputs:
+    - normalize
+    source: "if exists(.\"http.request.body.content\") {\n  parsed, err = parse_json(to_string(.\"\
+      http.request.body.content\") ?? \"\")\n  if err != null || !(is_object(parsed)\
+      \ || is_array(parsed)) {\n    .\"http.request.body.content\" = \"<string>\"\n\
+      \  } else {\n    shaped = map_values({\"v\": parsed}, recursive: true) -> |v|\
+      \ {\n      if is_boolean(v) { \"<boolean>\" } else if is_integer(v) { \"<integer>\"\
+      \ } else if is_float(v) { \"<number>\" } else if is_string(v) && v != \"\" {\
+      \ \"<string>\" } else { v }\n    }\n    shaped = map_keys(shaped, recursive:\
+      \ true) -> |k| {\n      if length(k) > 256 || match(k, r'@|(?:\\{|\\[)\\s*\"\
+      |(?:\\d[ .()-]?){7,}') { \"[REDACTED_KEY]\" } else { k }\n    }\n    .\"http.request.body.content\"\
+      \ = encode_json(shaped.v)\n  }\n}\n\nif exists(.\"http.response.body.content\"\
+      ) {\n  parsed, err = parse_json(to_string(.\"http.response.body.content\") ??\
+      \ \"\")\n  if err != null || !(is_object(parsed) || is_array(parsed)) {\n  \
+      \  .\"http.response.body.content\" = \"<string>\"\n  } else {\n    shaped =\
+      \ map_values({\"v\": parsed}, recursive: true) -> |v| {\n      if is_boolean(v)\
+      \ { \"<boolean>\" } else if is_integer(v) { \"<integer>\" } else if is_float(v)\
+      \ { \"<number>\" } else if is_string(v) && v != \"\" { \"<string>\" } else {\
+      \ v }\n    }\n    shaped = map_keys(shaped, recursive: true) -> |k| {\n    \
+      \  if length(k) > 256 || match(k, r'@|(?:\\{|\\[)\\s*\"|(?:\\d[ .()-]?){7,}')\
+      \ { \"[REDACTED_KEY]\" } else { k }\n    }\n    .\"http.response.body.content\"\
+      \ = encode_json(shaped.v)\n  }\n}\n"
+tests:
+- name: priority storage legacy
+  inputs:
+  - insert_at: normalize
+    type: vrl
+    source: '. = {"service.name": "sample", "http.request.method": "POST", "url.path":
+      "/a", "http.request.body.content": "{\"email\":\"made-up@example.test\"}", "sade.line":
+      "existing-line-fingerprint"}'
+  outputs:
+  - extract_from: mask
+    conditions:
+    - type: vrl
+      source: 'assert_eq!(get!(., ["content_hash"]), "9f73530d9bccac5c7dcdbae076d2c3d185da07f4eb4915ab963c58f9aaf32459")
+
+        assert_eq!(get!(., ["http.request.body.content"]), "{\"email\":\"<string>\"}")
+
+        assert!(!exists(."sade.priority_evidence"))'
+- name: priority storage current
+  inputs:
+  - insert_at: normalize
+    type: vrl
+    source: '. = {"service.name": "sample", "http.request.method": "POST", "url.path":
+      "/a", "http.request.body.content": "{\"email\":\"made-up@example.test\"}", "sade.line":
+      "existing-line-fingerprint", "sade.priority_evidence": {"schema_version": "priority-evidence-v1",
+      "coverage": {"request_body": "complete", "response_body": "not_available", "path":
+      "complete", "query": "complete"}, "observations": [{"point_id": null, "point_kind":
+      "unknown", "direction": "request", "scheme": "unknown", "scheme_basis": "unknown",
+      "external": null, "sensitive": [{"type_id": "email", "location": "body", "detection":
+      "name", "value_present": null, "credential_kind": "not_credential", "context_confirmed":
+      null}, {"type_id": "email", "location": "body", "detection": "value", "value_present":
+      true, "credential_kind": "not_credential", "context_confirmed": null}]}, {"point_id":
+      null, "point_kind": "unknown", "direction": "response", "scheme": "unknown",
+      "scheme_basis": "unknown", "external": null, "sensitive": []}]}}'
+  outputs:
+  - extract_from: mask
+    conditions:
+    - type: vrl
+      source: 'assert_eq!(get!(., ["content_hash"]), "9f73530d9bccac5c7dcdbae076d2c3d185da07f4eb4915ab963c58f9aaf32459")
+
+        assert_eq!(get!(., ["http.request.body.content"]), "{\"email\":\"<string>\"}")
+
+        pe = parse_json!(string!(get!(., ["sade.priority_evidence"])))
+
+        assert_eq!(pe.schema_version, "priority-evidence-v1")
+
+        assert!(!contains(encode_json(pe), "made-up"))'
+- name: priority storage malformed
+  inputs:
+  - insert_at: normalize
+    type: vrl
+    source: '. = {"service.name": "sample", "http.request.method": "POST", "url.path":
+      "/a", "http.request.body.content": "{\"email\":\"made-up@example.test\"}", "sade.line":
+      "existing-line-fingerprint", "sade.priority_evidence": {"schema_version": "future",
+      "secret": "DO-NOT-PERSIST"}}'
+  outputs:
+  - extract_from: mask
+    conditions:
+    - type: vrl
+      source: 'assert_eq!(get!(., ["content_hash"]), "9f73530d9bccac5c7dcdbae076d2c3d185da07f4eb4915ab963c58f9aaf32459")
+
+        assert_eq!(get!(., ["http.request.body.content"]), "{\"email\":\"<string>\"}")
+
+        assert_eq!(get!(., ["sade.priority_evidence"]), "{}")'

@@ -1,7 +1,7 @@
 // What a reviewer should look at first in one API: collected review signals, then what could
 // not be checked. Pure, so API details, the Inventory panel and the tests read the same list.
 import type { ApiDetail, ApiField } from '../../api/types';
-import { ACCESS_SCOPE, AUTH, EXPOSURE_FROM, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
+import { accessScopeLook, AUTH, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
 
 export type FindingTone = 'danger' | 'caution' | 'unknown';
 export interface Finding {
@@ -11,8 +11,6 @@ export interface Finding {
   detail: string;
   // Filled into {name} slots as they are (labels, field names, counts).
   vars?: Record<string, string>;
-  // Filled into {name} slots after each item is translated, joined with ", ".
-  lists?: Record<string, string[]>;
 }
 
 // A field as a reviewer reads it: dotted path for nested body fields.
@@ -20,13 +18,13 @@ export const fieldName = (f: Pick<ApiField, 'name' | 'field_path'>) => (f.field_
 
 const unique = (xs: string[]) => [...new Set(xs)];
 
-// Declared auth is left out of the screens for now (11-11): no auth findings, and a Public API reads as
-// "reachable from outside" whatever it declares. Turn this on to bring them back.
+// Declared authentication findings are hidden (11-11).
 export const SHOW_DECLARED_AUTH = false;
 
 export function apiFindings(api: ApiDetail): Finding[] {
   const out: Finding[] = [];
-  const isPublic = api.external === 'public';
+  const scope = api.access_scope ?? 'unknown';
+  const isPublic = scope === 'public';
   const noAuth = SHOW_DECLARED_AUTH && api.access.auth_summary === 'none';
 
   if (api.status === 'shadow') {
@@ -56,9 +54,8 @@ export function apiFindings(api: ApiDetail): Finding[] {
     out.push({
       key: 'public',
       tone: 'caution',
-      title: 'External access classification',
-      detail: api.exposure_from.length ? 'Based on: {list}' : ACCESS_SCOPE.public.hint!,
-      lists: { list: api.exposure_from.map(e => EXPOSURE_FROM[e]) },
+      title: 'Public access classification',
+      detail: accessScopeLook(scope).hint!,
     });
   }
   if (api.gateway_bypass) {
@@ -81,8 +78,8 @@ export function apiFindings(api: ApiDetail): Finding[] {
   }
 
   // What could not be checked: a reviewer must not read these as safe.
-  if (api.external === 'unknown') {
-    out.push({ key: 'scope_unknown', tone: 'unknown', title: 'Could not tell if it is reachable from outside', detail: ACCESS_SCOPE.unknown.hint! });
+  if (scope === 'unknown') {
+    out.push({ key: 'scope_unknown', tone: 'unknown', title: 'Access scope is unconfirmed.', detail: accessScopeLook(scope).hint! });
   }
   if (SHOW_DECLARED_AUTH && api.access.auth_summary === 'unknown') {
     out.push({ key: 'auth_unknown', tone: 'unknown', title: 'Could not tell if auth is required', detail: AUTH.unknown.hint! });

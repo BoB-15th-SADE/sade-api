@@ -1,6 +1,7 @@
 // Inventory state kept in the address (#/inventory?external=public&sensitive=true&sort=external), so
 // reload and Back show the same list. Lists are comma separated; unknown values are dropped.
 import {
+  ACCESS_SCOPES,
   API_STATUSES,
   AUTH_SUMMARIES,
   EXTERNALS,
@@ -9,6 +10,7 @@ import {
   SOURCE_FILTERS,
   USAGE_REASONS,
   PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS,
+  type AccessScope,
   type PriorityGrade, type PriorityStatus, type RowKind,
   type ApiListQuery,
   type ApiSort,
@@ -29,6 +31,7 @@ export interface InventoryFilters {
   priority_status: PriorityStatus[];
   service: string[];
   external: External[];
+  access_scope: AccessScope[];
   exposure: Exposure[];
   sensitive: boolean | undefined;
   analysis_status: AnalysisState | undefined;
@@ -45,7 +48,7 @@ export interface InventoryFilters {
 
 export const FILTER_KEYS = [
   'priority_grade', 'priority_status',
-  'service', 'external', 'exposure', 'sensitive', 'analysis_status', 'auth', 'status', 'source', 'method', 'usage', 'label',
+  'service', 'external', 'access_scope', 'exposure', 'sensitive', 'analysis_status', 'auth', 'status', 'source', 'method', 'usage', 'label',
   'gateway_bypass', 'kind', 'q',
 ] as const;
 
@@ -72,6 +75,7 @@ export function readInventoryParams(p: URLSearchParams) {
     priority_status: listOf(p.get('priority_status'), PRIORITY_STATUSES),
     service: listOf(p.get('service')),
     external: listOf(p.get('external'), EXTERNALS),
+    access_scope: listOf(p.get('access_scope'), ACCESS_SCOPES),
     exposure: listOf(p.get('exposure'), EXPOSURES),
     sensitive: sensitive === 'true' || tab === 'sensitive' ? true : sensitive === 'false' ? false : undefined,
     analysis_status: listOf(p.get('analysis_status'), ANALYSIS_STATES)[0],
@@ -92,6 +96,7 @@ export function readInventoryParams(p: URLSearchParams) {
     scan_id: p.get('scan_id')?.trim() || undefined,
     service: filters.service.length ? filters.service : undefined,
     external: filters.external.length ? filters.external : undefined,
+    access_scope: filters.access_scope.length ? filters.access_scope : undefined,
     exposure: filters.exposure.length ? filters.exposure : undefined,
     sensitive: filters.sensitive,
     analysis_status: filters.analysis_status,

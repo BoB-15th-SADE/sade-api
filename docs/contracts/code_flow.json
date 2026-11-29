@@ -1,0 +1,237 @@
+{
+  "schema_version": "1.0.0",                 // 필수 string: 계약 버전
+
+  "scan": {                                 // 필수 object
+    "id": "<string>",                       // 필수: Inventory와 같은 스캔 ID
+    "status": "<completed|partial|failed>",  // 필수: 산출물 처리 상태
+    "issues": [                             // 필수 array: 문제 없으면 []
+      {
+        "code": "<string>",                 // 필수: 공통으로 정의한 문제 코드
+        "at": "<string>",                   // 필수: 이 파일 기준 JSON Pointer
+        "detail": "<string>"                // 필수: 구체적인 원인·분석 한계
+      }
+    ]
+  },
+
+  "repo": {                                 // 필수 object
+    "name": "<string>",                     // 필수: 저장소명
+    "commit": "<string|null>",              // 필수: 분석한 코드 버전
+    "url": "<string>",                      // 선택: 저장소 URI
+    "scan_root": "<string>"                 // 선택: 저장소 기준 분석 범위
+  },
+  // 모든 Source.file은 scan_root가 아닌 저장소 기준 상대 경로
+
+  "nodes": {                                // 필수 object: 노드 없으면 {}
+    "<service_node_id>": {
+      "kind": "service",                    // 필수
+      "name": "<string>",                   // 필수: Inventory와 같은 서비스명
+
+      "evidence": [                         // 필수: Source 객체 1개 이상
+        {
+          "file": "<string>",               // 필수: 저장소 기준 상대 경로
+          "line": "<integer|null>",         // 필수 키: 1 이상, 미확인 시 null
+          "handler": "<string>",            // 선택: 함수·메서드명
+          "profile": "<string>"             // 선택: 확인된 설정 프로필
+        }
+      ]
+    },
+
+    "<database_node_id>": {
+      "kind": "database",                   // 필수
+      "system": "<string|null>",            // 필수: DB 종류
+      "name": "<string|null>",              // 필수: 선언된 DB 이름
+      "host": "<string|null>",              // 필수: 선언된 접속 호스트
+      "port": "<integer|null>",             // 필수: 1~65535
+      "evidence": ["<Source>"]              // 필수: 위와 같은 Source 객체 1개 이상
+      // name 또는 host 중 하나 이상은 확인되어야 함
+    },
+
+    "<http_endpoint_node_id>": {
+      "kind": "http_endpoint",              // 필수
+      "scheme": "<http|https|null>",        // 필수: 선언된 프로토콜
+      "host": "<string>",                   // 필수: 확인된 목적지 호스트
+      "port": "<integer|null>",             // 필수: 1~65535
+      "evidence": ["<Source>"]              // 필수: Source 객체 1개 이상
+    }
+  },
+  // 위 객체의 키 자체가 node_id
+  // Code Scan이 파일 안에서 유일하게 생성
+  // 노드 안에 별도 id 필드를 중복 작성하지 않음
+  // 다른 파일·스캔과의 참조 범위는 (scan.id, node_id)
+  // 같은 이름만으로 서로 다른 노드를 합치지 않음
+
+  "edges": [                                // 필수 array: 연결 없으면 []
+    {
+      "from": "<node_id>",                  // 필수: 시작 서비스 노드 ID
+      "to": "<node_id|null>",               // 필수: 직접 목적지 ID, 미확정 시 null
+
+      "kind": "<http_call|route|database_access>", // 필수
+      "resolution": "<resolved|candidate|unresolved>", // 필수
+
+      // resolved:
+      //   코드·설정 근거로 직접 목적지를 해석함
+      // candidate:
+      //   직접 목적지가 가능한 후보임. 같은 DB 호출에 후보 간선이 여러 개일 수 있음
+      //   예: yas.services.product 설정 키와 유일한 로컬 product 서비스가 일치하지만 실제 주소는 없음
+      // unresolved:
+      //   목적지를 식별하지 못했거나 대안 후보를 직접 간선으로 표현하지 않음
+      // 어느 값도 실제 배포·호출·성공을 증명하지 않음
+
+      "basis": "<code_reference|configured_address|route_rule|api_match|service_name>",
+      // 선택: 목적지 연결 판단 방법
+      // api_match 또는 service_name이면 resolution=candidate
+      // to=null이면 생략
+
+      "entry_api": {                        // 선택: 시작 API를 확인했을 때
+        "method": "<string>",               // 필수: 시작 서비스 Inventory의 Method
+        "path": "<string>"                  // 필수: Inventory 원본 경로
+      },
+
+      "target_api": {                       // 선택: 추가 대응 정보가 필요할 때
+        "method": "<string>",               // 필수: 목적지 서비스 Inventory의 Method
+        "path": "<string>"                  // 필수: Inventory 원본 경로
+      },
+      // resolution=candidate이면 후보 서비스가 실제 목적지라는 조건 아래의 API 대응
+      // target_api 존재만으로 목적지 확인 또는 resolved 집계에 포함하지 않음
+      // http_call의 Method·경로와 모두 같으면 생략 가능(정리 권장). 둘 다 있어도 유효함
+      // 대상 API 연결에는 target_api를 우선 사용하고, 없을 때만 http_call로 대응
+      // 두 원본은 보존하며 중복 API 연결/선으로 세지 않음
+      // DB 목적지에는 작성하지 않음
+
+      "target_hint": "<string>",            // 선택: 다른 필드에 없는 주소·설정식
+
+      "target_candidates": [                // 선택: 대안 목적지 후보 2개 이상
+        {
+          "to": "<node_id>",                // 필수: 실제 식별한 후보 노드 ID
+          "target_api": {                   // 선택: 후보 서비스 API
+            "method": "<string>",
+            "path": "<string>"
+          },
+          "target_hint": "<string>",        // 선택: 후보별 추가 단서
+          "evidence": ["<Source>"]          // 선택: 후보별 근거가 따로 있을 때
+        }
+      ],
+      // 후보 1개: to에 후보 ID, resolution=candidate
+      // 서비스명만 일치한 후보를 resolved로 승격하지 않음
+      // HTTP/route의 대안 후보 2개 이상: to=null, resolution=unresolved, target_candidates 사용
+      // DB 접근의 주소가 확인된 복수 후보: 후보 DB마다 to를 가진 candidate 간선 1개
+      // 복수 candidate 간선은 실제 동시 DB 호출이나 확정 호출 건수를 뜻하지 않음
+      // 식별하지 못한 목적지를 가짜 노드로 만들지 않음
+
+      "evidence": ["<Source>"],              // 필수: 연결 근거 1개 이상
+      "via": ["<Source>"],                   // 선택: 확인한 내부 호출 경로, 순서 유지
+
+      // 아래 세 객체 중 kind에 해당하는 하나만 작성
+
+      "http_call": {                        // kind=http_call일 때 필수
+        "method": "<string|null>",          // 필수: 호출 코드의 Method
+        "path": "<string|null>",            // 필수: 호출 코드의 경로·템플릿
+        "library": "<string>"               // 선택: 확인된 호출 라이브러리
+      },
+
+      "route": {                            // kind=route일 때 필수
+          "access_scope_evidence": [{         // 선택: 설정 기반 접근 범위. 기존 산출물에서는 생략
+            "scope": "<public|partner|internal|unknown>", "disposition": "<forward|blocked|local|overridden>",
+            "environment": "<string>", "host": "<string>", "host_independent": "<boolean>",
+            "match": {"kind": "<exact|prefix|segment_prefix|template>", "path": "<string>", "methods": ["*"]},
+            "source": {"file": "<string>", "line": "<integer>"}, "reason": "<string>"
+          }],
+        "profile": "<string>",             // 선택: 설정 프로필 (예: dev, prod)
+        "route_id": "<string>",            // 선택: Gateway 설정의 route id
+        "raw_rewrite": "<string>",         // 선택: 해석하지 못한 RewritePath 원문
+        "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
+                                            //   spring-cloud-gateway(RouteLocatorBuilder 코드)
+        "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경
+        "host": "<string>", "host_pattern": "<string>", // 선택: 진입 호스트
+        "listen": ["<integer>"], "tls": "<boolean>", "ingress_class": "<string>", // 선택: 진입 포트·TLS·Ingress class
+        "match": {                          // 필수 object|null
+          "kind": "<exact|prefix|segment_prefix|template>", // 필수
+          "path": "<string>",               // 필수: 경로 조건
+          "methods": ["<string>"],          // 필수 array|null
+          // ["*"]=Method 제한 없음 확인
+          // null=Method 조건 미해석
+
+          "host": "<string>",               // 선택: 확인된 요청 Host 조건
+          "tail": true                      // 선택: template 뒤 나머지 경로도 허용
+        },
+
+        "rewrite": {                        // 필수 object|null
+          "kind": "replace_prefix",
+          "from": "<string>",
+          "to": "<string>"
+        },
+        // 다른 허용 구조:
+        // {"kind": "identity"}                경로 변경 없음 확인
+        // {"kind": "set_path", "path": "..."} 고정 경로로 변경
+        // null                               재작성 규칙 미해석
+        //
+        // rewrite=null이어도 확인된 목적지 연결은 유지
+        // 목적지 API 경로의 확정 매핑만 보류하고 이슈 기록
+
+        "payload_passthrough": "<boolean|null>"
+        // 필수
+        // true: 분석한 경로에서 본문 변환 없음이 확인됨
+        // false: 본문 변환 로직·필터 선언이 확인됨
+        // null: 커스텀·공통 필터 등 때문에 판단하지 못함
+        //
+        // 캐시 필터만 보고 false로 판정하지 않음
+        // 해석하지 않은 필터를 true로 판정하지 않음
+        // null이어도 서비스 연결은 유지하고 필드 전달 판단만 보류
+      },
+
+      "database": {                         // kind=database_access일 때 필수
+        "operation": "<read|write|read_write|null>", // 필수
+
+        "tables": [                         // 필수 array|null
+          {
+            "name": "<string>",             // 필수: 확인한 물리 테이블명
+            "schema": "<string>"            // 선택: 확인한 DB 스키마명
+          }
+        ],
+        // []=테이블 미사용 확인
+        // null=접근 테이블 미해석
+
+        "entity_type": "<string>",           // 선택: 확인된 ORM 엔티티 타입명
+
+        "repository_call": {                // 선택: 확인된 Repository 접근 메서드
+          "type_name": "<string>",          // 필수: 클래스·인터페이스명
+          "method_name": "<string>"         // 필수: 메서드명
+        },
+        // JdbcTemplate·JDBC Statement의 실제 execute/query/update 호출은
+        // repository_call을 쓰지 않고 evidence의 파일·줄·handler에 기록한다.
+        // Connection 획득, prepareStatement, getJdbcOperations 접근자만으로는
+        // database_access 간선을 생성하지 않는다.
+
+        "query": {                          // 선택: 코드에 선언된 정적 쿼리
+          "language": "<sql|jpql>",          // 필수
+          "statement": "<string>"           // 필수: 값 제거·매개변수화한 쿼리
+        }
+        // Repository 메서드명으로 SQL을 추측하지 않음
+        // 엔티티명으로 물리 테이블명을 추측하지 않음
+        // 설정에서 식별한 JDBC 대상 DataSource가 여러 개면 호출 지점별로 후보 간선을 만들고
+        // resolution=candidate로 둔다. 간선 수를 실제 SQL 실행 횟수로 세지 않음
+      }
+      // DB 자체는 to가 참조하는 노드에 정의
+      // 작업·테이블·쿼리는 API별 접근 행위이므로 간선에 유지
+    }
+  ],
+
+  "routing": {                              // 선택: 게이트웨이 설정 사실
+    "gateways": [], "skipped": [],          // 읽은 게이트웨이, 정확히 못 옮겨 뺀 규칙과 이유
+    "reachability": [],                     // 규칙별 도착 결과: REACHES_CODE, NO_MATCHING_OPERATION, TARGET_NOT_IN_SCAN ...
+    "catalog": [],                          // compose 서비스, Kubernetes Service·워크로드의 공개 여부
+    "declaration": {}                       // sade-routing.yml (저장소 루트)
+  },
+  "call_graph": {                           // 선택: API handler에서 따라간 소스 호출
+    "functions": [{"id": "<integer>", "function": "<string>", "file": "<string>", "line": "<integer>",
+                   "entry_apis": [{"service": "<string>", "method": "<string>", "path": "<string>"}]}],
+    "edges": [{"from": "<integer>", "to": "<integer>", "line": "<integer>"}]
+  },
+  "privacy_flows": {                        // 선택: 민감 요청 데이터 -> 로그·DB·외부 HTTP
+    "status": "<string>",
+    "flows": [{"entry_api": {}, "source": {"parameter": "<string>"}, "types": ["<string>"],
+               "sink": {"kind": "<log|database|http>", "call": "<string>", "file": "<string>", "line": "<integer>"},
+               "via": []}]
+  }
+  // 세 필드 모두 소스 선언이며 실행 증거가 아니다.
+}

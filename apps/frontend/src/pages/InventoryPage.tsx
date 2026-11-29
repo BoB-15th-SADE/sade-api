@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } fro
 import { Link, useSearchParams } from 'react-router';
 import { useRun } from '../api/run';
 import { useApiFacets, useApiPage, useServices, useStatus } from '../api/hooks';
-import { API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
+import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
 import { PriorityBadge, PRIORITY_STATUS_LABEL } from '../components/priority';
 import { Icon } from '../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../components/panel-resize';
@@ -33,6 +33,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 import {
   ACCESS_SCOPE,
+  accessScopeLook,
   AUTH,
   BASE_URL_FROM,
   baseUrlLook,
@@ -152,7 +153,7 @@ function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId:
       <TableCell className="truncate text-[14px]" title={a.service}>{a.service}</TableCell>
       <TableCell><PriorityBadge priority={a.priority} /></TableCell>
       <TableCell>
-        <ListLook look={ACCESS_SCOPE[a.external]} />
+        <ListLook look={accessScopeLook(a.access_scope)} />
       </TableCell>
       <TableCell>
         <ListLook look={STATUS[a.status]} />
@@ -314,7 +315,8 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
         section('label', counted(facets.data?.labels), t('Types')),
       ],
     },
-    { key: 'external', label: t('Access Scope'), clear: ['external'], sections: [section('external', EXTERNALS.map(v => withDash(ACCESS_SCOPE[v], v, t, '(could not tell)')))] },
+    { key: 'access_scope', label: t('Access Scope'), clear: ['access_scope'], sections: [section('access_scope', ACCESS_SCOPES.map(v => withDash(accessScopeLook(v), v, t, '(could not tell)')))] },
+    { key: 'external', label: t('Legacy Access Scope'), hidden: true, clear: ['external'], sections: [section('external', EXTERNALS.map(v => withDash(ACCESS_SCOPE[v], v, t, '(could not tell)')))] },
     { key: 'exposure', label: t('Observed Access Scope'), clear: ['exposure'], sections: [section('exposure', EXPOSURES.map(value => ({
       value, label: scopeT({ public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' }[value]),
     })))] },
@@ -485,7 +487,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
                 <ColumnHead label="Path" sortKey="path" sort={sort} onSort={onSort} align="left" />
                 <ColumnHead label="Service" sortKey="service" sort={sort} onSort={onSort} />
                 <ColumnHead label="Management Priority" sortKey="priority" sort={sort} onSort={onSort} />
-                <ColumnHead label="Access Scope" sortKey="external" sort={sort} onSort={onSort} />
+                <ColumnHead label="Access Scope" sortKey="access_scope" sort={sort} onSort={onSort} />
                 <ColumnHead
                   label={t('Spec Status')}
                   sortKey="status"
@@ -550,7 +552,7 @@ function usePageWidth() {
 }
 
 // Shown on the filter bar from the start: what a security reviewer filters by most.
-const PINNED_FILTERS = ['label', 'external', 'method', 'usage', 'service'] as const;
+const PINNED_FILTERS = ['label', 'access_scope', 'method', 'usage', 'service'] as const;
 
 export function InventoryPage() {
   const t = useT();

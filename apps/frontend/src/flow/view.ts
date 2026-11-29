@@ -2,7 +2,7 @@
 // targets, one drawn node per Flow node and one drawn edge per Flow edge. Every mark comes from
 // contract fields. Servers are not drawn; a service's servers show in its panel and as the
 // same-server outline when it is chosen.
-import type { CodeResolution, FlowEdge, FlowEdgeKind, FlowNode, FlowUnresolved } from '../api/types';
+import type { CodeResolution, FlowEdge, FlowEdgeKind, FlowNode, FlowUnresolved, UnresolvedDatabaseEvidence } from '../api/types';
 import { gatewayServices, roleOf, topologyColumns, type NodeRole } from './grouping';
 
 export type UnresolvedByKind = Partial<Record<FlowEdgeKind, number>>;
@@ -20,6 +20,7 @@ export interface ViewNode {
   component: string;
   // Local presentation metadata. Members and their evidence remain original objects.
   externalGroup?: { members: FlowNode[]; internalEdges: FlowEdge[] };
+  unresolvedDatabase?: { source: string; count: number; evidence: UnresolvedDatabaseEvidence[] };
 }
 
 export interface ViewEdge {
@@ -35,6 +36,7 @@ export interface ViewEdge {
   count: number;
   externalGroup?: boolean;
   callsUnknown?: boolean;
+  unresolvedDatabase?: true;
 }
 
 export interface FlowView {
@@ -89,7 +91,32 @@ interface GraphInput {
 export function buildView(graph: GraphInput): FlowView {
   const gateways = gatewayServices(graph.edges);
   const unresolved = unresolvedByNode(graph.unresolved);
-  const columns = topologyColumns(graph.nodes.map(n => n.id), graph.edges);
+  const ids = new Set(graph.nodes.map(n => n.id));
+  const databases = new Map<string, NonNullable<ViewNode['unresolvedDatabase']>>();
+  const services = new Set(graph.nodes.filter(node => node.type === 'service').map(node => node.id));
+  for (const row of graph.unresolved) {
+    if (row.kind !== 'database' || !row.evidence?.length || !services.has(row.from)) continue;
+    const previous = databases.get(row.from);
+    if (previous) previous.evidence.push(...row.evidence);
+    else databases.set(row.from, { source: row.from, count: unresolved.get(row.from)?.database ?? row.count, evidence: [...row.evidence] });
+  }
+  // These are presentation-only nodes. The server's graph and observation totals stay authoritative.
+  const databaseEdges: ViewEdge[] = [];
+  const databaseNodes = [...databases.values()].map(unresolvedDatabase => {
+    let id = 'unresolved-db:' + unresolvedDatabase.source;
+    while (ids.has(id)) id += ':';
+    ids.add(id);
+    databaseEdges.push({
+      id, source: unresolvedDatabase.source, target: id, parts: [], merged: false,
+      kinds: ['database'], code: 'candidate', observed: false, count: 0, unresolvedDatabase: true,
+    });
+    const node: FlowNode = {
+      id, type: 'database', label: 'Unresolved database', sources: { code: true, spec: false, log: false },
+      hosts: [], ips: [], system: null, sensitive: false, exposed: false, bypass: false,
+    };
+    return { node, unresolvedDatabase };
+  });
+  const columns = topologyColumns([...ids], [...graph.edges, ...databaseEdges]);
   const nodes: ViewNode[] = graph.nodes.map(node => {
     const role = roleOf(node, gateways);
     return {
@@ -103,8 +130,13 @@ export function buildView(graph: GraphInput): FlowView {
       ...columns.get(node.id)!,
     };
   });
-  const ids = new Set(nodes.map(n => n.id));
   // One drawn edge per Flow edge (one per kind, as in the contract); an edge to itself is not drawn.
   const edges = graph.edges.filter(e => ids.has(e.source) && ids.has(e.target) && e.source !== e.target).map(plainEdge);
-  return { nodes, edges };
+  return {
+    nodes: [...nodes, ...databaseNodes.map(({ node, unresolvedDatabase }): ViewNode => ({
+      id: node.id, node, unresolvedDatabase, role: 'database', sensitive: false, exposed: false, unresolved: {},
+      ...columns.get(node.id)!,
+    }))],
+    edges: [...edges, ...databaseEdges],
+  };
 }

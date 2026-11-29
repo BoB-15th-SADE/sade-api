@@ -15,11 +15,13 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from sade_code_worker.scan.node.engine.node_eval import (
-    BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, activate,
+    ArrV, BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, Unknown, activate,
 )
-from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, string_value, text
+from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text
 
 CALL_LIMIT = 100
+# One source function may now have multiple distinct request URL and adapter bindings.
+CALL_CONTEXT_LIMIT = 4 * CALL_LIMIT
 TOOLING = re.compile(r"/(?:scripts?|seeds?|seeders?|migrations?|fixtures|__fixtures__|tools)/|/seed[^/]*\.[cm]?[jt]s$")
 HTTP_VERBS = {"get", "post", "put", "patch", "delete", "head", "options"}
 HTTP_LIBRARIES = {"global": "fetch", "node-fetch": "node-fetch", "undici": "undici", "axios": "axios", "got": "got",
@@ -62,6 +64,8 @@ class Sink:
     call: str = ""
     query: str | None = None
     unresolved: str | None = None
+    entry_origin: dict | None = None
+    conditional: bool = False
 
 
 @dataclass
@@ -84,10 +88,36 @@ class FlowTracer:
         from sade_code_worker.scan.node.ts_types import TypeIndex
         self.providers = Providers(adapter)
         self.types = TypeIndex(adapter.ix)
+        from .flow_origins import background_origins
+        self.background = background_origins(self)
+        from .flow_adapters import InjectedMethods
+        self.injected = InjectedMethods(self)
 
     # ---------- values ----------
     def _ctx(self, fv: FuncV) -> Ctx:
         return Ctx(fv.file, activate(fv.env, fv.file, fv.node), fv.this, 1)
+
+    def _invocation(self, target, call, caller):
+        """Bind this particular invocation, including destructured parameters and forwarded options."""
+        args = self.ev.args_of(call)
+        values = []
+        for arg in args:
+            value = self._value(arg, caller)
+            if arg.type == "template_string" and not isinstance(value, Const):
+                template, known = self._template_path(arg, caller)
+                if known:
+                    value = Const(template)
+            values.append(value if value is not None else Unknown("unresolved argument"))
+        ctx = self._ctx(target)
+        for index, pattern, _, default, _ in param_patterns(target.node):
+            if pattern is None:
+                continue
+            value = ArrV(values[index:], None) if pattern.type == "rest_pattern" else (
+                values[index] if index < len(values) else Const(None))
+            for name, path, nested_default, _ in pattern_names(pattern, target.file.src):
+                fallback = nested_default if path or nested_default is not None else default
+                ctx.env[(target.file.rel, target.node.id, name)] = self.ev.destructure(value, path, fallback, ctx)
+        return ctx, (caller.file.rel, call.start_byte, tuple(self.ev.sig(value) for value in values))
 
     def _truth(self, node, ctx):
         try:
@@ -212,6 +242,8 @@ class FlowTracer:
         if family == "redis":
             if last in REDIS_IGNORED or not last:
                 return None
+            if call.type == "new_expression" or last == "createClient":
+                return Sink("db", "redis", call=last, receiver="redis")
             return Sink("db", "redis", call=last, receiver="redis",
                         operation="read" if last.lower() in REDIS_READ else "write")
         if family == "postgres":                    # postgres.js: sql`…` and sql.unsafe('…')
@@ -282,6 +314,23 @@ class FlowTracer:
             sink.url, sink.url_known = url, url is not None
         if url_node is not None:
             sink.url, sink.url_known = self._string(url_node, ctx)
+        if url_node is not None and url_node.type == "spread_element" and url_node.named_children:
+            sink.method = None
+            forwarded = self.ev.deref(self._value(url_node.named_children[0], ctx))
+            if isinstance(forwarded, ArrV) and forwarded.items:
+                dest = self.ev.deref(forwarded.items[0])
+                if isinstance(dest, Const) and isinstance(dest.value, str):
+                    sink.url, sink.url_known = dest.value, True
+                    if len(forwarded.items) == 1 and forwarded.complete:
+                        sink.method = "GET"
+                if len(forwarded.items) >= 2:
+                    options_value = self.ev.deref(forwarded.items[1])
+                    method = self.ev.deref(self.ev.obj_get(options_value, "method")) if isinstance(options_value, ObjV) else None
+                    if isinstance(method, Const) and isinstance(method.value, str):
+                        sink.method = method.value.upper()
+                    elif (isinstance(options_value, ObjV) and options_value.complete and not options_value.spreads
+                          and "method" not in options_value.props and sink.url_known):
+                        sink.method = "GET"
         base = None
         if isinstance(creator, CallV) and creator.args:          # axios.create({ baseURL }) / got.extend({ prefixUrl })
             config_ctx = creator.ctx or Ctx(creator.file, {})
@@ -408,20 +457,23 @@ class FlowTracer:
         start_id = self.function_id(start, service)
         if entry and entry not in self.result.functions[start_id]["entry_apis"]:
             self.result.functions[start_id]["entry_apis"].append(entry)
-        queue = [(start, [_ref(start)])]
+        queue = [(start, [_ref(start)], self._ctx(start), (), False)]
         if wrapper is not None and wrapper.node is not None and wrapper.node is not start.node:
-            queue.append((wrapper, [_ref(wrapper)]))
+            queue.append((wrapper, [_ref(wrapper)], self._ctx(wrapper), (), False))
         for hook in hooks or ():
             if hook.node is not None and hook.node is not start.node:
-                queue.append((hook, [_ref(hook)]))
+                queue.append((hook, [_ref(hook)], self._ctx(hook), (), False))
         seen: set = set()
+        functions = set()
+        emitted = set()
         while queue:
-            fv, via = queue.pop(0)
-            key = (fv.file.rel, fv.node.start_byte)
+            fv, via, ctx, signature, conditional = queue.pop(0)
+            key = (fv.file.rel, fv.node.start_byte, signature, conditional)
             if key in seen:
                 continue
             seen.add(key)
-            if len(seen) > CALL_LIMIT:
+            functions.add(key[:2])
+            if len(functions) > CALL_LIMIT or len(seen) > CALL_CONTEXT_LIMIT:
                 self.result.issues.append({"code": "CALL_LIMIT", "at": "/edges",
                                            "detail": f"Call graph limit at {start.file.rel}:{line_of(start.node)}"})
                 break
@@ -429,7 +481,6 @@ class FlowTracer:
             if body is None:
                 continue
             self.ev.begin_unit()
-            ctx = self._ctx(fv)
             calls = _calls(body) if fv is not wrapper else _decided_calls(body, lambda node: self._truth(node, ctx),
                                                                          lambda a, b: self._same(a, b, ctx))
             for call in calls:
@@ -441,6 +492,14 @@ class FlowTracer:
                 sink = self.sink(call, value, ctx)
                 if sink is not None:
                     self.result.sites.add(site)
+                    sink.conditional = conditional
+                    creator = getattr(sink, "connection_creator", None)
+                    connection = self.ev.sig(creator) if creator is not None else None
+                    occurrence = (site, sink.library, sink.method, sink.url, sink.table, sink.operation,
+                                  connection, conditional, signature[:2])
+                    if occurrence in emitted:
+                        continue
+                    emitted.add(occurrence)
                     self.result.edges.append((entry, sink, {"file": fv.file.rel, "line": line_of(call)}, via, service))
                     continue
                 target = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
@@ -449,7 +508,8 @@ class FlowTracer:
                         continue
                     self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
                                                  line_of(call)))
-                    queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}]))
+                    queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
+                                  *self._invocation(target, call, ctx), conditional))
                 elif isinstance(target, ClassV) or call.type == "new_expression" and isinstance(target, (ClassV, FuncV)):
                     continue                       # a constructor of a class in source (an error type, a value object)
                 elif self.library_root(value) is not None:
@@ -459,12 +519,19 @@ class FlowTracer:
                         target = implementations[0]
                         self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
                                                      line_of(call)))
-                        queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}]))
+                        queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
+                                      *self._invocation(target, call, ctx), conditional))
                     else:
                         self.result.issues.append({
                             "code": "CALL_TARGET_AMBIGUOUS" if implementations else "CALL_TARGET_UNRESOLVED", "at": "/edges",
                             "detail": f"{'Several providers implement' if implementations else 'No provider implements'} "
                                       f"{text(fn, fv.file.src)[:80]} at {fv.file.rel}:{line_of(call)}"})
+                elif methods := self.injected.candidates(fn, ctx):
+                    for target, allocation in methods:
+                        self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
+                                                     line_of(call)))
+                        queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}, allocation],
+                                      *self._invocation(target, call, ctx), True))
                 elif self._own_call(fn, fv):
                     self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                                "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
@@ -474,11 +541,11 @@ class FlowTracer:
         """The code calls something of its own: this.x.y() / this.y() or an identifier imported from a local file."""
         src = fv.file.src
         raw = text(fn, src)
+        if raw.rsplit(".", 1)[-1] in BUILTIN_METHODS:
+            return False
         if raw.startswith("this.") and raw.count(".") >= 1:
             return isinstance(fv.this, InstV) and not raw.split(".")[1] in ("constructor",)
         root = raw.split(".", 1)[0].split("(", 1)[0]
-        if raw.rsplit(".", 1)[-1] in BUILTIN_METHODS:
-            return False                           # StatusEnum.active.toString(), date.toISOString()
         if root in BUILTIN_ROOTS or not re.fullmatch(r"[A-Za-z_$][\w$]*", root):
             return False
         binding = fv.file.imports.get(root)
@@ -487,8 +554,10 @@ class FlowTracer:
     def orphan_sites(self, files: dict, service_of) -> None:
         """6-7: HTTP / database calls no API reaches (schedulers, consumers). Tooling folders the service does not run
         (scripts/, seeds, migrations, fixtures, tools/) are left out: a package.json script runs them by hand."""
+        background_files = {rel for rel, _ in self.background}
         for rel in sorted(self.ix.files):
-            if TOOLING.search("/" + rel):
+            tooling = TOOLING.search("/" + rel)
+            if tooling and rel not in background_files:
                 continue
             f = self.ix.files[rel]
             stack = [f.root]
@@ -496,6 +565,9 @@ class FlowTracer:
                 node = stack.pop()
                 stack.extend(node.named_children)
                 if node.type not in FUNCTION_TYPES:
+                    continue
+                origin = self.background.get((rel, node.start_byte))
+                if tooling and not origin:
                     continue
                 fv = self._function_value(node, f)
                 if fv is None:
@@ -507,12 +579,13 @@ class FlowTracer:
                     continue
                 for call in _calls(body, nested=False):
                     site = (rel, call.start_byte)
-                    if site in self.result.sites:
+                    if site in self.result.sites and not origin:
                         continue
                     fn = call.child_by_field_name("function") or call.child_by_field_name("constructor")
                     sink = self.sink(call, self._value(fn, ctx), ctx) if fn is not None else None
                     if sink is not None:
                         self.result.sites.add(site)
+                        sink.entry_origin = origin
                         self.result.edges.append((None, sink, {"file": rel, "line": line_of(call)},
                                                   [_ref(fv)], service_of(rel)))
 
@@ -528,23 +601,39 @@ class FlowTracer:
         return FuncV(node, f, {}, this, text(name, f.src) if name is not None else "", this.cls if this else None)
 
 
+def _inline_callback(node):
+    # Function declarations and callbacks assigned to local variables are followed at their call sites.
+    # Keep inline callbacks for common collection, promise and transaction operations.
+    args = node.parent
+    if args is None or args.type != "arguments" or args.parent is None:
+        return False
+    fn = args.parent.child_by_field_name("function")
+    prop = fn.child_by_field_name("property") if fn is not None else None
+    return prop is not None and prop.text in {
+        b"then", b"catch", b"finally", b"forEach", b"map", b"flatMap", b"reduce", b"filter",
+        b"some", b"every", b"find", b"transaction", b"$transaction",
+    }
+
+
 def _calls(body, nested: bool = True):
     stack = [body]
     while stack:
         node = stack.pop()
         if node.type in ("call_expression", "new_expression"):
             yield node
-        if not nested and node is not body and node.type in FUNCTION_TYPES:
+        if node.type in FUNCTION_TYPES and (not nested or not _inline_callback(node)):
             continue
         stack.extend(reversed(node.named_children))
 
 
-def _decided_calls(body, truth, same):
+def _decided_calls(body, truth, same, nested=True):
     """_calls, skipping the branch of an if / ternary / && / || that a known condition rules out, and the cases of a
     switch on a known value that do not match. An unknown condition keeps every branch."""
     stack = [body]
     while stack:
         node = stack.pop()
+        if node.type in FUNCTION_TYPES and (not nested or not _inline_callback(node)):
+            continue
         if node.type in ("call_expression", "new_expression"):
             yield node
         children = list(node.named_children)

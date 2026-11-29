@@ -1,4 +1,4 @@
-import type { ApiImpact, FlowEdge, FlowNode, FlowUnresolved, ImpactStep } from '../api/types';
+import type { ApiDetail, ApiImpact, FlowEdge, FlowNode, FlowUnresolved, ImpactStep } from '../api/types';
 
 const apiNodeId = (key: string) => key.startsWith('node:') ? key.slice('node:'.length) : 'api:' + key;
 const serviceOf = (key: string) => key.split(/:(.*?):(.*)/s)[0] ?? '';
@@ -14,12 +14,13 @@ const methodPath = (key: string) => { const [, method, path] = key.split(/:(.*?)
 // names an API becomes an API node (METHOD /path); a step without one (clients, a gateway route, an outside
 // target) keeps its flow node; each table on the path becomes its own node. Lines carry the step's evidence.
 export function apiFlowGraph(graph: { nodes: FlowNode[] }, impact: ApiImpact,
-  focus: { api_key: string; method: string; path_template: string; sensitive_labels: string[]; external: string }) {
+  focus: Pick<ApiDetail, 'api_key' | 'method' | 'path_template' | 'sensitive_labels' | 'access_scope'>) {
   const original = new Map(graph.nodes.map(n => [n.id, n]));
   const nodes = new Map<string, KickedNode>();
-  const apiNode = (key: string, sensitive: boolean, exposed = false): KickedNode => ({
+  const apiNode = (key: string, sensitive: boolean): KickedNode => ({
     id: apiNodeId(key), type: 'service', label: key === focus.api_key ? `${focus.method} ${focus.path_template}` : methodPath(key),
-    sources: { code: true, spec: false, log: true }, hosts: [], ips: [], system: null, sensitive, exposed, bypass: false,
+    sources: { code: true, spec: false, log: true }, hosts: [], ips: [], system: null, sensitive,
+    exposed: key === focus.api_key && focus.access_scope === 'public', bypass: false,
     kicker: { kind: 'api', service: serviceOf(key) } });
   const add = (key: string, sensitive: boolean) => {
     const id = apiNodeId(key);
@@ -28,7 +29,6 @@ export function apiFlowGraph(graph: { nodes: FlowNode[] }, impact: ApiImpact,
     return id;
   };
   add(focus.api_key, focus.sensitive_labels.length > 0);
-  nodes.get(apiNodeId(focus.api_key))!.exposed = focus.external === 'public';
   const edges: FlowEdge[] = [];
   const line = (source: string, target: string, kind: FlowEdge['kind'], e: ImpactStep['evidence'], extra: Partial<FlowEdge>) => {
     const id = `${source}->${target}#${kind}`;

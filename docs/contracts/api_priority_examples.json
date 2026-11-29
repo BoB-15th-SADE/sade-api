@@ -1,0 +1,1521 @@
+{
+  "decision": "SADE-API-PRIORITY-20261115-v1",
+  "rule_version": "api-priority-v1",
+  "evidence_version": "priority-evidence-v1",
+  "cases": [
+    {
+      "id": "p1-external-http-partial",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": true,
+          "H": null,
+          "U": null,
+          "M": null,
+          "O": true,
+          "D": null
+        },
+        "context": {
+          "public_access": null,
+          "anonymous_allowed": null,
+          "W": null,
+          "T": true,
+          "F": null
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "unknown",
+          "sources": {
+            "code": "unknown",
+            "spec": "unknown",
+            "log": "unknown"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P1",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P1_EXTERNAL_HTTP_SENSITIVE"
+        ]
+      },
+      "note": "Qualified joint observed fact is positive; unrelated unknowns cannot raise P1."
+    },
+    {
+      "id": "p1-confirmed-long-credential-url",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": null,
+          "U": true,
+          "M": null,
+          "O": true,
+          "D": null
+        },
+        "context": {
+          "public_access": null,
+          "anonymous_allowed": null,
+          "W": null,
+          "T": null,
+          "F": null
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "unknown",
+          "sources": {
+            "code": "unknown",
+            "spec": "unknown",
+            "log": "unknown"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P1",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P1_URL_LONG_CREDENTIAL"
+        ]
+      },
+      "note": "Observed password/long-lived credential with confirmed type/context, no external HTTP prerequisite."
+    },
+    {
+      "id": "p2-sensitive-external",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_SENSITIVE_EXTERNAL"
+        ]
+      },
+      "note": "External access and API sensitive evidence, O excluded."
+    },
+    {
+      "id": "p2-sensitive-external-o-unknown",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": null,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P2_SENSITIVE_EXTERNAL"
+        ]
+      },
+      "note": "Unknown qualified observation could establish P1."
+    },
+    {
+      "id": "p2-credential-url-declaration",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": true,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_URL_CREDENTIAL"
+        ]
+      },
+      "note": "Credential declaration in query/path is U; no invented observed secret."
+    },
+    {
+      "id": "p2-public-anonymous-write",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": true,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": true,
+          "anonymous_allowed": true,
+          "W": true,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_PUBLIC_ANON_WRITE"
+        ]
+      },
+      "note": "Explicit anonymous declaration plus confirmed public basis and qualified write evidence."
+    },
+    {
+      "id": "p2-auth-conflict-external",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": true,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_AUTH_CONFLICT"
+        ]
+      },
+      "note": "Same API's valid code/spec auth declarations conflict."
+    },
+    {
+      "id": "p2-auth-conflict-sensitive",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": true,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_AUTH_CONFLICT"
+        ]
+      },
+      "note": "A conflict alone differs from conflict plus S."
+    },
+    {
+      "id": "p3-sensitive-only",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_SENSITIVE"
+        ]
+      },
+      "note": "All higher conditions ruled out; unrelated F does not raise grade."
+    },
+    {
+      "id": "p3-sensitive-e-unknown",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": null,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P3_SENSITIVE"
+        ]
+      },
+      "note": "E could enable P2; keep confirmed S."
+    },
+    {
+      "id": "p3-external-only",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_EXTERNAL"
+        ]
+      },
+      "note": "External-only with all higher rules excluded."
+    },
+    {
+      "id": "p3-conflict-only",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": false,
+          "H": true,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_AUTH_CONFLICT"
+        ]
+      },
+      "note": "H alone does not imply P2."
+    },
+    {
+      "id": "p3-maintenance-only",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": true
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_MAINTENANCE"
+        ]
+      },
+      "note": "D is a review signal, not a confirmed policy violation."
+    },
+    {
+      "id": "p3-maintenance-s-e-unknown",
+      "input": {
+        "signals": {
+          "S": null,
+          "E": null,
+          "H": null,
+          "U": null,
+          "M": null,
+          "O": null,
+          "D": true
+        },
+        "context": {
+          "public_access": null,
+          "anonymous_allowed": null,
+          "W": null,
+          "T": null,
+          "F": null
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "unknown",
+          "sources": {
+            "code": "unknown",
+            "spec": "unknown",
+            "log": "unknown"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P3_MAINTENANCE"
+        ]
+      },
+      "note": "Confirmed D is sufficient for P3 even when S/E are unknown."
+    },
+    {
+      "id": "p3-public-anon-write-unknown",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": null,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": true,
+          "anonymous_allowed": true,
+          "W": null,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P3_EXTERNAL"
+        ]
+      },
+      "note": "Unknown W can enable M; POST alone cannot fill W."
+    },
+    {
+      "id": "unassessed-all-unknown",
+      "input": {
+        "signals": {
+          "S": null,
+          "E": null,
+          "H": null,
+          "U": null,
+          "M": null,
+          "O": null,
+          "D": null
+        },
+        "context": {
+          "public_access": null,
+          "anonymous_allowed": null,
+          "W": null,
+          "T": null,
+          "F": null
+        },
+        "quality": {
+          "status": "unknown",
+          "code_spec_comparison": "unknown",
+          "sources": {
+            "code": "unknown",
+            "spec": "unknown",
+            "log": "unknown"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": null,
+        "status": "unassessed",
+        "provisional": false,
+        "matched_rules": []
+      },
+      "note": "No confirmed positive and insufficient negative evidence for P4."
+    },
+    {
+      "id": "unassessed-incomplete-negative-scope",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "not_comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": null,
+        "status": "unassessed",
+        "provisional": false,
+        "matched_rules": []
+      },
+      "note": "False facts cover only their scoped inputs; required overall evaluation incomplete."
+    },
+    {
+      "id": "p4-completed-negatives",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P4",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P4_EVALUATED_NEGATIVE"
+        ]
+      },
+      "note": "Related evaluation complete, all upper rules excluded and S/E/H/D absent."
+    },
+    {
+      "id": "p4-r-f-do-not-score",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": true
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": 999999,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P4",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P4_EVALUATED_NEGATIVE"
+        ]
+      },
+      "note": "Large call count and file input do not modify priority."
+    },
+    {
+      "id": "p3-partner-not-public",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": true,
+          "W": true,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_EXTERNAL"
+        ]
+      },
+      "note": "Partner-only external access can support E but not M's Public conjunct."
+    },
+    {
+      "id": "p3-internal-http-sensitive",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": true,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P3_SENSITIVE"
+        ]
+      },
+      "note": "Internal HTTP observation does not establish external HTTP O."
+    },
+    {
+      "id": "p3-unjoined-http-and-sensitive",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": false,
+          "M": false,
+          "O": null,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": true,
+          "F": false
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P3_SENSITIVE"
+        ]
+      },
+      "note": "Sensitive and HTTP in different request/segment are not a positive O."
+    },
+    {
+      "id": "p2-generic-url-token-not-p1",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": true,
+          "M": false,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_URL_CREDENTIAL"
+        ]
+      },
+      "note": "Qualified short-lived credential URL supports U, not password/long-lived observation O."
+    },
+    {
+      "id": "p2-url-token-context-unknown",
+      "input": {
+        "signals": {
+          "S": true,
+          "E": false,
+          "H": false,
+          "U": true,
+          "M": false,
+          "O": null,
+          "D": false
+        },
+        "context": {
+          "public_access": false,
+          "anonymous_allowed": false,
+          "W": false,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P2_URL_CREDENTIAL"
+        ]
+      },
+      "note": "Generic JWT/name/nonempty value cannot confirm long-lived password context."
+    },
+    {
+      "id": "p3-auth-not-declared-is-not-anonymous",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": null,
+          "U": false,
+          "M": null,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": true,
+          "anonymous_allowed": null,
+          "W": true,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "partial",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P3",
+        "status": "provisional",
+        "provisional": true,
+        "matched_rules": [
+          "P3_EXTERNAL"
+        ]
+      },
+      "note": "Absent access/security extraction is unknown, not anonymous permission."
+    },
+    {
+      "id": "p2-public-delete-permitall-no-sensitive",
+      "input": {
+        "signals": {
+          "S": false,
+          "E": true,
+          "H": false,
+          "U": false,
+          "M": true,
+          "O": false,
+          "D": false
+        },
+        "context": {
+          "public_access": true,
+          "anonymous_allowed": true,
+          "W": true,
+          "T": false,
+          "F": false
+        },
+        "quality": {
+          "status": "complete",
+          "code_spec_comparison": "comparable",
+          "sources": {
+            "code": "complete",
+            "spec": "complete",
+            "log": "complete"
+          },
+          "input_refs": [],
+          "settings_version": null,
+          "log_window": {
+            "from": null,
+            "to": null
+          },
+          "classifier_versions": []
+        },
+        "reference": {
+          "calls": null,
+          "first_found_at": null,
+          "last_called_at": null
+        }
+      },
+      "expected": {
+        "grade": "P2",
+        "status": "evaluated",
+        "provisional": false,
+        "matched_rules": [
+          "P2_PUBLIC_ANON_WRITE"
+        ]
+      },
+      "note": "Explicit anonymous declaration plus confirmed public basis and qualified write evidence.",
+      "description": "Public API + explicit PermitAll + DELETE declared by code/customer specification; W is declaration evidence, not proof of execution or a mandatory static DB write. No sensitive evidence is needed for M."
+    }
+  ],
+  "rejected": [
+    {
+      "id": "u-without-sensitive",
+      "signals": {
+        "S": false,
+        "U": true
+      },
+      "reason": "Contradicts U implies S; normalize valid evidence or reject, never treat independent facts."
+    },
+    {
+      "id": "m-without-public-or-write",
+      "signals": {
+        "E": false,
+        "M": true
+      },
+      "context": {
+        "public_access": false,
+        "anonymous_allowed": true,
+        "W": false
+      },
+      "reason": "Contradicts M's source conjunction; cannot publish inconsistent proof."
+    }
+  ],
+  "stored_examples": {
+    "qualified_observation": {
+      "grade": "P1",
+      "status": "evaluated",
+      "provisional": false,
+      "rule_version": "api-priority-v1",
+      "evidence_version": "priority-evidence-v1",
+      "matched_rules": [
+        "P1_EXTERNAL_HTTP_SENSITIVE"
+      ],
+      "signals": {
+        "S": true,
+        "E": true,
+        "H": null,
+        "U": null,
+        "M": null,
+        "O": true,
+        "D": null
+      },
+      "context": {
+        "public_access": null,
+        "anonymous_allowed": null,
+        "W": null,
+        "T": true,
+        "F": null
+      },
+      "quality": {
+        "status": "partial",
+        "code_spec_comparison": "unknown",
+        "sources": {
+          "code": "unknown",
+          "spec": "unknown",
+          "log": "partial"
+        },
+        "input_refs": [
+          "staging-log-example"
+        ],
+        "settings_version": null,
+        "log_window": {
+          "from": "2026-11-15T00:00:00Z",
+          "to": "2026-11-15T01:00:00Z"
+        },
+        "classifier_versions": [
+          "example-detector-v1"
+        ]
+      },
+      "reference": {
+        "calls": null,
+        "first_found_at": null,
+        "last_called_at": null
+      },
+      "missing_inputs": [
+        "H",
+        "U",
+        "M",
+        "D",
+        "public_access",
+        "anonymous_allowed",
+        "W",
+        "F"
+      ],
+      "reasons": [
+        {
+          "code": "EXTERNAL_HTTP_SENSITIVE_OBSERVED",
+          "signals": [
+            "S",
+            "E",
+            "T",
+            "O"
+          ],
+          "evidence_ids": [
+            "obs-1"
+          ]
+        }
+      ],
+      "evidence": [
+        {
+          "id": "obs-1",
+          "signal": "O",
+          "value": true,
+          "source": "log",
+          "kind": "observation",
+          "input_ref": "staging-log-example",
+          "pointer": null,
+          "api_key": "orders:POST:/orders",
+          "window": {
+            "from": "2026-11-15T00:00:00Z",
+            "to": "2026-11-15T01:00:00Z"
+          },
+          "point": {
+            "id": "trusted-egress-point",
+            "kind": "external_http",
+            "direction": "request",
+            "scheme": "http",
+            "scheme_basis": "observed"
+          },
+          "request": {
+            "event_id": "example-event",
+            "trace_id": null,
+            "span_id": null,
+            "request_id": null
+          },
+          "type_id": "email",
+          "location": "body",
+          "code": "EXTERNAL_HTTP_SENSITIVE_OBSERVED",
+          "credential_kind": "not_credential",
+          "value_present": true,
+          "context_confirmed": true
+        }
+      ]
+    },
+    "legacy_response": {
+      "grade": null,
+      "status": "unassessed",
+      "provisional": false,
+      "rule_version": null,
+      "evidence_version": null,
+      "matched_rules": [],
+      "signals": {
+        "S": null,
+        "E": null,
+        "H": null,
+        "U": null,
+        "M": null,
+        "O": null,
+        "D": null
+      },
+      "context": {
+        "public_access": null,
+        "anonymous_allowed": null,
+        "W": null,
+        "T": null,
+        "F": null
+      },
+      "quality": {
+        "status": "unknown",
+        "code_spec_comparison": "unknown",
+        "sources": {
+          "code": "unknown",
+          "spec": "unknown",
+          "log": "unknown"
+        },
+        "input_refs": [],
+        "settings_version": null,
+        "log_window": {
+          "from": null,
+          "to": null
+        },
+        "classifier_versions": []
+      },
+      "reference": {
+        "calls": null,
+        "first_found_at": null,
+        "last_called_at": null
+      },
+      "missing_inputs": [
+        "legacy_priority_missing"
+      ],
+      "reasons": [
+        {
+          "code": "LEGACY_PRIORITY_MISSING",
+          "signals": [],
+          "evidence_ids": []
+        }
+      ],
+      "evidence": []
+    }
+  }
+}

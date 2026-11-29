@@ -1,0 +1,133 @@
+# Tests for every pull request and for pushes to main. A work branch (feat/**, fix/**) is tested through its pull
+# request only: testing its pushes as well ran every job twice per commit. For a branch without a pull request, start
+# this workflow by hand (workflow_dispatch). Images are built only after a merge to main or for a tag
+# (sade-v2-images.yml), so a pull request runs only these tests.
+#   python-backend   apps/backend on its own test database
+#   python-workers   apps/code-worker, apps/analysis-worker, libs/sade-common on their own test database
+#   python-root      tests/code_worker (a migrated database, and an admin database for staging)
+#   frontend         vitest, tsc, build, check-offline, check:ko, check:ui, check:api-types
+# Each Python job has its own PostgreSQL service, because the DB tests drop and rebuild the schemas. Database names end
+# in _test, as the tests require; the mapper DB tests rebuild only a database named exactly sade_test.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+# sade-ci below is a made-up password for the throwaway service databases only.
+jobs:
+  python-backend:
+    runs-on: ubuntu-latest
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sade
+          POSTGRES_PASSWORD: sade-ci
+          POSTGRES_DB: backend_test
+        options: >-
+          --health-cmd "pg_isready -U sade" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SADE_TEST_DATABASE_URL: postgresql://sade:sade-ci@postgres:5432/backend_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv sync --frozen --all-packages
+      - run: uv run pytest -q apps/backend/tests tests/spec_url_import
+
+  python-workers:
+    runs-on: ubuntu-latest
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sade
+          POSTGRES_PASSWORD: sade-ci
+          POSTGRES_DB: sade_test
+        options: >-
+          --health-cmd "pg_isready -U sade" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SADE_TEST_DATABASE_URL: postgresql://sade:sade-ci@postgres:5432/sade_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv sync --frozen --all-packages
+      - run: uv run pytest -q apps/code-worker/tests apps/analysis-worker/tests libs/sade-common/tests
+
+  python-root:
+    runs-on: ubuntu-latest
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: sade
+          POSTGRES_PASSWORD: sade-ci
+          POSTGRES_DB: staging_admin_test
+        options: >-
+          --health-cmd "pg_isready -U sade" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # The code_worker job tests read a database the migrations were applied to.
+      SADE_DATABASE_URL: postgresql://sade:sade-ci@postgres:5432/code_worker_test
+      # The staging test creates and drops its own *_test databases through this one.
+      SADE_STAGING_TEST_DATABASE_URL: postgresql://sade:sade-ci@postgres:5432/staging_admin_test
+    steps:
+      - uses: actions/checkout@v4
+      - run: uv sync --frozen --all-packages
+      - name: Create and migrate code_worker_test
+        run: |
+          uv run python -c "import psycopg; psycopg.connect('postgresql://sade:sade-ci@postgres:5432/staging_admin_test', autocommit=True).execute('CREATE DATABASE code_worker_test')"
+          uv run python -m sade_common.migrate db/postgres/migrations
+      - run: uv run pytest -q tests/code_worker
+
+  spring-scan-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: tests/code_worker/fixtures/spring_build_evidence/**/pom.xml
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --all-packages
+      - name: Compare two Spring profiles in one packaged JAR
+        run: uv run --frozen python tests/code_worker/fixtures/spring_build_evidence/run_proof.py --out spring-scan-proof --revision "$GITHUB_SHA"
+      - name: Verify Java binding and privacy regressions
+        run: uv run --frozen pytest -q tests/code_worker/test_java_call_evidence.py tests/code_worker/test_compiler_plugin_calls.py tests/code_worker/test_library_bytecode.py tests/code_worker/test_privacy_precision.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sade-spring-scan-proof
+          path: spring-scan-proof/
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Same major version as apps/frontend/Dockerfile.
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+      - run: npm ci
+      - run: npx vitest run --maxWorkers=2
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - run: npm run check:offline
+      - run: npm run check:ko
+      - run: npm run check:ui
+      - run: npm run check:api-types

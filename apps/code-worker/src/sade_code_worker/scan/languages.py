@@ -11,6 +11,7 @@ from sade_code_worker.scan.api_provenance import HistoryReader, enrich_api_prove
 from sade_code_worker.scan.artifact_builder import build_artifacts
 from sade_code_worker.scan.build_reports import import_build_reports
 from sade_code_worker.scan.compose_config import analyze_compose
+from sade_code_worker.scan.database_deployments import read_database_deployments
 from sade_code_worker.scan.node import analyze_node
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.routing import analyze_routing
@@ -51,7 +52,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         taken = {api["service"]["name"] for api in spring.apis} | {
             value["name"] for value in spring.nodes.values() if value.get("kind") == "service"}
     node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
-                        packages=packages, sensitive_rules=sensitive_rules, taken_names=taken)
+                        packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
+                        deployment_databases=read_database_deployments(snapshot))
     if on_progress:
         on_progress(0.8)
     analysis = merge(spring, node.analysis)

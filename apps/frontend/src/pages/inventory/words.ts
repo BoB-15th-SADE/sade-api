@@ -14,6 +14,7 @@ export const INVENTORY_KO: Readonly<Record<string, string>> = {
   Log: '로그',
   // Access Scope values
   Public: '외부 노출',
+  Partner: '협력사',
   Internal: '내부',
   // Spec 등록 values
   Documented: '등록됨',

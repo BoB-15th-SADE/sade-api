@@ -15,6 +15,7 @@ import { CountChart } from './overview/Charts';
 import { MetricHistory } from './overview/MetricHistory';
 import { ScoreSummary } from './assessments/ScoreSummary';
 import { SourceBadges } from './inventory/look';
+import { useInventoryT } from './inventory/words';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
 
@@ -67,21 +68,22 @@ function SensitiveCard({ runId, inventory }: { runId: string; inventory: string 
 }
 
 function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOverview['run']> } }) {
-  const t = useT(), { counts, exposure_counts: exposure, run } = data;
+  const t = useT(), { counts, access_scope_counts: scopesByResult, run } = data;
   const ko = useLang().lang === 'ko';
+  const scopeTitle = useInventoryT()('Access Scope');
   const inventory = '/inventory?run_id=' + encodeURIComponent(run.run_id) + '&sort=priority';
   const metrics = [
-    { label: 'API Assets', value: counts.apis, href: inventory },
-    { label: 'Priority P1 + P2', value: counts.by_priority.P1 + counts.by_priority.P2, href: inventory + '&priority_grade=P1,P2' },
-    { label: 'External Access APIs', value: counts.exposed_apis, href: inventory + '&external=public' },
-    { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true' },
-  ];
+    { label: 'API Assets', value: counts.apis, href: inventory, historyKey: 'apis' },
+    { label: 'Priority P1 + P2', value: counts.by_priority.P1 + counts.by_priority.P2, href: inventory + '&priority_grade=P1,P2', historyKey: 'priority_p1_p2' },
+    { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner' },
+    { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true', historyKey: 'sensitive_apis' },
+  ] as const;
   const priorities = [...PRIORITY_GRADES.map((grade, i) => ({ name: grade, value: counts.by_priority[grade], href: inventory + '&priority_grade=' + grade,
     color: [chartColors.red, chartColors.amber, chartColors.blue, chartColors.slate][i]! })),
     { name: t('Unassessed'), value: counts.by_priority.unassessed, href: inventory + '&priority_status=unassessed', color: chartColors.pending }];
   // The same words as Inventory, so a number here reads like its column there.
   const scopeLabels = ko ? { public: '외부 노출', partner: '협력사', internal: '내부', unknown: '알 수 없음' } : { public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' };
-  const scopes = EXPOSURES.map((scope, i) => ({ name: scopeLabels[scope]!, value: exposure[scope], href: inventory + '&exposure=' + scope,
+  const scopes = EXPOSURES.map((scope, i) => ({ name: scopeLabels[scope]!, value: scopesByResult[scope], href: inventory + '&access_scope=' + scope,
     color: [chartColors.navy, chartColors.purple, chartColors.teal, chartColors.unknown][i]! }));
   const statusLabels = ko ? { documented: '등록됨', not_in_spec: 'Spec 누락', shadow: 'Shadow', unknown: 'Spec 없음' } : { documented: 'Documented', not_in_spec: 'Undocumented', shadow: 'Shadow', unknown: 'No Spec' };
   const specRows = (['documented', 'not_in_spec', 'shadow', 'unknown'] as const).map((status, i) => ({
@@ -94,16 +96,16 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
         <div className="flex h-full items-center justify-center"><ScoreSummary score={data.assessment_score} /></div>
       </Card>
       <div className="col-span-2 grid grid-cols-2 gap-4 max-[1000px]:col-span-1 max-[600px]:grid-cols-1">
-        {metrics.map((metric, index) => <Card key={metric.label} className="relative transition-colors hover:bg-hover">
+        {metrics.map((metric) => <Card key={metric.label} className="relative transition-colors hover:bg-hover">
           <div className="grid h-full min-h-[120px] grid-cols-[minmax(104px,0.6fr)_minmax(0,1.4fr)] items-end gap-3 px-5 py-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-2"><Link className="block text-[28px] font-semibold tabular-nums hover:text-primary-text after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring" aria-label={t(metric.label) + ': ' + metric.value} to={metric.href}>{metric.value.toLocaleString('en-US')}</Link>
               </div>
               <div className="mt-1 flex items-center gap-1 text-[13px] leading-5 text-muted-foreground">
-                {metric.label === 'External Access APIs' ? <Hint hint={t('Stored external reachability (external=public), separate from observed access scope.')}><span className="relative z-10">{t(metric.label)}</span></Hint> : <span>{t(metric.label)}</span>}
+                {metric.label === 'External Access APIs' ? <Hint hint={t('APIs classified as Public or Partner in Inventory Access Scope.')}><span className="relative z-10">{t(metric.label)}</span></Hint> : <span>{t(metric.label)}</span>}
               </div>
             </div>
-            <div className="relative z-10 w-full"><MetricHistory history={data.metric_history} metric={(['apis', 'priority_p1_p2', 'external_apis', 'sensitive_apis'] as const)[index]!} label={t(metric.label)} /></div>
+            {'historyKey' in metric && <div className="relative z-10 w-full"><MetricHistory history={data.metric_history} metric={metric.historyKey} label={t(metric.label)} /></div>}
           </div>
         </Card>)}
       </div>
@@ -114,9 +116,9 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
         aside={<AllLink to={inventory} label="View all priority APIs" />}>
         <CountChart rows={priorities} label={t('Priority Distribution')} stacked />
       </Card>
-      <Card title={<Hint hint={t('Observed access scope from the selected run; separate from external reachability.')}><span>{t('Observed Access Scope')}</span></Hint>}
+      <Card title={<Hint hint={t('Final access scope for each API in the selected run.')}><span>{scopeTitle}</span></Hint>}
         aside={<AllLink to={inventory} label="View all access scopes" />}>
-        <CountChart rows={scopes} label={t('Observed Access Scope')} stacked donut />
+        <CountChart rows={scopes} label={scopeTitle} stacked donut />
       </Card>
     </div>
     <div className={grid}>

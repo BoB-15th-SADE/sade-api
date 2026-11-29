@@ -6,7 +6,7 @@
 // Not knowing shows as an em dash, with the reason on hover. Pure, so tests read the same rules.
 // The list writes every value (11-11, issue #148: no blank cells). A normal value (Internal, Access Rule Found,
 // Documented) reads as quiet grey text, the values to watch as badges, and not knowing as the dash.
-import type { ApiListItem, ApiStatus, AuthSummary, BaseUrl, External, ExposureSource, ExternalPath, SensitiveState } from '../../api/types';
+import type { AccessScope, ApiListItem, ApiStatus, AuthSummary, BaseUrl, External, ExposureSource, ExternalPath, SensitiveState } from '../../api/types';
 import { DASH } from '@/lib/dash';
 import { analysisState, type AnalysisState } from '../../api/analysis';
 
@@ -28,6 +28,15 @@ export const ACCESS_SCOPE: Record<External, Look> = {
   none: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Seen only from inside, and no route or public address reaches it.' },
   unknown: { text: DASH, tone: 'quiet', hint: 'Not enough evidence to tell whether it can be reached from outside.' },
 };
+
+const RESULT_SCOPE: Record<AccessScope, Look> = {
+  public: { text: 'Public', tone: 'public', hint: 'Public access is supported by the recorded evidence.' },
+  partner: { text: 'Partner', tone: 'quiet', hint: 'Partner access is supported by the recorded evidence.' },
+  internal: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Internal scope is supported by the recorded evidence.' },
+  unknown: ACCESS_SCOPE.unknown,
+};
+
+export const accessScopeLook = (scope: ApiListItem['access_scope']) => RESULT_SCOPE[scope ?? 'unknown'] ?? RESULT_SCOPE.unknown;
 
 export const AUTH: Record<AuthSummary, Look> = {
   required: { text: 'Access Rule Found', tone: 'quiet', normal: true, hint: 'Available code or spec contains an access declaration. Runtime enforcement is not verified.' },

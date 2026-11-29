@@ -424,6 +424,8 @@ class Extractor:
         if env:
             evidence['env'] = str(env).lower()
             evidence['stage'] = 'live' if evidence['env'] in LIVE else 'dev'
+        if declared.get('role'):
+            evidence['entry_role'] = declared['role']
         rule['evidence'] = [evidence]
         self.rules.append(rule)
         g = self.gateways.setdefault((gateway, kind), {'name': gateway, 'kind': kind, 'files': [], 'rules': 0})
@@ -907,11 +909,20 @@ class Extractor:
             return values
         found = []
 
-        def walk(block, hosts=(), listen=None, server=None, sets=None, unresolved=()):
+        access_context = {}
+        server_ids = set()
+
+        def access_rules(block):
+            return [d for d in block if d['name'] in ('allow', 'deny', 'auth_request', 'auth_basic',
+                    'limit_except', 'if', 'satisfy', 'internal', 'return') or d.get('unresolved')]
+
+        def walk(block, hosts=(), listen=None, server=None, sets=None, unresolved=(), restrictions=()):
             sets = literal_sets(block, sets or {})
+            restrictions = (*restrictions, *access_rules(block))
             for d in block:
                 nested_hosts, nested_listen, nested_server, nested_unresolved = hosts, listen, server, unresolved
                 if d['name'] == 'server' and d['block'] is not None:
+                    server_ids.add(id(d))
                     names = [self.env_substitute(str(arg), d['file']) if '${' in str(arg) else str(arg)
                              for child in d['block'] if child['name'] == 'server_name' for arg in child['args']
                              if arg and arg != '_']
@@ -923,14 +934,14 @@ class Extractor:
                     nested_listen = {'listen': ports, 'tls': any('ssl' in a or str(a[0]).rsplit(':', 1)[-1] == '443' for a in args)} if args else None
                     nested_server = d
                 if d['name'] == 'location' and d['block'] is not None:
-                    for host in nested_hosts or (None,):
-                        found.append((d, host, nested_listen, nested_server, sets, () if nested_hosts else nested_unresolved))
+                    access_context[id(d)] = [*restrictions, *access_rules(d['block'])]
+                    for host in nested_hosts or (() if nested_unresolved else (None,)):
+                        found.append((d, host, nested_listen, nested_server, sets, ()))
+                    for unresolved_host in nested_unresolved:
+                        found.append((d, None, nested_listen, nested_server, sets, (unresolved_host,)))
                 if d['block'] and d['name'] != 'upstream':
-                    walk(d['block'], nested_hosts, nested_listen, nested_server, sets, nested_unresolved)
+                    walk(d['block'], nested_hosts, nested_listen, nested_server, sets, nested_unresolved, restrictions)
         walk(tree)
-
-        def forwards(loc):
-            return any(d['name'] in ('proxy_pass', 'fastcgi_pass', 'uwsgi_pass', 'grpc_pass', 'scgi_pass') for d in loc['block'])
 
         def location_of(loc):
             args = loc['args']
@@ -938,10 +949,29 @@ class Extractor:
         # locations that answer themselves (return, try_files, a static root): a request for their path never reaches
         # the proxy_pass of a shorter prefix location of the same server
         answering = {}
-        for loc, _, _, server, _, _ in found:
+        regex_servers = set()
+        blocked_hosts = []
+        forwarding_servers = set()
+        for loc, name, _, server, _, unresolved_hosts in found:
+            forwarded = any(d['name'] in ('proxy_pass', 'fastcgi_pass', 'uwsgi_pass', 'grpc_pass', 'scgi_pass')
+                            for d in loc['block'])
+            if forwarded:
+                forwarding_servers.add(id(server))
             modifier, path = location_of(loc)
-            if not forwards(loc) and modifier in ('', '^~', '=') and path.startswith('/'):
+            if modifier in ('~', '~*'):
+                regex_servers.add(id(server))
+            if modifier in ('', '^~', '=') and path.startswith('/'):
                 entry = {'exact': path} if modifier == '=' else {'prefix': path}
+                returns = [d for d in loc['block'] if d['name'] == 'return']
+                if returns and returns[0]['args'] and str(returns[0]['args'][0]) in ('403', '404'):
+                    entry.update(status=int(returns[0]['args'][0]), file=returns[0]['file'], line=returns[0]['line'])
+                    blocked_host = name or ' '.join(unresolved_hosts)
+                    if blocked_host:
+                        blocked_hosts.append((id(server), blocked_host, entry))
+                else:
+                    entry.update(file=loc['file'], line=loc['line'])
+                    if forwarded:
+                        entry['overridden'] = True
                 answering.setdefault(id(server), [])
                 if entry not in answering[id(server)]:
                     answering[id(server)].append(entry)
@@ -1012,11 +1042,38 @@ class Extractor:
                 rewrite = Rewrite()
             shadowed = [] if modifier == '=' else [
                 entry for entry in answering.get(id(server), [])
-                if (entry.get('prefix') or entry.get('exact')) != path
+                if ((entry.get('prefix') or entry.get('exact')) != path or entry.get('exact') == path)
                 and (entry.get('prefix') or entry.get('exact')).startswith(path)]
             where = {**(entry_of_host(declared_host) if declared_host else {}), **(listen or {}),
                      **({'upstream': upstream} if upstream else {}),
                      **({'host_unresolved': ' '.join(host_unresolved)} if host_unresolved else {})}
+            # A virtual host containing only a gateway return has no target edge of its own.
+            # Attach its explicit decision to overlapping forward candidates on other hosts.
+            peer_stops = []
+            for peer, hostname, entry in blocked_hosts:
+                peer_path = entry.get('exact', entry.get('prefix'))
+                if peer not in forwarding_servers and (peer_path == path or (modifier != '=' and peer_path.startswith(path))
+                        or ('prefix' in entry and path.startswith(peer_path))):
+                    peer_stops.append({**entry, 'host': hostname})
+            if peer_stops:
+                where['peer_stops'] = peer_stops
+            controls = access_context[id(loc)]
+            # A restriction in an ancestor, a conditional rewrite, or an unreadable include can
+            # change the set of callers. Keep the configured directives as evidence. Never
+            # infer an allowed client network from a hostname, listener port or response code.
+            where['access_controls'] = [
+                {'directive': d['name'], 'file': d['file'], 'line': d['line'],
+                 **({'value': str(d['args'][0])} if d['name'] in ('allow', 'deny') and d['args'] else {}),
+                 **({'value': ' '.join(str(m) for m in d['args'])} if d['name'] == 'limit_except'
+                    and all(re.fullmatch('[A-Z]+', str(m)) for m in d['args']) else {})}
+                for d in controls]
+            where['unrestricted'] = (all(d['name'] == 'allow' and d['args'] == ['all'] for d in controls)
+                                     and (modifier in ('=', '^~') or id(server) not in regex_servers))
+            where['host_independent'] = len(server_ids) == 1 and not declared_host and not host_unresolved
+            where['denied'] = bool(controls) and all(d['name'] == 'deny' and d['args'] == ['all'] for d in controls)
+            local_return = next((d for d in controls if d['name'] == 'return' and d['args']), None)
+            if local_return:
+                where['local_response'] = str(local_return['args'][0])
             rules.append((0 if modifier == '=' else 1, -len(path), loc['line'], matcher, target, rewrite, where, shadowed,
                           loc['file']))
         for _, _, line, matcher, target, rewrite, where, shadowed, file in sorted(rules, key=lambda r: r[:3]):
@@ -1344,8 +1401,10 @@ class Extractor:
                                   for e in rule.get('evidence') or []
                                   if e.get('host') or e.get('host_pattern') or e.get('host_unresolved')}))
             key = (rule['from_service'], repr(sorted(rule['match'].items())), hosts)
-            full = key + (rule['target_service'], repr(rule.get('rewrite')))
             env = rule['evidence'][0].get('env')
+            full = key + (rule['target_service'], repr(rule.get('rewrite')))
+            if rule['evidence'][0]['kind'] == 'nginx':
+                full += (env, repr(rule.get('shadowed')), repr(rule['evidence'][0].get('access_controls')))
             if full in seen:          # the same forwarding in another file or profile: one rule, every file as evidence
                 seen[full]['evidence'] += [e for e in rule['evidence'] if e not in seen[full]['evidence']][:5]
                 continue

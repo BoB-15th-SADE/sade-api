@@ -10,6 +10,7 @@ from sade_common.paths import make_path_key
 
 from sade_code_worker.github_source_reader import BUILD_EVIDENCE_FILE, SourceSnapshot
 from sade_code_worker.scan.deployment_links import link_deployments
+from sade_code_worker.scan.database_deployments import valid_database_connections
 from sade_code_worker.scan.library_routes import (
     CAPTURE_LABEL, LIBRARY_HTTP_METHODS, MAX_LIBRARY_ROUTES, apply_library_routes, is_library_handler,
     is_library_route_path, mark_unconfirmed_environments, valid_target,
@@ -75,7 +76,9 @@ def _parse(text: str) -> dict:
         if not required <= report.keys() <= required | {"registered_routes"}:
             raise ValueError("Invalid version 2 build evidence.")
         capture = report["capture"]
-        if (not isinstance(capture, dict) or not capture.keys() <= CAPTURE_LABELS | {"mappings_sha256", "context_path", "target"}
+        if (not isinstance(capture, dict) or not capture.keys() <= CAPTURE_LABELS | {"mappings_sha256", "context_path", "target", "database_connections"}
+                or ("database_connections" in capture and ("environment" not in capture
+                    or not valid_database_connections(capture["database_connections"])))
                 or ("target" in capture and ("environment" not in capture or not valid_target(capture["target"])))
                 or any(not _matches(capture[key], CAPTURE_LABEL) for key in capture.keys() & CAPTURE_LABELS)
                 or ("environment" in capture) != ("deployment_version" in capture)
@@ -166,7 +169,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
     def key(report):
         return (report["build"]["sha256"], report["build"].get("revision"),
                 tuple(sorted((name, json.dumps(value, sort_keys=True)) for name, value in report.get("capture", {}).items()
-                             if name != "mappings_sha256")))
+                             if name not in {"mappings_sha256", "database_connections"})))
 
     def target(report):
         capture = report.get("capture", {})
@@ -209,8 +212,10 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
             evidence.append({
                 "file": path, "service": service, "build": build,
                 "dependencies": report["dependencies"], "revision_match": match,
-                **{key: report[key] for key in ("capture", "library_candidates", "bytecode_complete", "library_routes")
+                **{key: report[key] for key in ("library_candidates", "bytecode_complete", "library_routes")
                    if key in report},
+                **({"capture": {k: v for k, v in report["capture"].items() if k != "database_connections"}}
+                   if "capture" in report else {}),
             })
             if match != "match" and report["library_routes"]:
                 analysis.inventory_issues.append({

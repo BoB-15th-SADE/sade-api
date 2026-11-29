@@ -84,7 +84,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     rewriter._groups[1] = [rule for item in rewrites for rule in item._groups[1]]
     routes, gateways, open_ended = [], set(), False
     for code in inputs.codes():
-        found, sources, uncertain = gateway_routes(code.code_flow, names.group)
+        flow_ref = code.code_flow_input_ref or "code_flow:" + str(((code.code_flow or {}).get("scan") or {}).get("id") or "unknown")
+        found, sources, uncertain = gateway_routes(code.code_flow, names.group, input_ref=flow_ref)
         routes.extend(found)
         gateways.update(sources)
         open_ended |= uncertain
@@ -94,9 +95,11 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     flow = FlowBuilder(inputs, names, origin_address_sink=origin_address_sink)
     builder = InventoryBuilder(inputs, names, rewriter, count_calls_by_path, flow.db_node_id, exposure, addresses,
                                external_targets=external)
+    log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     inventory = builder.build()
     from .priority import normalize_priority
-    log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     for api in inventory["sade.apis"]:
-        api["sade.priority"] = normalize_priority(builder.entries[api["sade.api_key"]], api, inputs, exposure, log_indices=log_indices)
+        entry = builder.entries[api["sade.api_key"]]
+        api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
+        api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices)
     return inventory, flow.build(inventory, ApiIndex(builder.entries.values(), inventory["sade.apis"]))

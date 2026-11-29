@@ -258,8 +258,11 @@ class Evaluator:
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
         self.env_values = {}
         self.config_lookup = None     # code-worker: scan.node.nest_config.ConfigLookup
+        self.response_alternatives = None
         self.assume_present = None    # code-worker: list while a route schema is read (see ternary)
         self.env_reads = []           # (file rel, line, NAME, resolved) for MAPPING_CONFIG_UNRESOLVED decisions
+        self.connection_modules = frozenset()
+        self.connection_calls = {}
 
     # ---------- driver ----------
     def run(self):
@@ -661,17 +664,24 @@ class Evaluator:
         if owner.type in CLASS_TYPES: return ('this', this_key(ctx.this))
         return ctx.env.get((ACT, f.rel, owner.id), ('unbound', owner.id))
 
+    def schema_condition_count(self):
+        return len(self.assume_present or ()) + len(self.response_alternatives or ())
+
     def declarator_value(self, d, ctx):
         f = ctx.file if ctx.file is not None else None
         key = (f.rel, d.id, self.activation(ctx, d, f))
         if key in self.var_memo: return self.var_memo[key]
         self.var_memo[key] = Unknown('cyclic declaration', d)
+        conditions = self.schema_condition_count()
         value = d.child_by_field_name('value')
         if value is None:
             v = self.assigned.get(key, Unknown('declared without value', d))
         else:
             v = self.ev(value, ctx)
-        self.var_memo[key] = v
+        if self.schema_condition_count() == conditions:
+            self.var_memo[key] = v
+        else:
+            del self.var_memo[key]  # A schema candidate must not be reused as a confirmed value.
         return v
 
     def binding_value(self, b, name, ctx):
@@ -865,7 +875,13 @@ class Evaluator:
                     return alt
             cons = self.ev(node.child_by_field_name('consequence'), ctx)
             alt = self.ev(node.child_by_field_name('alternative'), ctx)
-            return cons if self.sig(cons) == self.sig(alt) else Unknown('conditional value', node)
+            if self.sig(cons) == self.sig(alt):
+                return cons
+            if self.response_alternatives is not None:
+                guard = text(node.child_by_field_name('condition'), ctx.file.src)[:160]
+                self.response_alternatives.extend(((ctx.file.rel, line_of(node), guard, cons),
+                                                   (ctx.file.rel, line_of(node), '!(' + guard + ')', alt)))
+            return Unknown('conditional value', node)
         if t == 'member_expression':
             obj = node.child_by_field_name('object')
             prop = node.child_by_field_name('property')
@@ -1095,13 +1111,15 @@ class Evaluator:
     def obj_get(self, obj, name):
         if name in obj.cache: return obj.cache[name]
         if name in obj.props:
+            conditions = self.schema_condition_count()
             n = obj.props[name]
             if isinstance(n, Val): v = n
             elif n.type == 'method_definition': v = FuncV(n, obj.file, obj.ctx.env if obj.ctx else {}, obj, name)
             else:
                 v = self.ev(n, obj.ctx or self.top_ctx(obj.file))
                 if isinstance(v, FuncV) and not v.name: v.name = name
-            obj.cache[name] = v
+            if self.schema_condition_count() == conditions:
+                obj.cache[name] = v
             return v
         for s in reversed(obj.spreads):
             sv = self.deref(self.ev(s, obj.ctx or self.top_ctx(obj.file)))
@@ -1366,7 +1384,16 @@ class Evaluator:
                 rest = vals[1:] if callee.prop == 'call' else (vals[1].items if len(vals) > 1 and isinstance(vals[1], ArrV) else [])
                 return self.call_func(FuncV(base.node, base.file, base.env, vals[0] if vals else None, base.name, base.cls), rest, node, ctx)
         self.side_effect_args(args, ctx, callee)
-        return CallV(node, f, ctx, callee, args)
+        return self.external_call(node, ctx, callee, args)
+
+    def external_call(self, node, ctx, callee, args, *, new=False):
+        value = CallV(node, ctx.file, ctx, callee, args, new=new)
+        if isinstance(callee, ExtV) and callee.module in self.connection_modules:
+            key = (ctx.file.rel, node.id)
+            calls = self.connection_calls.setdefault(key, [])
+            if len(calls) <= 32:
+                calls.append(value)
+        return value
 
     def is_require(self, f, fn):
         """`require` is the CommonJS global, or an ESM local made by `createRequire(import.meta.url)` (node:module)."""
@@ -1606,7 +1633,7 @@ class Evaluator:
             if cv.module in EXPRESS_MODULES and cv.path in (('Router',), ()):
                 return self.new_router('router' if cv.path else 'app', node, ctx)
             self.side_effect_args(args, ctx, cv)
-            return CallV(node, ctx.file, ctx, cv, args, new=True)
+            return self.external_call(node, ctx, cv, args, new=True)
         self.side_effect_args(args, ctx, cv)
         return CallV(node, ctx.file, ctx, cv, args, new=True)
 

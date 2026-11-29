@@ -1,0 +1,60 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Payments API", "version": "2.1" },
+  "security": [ { "bearer": [] } ],
+  "paths": {
+    "/payments": {
+      "post": {
+        "summary": "Create a payment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "amount": { "type": "integer" }, "card": { "$ref": "#/components/schemas/Card" } }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "created",
+            "headers": { "Location": { "schema": { "type": "string" } } },
+            "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "status": { "type": "string" }, "error": { "type": "string" } } } } }
+          }
+        }
+      }
+    },
+    "/payments/{id}": {
+      "parameters": [ { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } } ],
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": {
+              "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "amount": { "type": "string" }, "memo": { "type": "string" }, "extra": { "type": "string" } } } },
+              "application/xml": { "schema": { "type": "object", "properties": { "id": { "type": "string" } } } }
+            }
+          }
+        }
+      },
+      "delete": {
+        "security": [],
+        "responses": { "204": { "description": "cancelled" } }
+      }
+    },
+    "/payments/health": { "get": { "responses": { "200": { "description": "" } } } },
+    "/payments/{id}/memo": {
+      "put": {
+        "security": [],
+        "parameters": [ { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } } ],
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "memo": { "type": "string" }, "note": { "type": "string" } } } } } },
+        "responses": { "200": { "description": "ok", "content": { "application/json": { "schema": { "type": "object", "properties": { "id": { "type": "integer" } } } } } } }
+      }
+    }
+  },
+  "components": {
+    "schemas": { "Card": { "type": "object", "properties": { "number": { "type": "string" }, "holder": { "type": "string" } } } },
+    "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } }
+  }
+}

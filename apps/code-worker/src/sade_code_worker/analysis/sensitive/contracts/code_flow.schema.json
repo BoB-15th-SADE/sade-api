@@ -567,6 +567,35 @@
     "route": {
       "type": "object",
       "properties": {
+        "access_scope_evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["scope", "disposition", "reason", "match", "source"],
+            "properties": {
+              "scope": {"enum": ["public", "partner", "internal", "unknown"]},
+              "environment": {"type": ["string", "null"]},
+              "host": {"type": ["string", "null"]},
+              "disposition": {"enum": ["forward", "blocked", "local", "overridden"]},
+              "host_independent": {"type": "boolean"},
+              "reason": {"type": "string"},
+              "match": {"$ref": "#/$defs/match"},
+              "source": {"$ref": "#/$defs/source"},
+              "controls": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["directive", "file", "line"],
+                  "properties": {
+                    "directive": {"type": "string"}, "file": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 1}, "value": {"type": "string"}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
         "gateway_kind": {
           "type": "string",
           "minLength": 1
@@ -769,6 +798,16 @@
         },
         "entry_api": {
           "$ref": "#/$defs/api"
+        },
+        "conditional_call": {"type": "boolean"},
+        "entry_origin": {
+          "type": "object",
+          "properties": {
+            "kind": {"enum": ["startup", "scheduled"]},
+            "source": {"$ref": "#/$defs/source"}
+          },
+          "required": ["kind", "source"],
+          "additionalProperties": false
         },
         "target_api": {
           "$ref": "#/$defs/api"

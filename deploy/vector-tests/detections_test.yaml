@@ -1,0 +1,149 @@
+# Unit tests for sade.detections through csv_mapping → normalize → mask. Run from the repository root:
+#   docker run --rm -e CLICKHOUSE_DB=t -e CLICKHOUSE_USER=t -e CLICKHOUSE_PASSWORD=t \
+#     -v <repository>/deploy:/deploy:ro timberio/vector:0.43.1-alpine \
+#     test --config-dir /deploy/vector /deploy/vector-tests/detections_test.yaml
+# csv_mapping is what backend writes for the identity mapping (log_mapping.vrl(identity())).
+# apps/backend/tests/test_log_mapping.py fails when this copy and the generated transform differ.
+# All values are made up.
+transforms:
+  csv_mapping:
+    type: remap
+    inputs: []
+    source: |
+      row = object(.row) ?? {}
+      detections = .detections
+      priority_evidence = .priority_evidence
+      . = {"log.source": "csv"}
+      ."@timestamp" = get(row, ["@timestamp"]) ?? null
+      ."service.name" = get(row, ["service.name"]) ?? null
+      ."http.request.method" = get(row, ["http.request.method"]) ?? null
+      ."url.path" = get(row, ["url.path"]) ?? null
+      ."host.name" = get(row, ["host.name"]) ?? null
+      ."client.ip" = get(row, ["client.ip"]) ?? null
+      ."network.forwarded_ip" = get(row, ["network.forwarded_ip"]) ?? null
+      ."network.direction" = get(row, ["network.direction"]) ?? null
+      ."destination.address" = get(row, ["destination.address"]) ?? null
+      ."trace.id" = get(row, ["trace.id"]) ?? null
+      ."span.id" = get(row, ["span.id"]) ?? null
+      ."parent.id" = get(row, ["parent.id"]) ?? null
+      ."event.category" = get(row, ["event.category"]) ?? null
+      ."service.type" = get(row, ["service.type"]) ?? null
+      ."http.response.status_code" = get(row, ["http.response.status_code"]) ?? null
+      ."http.route" = get(row, ["http.route"]) ?? null
+      ."service.version" = get(row, ["service.version"]) ?? null
+      ."deployment.environment.name" = get(row, ["deployment.environment.name"]) ?? null
+      ."http.request.id" = get(row, ["http.request.id"]) ?? null
+      ."destination.port" = get(row, ["destination.port"]) ?? null
+      ."http.request.body.content" = get(row, ["http.request.body.content"]) ?? null
+      ."http.response.body.content" = get(row, ["http.response.body.content"]) ?? null
+      if length(compact(.)) <= 1 { abort }
+      ."sade.line" = sha2(encode_json(row), variant: "SHA-256")
+      tp_value = null
+      for_each(row) -> |tp_key, tp_v| {
+        tp_name = downcase(tp_key)
+        if tp_value == null && (tp_name == "traceparent" || tp_name == "trace_parent" || ends_with(tp_name, ".traceparent")) {
+          tp_value = tp_v
+        }
+      }
+      if is_string(tp_value) { ."sade.traceparent" = tp_value }
+      labels, err = array(detections)
+      if err == null {
+        bad = filter(labels) -> |_i, v| { !is_string(v) }
+        if length(bad) == 0 { ."sade.detections" = labels }
+      }
+      if is_object(priority_evidence) { ."sade.priority_evidence" = priority_evidence }
+
+tests:
+  - name: validated server route and deployment identity survive normalization
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "catalog", "url.path": "/items/12",
+                  "http.route": "/items/{id}", "service.version": "1.0.0",
+                  "deployment.environment.name": "test"}
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["http.route"]), "/items/{id}")
+              assert_eq!(get!(., ["service.version"]), "1.0.0")
+              assert_eq!(get!(., ["deployment.environment.name"]), "test")
+
+  - name: detections stay as they are after masking
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "user-service", "url.path": "/users",
+                  "http.request.body.content": "{\"email\":\"a@b.co\",\"phone\":\"010-0000-0000\"}"}
+          .detections = ["email", "phone"]
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["sade.detections"]), ["email", "phone"])
+              assert_eq!(get!(., ["http.request.body.content"]), "{\"email\":\"<string>\",\"phone\":\"<string>\"}")
+
+  - name: empty detections stay empty
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "user-service", "http.request.body.content": "{\"orderId\":1}"}
+          .detections = []
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert_eq!(get!(., ["sade.detections"]), [])'
+
+  - name: detections that are not a list of strings are dropped
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "user-service"}
+          .detections = ["email", 1]
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."sade.detections"))'
+
+  - name: a string instead of a list is dropped
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "user-service"}
+          .detections = "email"
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."sade.detections"))'
+
+  - name: rows without detections have no field
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: '.row = {"service.name": "user-service"}'
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."sade.detections"))'
+
+  - name: a customer column named sade.detections is not copied
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: '.row = {"service.name": "user-service", "sade.detections": "x"}'
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."sade.detections"))'

@@ -1,5 +1,6 @@
 """CSV column → SADE field rules, and the vector transform generated from them."""
 import hashlib
+import ipaddress
 import os
 import re
 import tempfile
@@ -348,6 +349,58 @@ def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
 
 TOPIC_NAME = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
 MAX_TOPIC_NAMES = 20
+POC_PROFILE = "sade.fastify_poc"
+GATEWAY_PROFILE = "sade.gateway_observation"
+POC_NAMES = ("environment", "gateway_service", "app_service")
+POC_TOPICS = ("gateway_topic", "app_topic")
+
+
+def _gateway_profile(rule, source: str, *, legacy: bool = False) -> dict:
+    required = {*POC_NAMES, *POC_TOPICS}
+    optional = set() if legacy else {"client_address", "upstream_address_field", "upstream_status_field", "allow_path_rewrite"}
+    if source != "kafka" or not isinstance(rule, dict) or not required <= set(rule) <= required | optional:
+        raise MappingError("Gateway observations require the Kafka environment, service names and two role topics")
+    for key in POC_NAMES:
+        if not isinstance(rule[key], str) or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", rule[key]):
+            raise MappingError(f"Gateway observation: invalid {key}")
+    for key in POC_TOPICS:
+        if not isinstance(rule[key], str) or not TOPIC_NAME.fullmatch(rule[key]):
+            raise MappingError(f"Gateway observation: invalid {key}")
+    if rule["gateway_topic"] == rule["app_topic"] or rule["gateway_service"] == rule["app_service"]:
+        raise MappingError("Gateway observations require distinct gateway and app topics and services")
+    profile = dict(rule)
+    for key in ("upstream_address_field", "upstream_status_field"):
+        if key in profile:
+            profile[key] = _text(profile[key], key)
+    if "allow_path_rewrite" in profile and type(profile["allow_path_rewrite"]) is not bool:
+        raise MappingError("allow_path_rewrite must be a boolean")
+    if "client_address" in profile:
+        address = profile["client_address"]
+        kind = address.get("kind") if isinstance(address, dict) else None
+        fields = {"kind", "field"} if kind == "verified_field" else {"kind", "field", "peer_field", "trusted_proxy_cidrs"}
+        if kind not in ("verified_field", "xff") or set(address) != fields:
+            raise MappingError("Set a verified_field or xff client_address with exactly the supported fields")
+        address = dict(address)
+        address["field"] = _text(address["field"], "client_address field")
+        verified_field = address["field"] if kind == "verified_field" else _text(address["peer_field"], "client_address peer_field")
+        field_key = re.sub(r"[^a-z0-9]", "", verified_field.lower())
+        if any(marker in field_key for marker in ("forwarded", "header", "xff", "xrealip")):
+            raise MappingError("The verified address or direct peer must come from a source field, not a forwarding header")
+        if kind == "xff":
+            address["peer_field"] = verified_field
+            cidrs = address["trusted_proxy_cidrs"]
+            if not isinstance(cidrs, list) or not 1 <= len(cidrs) <= 32 or address["field"] == address["peer_field"]:
+                raise MappingError("XFF requires a separate direct-peer field and 1 to 32 trusted proxy CIDRs")
+            try:
+                nets = [ipaddress.ip_network(cidr) for cidr in cidrs if isinstance(cidr, str) and "/" in cidr and "%" not in cidr]
+            except ValueError:
+                raise MappingError("Invalid trusted proxy CIDR") from None
+            if len(nets) != len(cidrs) or any(net.prefixlen == 0 or (
+                net.version == 6 and net.overlaps(ipaddress.ip_network("::ffff:0:0/96"))) for net in nets):
+                raise MappingError("Use explicit non-default CIDRs and IPv4 CIDRs for mapped IPv4 peers")
+            address["trusted_proxy_cidrs"] = sorted({str(net) for net in nets})
+        profile["client_address"] = address
+    return profile
 
 
 def _topic_names(value, source: str) -> dict:
@@ -373,8 +426,13 @@ def validate_stream(mapping, source: str = "kafka") -> dict:
     ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty."""
     if not isinstance(mapping, dict):
         raise MappingError("mapping must be an object")
+    if POC_PROFILE in mapping and GATEWAY_PROFILE in mapping:
+        raise MappingError("Configure only one gateway observation profile per Kafka mapping")
     clean = {}
     for field, rule in mapping.items():
+        if field in (POC_PROFILE, GATEWAY_PROFILE):
+            clean[field] = _gateway_profile(rule, source, legacy=field == POC_PROFILE)
+            continue
         if field not in FIELD_NAMES:
             raise MappingError(f"unknown field {field!r}")
         if rule is None:
@@ -703,6 +761,120 @@ def _topic_name_lines(names: dict) -> list[str]:
     return lines
 
 
+def _client_address_lines(address: dict | None) -> list[str]:
+    if address is None:
+        return ["  po_ip = null"]
+    field = vrl_string(address["field"])
+    if address["kind"] == "verified_field":
+        return [
+            f'  po_address = strip_whitespace(string(get(f, [{field}]) ?? null) ?? "")',
+            '  po_ip = if is_ipv4(po_address) || is_ipv6(po_address) { po_address } else { null }',
+        ]
+    peer = vrl_string(address["peer_field"])
+    cidrs = list(address["trusted_proxy_cidrs"])
+    # Apply the same trust to native and IPv4-mapped spellings without depending on a VRL IP conversion.
+    mapped_base = int(ipaddress.IPv6Address("::ffff:0:0"))
+    for cidr in address["trusted_proxy_cidrs"]:
+        network = ipaddress.ip_network(cidr)
+        if network.version == 4:
+            cidrs.append(str(ipaddress.IPv6Network((mapped_base + int(network.network_address), 96 + network.prefixlen))))
+    cidrs = ", ".join(vrl_string(cidr) for cidr in cidrs)
+    return [
+        '  po_ip = null',
+        f'  po_cidrs = [{cidrs}]',
+        f'  po_peer = strip_whitespace(string(get(f, [{peer}]) ?? null) ?? "")',
+        '  po_peer_trusted = false',
+        '  for_each(po_cidrs) -> |_i, cidr| {',
+        '    if ip_cidr_contains(cidr, po_peer) ?? false { po_peer_trusted = true }',
+        '  }',
+        f'  po_raw = string(get(f, [{field}]) ?? null) ?? ""',
+        '  if po_peer_trusted && length(po_raw) > 0 && length(po_raw) <= 4096 {',
+        '    po_chain = split(po_raw, ",")',
+        '    if length(po_chain) <= 32 {',
+        '      po_valid = true',
+        '      for_each(po_chain) -> |_i, item| {',
+        '        hop = strip_whitespace(item)',
+        '        if is_ipv4(hop) || is_ipv6(hop) {',
+        '          trusted = false',
+        '          for_each(po_cidrs) -> |_j, cidr| { if ip_cidr_contains(cidr, hop) ?? false { trusted = true } }',
+        '          if !trusted { po_ip = hop }',
+        '        } else { po_valid = false }',
+        '      }',
+        '      if !po_valid { po_ip = null }',
+        '    }',
+        '  }',
+    ]
+
+
+def _gateway_access_lines(profile: dict, *, legacy: bool) -> list[str]:
+    """Only operator-selected Kafka topics may attest gateway/app observation roles."""
+    env, gateway, app = (vrl_string(profile[key]) for key in POC_NAMES)
+    gateway_topic, app_topic = (vrl_string(profile[key]) for key in POC_TOPICS)
+    if legacy:
+        ingress = 'b.direction == "inbound"'
+        app_ingress = f'{ingress} && b.msg == "request" && b.to == {app}'
+        app_egress = f'b.direction == "outbound" && b.msg == "outbound" && b.from == {app}'
+        gateway_fields = ['  out."client.ip" = b.client_ip', '  out."http.request.id" = b.request_id',
+                          '  out."http.request.method" = b.method', '  out."url.path" = b.path',
+                          '  out."http.response.status_code" = b.status']
+        app_fields = [line.replace("b.request_id", "b.reqId") for line in gateway_fields[1:]]
+        egress_fields = ['  out."destination.address" = b.to', '  out."http.request.id" = b.reqId']
+        upstream_address, upstream_status, dest, route = "b.upstream_addr", "b.upstream_status", "b.to", "b.route"
+        address = {"kind": "verified_field", "field": "client_ip"}
+    else:
+        ingress = 'includes(["ingress", "inbound", "in", "server", "receive", "received"], po_direction)'
+        app_ingress = ingress
+        app_egress = 'includes(["egress", "outbound", "out", "client", "send", "sent"], po_direction)'
+        gateway_fields, app_fields, egress_fields = [], [], []
+        upstream_address = ("get(f, [" + vrl_string(profile["upstream_address_field"]) + "]) ?? null"
+                            if "upstream_address_field" in profile else "null")
+        upstream_status = ("get(f, [" + vrl_string(profile["upstream_status_field"]) + "]) ?? null"
+                           if "upstream_status_field" in profile else "null")
+        dest, route = 'out."destination.address"', 'out."http.route"'
+        address = profile.get("client_address")
+    rewrite = "true" if profile.get("allow_path_rewrite") else "false"
+    return [
+        'po_topic = string(_topic) ?? ""',
+        *([] if legacy else ['po_direction = downcase(strip_whitespace(string(get(out, ["network.direction"]) ?? null) ?? ""))']),
+        f'if po_topic == {gateway_topic} && {ingress} {{',
+        f'  out."service.name" = {gateway}',
+        '  out."service.type" = "gateway"',
+        '  out."network.direction" = "ingress"',
+        '  out."network.forwarded_ip" = null',
+        *gateway_fields,
+        *_client_address_lines(address),
+        *([] if legacy else ['  out."network.forwarded_ip" = po_ip']),
+        f'  po_raw_up = {upstream_address}',
+        f'  po_raw_status = {upstream_status}',
+        f'  po_dest = {dest}',
+        '  po_up = string(po_raw_up) ?? ""',
+        '  po_us = if is_integer(po_raw_status) { encode_json(po_raw_status) } else { string(po_raw_status) ?? "" }',
+        '  po_attempted = match(po_up, r\'^(?:[A-Za-z0-9_.-]+|\\[[0-9A-Fa-f:.]+\\]):[0-9]{1,5}$$\')',
+        f'  po_target = po_attempted && po_dest == {app}',
+        f'  po_conflict = po_attempted && is_string(po_dest) && po_dest != "" && po_dest != {app}',
+        '  po_no_upstream = is_string(po_raw_up) && is_string(po_raw_status) &&',
+        '    includes(["", "-"], po_up) && includes(["", "-"], po_us)',
+        f'  out."destination.address" = if po_target {{ {app} }} else {{ null }}',
+        '  po_up_status = if po_target && match(po_us, r\'^[1-5][0-9]{2}$$\') { to_int(po_us) ?? null } else { null }',
+        f'  out."sade.access_event" = {{"environment": {env}, "service": {app}, "role": "gateway",',
+        f'    "target": po_target, "target_conflict": po_conflict, "no_upstream": po_no_upstream, "upstream_status": po_up_status, "source_ip": po_ip, "allow_path_rewrite": {rewrite}}}',
+        f'}} else if po_topic == {app_topic} && {app_ingress} {{',
+        f'  out."service.name" = {app}',
+        '  out."network.direction" = "ingress"',
+        *app_fields,
+        f'  po_route = string({route}) ?? ""',
+        '  po_matched = length(po_route) <= 512 && match(po_route, r\'^/[A-Za-z0-9._~/:{}-]*$$\')',
+        '  po_route = if po_matched { po_route } else { null }',
+        f'  out."sade.access_event" = {{"environment": {env}, "service": {app}, "role": "app",',
+        '    "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": null, "route_matched": po_matched, "route": po_route}',
+        f'}} else if po_topic == {app_topic} && {app_egress} {{',
+        f'  out."service.name" = {app}',
+        '  out."network.direction" = "egress"',
+        *egress_fields,
+        '}',
+    ]
+
+
 def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None] | None = None,
                read_before: list[dict] | None = None, topic_timezones: dict | None = None,
                timezone: str | None = None, rules: log_detection.UserRules | None = None) -> str:
@@ -730,6 +902,11 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
     lines.append("")
     lines.extend(_stream_aliases_block(mapping))
     lines.extend(_ALIAS_RESOLVE)
+    profile_key = GATEWAY_PROFILE if GATEWAY_PROFILE in mapping else POC_PROFILE
+    profile = mapping.get(profile_key)
+    if source == "kafka" and profile is not None:
+        lines.extend(_gateway_access_lines(_gateway_profile(profile, source, legacy=profile_key == POC_PROFILE),
+                                           legacy=profile_key == POC_PROFILE))
     lines.extend(traceparent_lines("f", 'out."sade.traceparent"'))
     lines.append("")
     lines.extend(_time_lines(topic_timezones if source == "kafka" else None, timezone))
@@ -747,6 +924,10 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
     lines.append("")
     lines.append(_MERGE)
     topic_names = (mapping.get("service.name") or {}).get("topics") or {}
+    if source == "kafka" and topic_names:
+        if profile is not None:
+            topic_names = {topic: name for topic, name in topic_names.items()
+                           if topic not in (profile["gateway_topic"], profile["app_topic"])}
     if source == "kafka" and topic_names:
         lines.extend(_topic_name_lines(topic_names))
     if source == "kafka":

@@ -62,6 +62,7 @@ class ApiFilters:
     q: str | None = None
     external: tuple[str, ...] = ()
     exposure: tuple[str, ...] = ()
+    access_scope: tuple[str, ...] = ()
     reachable: bool | None = None  # rows with reachable null match neither true nor false
     gateway_bypass: bool | None = None  # only true is a filter (api.md 3장)
     auth: tuple[str, ...] = ()  # access.auth_summary (v1.6)
@@ -73,8 +74,9 @@ class ApiFilters:
     kind: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
+        # Omit empty added filters so cursors from before those filters existed can continue.
         return {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(self).items()
-                if k not in ("priority_grade", "priority_status", "kind") or v}
+                if k not in ("access_scope", "priority_grade", "priority_status", "kind") or v}
 
 
 # What an inventory row is (mapping_rules.md 4장). `api` rows are the inventory. The other two are kept in
@@ -95,6 +97,8 @@ _LABELS_SQL = "COALESCE(payload -> 'sade.sensitive_labels', '[]'::jsonb)"
 # Keep these casts identical to the existing inventory_source_* partial-index predicates.
 _SOURCE_BOOL_SQL = {source: f"(payload -> 'sade.sources' ->> '{source}')::boolean" for source in SOURCE_NAMES}
 _SOURCE_UNKNOWN_SQL = "NOT (" + " OR ".join(f"COALESCE({expr},false)" for expr in _SOURCE_BOOL_SQL.values()) + ")"
+_ACCESS_SCOPE_SQL = """CASE WHEN payload->>'sade.access_scope' IN ('public','partner','internal')
+    THEN payload->>'sade.access_scope' ELSE 'unknown' END"""
 
 
 def like_pattern(q: str) -> str:
@@ -131,6 +135,10 @@ _SORTS: dict[str, tuple[SortKey, ...]] = {
     "service": (SortKey("service", str), SortKey("path_template", str)),
     "base_url": (_missing_last("base_url IS NULL"), SortKey("COALESCE(base_url, '')", str)),
     "external": (_rank("external", ("public", "unknown", "none")),),
+    "access_scope": (
+        _missing_last(f"(({_ACCESS_SCOPE_SQL}) = 'unknown')"),
+        _rank(f"({_ACCESS_SCOPE_SQL})", ("public", "partner", "internal")),
+    ),
     "sensitive": (
         _missing_last("COALESCE(payload ->> 'sade.sensitive_state' = 'not_analyzed', false)"),
         SortKey("sensitive_count", int, desc=True),
@@ -269,7 +277,7 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
     where = ["run_id = %s"]
     params: list[Any] = [run_id]
     columns = {"service": "service", "method": "method", "status": "status", "external": "external",
-               "exposure": "exposure", "auth": "auth_summary",
+               "exposure": "exposure", "access_scope": "(" + _ACCESS_SCOPE_SQL + ")", "auth": "auth_summary",
                "priority_grade": "priority_grade", "priority_status": "priority_status"}
     for name, column in columns.items():
         values = getattr(filters, name)
@@ -500,6 +508,16 @@ def exposure_counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, i
     if run_id is not None:
         for row in conn.execute(f"SELECT exposure,count(*) AS n FROM result.inventory WHERE run_id=%s AND {LISTED_SQL} GROUP BY exposure", (run_id,)):
             counts[row["exposure"]] = row["n"]
+    return counts
+
+
+def access_scope_counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, int]:
+    """The same safely defaulted stored scope used by /apis?access_scope=."""
+    counts = dict.fromkeys(("public", "partner", "internal", "unknown"), 0)
+    if run_id is not None:
+        for row in conn.execute(f"""SELECT {_ACCESS_SCOPE_SQL} AS scope,count(*) AS n
+            FROM result.inventory WHERE run_id=%s AND {LISTED_SQL} GROUP BY 1""", (run_id,)):
+            counts[row["scope"]] = row["n"]
     return counts
 
 

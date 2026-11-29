@@ -1,0 +1,1243 @@
+{
+ "tests/code_worker/test_application_contexts.py::test_compile_only_module_is_not_registered_in_application": [
+  "scan:255b877cb1d5084aa3474fcadb214eb2190b4f67b46037b0ba9298fdc304aa11"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_component_scan_shorthand_registers_shared_controller[@ComponentScan(\"x.shared\")]": [
+  "scan:209068646bee8f94b75f908f10d74d3b7cf8e121dfde71a7271685cf69f3a38a"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_component_scan_shorthand_registers_shared_controller[@ComponentScan(basePackages = {\"x.*\"})]": [
+  "scan:f189b9412d1cd76b5a460dd6827c87dc357ed06efa632f4d5e19f34c522714b1"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_component_scan_shorthand_registers_shared_controller[@ComponentScan({\"x.shared\", \"x.other\"})]": [
+  "scan:add8811385efa7c70e902afa8f10e4f3128c40e1798017cdf7981a0a831f92dd"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_component_scan_shorthand_registers_shared_controller[@ComponentScan({\"x.shared\",\\n\\t\"x.other\",\\n\\t\"x.more\"})]": [
+  "scan:8595da8d97b8b1b5d90239e48f839f05c958b86e7dd2a76d959ffda677e3be48"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_component_scan_shorthand_registers_shared_controller[@ComponentScan({\"x.shared\",\\r\\n\\t\"x.other\"})]": [
+  "scan:9dfa67766e5bc1939247edb120fffefa05221c30f6e916d883040e50ba1d2084"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_conditional_controller_remains_declared_in_both_applications": [
+  "scan:dc81560ac7cb4366dd24600902a3c5d82fdd2a14268e530f4215d84abd7b71fe"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_conflicting_profile_value_keeps_mapping_unresolved": [
+  "scan:7f1d9e5921c085867b296854e0f6bec8a74fefea281d001997bb55cdd2a56be5"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_controller_outside_every_application_is_reported": [
+  "scan:bca8268360b0396ab7fab19cc245ef8be10b215e71cb9dc17a1f614ede507e87"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_dependency_without_component_scan_does_not_register_controller": [
+  "scan:9fc42ab4e8871af4e33b12c9494119803bf6d71ce2bda89eaf18c9975ecebfa0"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_maven_dependency_registers_controller_from_another_module": [
+  "scan:12d1b8171419063a71d613c30da5f0e237f8331539e8c811b63c7ad78607b0a6"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_maven_test_scope_dependency_does_not_register_controller": [
+  "scan:7fc67ddcd4df3ff870b601977af898e2396abf2b7741c9737ef19dad9d5141e2"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_method_profile_is_reported_without_dropping_declared_api": [
+  "scan:983edb7d1ad24cb531d7544ea14e2327f39795f6086d2a24e54fa58f7e31caa0"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_missing_application_value_uses_mapping_placeholder_default": [
+  "scan:64d88bf3a03653be74fa3720f47279540939b5e550933dde8aead5ccdb1103b8"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_missing_module_graph_does_not_guess_shared_controller_ownership": [
+  "scan:921d46ca06335ab4627f65df28383070807182231beada9077a7a92b458a5e15"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_pre_gradle_7_compile_dependency_registers_shared_controller": [
+  "scan:70b09afbd2d69c03dce73e4da2c852c1fa17ce150253abe555f03d40ee9df5b2"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_profile_controller_remains_in_declared_api_list": [
+  "scan:dda71884753ecdfd19772f177e64f3101ac8ba689d4da82331fd1955c1c3eccd"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_shared_controller_database_flow_uses_each_application": [
+  "scan:828a53509e0e3225904287e39fc17ddc2246a51422e328a1c062fa9322945d29"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_shared_controller_uses_each_applicable_advice": [
+  "scan:82d2faa8f394b54e542402e7083f797c266e00cac5774c30ecc9954eea1afb04"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_shared_controller_uses_each_application_path_service_and_flow": [
+  "scan:596ff7d764f8e4d24d4fc6559d6a5a07939340fa74cc532f9b21d1b2af6e3a58"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_shared_controller_without_http_or_database_call_has_no_flow_edge": [
+  "scan:6f8d8d31e2779d996d135d3228ffd7f09ff328c143bd9591ea19f25efb0413b5"
+ ],
+ "tests/code_worker/test_application_contexts.py::test_unreachable_shared_http_call_does_not_create_fake_service": [
+  "scan:ae41ff0f88ede6838f9390d5d78641ad9d5d48c8f096cbaba36ff99fc869803a"
+ ],
+ "tests/code_worker/test_code_evidence.py::test_a_build_pinned_to_another_commit_is_skipped_not_fatal": [
+  "scan:b2dc5a18f45d273245468af2973eb3fa7b8b2a6d1df9ee415de536e1c110a781"
+ ],
+ "tests/code_worker/test_code_evidence.py::test_definitions_have_stable_ids_and_slash_normalized_paths": [
+  "scan:bae9e3668f8ecd847f6fe0e6db08b28cdce28c23629cfe87f4e6a7aa7e003135",
+  "scan:bae9e3668f8ecd847f6fe0e6db08b28cdce28c23629cfe87f4e6a7aa7e003135"
+ ],
+ "tests/code_worker/test_code_evidence.py::test_unreadable_ci_input_is_a_reason": [
+  "scan:7637713a3aedfa0db5a2fcc0f695b5ca132e820ed3d09d33e3833e30834a2345"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_compiler_resolved_call_is_marked_in_call_graph": [
+  "scan:b0c13fe733e07f72a712ce7d0aa8d0e888c8506d9fdf6620546a4e8b167d1871"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_incremental_build_produces_incremental_issue_code": [
+  "scan:ac8c000881427b63153e3c0decace2ee5af0b8e2365cfaccbbe0f24455ca1eea"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_plugin_records_continue_the_trace_into_the_called_method": [
+  "scan:b0c13fe733e07f72a712ce7d0aa8d0e888c8506d9fdf6620546a4e8b167d1871"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_privacy_taint_follows_the_compiler_resolved_call": [
+  "scan:5e2d52e492afba7a6ed1ab567b1fe3ced7f5005736105ab0f93372fa933cbe34",
+  "scan:4d0140208f9c79807a3c5c298c490d24d51af8023b14429b51682ca07f5b8f1b"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_records_for_another_commit_are_not_used": [
+  "scan:3ad39932fe893d34642c75ca98c02d34811f2a62eaa0c547bca8a6aa53ffd0a2"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_source_alone_stops_at_the_untyped_call": [
+  "scan:368ac51e9d09bf74b06de4fe51581b81eacf0a6085286302de551546a03418ec"
+ ],
+ "tests/code_worker/test_compiler_plugin_calls.py::test_source_only_call_graph_has_no_compiler_resolved": [
+  "scan:368ac51e9d09bf74b06de4fe51581b81eacf0a6085286302de551546a03418ec"
+ ],
+ "tests/code_worker/test_database_candidates.py::test_candidates_with_same_host_and_name_keep_distinct_ports": [
+  "scan:402ae6d888620bc91d06a76d1eb54513077bcf949f39c76ce34a47d68223e873"
+ ],
+ "tests/code_worker/test_database_candidates.py::test_known_profile_excludes_inactive_database": [
+  "scan:9c7db41dae933020bee538a16b575283c28fa41add579d50e4379df6da9d2f74"
+ ],
+ "tests/code_worker/test_database_candidates.py::test_multiple_dynamic_datasources_without_primary_emit_candidates": [
+  "scan:3b9f6d30f9b3eee8e50d2c937266228bf070087f87d647af04a0e4ee1688773d"
+ ],
+ "tests/code_worker/test_database_candidates.py::test_unknown_profile_emits_each_known_database_as_candidate": [
+  "scan:d87d2f7eabd36987d570c3928f8e9e40dc33ae75cbde80a6cd99b74fb986ac48"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_custom_naming_strategy_leaves_implicit_table_unresolved": [
+  "scan:43ebae34dbb96ccc13635430a7a42cbd8dfa37dc13f4c0196d6b563fff8b66a4"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_custom_repository_name_is_not_treated_as_spring_data_query": [
+  "scan:3bb53aabd4739351407a6991ed58b0f43876a01382f7b7d67624e8653eacc982"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_empty_table_annotation_does_not_raise_or_invent_a_name": [
+  "scan:b7882652f33c4d3b4983af9c1b526ef5e8ab682bab9a0c77cfedc0833ed46f63"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_explicit_query_with_unknown_verb_does_not_use_derived_method_name": [
+  "scan:5b9f9ccb3da27ca92182409949b00cf36bf218ca685a0c0cf2d0bc20f0add6e1"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_explicit_table_name_after_nested_constraint_is_used": [
+  "scan:cccd046aabc1e7efe4cb5128d9610cc27ec1aa3dd021a831e35cc84c96c8d564"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_jpa_compliant_implicit_and_camel_case_physical_naming_resolve_table": [
+  "scan:29fe469bec5a24c295320e5e19c89f971f9b4788a4c8e370b37dd76419b78742"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_nested_constraint_name_is_not_mistaken_for_table_name": [
+  "scan:d919cf3437e5af1e4326749fd9a1b82b820d73606a4dd4056b5d148917b38a26"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_standard_physical_naming_strategy_resolves_implicit_table": [
+  "scan:e373296202d2b7436500041b63a30146ddca6ab45dff2de1a252f11b7976a6d3"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_static_query_with_leading_comment_sets_operation": [
+  "scan:57c00c63fafc64a91d20233751bc1af3a2248e42205a7b317005331a03bc373c"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_table_annotation_without_parentheses_does_not_raise": [
+  "scan:5fef100a231e69109cbd92c2119e4c173721a1594f8a94554ec857680c88d57a"
+ ],
+ "tests/code_worker/test_database_metadata.py::test_table_schema_is_preserved_with_annotation_evidence": [
+  "scan:5351f7b7ebe197c5d9a00d6cf820155cf890b6a5af2d38d3d2688d90ea0d7185"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_ambiguous_target_handler_keeps_service_without_target_api": [
+  "scan:9254f9864dff213d683232661b042e911d3fb2730e469845746e0e562d03cb4d"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_compile_only_implementation_is_not_assumed_deployed": [
+  "scan:17f8e157471b06016612ff9fd6249ebe6f677e4ae1e926098dfd4da29a5bb5d5"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_compose_host_and_container_port_link_to_unique_target_api": [
+  "scan:be2ac1e9d518360dc0a236435047b9a0034fe06fb95913da02c84fce19c4df6d"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_conditional_mapping_is_not_selected_without_request_condition_evidence": [
+  "scan:7d30714e1477e3e3e62c5ea6c55b9e44d4138b7d74d20a40e38ea3f3c7c70cb0"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_external_host_and_generic_property_keep_external_endpoint": [
+  "scan:378b5e0c2661ef982e2b4981a206f2e459555ef633de5ffd9254a06f010fbe05"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_gateway_profile_routes_keep_their_own_targets_and_rewrite_rules": [
+  "scan:5d96ee9e28d68a010f78721fe20293f100d5ac1a7829c5970b285e49df7baad8"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_gateway_rewrite_links_only_gateway_route_to_target_api": [
+  "scan:5011bff26d6430eab7fe9d121e2bc9a5de3f76069771938ac64f132a69fcc106"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_gateway_service_name_from_compose_environment_is_used_for_route": [
+  "scan:f23355070a3f7cb94ce0bb985160bf62693f33b268dc968865ef6d271d3fd955"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_generic_property_service_name_is_candidate_without_address": [
+  "scan:40e3da74a2e4bcda42ab11e83804184b67ed325be96c10f2307c40ec5890af98"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_gradle_runtime_module_implementation_connects_controller_to_repository": [
+  "scan:75a8a700afe072a2bf98dca541dbb7c6515d089f654278e692cfbc83a3fda826"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_h2_memory_datasource_has_database_node_without_host": [
+  "scan:177d14a9bb5e158fcc1379dd45f4f1c14e1e6774e0cca5042af890d149f444b0"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_invalid_declared_http_address_keeps_call_unresolved[http://[bad/items]": [
+  "scan:25b199b69075768b28fc8ef735d24ec92769285d842f1bf115b771393ffe76f4"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_invalid_declared_http_address_keeps_call_unresolved[http://target:invalid/items]": [
+  "scan:fe42a3daa6e5397fe08dac892b5621d194eedac086e4425a21573944b5b916c6"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_literal_mapping_is_preferred_over_variable_mapping": [
+  "scan:d4ce6844e30cc28f9352dede8bf9abf2311d462545e06bcd4c55fe31ccab94fe"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_mongodb_uri_and_repository_call_create_database_access": [
+  "scan:8205743cbb60fd8aa32bdedb65d8b677d10d07afa738f5b0730c18459b3e9709"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_profile_only_datasource_is_not_selected_without_profile": [
+  "scan:5058116c567d82acc9ae8a32477f751b40a03a2df16ef69757be9d57201098f9"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_property_name_without_matching_target_api_keeps_external_host": [
+  "scan:4f545996d1ca45a3d2390c56a010f59ad7accb9adab4180655fe3400863aa974"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_restclient_builder_base_url_joins_relative_uri": [
+  "scan:a2411365540a31c0ebee735d916c7199993ac43a134b01c97b7ecde8119460dc"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_restclient_builder_uses_value_property_and_compose_override": [
+  "scan:cd6701c981e33ffb123714e596591edfe48251193a1d435dee943b66b4766907"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_root_module_jpa_repository_implementation_is_reached_through_service": [
+  "scan:5c8ea38f7d7e35c1ab7fcb9787322e5f96155c32a9bcc9fa3acd0c6fa52afdad"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_runtime_dependency_datasource_config_applies_to_application": [
+  "scan:9de7aed6f8a1a557cb18c1a57a26ebd00f8498d024504c3dc87956bd83848eef"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_target_context_path_is_used_only_for_matching": [
+  "scan:94bb391d4c08e2ad157a43f6a8224e2cae50b8f9061b9b2bf57076ff62806c92"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_trailing_slash_is_not_assumed_equivalent_for_target_mapping": [
+  "scan:10793b3ce70d03f188d914285f0c78795e4bff5df3ab7070a57110f6fbb78c8a"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_unknown_property_service_does_not_invent_candidate": [
+  "scan:0275b7aab5a07fab8a1af8c03ee5fdb42862bbccd2d70f4d2d0d3fa07ec408f5"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_unset_service_url_uses_unique_property_service_as_candidate": [
+  "scan:d3937b20aaa6d748d18c78b849aea42fa5bdcdc65e1890e67b09fe9c7f8b04cd"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_uri_builder_appends_path_before_existing_query": [
+  "scan:875fe587f7db777bb5e05070c63b305bf8bdd544c53e0ad8cbb34085c5443e7e"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_validator_rejects_entry_api_outside_caller_service": [
+  "scan:79520373c673cfdbf8638adf68be33862042bccefa8a3141aed1478b3da3324e"
+ ],
+ "tests/code_worker/test_flow_target_matching.py::test_validator_rejects_target_api_outside_target_service": [
+  "scan:be2ac1e9d518360dc0a236435047b9a0034fe06fb95913da02c84fce19c4df6d"
+ ],
+ "tests/code_worker/test_java_call_evidence.py::test_declared_field_injection_uses_literal_qualifier_and_primary": [
+  "scan:7cec17cd189b4df219af0ac0f08b627838e8bf84676fe192f2e0dc0333ae58aa"
+ ],
+ "tests/code_worker/test_java_call_evidence.py::test_source_receiver_uses_explicit_field_and_local_scope": [
+  "scan:281bc44d246b950ff5adc4512a158bcbf6bc4e57798678ff455d565122a781a2"
+ ],
+ "tests/code_worker/test_java_call_evidence.py::test_source_selects_an_exact_overload_and_keeps_unknown_call_ambiguous": [
+  "scan:8723e84d631b31d148d3798656e9e6b3883c3226f3d8a9da50b27b631f44001a"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_accessor_is_not_execution_but_chained_execute_is": [
+  "scan:6338ec566ed3a18d10dc70f4964fa623e9fc547af63e6fdeb8037b4491b4fd46"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_driver_manager_dynamic_url_does_not_fall_back_to_default_datasource": [
+  "scan:11881a2a1e7d5a33b27bfd17d535ccb994b548a23495602985cf6e9491f7e187"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_driver_manager_url_targets_its_own_database": [
+  "scan:de48120126845a4da33c632cc3f1b658398b97eb68ed485c5a4eda4266dfc655"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_dynamic_datasource_annotation_selects_named_jdbc_target": [
+  "scan:86d5059f07a28874ed32e722f31414ef4ba909f3487ebc63c5d5db655e15ff71"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_jdbc_call_gets_one_edge_per_possible_configured_database": [
+  "scan:edefb6829b51a263cfc5ca13961108a41f1711086bf315ecb4a4f1146619a332"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_jdbc_connection_and_statement_assigned_after_declaration": [
+  "scan:69c1a98eadb2e0de37f7c9f2ae551d5e8941d86709655ebe156011680a2a2ac2"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_jdbc_template_query_emits_api_database_access_with_sql_evidence": [
+  "scan:9368339b53245adc005a180bc800377a8b2f68e42d97ca26a7da05f2efdf611d"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_join_query_does_not_claim_only_one_of_multiple_tables": [
+  "scan:f00a4d965f41345b39164f6d7c87096cfeb57e00f11a9f4c437c44dc16d5e62e"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_prepared_statement_emits_one_edge_at_execution_not_connection": [
+  "scan:5103bcb7310dd886da1ea0f749469e7802139566dc61611076a95505a509a878"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_qualified_raw_datasource_does_not_resolve_to_unrelated_primary": [
+  "scan:eb102adc9f05e66c573a69a32cf1c628bf9b6a03ec80d45faeb6a4f8f47f2d9a"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_qualified_template_without_bean_mapping_keeps_dynamic_databases_as_candidates": [
+  "scan:cd992f603cb010667cbfbdd14c0d3a2fa39d5012e027809b8c7c181945a009d1"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_query_method_with_insert_returning_is_write": [
+  "scan:5f51ed01f5813e2016c29e6726ba2e18b38e128f89496b6d6790cad0ac37d126"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_reassigned_connection_does_not_keep_stale_datasource_origin": [
+  "scan:9f6ddcf27a29fd186636477fd31c32814bc31ee1bfb9a4d3889c896dba8b256c"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_static_query_omits_comment_and_literal_values": [
+  "scan:e2936f56d664a006bebebf71c1a32ef6a0fe5cf4f030d14be76282d7c3de2e08"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_text_block_sql_and_nested_get_jdbc_operations_are_detected": [
+  "scan:b45dfa1dfe93c3e93a152d02dc268730496525eb4b2fdd1efedcd811d0c1955b"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_unreached_jdbc_candidates_with_same_host_keep_distinct_ports": [
+  "scan:3c49825c8d386f94ca21ebef7a329f2c9c64bc43212888ab2a42cb9f1774139e"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_unreached_jdbc_execution_keeps_service_database_edge_without_entry_api": [
+  "scan:4bb9dcc7faa88ef485ca58cfd86484850fe89b6d1dde878902b8d11199f5c45d"
+ ],
+ "tests/code_worker/test_jdbc_access.py::test_unrelated_get_connection_and_execute_update_are_not_jdbc": [
+  "scan:9568c96879a8e80b1c721322880c14bf7a4d610c3b3d83a3d6dcda067ace228f"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_builder_reuse_uses_state_at_each_build": [
+  "scan:e85dd32c630078fdb6fb3c58e7c57cf721c7e5d4e7305f0bab196f07c516546d"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_built_request_method_getter_does_not_change_builder": [
+  "scan:969062ff9ecb356eeb70e29054fad97dfcbc2b2ea86b7718e7767d5fa93375ae"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_conditional_builder_uri_is_not_chosen_as_certain": [
+  "scan:076dfacf6b72b29dca3482ef2e1caf3ea5987d88ae3741b1929d22fb4cddf7df"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_copy_mutation_does_not_change_original_builder": [
+  "scan:79302dc204f4cf286b302ea9cacebe8ec48bb6105059e312e8d4a144cdc23ff3"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_copying_existing_request_does_not_assume_get_or_uri": [
+  "scan:e6c74c9b1a952046419ad56df0f00c7ac6d8a5fbd528c0ef0cf997c0248a0cbe"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_dynamic_hostname_does_not_create_confirmed_endpoint": [
+  "scan:0465f2e8c651615fed82c8dba57e8f233fbade70b000aad0d6c146cf7ac41a31"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_dynamic_query_preserves_constant_host_and_path": [
+  "scan:a1425283591b5f847c5b2e0e96c7f14ad938d4e0ea3bf9eae4665d5fe062330d"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_inline_jdk_request_uses_send_and_default_get": [
+  "scan:3bf747a98057303446d4d17678249e7a310b81a98d2c86e9e1f31105b9f33494"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_jdk_request_field_without_visible_builder_is_kept_unresolved": [
+  "scan:67782bf793ce9e5794415427531f3fe31a198719a16a443330f87d95960ab592"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_later_chained_builder_post_is_traced_at_send": [
+  "scan:335b11fd5197c589c8fa65296354c3ecbcb6ab810c339339cdae0f0f4bc48e7f"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_local_client_request_and_builder_are_traced_at_send_async": [
+  "scan:903f657ed87ec700abfb18f6f81e95fdb160febd85bb7d75b9b7162fff432401"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_local_string_url_is_resolved": [
+  "scan:7e6eef59f54c4cac6f4e920b4a3c186deb50171476cb3aa3cfee0bc777364afd"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_local_uri_variable_is_resolved": [
+  "scan:cbbc9400ffe555ce725fe6537b5f4fef16ba72cd3dd99bb1f75a27b56af8ee8a"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_request_assigned_after_declaration_and_custom_method_are_traced": [
+  "scan:37b07a62c09151928f2e1badbe4e8d1c0f6821ae042ad04d08623d26abdddfe0"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_single_return_local_uri_helper_is_resolved": [
+  "scan:5d6f341ca1aa36a0e12dbc9a9c417d805c558760c55c919ddeed7a897e2674d6"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_unresolved_helper_url_keeps_confirmed_post": [
+  "scan:5aa1c1d7c608390c151807307ca8203d66055a3ff727802ff222129c01f60cf1"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_untransmitted_builder_and_non_jdk_send_are_ignored": [
+  "scan:5f487ac62adf0d035ca61f70229ba90f3e882808cc438fc9f05f8c9daa73eda8"
+ ],
+ "tests/code_worker/test_jdk_http_client.py::test_value_property_resolves_jdk_destination": [
+  "scan:260b40ae14eb8ef11d079e8da50bc4f257914fa4faca69ccd623bd817d696e7c"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_a_boot2_adapter_without_its_own_http_security_keeps_form_login": [
+  "scan:80524a2ef28e0993120cc2ec247850eb7f8bac202c04e790b4d2825bc58f0947"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_a_condition_the_repository_does_not_set_keeps_the_controller_with_an_issue": [
+  "scan:7fba9b2cb3be48a53e918c44468f0f8c548e05bd8429c300726d8820fd1c7794"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_boot_versions": [
+  "scan:7cdde546622e3b12b2190b473677fd9474d0bd4e79c8a0b456a02fd7e863ab04",
+  "scan:a531c197f9a2220c6484af8209feacf95daee91a0aa334a3ce5b26aede6c1dd7",
+  "scan:a9c3201f95ab4c46779780e0c51e8e2122cca57fb30ee177cab1617689a6253a"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_custom_endpoint_and_explicit_controller_wins": [
+  "scan:d80d02f24e103026315fdd27738971a4baba2b91de76ec43202655617948d2fe"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_default_exposes_health_and_discovery_page": [
+  "scan:a5c8445ce619c97be979ecbdbeaaabdfd34d0cda72e8376c3cbb3cff755b878f"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_list_shutdown_read_only_unknown_and_yaml_list": [
+  "scan:93ab5d95e7baf68e26293820f93a935414db28b1cf42d6313c7c2f250e937682"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_management_port_root_base_path_and_disabled": [
+  "scan:1785f56afae56700730211b9f4030f511b997245d67a87567cebaaaf22994b82",
+  "scan:38b7e6e38bf0aa84a89955a3c33fbec95d6d4a838d36d81e3ed93f4eac8bdede",
+  "scan:8e241e0433cbcf307b6171a11cc8800bcc95aad4023d4e472b9098e267044da3"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_actuator_star_exposure_base_path_exclude_and_sensitive": [
+  "scan:6e69a0be952d978e39fa2f468d5fb2437e9c9d007cb9baec45bbcc09b06c20e7"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_authorization_server_from_gradle_kotlin_dsl": [
+  "scan:9b3632a0fc988c762bcb03abbe24751bb67e0c7e4ab47ba87dad9964024b5b14"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_auto_configuration_condition_reads_the_active_profile": [
+  "scan:d143bdffc03c21eb03c99d3b7c6411daad1a9ec99350f446e833f855bec52df7"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_auto_configuration_switched_off_by_property_or_excluded": [
+  "scan:45db85d3c1bc9a03538a54f403e4ac4b18232d00047e21d85a42fae89e54b0fa",
+  "scan:964a13d1f3aa00c61ba81c082b4bb9851a7a9abf42e08638fe25acaa5308d2a5",
+  "scan:141ff9849b5a70c1c1ee1bc57858c1941c4b9b93abf34ef2ced8fb414761b8bb"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_commented_out_and_test_only_dependencies_register_nothing": [
+  "scan:4a8e76ae3fd1ed7f22b03601595faeba12156bff9fa786bf7eaa6c94bbb465c8",
+  "scan:cac2607dade06d3e1780ad5feaff3f4f6377d1a590b762cd4b311e887f2b9b2c",
+  "scan:41c56745fec50477063405b029f9f40a8ad7446c92d459d2a5945d06cec9c093"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_data_rest_annotation_path_unexported_and_plain_repository": [
+  "scan:f23bf96f3deddf5d564b6c4b6caf14a690659d10c4bc1db94a8388e3f5d3eefc"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_data_rest_association_resources": [
+  "scan:f035de2e5a13215e9e1d2dae85a2eb7af44ee4314a3825c25b4f1a429c69c448"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_data_rest_crud_search_hidden_base_path_root_and_profile": [
+  "scan:92a4eef6fd491e667ba4740ae7c54a57c05546715ccc2138f8514490487e6fad"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_default_scan_misses_other_packages_and_auto_configuration_turns_on": [
+  "scan:b65dcf311b630e9aa8ea86f7ffbcf532fdd721772fcf7a6e1ff2f308d22dc0f1",
+  "scan:5c5fd686a7766ccb1c96e43e22e8f6451fad08e6d301358b357be2ad6046c9b9"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_enable_annotation_imports_controller": [
+  "scan:f90d646d2fa379271db46afb9ee448b728fd4307061969f64f77753c1b4eaaa5"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_error_page_excluded_on_the_application_annotation": [
+  "scan:f4f3c47e0bd84abb4a4bb4327080f1ee1f1536a42313b10811e524836f3e999c"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_error_page_for_spring_mvc_only": [
+  "scan:38111daffdfe36bffc4c2c4d8164234788f6036df5af1560e59d2a739d7be809",
+  "scan:801fc5a087d2116dd95e6cb4aa6cfe6743fc3b93a1620bae40e0704ddbb7d324",
+  "scan:e6aaf33fb49c4cfc873b88370a665d487cbc69806351b70c230fdcf4c3452fda",
+  "scan:4c2c21d2c1ea894c22393032137559f1d33d53e00520513ad1af7c694daf1c27",
+  "scan:a06f8fd93f85f5ed275fe07be98236cf8d4c3cad70b18c36148133b2536eaffc",
+  "scan:8e54cca7f6e36aa5243167b71c4086f637a94bd87905f1622d68f92cedf047c6"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_library_apis_pass_the_sensitive_rule_contract": [
+  "scan:35dbf4fc9c8f86cf2ad3cee43b1f73ac5ff8cfe33f9aafe15c92dff574bd7e75"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_no_application_class_means_no_library_apis": [
+  "scan:a3d291770baa503c18102683effab4ecfcc5570be7af4a8f8545e1f2282a7e49"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_profile_controller_filtered_with_explicit_profiles": [
+  "scan:aa15474827f2aa28838a2758c74db36a80c488742e4c483465a887ed098a2329",
+  "scan:7fa6c0a8898f02f505cb27795da8a396b45d6965fb9af45305cda94f1e2d2846"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_security_boot_default_chain": [
+  "scan:59c69264f0705b6e2148b474983844ce16bc2b7b93ea153cab031ed8039a0728"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_security_custom_login_page_and_oauth2": [
+  "scan:050dff35ed135711cc4a40815bb6ac720e2da21392764eb752f7db6146e97da1"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_security_disabled_form_login_and_logout": [
+  "scan:3c73abb194d230d796fae1e2f2c47bb7b815dd32b895715ef782802f3a1173f1"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_springdoc_disabled_and_springfox": [
+  "scan:e18b44af9d46122a2736a85f8233f84c1152f592eabbf54630a690ee9db0491c"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_springdoc_disabled_by_profile_with_explicit_profiles": [
+  "scan:f1d5efc96d44fb9f97b790bf37a3ce39a21de371245a808f4d067cc57dc9c454",
+  "scan:9a78bb96f532ac7c20686f12ca83c68d60d07f05f31c74b78f4b4cec3a2772b5"
+ ],
+ "tests/code_worker/test_library_endpoints.py::test_springdoc_paths_and_ui": [
+  "scan:961c0b59fd027d14e25ec0c2a23f46b5413a4ad6672ae11dae276475b7777901"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_callee_protection_is_retained_but_is_not_a_local_handler_override": [
+  "scan:5728e8eb44ac2ac26a779a1007ce8f19cd7e45fbdb113dfcfb37d715e72882b0"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_change_method_is_a_source_declaration_even_without_database_execution[DeleteMapping-DELETE]": [
+  "scan:befeae63a53f98391d330a0c4cbf82ccd243c8a8f56835fe0560738e4d4fd4ab"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_change_method_is_a_source_declaration_even_without_database_execution[PatchMapping-PATCH]": [
+  "scan:0656387cc85d9ed321c2cc003c80c1001469d159802239b082ed02e5915ce67f"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_change_method_is_a_source_declaration_even_without_database_execution[PutMapping-PUT]": [
+  "scan:8dd713856a4b05e9d13f3719f97db72b26bc6db0e0a7599a230cb418a66ddfa1"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_class_protection_and_local_permission_both_survive_without_invented_override": [
+  "scan:aff500b74251a88e8d4e1b5de3c0bea415ee7cd0e7c19a02a576d9c38ceaa232"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_composed_access_keeps_meta_definition_and_actual_usage_separate": [
+  "scan:57e661b0a8a3418148f6ce1174691262b389fad4bd1dea69a4d6b7e78031a585"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_database_operations_are_bound_to_their_actual_entry_api": [
+  "scan:cf33b3d16428b4888e9b536577e6231467ca25523445a88ff7d1142c34252b88"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_empty_or_unsupported_access_does_not_emit_anonymous_permission[@AnonymousAllowed]": [
+  "scan:1b9f455e4ce6147d1b8db7c8d0ab3165dbf8db8f4dd37a048bf83a5c4e33fcdc"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_empty_or_unsupported_access_does_not_emit_anonymous_permission[@CustomAccessPolicy]": [
+  "scan:458b1163ab2852a7b98156323d46315f4428489554274fe5b3132280f4b01d2a"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_empty_or_unsupported_access_does_not_emit_anonymous_permission[]": [
+  "scan:a8c88ddf307b7547ccd1fd183615f125b7a4f1ce36c0e67d00ed370af7c90034"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@DenyAll-DenyAll-arguments5]": [
+  "scan:95d34cd72cba65e2d086c1246607258e3e97f2a247740d69984711539b26f920"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@PermitAll-PermitAll-arguments0]": [
+  "scan:219ed1b577834274ec513ca923582d87a88d274519aef85afa7c7f69e97f94dc"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@PreAuthorize(\"isAuthenticated()\")-PreAuthorize-arguments2]": [
+  "scan:a0a541bec191fc56e466da7342bd4f90a80321cb2d5da4ab9fc7b8677e8f9d2d"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@PreAuthorize(\"permitAll()\")-PreAuthorize-arguments1]": [
+  "scan:aab81b907e2ed457480e754a02766c9d79d7b2b9be68372aafdd03ba7e32d6d7"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@RolesAllowed(\"OPERATOR\")-RolesAllowed-arguments4]": [
+  "scan:48ea6173d130ba80fb0bcaf5863e3a520858d329005acb77a6ffb7732a87d49e"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_explicit_access_declarations_retain_arguments_and_source[@Secured(\"ROLE_OPERATOR\")-Secured-arguments3]": [
+  "scan:abd1a6b0824ae0c9c294e6747edeb82bbb7f39677c73bdb2f7652a4efdaaebf0"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_filter_chain_policy_is_not_claimed_to_be_supported_by_compact_worker": [
+  "scan:03e68a66dea1de378f609ff836c4bc473458ca6efcba26489017c1fd64961790",
+  "scan:297d274635e651af100d5e803f925d0eadc1f180785d1bcafa162f4e996d06ce"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_generated_openapi_is_explicitly_the_same_code_source": [
+  "scan:03e68a66dea1de378f609ff836c4bc473458ca6efcba26489017c1fd64961790"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[declared_at-value4]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[declared_at-value5]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[items-None]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[schema_version-future-unsupported]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[scope-None]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_invalid_optional_access_provenance_is_rejected[scope-global_effective]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_jdbc_unknown_sql_and_unbound_write_do_not_invent_api_write_evidence": [
+  "scan:76652590ef3771677ee880b1c84bbcc08c535616b9fd1a4f343c445825775005"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_nullable_and_custom_legacy_access_remain_valid_without_permission_inference[None]": [
+  "scan:2b09e64f2c62defed73016954d4cb34f56fee932cb25eb406b821826eea9c7b6"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_nullable_and_custom_legacy_access_remain_valid_without_permission_inference[access1]": [
+  "scan:2b09e64f2c62defed73016954d4cb34f56fee932cb25eb406b821826eea9c7b6"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_nullable_and_custom_legacy_access_remain_valid_without_permission_inference[access2]": [
+  "scan:2b09e64f2c62defed73016954d4cb34f56fee932cb25eb406b821826eea9c7b6"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_explicit_null_arguments_and_lines_are_valid[None]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_explicit_null_arguments_and_lines_are_valid[arguments1]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_explicit_null_arguments_and_lines_are_valid[arguments2]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_metadata_preserves_sensitive_decisions_and_legacy_input": [
+  "scan:172c97d774ebc462cc6e53eac51402ab49713e6749f1c41e67fe99abd9d3531a"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_rejects_null_source_file_in_both_validators[declared_at]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_rejects_null_source_file_in_both_validators[source]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_requires_explicit_nullable_arguments_in_both_validators": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[arguments-value1]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[declared_at.extra-unexpected]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[declared_at.file-/Api.java]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[declared_at.file-src\\\\Api.java]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[name-]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[source.file-C:/Api.java]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[source.file-]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_optional_access_type_and_path_boundaries_match_both_validators[source.line-True]": [
+  "scan:5b0806faeb93a593b51983da8bd438615fea930debaeb407a3b8530b199e9899"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_parse_and_source_failures_are_visible_alongside_empty_access": [
+  "scan:037f5e5b2241658c38e3ca5d07bab271f7be894e0684fbfdece4601365dad786"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_route_interface_access_is_distinct_from_implementation_handler_access": [
+  "scan:4a9ece32c276485883e2aa3c98ed99fa755d6ba3631dfddf176467d4535c98cb"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_same_family_override_inputs_preserve_scope_without_computing_auth[isAuthenticated()-permitAll()]": [
+  "scan:7365663301394b58e5797e9fdd8ede6876f4c875006f598c5725f41be6a55039"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_same_family_override_inputs_preserve_scope_without_computing_auth[permitAll()-isAuthenticated()]": [
+  "scan:b64898b1f9337dc1a380f004f02dd82c5dbde8c099877335c9870ba52b88832e"
+ ],
+ "tests/code_worker/test_priority_source_evidence.py::test_unresolved_security_expression_is_not_a_literal_permission": [
+  "scan:ddea22188175a699d995ea8e52eb75c0a20b6f18e0af493490e0418f8b4b480f"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_call_graph_reaches_implementation": [
+  "scan:bed4b0cbce014045ef608c4390d67c15c9f351181df50ec11be5b67a6fa11d29"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_entity_members_and_non_person_name": [
+  "scan:6bef49c5c176c270151a07482772bceda6b3668fecef1310fa5fc7099c9bdcc5"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_flows_pass_the_sensitive_rule_contract": [
+  "scan:bed4b0cbce014045ef608c4390d67c15c9f351181df50ec11be5b67a6fa11d29"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_lombok_getters_and_logger_try_blocks_and_responses": [
+  "scan:e2effa444262d4e92f07869d07d63408b346fec421bb7aca942c1f83df2e0ec6"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_privacy_flows_through_calls_and_request_data": [
+  "scan:bed4b0cbce014045ef608c4390d67c15c9f351181df50ec11be5b67a6fa11d29"
+ ],
+ "tests/code_worker/test_privacy_flows.py::test_saved_rule_marks_a_field_sensitive": [
+  "scan:72100265cdfb8ae3441ee822c420a3d8f18bd36d70a33cd8d097b9214d10b11a",
+  "scan:1e6bb5e9f74c72f2501df4e639fc0863563a45ac73f62fff85c0172fa99ae325"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_dev_and_prod_profiles_give_their_own_path_and_parameter": [
+  "scan:ffff7cbed00af74b97f66ec227ac494ca8b053d26010be0b687b8e40a85ad4d8",
+  "scan:875f14b5053e1708283cf8a2c9e869e8e2e38e9a43d2d74c8708b8ac4dd2bc72"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_profile_declared_in_configuration_is_used": [
+  "scan:5349951ef9abd81a25f13234b7392ec1586cce3683537c4ad99741a52f7c9cf8"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_profile_group_members_follow_the_group": [
+  "scan:029d5a80a204b32a56bc328112e6f5e5931fbb12d8908b384992410b82f444f8"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_properties_win_over_yaml_in_the_same_profile": [
+  "scan:e60d51f6ce3140458b545955e03d41a49bb3ddab703c3666226b1f156fc58a19"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_the_profile_listed_last_wins": [
+  "scan:a350c9a1fee264f8b95448f944aec55dc6b559417428cb9204ba16c62fa40156",
+  "scan:005c9eae5324d6d7bb44e7144031a14918c04bbd2190b321c5636e9503d7677f"
+ ],
+ "tests/code_worker/test_profile_paths.py::test_without_known_profiles_a_profile_dependent_path_stays_unresolved": [
+  "scan:d7edc9ee1309966ea71ec352ec273b91689969e6988fd9e45b9d2e0bb322afe8"
+ ],
+ "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_a_declared_file_connects_the_outside_path_to_the_service": [
+  "scan:bce7c5ec7ff5f946ce151d61a0d8a1b79bcf92e22c93977ce62affebeafc294a"
+ ],
+ "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_the_request_declaration_replaces_the_repository_file": [
+  "scan:156f4596138251015dbe547eb47dd3decb066106c7e8289fa9584ebbf507cf1b"
+ ],
+ "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_without_a_declaration_the_file_is_not_read": [
+  "scan:0088cadc0a7a95fcd3db4743052b6c075222f161281c0d05be9691e47055b6b2"
+ ],
+ "tests/code_worker/test_routing_exposure.py::EndToEnd::test_nginx_edge_to_spring_service": [
+  "scan:b091bd9b26e6b3ad05387910cc602ba8613b713c5bcc3571835c360e11c42dcd"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_dto_fields_include_inheritance_and_merge_jackson_accessors": [
+  "scan:f60668d453e4d5e1281da2611659ff670cdf58b6e0d2a207719b65e5636ea570"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_inference_preserves_uncertain_or_override_media_types[other_files0-@PostMapping(\"/orders\")]": [
+  "scan:160b04531467d93ab6d07fdeadb23fcb850013727c4b82c9b277f74a90c4e518"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_inference_preserves_uncertain_or_override_media_types[other_files1-@PostMapping(\"/orders\")]": [
+  "scan:24c6102419d7e81357b167838bff84979eb1ee4e9e076bce82964d741477147c"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_inference_preserves_uncertain_or_override_media_types[other_files2-@PostMapping(path=\"/orders\", consumes=Types.CUSTOM, produces=Types.CUSTOM)]": [
+  "scan:b63067df76f70192a5ff749c99a8312a9765e2763665aa8e872772d6a50de8d8"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_inference_preserves_uncertain_or_override_media_types[other_files3-@PostMapping(path=\"/orders\", headers=\"Content-Type=application/xml\")]": [
+  "scan:6f97f704df6e6f9f68f59efcaa69bce63f79d02b96c2274108508f922b43f314"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_jackson_split_accessors_can_explicitly_preserve_one_direction": [
+  "scan:6070efab2e370d17f235f7762153ff0ed86bfa40bd55903786cdef73b815cfee"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_model_attribute_keeps_fields_filtered_only_from_json_bodies": [
+  "scan:69625a3777888f8dc365affa757786b1c011399b64ee12440da1c0e6783916be"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_plain_dto_body_appears_in_openapi_with_evidenced_mvc_json_defaults[build.gradle.kts-dependencies { implementation(\"org.springframework.boot:spring-boot-starter-web\") }]": [
+  "scan:b9aac0c360ef30843a1e1744af9ddded2cad3cbb947b93d9520ecf52d520bcbd"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_plain_dto_body_appears_in_openapi_with_evidenced_mvc_json_defaults[pom.xml-build0]": [
+  "scan:c98db7f676c280e5e16ca891ca1ff09246f2137e393ea7553f75ae91169ebb95"
+ ],
+ "tests/code_worker/test_scan_dto_properties.py::test_same_nested_dto_has_separate_request_and_response_fields": [
+  "scan:f6ac0bf09d3605835fd9e14bd78fb705c970228c740186a6ad42c11594457c53"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_active_profile_overrides_default_dynamic_primary": [
+  "scan:4347a4eaca20a84f5c11f502e3afdfa3a2222608d60446460313b56cb1898b68"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_dynamic_datasource_multiple_targets_do_not_choose_master_by_name": [
+  "scan:9ffc5ca98f9fca8278c07ab88b19e75efd11adec0e35f67c375aa7f8a8b65942"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_dynamic_datasource_with_explicit_profile_resolves_unique_database": [
+  "scan:7b2aaa19d0945199e0f67fe8156987388938790223d228dcbca18f1e39364d49"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_dynamic_datasource_without_selected_profile_stays_unresolved": [
+  "scan:790968b1c5d80682c7503b6518d7fc610bba4ed653e43d2dbc32194b999850bc"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_dynamic_response_header_stays_unknown": [
+  "scan:4c64112e4c0f411d9750e89b95d7638260724db310baf23b0412a222ca3d2a4d"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_mapping_path_variable_without_handler_argument_is_in_inventory": [
+  "scan:8b2e378a7ccb25c26f0723722d6c61997c41dab8a532238b5d813ac11e0b63af"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_optional_and_required_multipart_parts_keep_required_body": [
+  "scan:2a3ef739d0925993902e8201452c63a0cb533e889633137857e848d71650a218"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_pageable_expands_to_spring_query_parameters": [
+  "scan:fcef1c3f514418356549b7feceecfbeca4ad691f35284fe1f7a9c2b261fd988a"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_payload_method_named_content_type_does_not_set_response_media": [
+  "scan:11f7bb5229cfef1c7f748580edaaa14a571c86512130637438d6c605537281c7"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_qualified_pageable_uses_prefixed_query_names": [
+  "scan:46857b8c216cd34647d7e36d310e38bfb43467010edb8d783483880d757c1172"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_request_param_file_is_multipart_body_not_query_parameter": [
+  "scan:a53327e45ab51c5246c5f18ef487e91374999f42446af40f100637b9e00f4c46"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_response_entity_content_type_constant_reaches_openapi": [
+  "scan:7fd6a71bf88c8e0c82bacac4d34aa2eede4f06a48ad0dee014c9b2b7149fc194"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_response_entity_local_variable_keeps_declared_status_and_header": [
+  "scan:32fc79c308ea11a7fce22da6dc80c2fea813b9c4a752012d7ca9b4f9e42177d1"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_unannotated_project_object_is_model_attribute_query_parameter": [
+  "scan:55e27e6bc5a9d3e891d073992891d2001d7d95ca68e9b541a9680c6805f7b2a7"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_unannotated_simple_types_are_optional_query_parameters": [
+  "scan:09753a64ea89d309dff9658dcf39769bd9b8a81626428b150bc1067324a59a17"
+ ],
+ "tests/code_worker/test_scan_field_enrichment.py::test_unannotated_spring_authentication_subclass_is_not_query_parameter": [
+  "scan:e450237074e5ea15582862857bea0b1cb96f69edc7b51e91737f0b65c88947c2"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_ambiguous_global_advices_do_not_pick_arbitrary_status": [
+  "scan:6d05a647df53a2f7c04a63b8a956df1b688303cad3697766a5432584031bb0a6"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_ambiguous_static_wildcard_constant_is_unresolved": [
+  "scan:dc4ccc7847ec18207ac9ba8bb580b8cf6c5e1e5bfa7c46770d3205f506cbea37"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_caught_exception_does_not_reach_controller_response": [
+  "scan:fc4bd576050c67953934199b4f93c0c1fa2b926cee8baf06be56bb5fa81888eb"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_class_mapping_without_leading_slash_is_served_under_slash": [
+  "scan:23a14a09d76d5dd2add899122e88893e9b2d9063152f0cd6a4f42d19d5c27846"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_compose_environment_overrides_configuration_property_without_guessing": [
+  "scan:261134b81617b4c1c81751a267520655668872d7db48c16e9f635adf71422a3f",
+  "scan:4cfa3fcb6654c558d1c6243d2d3e2939f3e1143ab827fb70c92ea8c569cc77f7"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_controller_catch_around_service_call_prevents_exception_response": [
+  "scan:4fe4d949bf3672670d16e6409401ab7151cc5ff38957d87129c5b63e5915b970"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_controller_graph_follows_local_method_and_method_reference": [
+  "scan:be1356d0310abd6101f990ef59f05d21024ac8c6a486a0e9087a1593f09e58b4"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_controller_local_exception_handler_precedes_global_advice": [
+  "scan:c1daa57992198facda7c1ffb1149f89708c6e490adcc74b0bba3ee0711eafeaa"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_declared_restclient_call_without_handler_keeps_unknown_entry": [
+  "scan:e494e09f0b8d203e9f4e770fb3e1ec1b7b556d30740ac91ebbf681097efd7ae2"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_declared_spring_media_type_constants_reach_inventory_and_openapi": [
+  "scan:619752848a8e2b6be234c451b9ddfe5639ab96e6e3f20189409d9f1dee2821f0"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_different_handlers_with_same_mapping_keep_both_and_omit_openapi_operation": [
+  "scan:a92e587222145ce82bf00896e7349b99f98fdd04d77f63f3cc4ae49356fcf9e3"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_duplicate_simple_dto_names_follow_imported_package": [
+  "scan:1f3f043e0c979a42d12f7b269a53405cfd15a3b66ec6871b8139059a16ca4339"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_exception_class_response_status_applies_without_handler": [
+  "scan:a5b41038d74bc3398c25d9fa19c1397cde5fadfdd43080203fe5172920173c2c"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_exception_handler_can_handle_declared_supertype": [
+  "scan:16477174123429f829583ca598d3baabdfe5aa6e5efc36a9aadacf0e6af00435"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_exception_handler_without_declared_type_uses_parameter_type": [
+  "scan:d2be6607806dbd74383c17a4edc7d88273c24371d9f563f19a3f27437a5d3509"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_imported_constants_resolve_by_declaring_type": [
+  "scan:7a9010a61a04f1fc25eae78af53db94064b5cd60930e0ef0be3be2d1f65e0a44"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_local_handler_wins_even_if_global_advice_selector_is_unresolved": [
+  "scan:942713b270627ae063286317a35ceca07f078f93823c56ebe0a1de82ab1752e8"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_mapping_annotation_with_space_before_arguments": [
+  "scan:e1f0aeb26a9aec3a45c97e5091970164e4aab46d0abb9a8bdc7572fe0a0757ad"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_mapping_arrays_keep_template_braces_and_deduplicate_same_declaration": [
+  "scan:644db4fe5075eb962e9c058a7344c03f8436117ffbff5490aa7642305f6e7fc0"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_non_ascii_class_name_gives_a_valid_schema_name": [
+  "scan:0693dc311f2479cab4230044b78f15057d4b1ed8315956e42ad5ffc5ae9aacc0"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_non_ascii_schema_names_keep_distinct_dto_fields": [
+  "scan:1e310ce9edea837357bc3812af55877232f9b451ee71a9d7bf0033ba0ca7193b"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_openapi_declares_route_variable_even_when_handler_does_not_bind_it": [
+  "scan:6d3efffa06f1ac93411831f143c3c90e2403b5172a1360cbbc45c14f69ebf444"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_path_variable_not_in_route_keeps_the_scan_and_the_api": [
+  "scan:b3c598f22e0f55cee681254f9af5674682e3b123b0d65af71330787b1f8e8308"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_reachable_service_exception_uses_global_advice_response": [
+  "scan:af6ab28c7a3328c05df9305a0c913fefe77671b0ee86072c92ac94a2616cc528"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_request_mapping_method_array_uses_declared_methods": [
+  "scan:9a0957b8badbff74a4281310d633dd519443aca90171587554ccdab7699047cf"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_request_mapping_static_imported_method_is_not_unrestricted": [
+  "scan:dca901243c3510a23eedd4fe423c987b5011c59688810856996f5ba49102d116"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_entity_numeric_and_dynamic_statuses": [
+  "scan:0d9a2afabc3e45799304ed2d80885869b875518cd188d334219b1b56eda83cc2"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_entity_static_branches_keep_distinct_statuses_and_absent_body": [
+  "scan:3c96f9f57d73a99f06ff676ebdbeaf4a091db36c51d42f495395c8a099b653ac"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_entity_status_choice_keeps_both_declared_statuses": [
+  "scan:00a813f507b68a6b2d1fd06a33a51d04de4b89a03d877c72dded28999a16868e"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_entity_unknown_branch_does_not_turn_into_only_ok": [
+  "scan:3823ef1794eeb9c208d7c1ffadef626d29a47b2444f9813df180d0423b06907b"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_status_exception_preserves_explicit_and_unknown_status": [
+  "scan:9917a99d1ac1c95af199ddcb9e3e690e691664d879c0a63816b488f2c34caa07"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_status_supports_static_import_and_code_attribute": [
+  "scan:c7d22d533d9f20c771ceb6bef6ca6c54378c0a2313c96a438e294c0ec81165ac"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_response_status_uses_method_and_controller_class_declarations": [
+  "scan:537d41248a9269e827c76d23888e2e7cfcb947c46ce099255cc771082c3b4f06"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_restclient_chain_can_have_configuration_before_uri": [
+  "scan:cd0c7e507cdd1e40cae749985fb6556278e9bfbf7a7823ac3d29d00d80b405f8"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_restclient_chains_keep_each_method_and_uri_together": [
+  "scan:0e02b158245a1bd6b514e35d2b0fa6c603da92f06d5989348ee74d8fb9f21a50"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_restclient_direct_uri_constant_resolves_external_endpoint": [
+  "scan:55b396a530470cc01a7ba6931258a3e09afe9b9139b93bde4e56b0b64f5bc370"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_restclient_unresolved_url_keeps_call_without_fake_destination": [
+  "scan:4f07365b1580d08be9147bef5be11012c9294aaed4f133c50fb52925c6570b9c"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_restclient_uri_builder_uses_declared_configuration_property": [
+  "scan:d18a4e7798f96eac9016d0c4e6b187f358c17191ac9e6382b84bc387bbd8d575"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_root_source_and_config_share_one_application_module": [
+  "scan:25d5bbb6f9cfe57db2a9cf79e114696261452779b854e18771ed1db3dc1a4f46"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_same_qualified_constant_in_different_modules_stays_in_module_scope": [
+  "scan:86bc5ebf4e0dc0736e8cf7ea1298be1784f2b69ad73cc54585ed78fb2074ed26"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_same_qualified_dto_in_different_modules_has_separate_definitions": [
+  "scan:1305871b714f68d84fa4feae87b5d3d922ef8b23fc7fc10ea667e0eb19ad239a"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_same_status_body_variant_is_not_erased_from_openapi": [
+  "scan:56d4b67c0bcfef892d6a84b1298df94f8b7366633bcb5c64b8f463a8e8cae32e"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_throws_declaration_alone_does_not_add_exception_response": [
+  "scan:f2e5fb4658b28d5747132735619306b1e58caa99f1a7154b421e6e8e25dd8d2c"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_unannotated_multipart_file_with_declared_consumes_is_request_body": [
+  "scan:d189af893c6d3e3ea21626fe6526bd0845b51b3a988e212822e6ca7c01d8e375"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_unresolved_api_type_issue_keeps_source_location": [
+  "scan:d1d34beb945537e04c0fd8f81311661b8ad5e4f1342c92c017040e465fd3a7ce"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_unresolved_spring_placeholder_is_not_emitted_as_openapi_path": [
+  "scan:0c281f49c5caca462723cd0a9f743f6fcdf1144a5f6bcbe1f3b2f4d5990ebe84"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_uri_builder_path_uses_constant_and_simple_dynamic_segment": [
+  "scan:9c875135bd7d8f5ea469ff9a972cb0c316a12e8b47330513fc3b8747b06571f1"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_value_placeholder_resolves_declared_property_without_guessing_runtime_value": [
+  "scan:1f57bfc4da0059749b380f70ee01d8f4651e476630e8c2190ae8cbf2bc339518"
+ ],
+ "tests/code_worker/test_scan_mapping_regressions.py::test_void_handler_exception_adds_response_without_crashing": [
+  "scan:492bf701b81a88886de2e7bfbf95b0d8fee5211309204610ca80a8256a9ce8c3"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_a_history_rate_limit_does_not_fail_the_scan": [
+  "scan:610f5f5db3729b2fd936b6bb1c3eacd31a8325c3af9ff4202067d764a179e4c6"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_first_change_is_when_mapping_was_added_to_existing_method": [
+  "scan:31dedf3c25de4b99c413035416f0c1a68fc83e4a684e7bdbb168d8f673fedc93"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_first_change_tracks_current_route_after_path_change": [
+  "scan:36fe0e445162e39b95be9460c2bf23642523e6ea17ca894c87e4936a786dc1dc"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_history_shares_git_fetches_for_handlers_in_one_file": [
+  "scan:9e01a1a2046091673b167aca1f0e7f993b85f0eab8e36d16c5985523f4b95ef6"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_history_survives_handler_parameter_type_change": [
+  "scan:c223b58e6054e6794229bf0287a39198f983ef50db00c602657ad078735986bb"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_last_change_is_unknown_after_ambiguous_merge": [
+  "scan:b0c68b15d5f94bb34f8b9ba8d1c6cba6dc10378450f4041d372d642a3b30d060"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_provenance_does_not_call_a_file_rename_api_creation": [
+  "scan:272df6c0983da8dfd6030926aacb96ba935378174ccbbb1ed7ed9307997d4437"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_provenance_is_unknown_without_complete_history": [
+  "scan:091307656a558e4258b904438e851fb713b81124a3570e12f2d4449aa52589e0"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_api_provenance_uses_codeowners_and_only_handler_changes": [
+  "scan:8f135d53c6cb477a81ee24d38da3389fbd73a757ce478933e996ffa09fc26362"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_context_path_is_server_not_inventory_path": [
+  "scan:a632ff4c9f1215cef3a7ddeac0d9cdb73150ab23f9ca93c4fb65d081fe49f191"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_annotation_url_resolves_default_and_compose_override": [
+  "scan:1df2debefece859a5e6de86660dd5daaec1a5cde0ebc9a6ee32694bd780de00f",
+  "scan:bf8a1f1b03da61aa00fdd5c7a18e008f2efa395c07e69b579ffc439357a01a07"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_annotation_url_takes_precedence_over_configured_url": [
+  "scan:17262da608dcf4346187898e1e9abf2a683ddb4ee9d6348aa1816a701665c8b2"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_configured_url_takes_precedence_over_name": [
+  "scan:d53892fa2ddbfb82e9b5565db4ae3ed16e4c9211ff7fdac24a837b6761db6dd0"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_configured_url_uses_active_profile_override": [
+  "scan:cecd802b4ccac0b386fdd225c42b64dd2db1f9600c919a3ea8c3d287de717878"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_name_is_kept_unresolved_without_inventing_a_host": [
+  "scan:0b03f12976e239a5cc5f3b01ffd5c44529291d8f42f95d3d123f5aa3cb97f878"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_name_matches_one_declared_service_as_candidate": [
+  "scan:6a49e5fd7a9e75a61b447b3fd25fe562a3798d828d2fffc884515bb579517d78"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_unresolved_declared_url_does_not_fall_back_to_name[@FeignClient(name=\"target-service\")-caller_config1]": [
+  "scan:becac26537b56ab60f22cffa978a619f14b6d8067ac7cafe888126732b2d372a"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_feign_unresolved_declared_url_does_not_fall_back_to_name[@FeignClient(name=\"target-service\", url=\"${MISSING_URL}\")-]": [
+  "scan:c87ceded889786c670c5e5474c13bde0552e7e2fc2ee5b60a30845330f06d3f0"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_gateway_root_wildcard_keeps_root_prefix": [
+  "scan:161796c188f8742226cd52ebe5feba600795a4ae26177a57e6f267ecc6875f70"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_http_client_and_gateway_route_have_separate_edges": [
+  "scan:9b767fececed1154ea55a6612e915d9b273df4b411ae78fd0f78f905600015a1"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_inherited_interface_and_superclass_mappings_from_fixture": [
+  "scan:2d2368be8c87dd7ce9121364378b64d96fb4413659613da0a6460366bd40b463"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_inventory_validator_rejects_invalid_api_provenance": [
+  "scan:d3d5db861c0bdaae6cab526f1a7a3f82bb80401529d1cbcc513306ccdd78d0bf"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_lb_gateway_uri_matches_one_declared_service_as_candidate": [
+  "scan:6dd9d65bb0bcf75ab3d47864841a8883b3ec1acc417dc328a22d2682b96ce8e8"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_mapping_media_type_is_not_mistaken_for_api_path": [
+  "scan:2f8deb702883f0c12014f434363672662c01c38651c0e30c1a87db57ec9def33"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_multiple_service_implementations_are_not_resolved_to_one_target": [
+  "scan:9cb316fe1185ec358f44dfe33d762a9fa8ebd4069600ad1a6da0278d681f29e7"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_native_config_server_classpath_applies_named_client_config": [
+  "scan:5ff397e7ac13548e2c696c11927d315f61cee66e540836ef7cc8e05410f2d56d"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_openapi_path_constraint_collision_is_reported": [
+  "scan:fe125124376f77619d1e3573934fde49e6dd7e4b6bf546f401d9617071236916"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_outbound_addresses_follow_the_active_profile": [
+  "scan:f3eb1b23b4faea9689fad73b068b11b8d2d01e4124b61c8e71927cdb1e715ab7"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_profile_specific_service_name_is_not_selected_as_runtime_name": [
+  "scan:419c74cd9541f3b5d7c2512e213d696532d6c48c615d4fe284cd19f68940f460"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_single_service_implementation_reaches_http_call": [
+  "scan:54a7ef6ff6f7a99c4a2e568a0d6ca40254cda2d8d8365d2c09cb6120ae29aab0"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_spring_compose_scan_builds_three_contract_artifacts": [
+  "scan:6add7a5cf5252c6bb9a186136a43a73e90365145672a952b6e15953cfb60f2af"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_static_repository_query_is_sanitized_and_has_source": [
+  "scan:f46459bd1b7e6b5512142586f3f1e3bb76185e50eb8af3b647e4760f94dee7b4"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_unreadable_repository_query_is_marked_unresolved": [
+  "scan:3d1f7d2dff15d43822282a0c03a6c4cf2ac35c9794389e2ad934b585021e5cbc"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_unresolved_config_does_not_create_fake_database_node": [
+  "scan:6acb5e6ec11e77ed37f2eb16ed679303b378fa7133ad4e7a00465cc3fabc03b7"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_validator_rejects_missing_route_contract_field": [
+  "scan:0cfd99e25e0f61c7324905ae82705510db6c6d93c209655d61b8c81d8ad05c83"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_webclient_get_uri_is_recorded_as_http_call": [
+  "scan:626ff294304a5f36de007b2103bf0d0727a7939f4ed5e21aa7d71ad0f5b8de2d"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_webclient_inline_create_joins_relative_uri": [
+  "scan:c26604cbdd8f4c47d0ec56f1ed7b89e92649eec1a30c73059aa6e5683da9a3bc"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_webclient_static_base_url_joins_relative_uri": [
+  "scan:d7f98e74f84f45198efb79bd7b4133a111187dc9d434c0fe4bc63fb300353a81"
+ ],
+ "tests/code_worker/test_scan_pipeline.py::test_zuul_route_from_named_native_config_targets_unique_service": [
+  "scan:9a790b5d84546491a18509f3eba175174f5b9c7e7f4dcf57cd63c18db2b97180"
+ ],
+ "tests/code_worker/test_scan_sensitive_contract.py::test_gateway_route_with_unknown_payload_does_not_break_classification": [
+  "scan:74b63d12a4cb0027fc0d386e15f00309dc07d68582158b4f08f52d926129f7df"
+ ],
+ "tests/code_worker/test_scan_sensitive_contract.py::test_generated_scan_can_be_classified": [
+  "scan:45c10e6a5ddf350f8813d7224f7e3d32532e7b2f8c9924bb9431beab61363245"
+ ],
+ "tests/code_worker/test_scan_sensitive_contract.py::test_scan_contract_rejects_placeholder_as_http_path": [
+  "scan:dc4fa51e88198305ddce1c9bc26137d2092cbc324bfe43c20f4c22e9467e40a1"
+ ],
+ "tests/code_worker/test_scan_sensitive_contract.py::test_unresolved_feign_base_url_does_not_break_classification": [
+  "scan:fc9e35d5469ebd7f69de8d2cef5da163ba0d6edcb2d207dd2b4ab9ef042c5d38"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_canonical_path_variants_retain_labels_and_type_conflicts": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_duplicate_api_occurrences_keep_own_hints_and_mapper_labels": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_invalid_producer_values_and_cross_scan_inputs_still_fail": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2",
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_null_status_variants_are_not_duplicate_statuses": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_same_api_generated_hint_is_not_donated_between_declarations": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_same_status_variants_validate_and_do_not_share_generated_hints": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_scheduled_extraction_is_independent_of_json_object_order": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_small_quantum_does_not_drop_later_apis_or_unresolved_declarations": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_boundaries.py::test_whole_unresolved_response_does_not_crash_mapper_projection": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_context.py::test_context_decisions_keep_source_paths_and_reach_mapper_without_business_names": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_generalization.py::test_review_counterexamples_pass_through_actual_pipeline": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2",
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_contract_error_has_safe_location_without_source_value": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[node]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[plain_path]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[resolved]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[rules]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[scan]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_http_setting_exception_keeps_core_validation[schema]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_diagnostic_never_hides_integrity_errors[node]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_diagnostic_never_hides_integrity_errors[repo]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_diagnostic_never_hides_integrity_errors[rules]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_diagnostic_never_hides_integrity_errors[scan]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_diagnostic_never_hides_integrity_errors[schema]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_other_invalid_diagnostic_locations_still_reject[/edges/0/database/query/statement]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_other_invalid_diagnostic_locations_still_reject[/edges/0/entry_api/path]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_other_invalid_diagnostic_locations_still_reject[/edges/99/database/query]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_other_invalid_diagnostic_locations_still_reject[/nodes/missing]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_p0.py::test_unresolved_http_setting_preserves_original_and_classifies_all_apis": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_target_reference.py::test_equal_target_and_call_are_accepted_and_original_is_preserved": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_target_reference.py::test_target_identity_errors_are_still_rejected[api]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_target_reference.py::test_target_identity_errors_are_still_rejected[node]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_target_reference.py::test_target_identity_errors_are_still_rejected[repo]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_disjoint_methods_continue_partial_without_rewriting_paths_or_hints": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_disjoint_methods_do_not_hide_other_integrity_errors[inventory]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_disjoint_methods_do_not_hide_other_integrity_errors[reference]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_disjoint_methods_do_not_hide_other_integrity_errors[scan]": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_later_path_cannot_overlap_a_previously_accepted_method": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_template_paths.py::test_same_method_template_collision_still_rejects": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_conflicting_reference_annotations_keep_outer_evidence_unresolved": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_declared_body_root_format_is_not_lost_at_projection": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_deep_finite_field_is_classified_and_reaches_mapper": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_existing_classifier_metadata_guard_is_visible_in_api_coverage": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_more_than_fifty_thousand_fields_do_not_starve_the_last_api": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_same_definition_keeps_person_context_at_each_use_site": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_sensitive_traversal.py::test_structural_cache_does_not_mutate_source_or_merge_response_evidence": [
+  "scan:e4f59aa6431b0738e2d282493700d2750ed5d83b452e83ec582423cfffdd29a2"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_add_path_prefix_applies_to_controllers_its_predicate_matches": [
+  "scan:bd2777b5c71381e1110222ae69745f88e9af75946c12326c02527d4d681fab5e"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_controller_implementing_a_generated_interface": [
+  "scan:8fa2615b66819e1029d7bdfe7bbf557886be2499b073b4e59ae9d904253c74fe"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_data_rest_controllers_exchange_and_composed_stereotypes": [
+  "scan:4284a061410399ef4b82828f6daaa77b1e9e331a65ca266bf02b87c98f60008c"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_generated_controllers_register_the_spec_without_a_source_controller": [
+  "scan:5e611735b5ffce8100079f17136204b82b06a783f8ce85f8aa44c643d035b95c"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_gradle_expand_resources_are_read_as_built": [
+  "scan:d153b955c28ae96b4a323e369e5906badcf24831858184db68d12563898672e8"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_gradle_settings_below_the_repository_root": [
+  "scan:86586b59c8363451b94a80265e05650a0a7b01094edc613fba17921e18f305eb"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_plain_auto_configuration_entry_interface_defaults_and_interface_constants": [
+  "scan:dd763f8407158079526b4440f9242a75b319ab9fd781de2f90c68e6896c4d545"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_router_function_builder_and_predicate_forms": [
+  "scan:d231dfa00cbaa3518df54f1dcb3950ff23a937324198402f444c4ae870586ca2"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_unreadable_path_prefix_is_reported_not_guessed": [
+  "scan:0b4bbe87802dd7123ee89ec6bf98dd834ce0f818d9a6bbdedf9df489017a4d5f"
+ ],
+ "tests/code_worker/test_spring_forms.py::test_webflux_base_path_is_the_server_url": [
+  "scan:b50cf16b07d67b8f3758081fbf0329e517cb1f35586ceab3dda57fd7831d876b"
+ ],
+ "tests/code_worker/test_spring_golden_fixtures.py::test_spring_fixture_output_is_unchanged[spring_build_evidence]": [
+  "scan:c1cf22055b16204397a6a8a8fa94143c9c51e2d74cf2cef0d18feb3b1f6bf986"
+ ],
+ "tests/code_worker/test_spring_golden_fixtures.py::test_spring_fixture_output_is_unchanged[spring_shop]": [
+  "scan:daf9658610741ee453e105378aa72b829fda16ca1ec71260684df76b35f60e49"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_a_lambda_that_logs_a_personal_value_is_a_flow": [
+  "scan:d6a3ee2c69f01ddd8e2e3471b43bfca94eb57393f5506548ac5d502ba0eb8bf6",
+  "scan:787fd26ddece96307268de395acb19c9b732827a940f5f137001280e41bc30a0",
+  "scan:b4c1680649287acde09104e0a93472779e6bc4fd6800777c27deaa41f6675c73"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_a_lambda_without_personal_values_stays_complete": [
+  "scan:852e99ed8b58f2ba061590b14f701d53447efaeb5c6c8c08a00388fa54541972"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_a_request_map_handed_on_whole_is_not_complete": [
+  "scan:0fd6a57dab99337c7c3414203daaae4bec8dc61946404bdab461642c80a97ac1"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_a_superclass_chain_deeper_than_read_is_not_complete": [
+  "scan:ae58a4f037702d3fdd81e687b0e0dfa3594da1fefbf3571142aec8f69fb3958c"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_a_value_carried_to_the_next_loop_iteration_is_followed": [
+  "scan:a8bc021d1d40edd2a64343e817102149fbd8fbb3dd5303e8ca967bb758c128bf"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_aggregate_taint_precision": [
+  "scan:a32c87ea49e37eb2d5aad275c03f2c7d03a29e31eb51f18ef82616fec3d16fe4",
+  "scan:cf97d58be30b2c9afa8a694660d28e32faf68c593188d1255fff9f4cbe6a8a99",
+  "scan:c898a89c9604cbe717bcc92b2141a78564b9f8f755b465f60e8e283a81f39c40",
+  "scan:c14b8da8732ba3a0113ace73460348fb9577a5837eba036a08ed3fc486446ec7",
+  "scan:7f618b6491225872232f5312b88f1c76006a6edb430a698d9f892be2cc5dcdae",
+  "scan:7899d7f47ee454d2db8b8c4df5ea201cf1c9db0dd62424934739a80c4ca9b053",
+  "scan:0597d2c9aff48180ae432f648ad36b073f86a44595c04ec32c47ecc06ac11152",
+  "scan:6527c95937924271b39ef22d9b9b1a620bf56a34f7bbcaca11df0a4b8bd58da0",
+  "scan:785515318bc98767f5e5bbba7af700b57956ed85104424e1d3b86685ad307398",
+  "scan:cd57409d38866b06e4bc7e06f29a0214f9f97d8c3d96c8aadeb43f6e5505c8f1",
+  "scan:d04036067e5093da33c11f84250ceba2be967e42f73e66d8ef4adaaa552ab7ec"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_an_argument_a_resolver_fills_is_not_request_data": [
+  "scan:6527c95937924271b39ef22d9b9b1a620bf56a34f7bbcaca11df0a4b8bd58da0"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_custom_rule_sensitivity": [
+  "scan:7899d7f47ee454d2db8b8c4df5ea201cf1c9db0dd62424934739a80c4ca9b053"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_direct_param_to_log": [
+  "scan:a32c87ea49e37eb2d5aad275c03f2c7d03a29e31eb51f18ef82616fec3d16fe4"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_http_outbound_sink": [
+  "scan:0597d2c9aff48180ae432f648ad36b073f86a44595c04ec32c47ecc06ac11152"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_multihop_to_database": [
+  "scan:cf97d58be30b2c9afa8a694660d28e32faf68c593188d1255fff9f4cbe6a8a99"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_non_person_precision": [
+  "scan:7f618b6491225872232f5312b88f1c76006a6edb430a698d9f892be2cc5dcdae"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_real_repository_patterns": [
+  "scan:6527c95937924271b39ef22d9b9b1a620bf56a34f7bbcaca11df0a4b8bd58da0",
+  "scan:785515318bc98767f5e5bbba7af700b57956ed85104424e1d3b86685ad307398",
+  "scan:cd57409d38866b06e4bc7e06f29a0214f9f97d8c3d96c8aadeb43f6e5505c8f1",
+  "scan:d04036067e5093da33c11f84250ceba2be967e42f73e66d8ef4adaaa552ab7ec"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_request_bag_source": [
+  "scan:c14b8da8732ba3a0113ace73460348fb9577a5837eba036a08ed3fc486446ec7"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_response_sink": [
+  "scan:c898a89c9604cbe717bcc92b2141a78564b9f8f755b465f60e8e283a81f39c40"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_switch_cases_and_for_each_variables_are_followed": [
+  "scan:572151d8b6bb1ddf1efd86a0cf8a1b65197097320e8f17abe200581d59699afc",
+  "scan:2aa1cd4aa5835668a7ad38b00e1e8281e70499079e1e3fbe373e4b11f1baf64c",
+  "scan:3aa3ea0ef2d69f4a62d1ab8a04e11e0dbc67fa2429729a3161c661fabda13fca",
+  "scan:fd8a0cef4796b96a6e195487e665e9944c64e7f5138038a8a03fc7e1769d6708"
+ ],
+ "tests/code_worker/test_taint_accuracy.py::test_values_in_an_array_reach_the_logger": [
+  "scan:32b2404b9f3c5c54edd7f209ed01a7dd04af232b76d31d2efed547484cc8646c"
+ ]
+}
