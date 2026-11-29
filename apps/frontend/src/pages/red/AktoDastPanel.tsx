@@ -95,7 +95,7 @@ export function AktoDastPanel() {
       <p className="mt-1 text-xs text-muted-foreground">{result.checked} {words('개 요청 실행', 'requests made')}</p>
       <ul className="mt-3 divide-y divide-line text-sm">{result.requests.map((check, index) =>
         <li key={`${check.path}-${index}`} className="flex flex-wrap gap-2 py-2">
-          <span className="break-all font-mono">GET {check.path}</span><span>{check.status_code ?? '—'} · {check.outcome}</span>
+          <span className="break-all font-mono">GET {check.path}</span><span>{check.status_code ?? '—'} / {check.outcome}</span>
         </li>)}</ul>
     </section>}
     <section className="rounded-lg border border-line bg-card p-5">
@@ -104,7 +104,7 @@ export function AktoDastPanel() {
       {history.data?.items.length === 0 && <p className="mt-2 text-sm">{words('기록이 없습니다.', 'No runs yet.')}</p>}
       <ul className="mt-2 divide-y divide-line text-sm">{history.data?.items.map(run =>
         <li key={run.id} className="flex flex-wrap justify-between gap-2 py-2">
-          <span>{run.template_name} · {run.service} {run.path}</span><span>{run.verdict}</span>
+          <span>{run.template_name} / {run.service} {run.path}</span><span>{run.verdict}</span>
         </li>)}</ul>
     </section>
   </div>;
