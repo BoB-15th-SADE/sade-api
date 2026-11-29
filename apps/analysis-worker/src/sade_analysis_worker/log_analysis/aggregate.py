@@ -10,6 +10,7 @@ import urllib.parse
 
 # One rule for log analysis and the Mapper, so API keys match (mapping_rules.md).
 from sade_common.paths import ID_SEGMENT
+from sade_analysis_worker.mapping.hosts import is_address
 
 DB_PORTS = {5432: "postgresql", 3306: "mysql", 1521: "oracle", 1433: "mssql", 27017: "mongodb", 6379: "redis",
             9200: "elasticsearch", 9300: "elasticsearch", 9042: "cassandra", 11211: "memcached", 26257: "cockroachdb",
@@ -247,6 +248,8 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
         api["sade.calls"] += calls
         if r.get("query_names"):
             api.setdefault("sade.query_parameters", set()).update(r["query_names"])
+        if r.get("writers") and is_address(r["service"]):
+            api.setdefault("sade.writers", set()).update(r["writers"])
         for direction, bodies in (("request", r.get("req_bodies")), ("response", r.get("res_bodies"))):
             status = r["status"] if direction == "response" and r["status"] not in ("", "0") else None
             for text in bodies or ():
@@ -271,6 +274,8 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
     for api in apis.values():
         if "sade.query_parameters" in api:
             api["sade.query_parameters"] = sorted(api["sade.query_parameters"])
+        if "sade.writers" in api:
+            api["sade.writers"] = sorted(api["sade.writers"])
         if "sade.body_fields" in api:
             listed = body_field_list(api.pop("sade.body_fields"))
             if listed:

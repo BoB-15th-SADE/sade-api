@@ -45,6 +45,18 @@ def test_query_names_follow_collapsed_api_without_values():
     assert "=1" not in str(api)
 
 
+def test_writers_are_kept_only_for_an_address_named_service():
+    def row(service, path, writers):
+        return {"service": service, "method": "GET", "path": path, "status": "200", "calls": 1,
+                "first_seen": "2026-10-30 01:00:00", "last_seen": "2026-10-30 01:00:00", "writers": writers}
+    apis = aggregate.inventory("j", WINDOW, [row("api.internal.example.com", "/orders", ["orders"]),
+                                             row("api.internal.example.com", "/orders", ["pay"]),
+                                             row("cart", "/cart", ["c0ffee01"])])["sade.apis"]
+    by_service = {a["sade.service"]: a for a in apis}
+    assert by_service["api.internal.example.com"]["sade.writers"] == ["orders", "pay"]
+    assert "sade.writers" not in by_service["cart"]
+
+
 def test_body_fields_come_from_masked_bodies_without_values():
     rows = [
         {"service": "payment", "method": "POST", "path": "/payments/confirm", "status": "200", "calls": 1,

@@ -49,6 +49,8 @@
       // all_ips_complete는 이 입력에 IP 결측/무효 또는 gateway 경로 불확실성이 없을 때만 true. false/부재로 외부 접근 없음을 확정하지 않는다.
       // unattributed_count는 이 API 평가 이벤트의 주소 결측/무효 횟수. 기존 root request count나 개별 사용자 수가 아니다.
       // 새 분석은 IP가 전혀 없어도 ips=[], all_ips_complete=false와 미식별 횟수를 제공할 수 있다. 구 입력의 필드 부재는 legacy다.
+      // 11-29 (선택, mapping_rules.md 2장): 서비스 이름이 도메인이나 IP인 API에만 있다. 이 줄을 찍은 기계 이름(host.name, 파드 꼬리 뗌), 최대 20개.
+      // 예: "sade.writers": ["c0ffee01", "orders"]. 요청 host 하나를 여러 서비스가 찍었을 때 Mapper가 API를 찍은 서비스에 나눠 붙인다.
       "sade.priority_evidence": {
         "schema_version": "priority-evidence-v1", "event_count": 4,
         "facts": {
