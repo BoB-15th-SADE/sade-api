@@ -34,9 +34,19 @@ class AktoRunInput(red_checks.StrictModel):
 
 
 TEMPLATES = {t.id: t for t in akto_adapter.load()}
+BODY_PROBES = {"DJANGO_DEFAULT_HOMEPAGE_ENABLED", "NGINX_STATUS_VISIBLE", "RAILS_DEBUG_MODE_ENABLED"}
+
+
+def _paths(template):
+    # Static inventory analysis cannot judge body-only probes. A live QA response can.
+    return ["/"] if template.id == "DJANGO_DEFAULT_HOMEPAGE_ENABLED" else template.paths
 
 
 def unsupported_reason(template) -> str | None:
+    if template.id in BODY_PROBES and template.unsupported in {
+            "the verdict depends only on the response body or headers",
+            "no probed path SADE can observe (site root, another host, or a variable)"}:
+        return None
     if template.unsupported:
         return template.unsupported
     if any("follow_redirect" in step for req in (template.doc.get("execute") or {}).get("requests") or []
@@ -50,7 +60,7 @@ def catalog() -> dict:
         {"id": t.id, "name": str(t.info.get("name") or t.id), "kind": t.kind,
          "category": str((t.info.get("category") or {}).get("displayName") or "Other"),
          "executable": unsupported_reason(t) is None, "reason": unsupported_reason(t),
-         "requests": len(t.paths) if t.kind == "path_probe" else 1}
+         "requests": len(_paths(t)) if t.kind == "path_probe" else 1}
         for t in TEMPLATES.values()
     ]}
 
@@ -120,7 +130,7 @@ def execute(env, api, role, template) -> dict:
     """Return only evidence metadata; response bodies and authentication stay private."""
     if reason := unsupported_reason(template):
         raise ProblemException(422, f"Template cannot execute: {reason}")
-    if template.kind == "path_probe" and len(template.paths) > MAX_REQUESTS:
+    if template.kind == "path_probe" and len(_paths(template)) > MAX_REQUESTS:
         raise ProblemException(422, "Template exceeds the per-run request limit.")
     token = _credential(env, role)
     headers = {"Accept": "*/*", "Accept-Encoding": "identity"}
@@ -138,7 +148,7 @@ def execute(env, api, role, template) -> dict:
                     "observation": "The template selection did not match the base response." if selected is False
                     else "The base response lacks data required by the template selection.",
                     "requests": [], "checked": 1}
-        paths = template.paths if template.kind == "path_probe" else [api.request_path]
+        paths = _paths(template) if template.kind == "path_probe" else [api.request_path]
         checks = []
         incomplete = False
         for path in paths:
@@ -148,7 +158,8 @@ def execute(env, api, role, template) -> dict:
                     or any(part in (".", "..") for part in path.split("/"))):
                 raise ProblemException(422, "Template contains an unsafe probe path.")
             request_path = (api.request_path if template.kind == "passive" else
-                            path if path in template.absolute_paths else api.request_path.rstrip("/") + path)
+                            path if path in template.absolute_paths or template.id == "DJANGO_DEFAULT_HOMEPAGE_ENABLED"
+                            else api.request_path.rstrip("/") + path)
             record = base if template.kind == "passive" else _read(client, env.origin + request_path, headers, deadline)
             if record is None:
                 incomplete = True
@@ -204,7 +215,7 @@ def run(body: AktoRunInput):
     template = TEMPLATES.get(body.template_id)
     if template is None or unsupported_reason(template):
         raise ProblemException(422, "Select an executable bundled template.")
-    if template.kind == "path_probe" and len(template.paths) > MAX_REQUESTS:
+    if template.kind == "path_probe" and len(_paths(template)) > MAX_REQUESTS:
         raise ProblemException(422, "Template exceeds the per-run request limit.")
     _credential(env, role)  # Refuse missing credentials before reserving a run.
     run_id = body.request_id or uuid4()
