@@ -144,3 +144,24 @@ def test_a_broker_name_not_found_points_at_extra_hosts(monkeypatch):
         {"server": s, "ok": False, "error": "No answer within 3 s"} for s in servers])
     assert kafka_check.check({"bootstrap_servers": ["10.0.0.5:9092"], "topics": [], "group_id": "g",
                               "auto_offset_reset": "earliest"})["problems"] == ["No broker address answers."]
+
+
+def test_saved_secrets_go_only_to_the_brokers_they_were_saved_for():
+    saved = connect(SASL_SSL)
+    without = {k: v for k, v in SASL_SSL.items() if k not in ("sasl_password", "ssl_ca_pem")}
+    same = stream_source.validate("kafka", without)
+    assert kafka_security.same_target(saved, same)
+    assert kafka_security.effective(same, {}, set())["sasl_password"] == PASSWORD
+    for change in ({"bootstrap_servers": "evil.example:9094"}, {"sasl_username": "other"},
+                   {"sasl_mechanism": "plain", "security_protocol": "sasl_plaintext"}):
+        other = stream_source.validate("kafka", {**without, **change})
+        assert not kafka_security.same_target(saved, other)
+        with pytest.raises(kafka_security.SecurityError):
+            kafka_security.require(other, kafka_security.effective(other, {}, set(), reuse_saved=False))
+    assert not kafka_security.same_target(None, same)
+
+
+def test_a_dollar_in_the_user_name_is_not_an_environment_variable_for_vector():
+    name = "$" + "{CLICKHOUSE_PASSWORD}"
+    conf = stream_source.validate("kafka", {**SASL_SSL, "sasl_username": name})
+    assert f'username: "${name}"' in kafka_security.vector_yaml(conf)
