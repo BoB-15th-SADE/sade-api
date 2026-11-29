@@ -44,6 +44,13 @@ REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "
 REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
                  "ping", "status", "subscribe", "psubscribe", "unsubscribe", "select"}
 DRIZZLE_WRITE = {"insert", "update", "delete"}
+MONGOOSE_FIND_WRITES = {
+    "findByIdAndDelete", "findByIdAndRemove", "findByIdAndUpdate",
+    "findOneAndDelete", "findOneAndRemove", "findOneAndReplace", "findOneAndUpdate",
+}
+MONGOOSE_QUERY_WRITES = MONGOOSE_FIND_WRITES | {
+    "deleteMany", "deleteOne", "remove", "replaceOne", "update", "updateMany", "updateOne",
+}
 READ = re.compile(r"^(?:find|get|count|aggregate|exists|query|select|where|first|pluck|distinct|search|load|read|"
                   r"groupBy|sum|avg|min|max|paginate|lean|populate|exec)", re.I)
 WRITE = re.compile(r"^(?:create|insert|save|update|upsert|delete|remove|destroy|increment|decrement|bulk|restore|"
@@ -394,7 +401,11 @@ class FlowTracer:
             if system == "typeorm" and last in {"create", "merge", "In", "Not", "IsNull", "Like", "ILike",
                                                 "Between", "MoreThan", "LessThan", "Equal", "getRepository"}:
                 return None
-            if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where"}:
+            if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where",
+                                                 "setOptions", "setQuery", "setUpdate"}:
+                return None
+            if system == "mongoose" and last == "exec" and MONGOOSE_QUERY_WRITES.intersection(names[:-1]):
+                # The inner mutation is visited separately. exec() does not also issue a read.
                 return None
         sink = Sink("db", system, call=last)
         if system == "mongodb":
@@ -429,6 +440,8 @@ class FlowTracer:
                 sink.entity, sink.table = entity
             sink.receiver = "Repository"
         elif system == "mongoose":
+            if last in MONGOOSE_FIND_WRITES:
+                sink.operation = "write"
             model = self._mongoose_model(value)
             if model:
                 sink.entity = sink.table = model

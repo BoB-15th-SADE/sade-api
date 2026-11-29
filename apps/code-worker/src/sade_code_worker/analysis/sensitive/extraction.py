@@ -220,6 +220,8 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
                         name = param["name"].lower() if param["in"] == "header" else param["name"]
                         parameters[(param["in"], name)] = (param, param_at, path_via + param_via)
                 for (location, name), (param, at, via) in sorted(parameters.items()):
+                    if location == "path" and not uploaded:
+                        name = param.get("x-sade-original-name", name)
                     schema = param.get("schema")
                     schema_at = at + "/schema"
                     if schema is None and param.get("content"):

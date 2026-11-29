@@ -20,6 +20,33 @@ def _apis(artifacts):
             for api in artifacts["code_inventory.json"]["apis"]}
 
 
+def test_mongoose_flow_and_openapi_keep_each_methods_inventory_identity():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "records", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "mongoose": "8"}}),
+        "app.js": """
+const app = require('express')();
+const mongoose = require('mongoose');
+const Record = mongoose.model('Record', new mongoose.Schema({slug: String}));
+app.get('/records/:slug', async (req, res) => res.json(await Record.findOne({slug: req.params.slug})));
+app.patch('/records/:id', async (req, res) => res.json(await Record.findByIdAndUpdate(req.params.id, req.body)));
+app.delete('/records/:id', async (req, res) => res.json(await Record.deleteOne({_id: req.params.id}).exec()));
+app.listen(3000);
+""",
+    })
+    operations = artifacts["OpenAPI/records.json"]["paths"]
+    assert set(operations) == {"/records/{id}"}
+    item = operations["/records/{id}"]
+    assert set(item) == {"get", "patch", "delete"}
+    assert item["get"]["x-sade-inventory-path"] == "/records/{slug}"
+    param, = item["get"]["parameters"]
+    assert (param["name"], param["x-sade-original-name"]) == ("id", "slug")
+    assert {(e["entry_api"]["method"], e["entry_api"]["path"], e["database"]["operation"])
+            for e in artifacts["code_flow.json"]["edges"] if e["kind"] == "database_access" and e.get("entry_api")} == {
+        ("GET", "/records/{slug}", "read"), ("PATCH", "/records/{id}", "write"), ("DELETE", "/records/{id}", "write"),
+    }
+
+
 def _codes(artifacts):
     return [issue["code"] for issue in artifacts["code_inventory.json"]["scan"]["issues"]]
 
