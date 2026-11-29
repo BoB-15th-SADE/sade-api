@@ -30,7 +30,8 @@ function Endpoint({ op }: { op: Pick<OperationDiff, 'method' | 'path'> }) {
 const Count = ({ n, tone }: { n: number; tone?: string }) => <span className={cn('tabular-nums', n ? tone : 'text-faint')}>{n}</span>;
 
 export function SpecComparison({ pairs }: { pairs: SpecPair[] }) {
-  const t = useT(), [open, setOpen] = useState<SpecPair | null>(null);
+  // The open row is kept by service name: the parent rebuilds the pairs on each list refresh, so object identity changes.
+  const t = useT(), [open, setOpen] = useState<string | null>(null);
   const docs = useQueries({ queries: pairs.flatMap(p => [doc(p.upload), doc(p.generated)]) });
   if (!pairs.length) return <Empty title="No services to compare" text="A service appears here when it has both an uploaded specification and one generated from code under the same service name." />;
   if (docs.some(q => q.isLoading)) return <Loading />;
@@ -39,13 +40,14 @@ export function SpecComparison({ pairs }: { pairs: SpecPair[] }) {
   const rows = pairs.map((p, i) => ({ pair: p, diff: diffSpecs(docs[i * 2]!.data as Record<string, unknown>, docs[i * 2 + 1]!.data as Record<string, unknown>) }))
     .map(r => ({ ...r, open: r.diff.changed.length + r.diff.specOnly.length + r.diff.codeOnly.length }))
     .sort((a, b) => b.open - a.open || a.pair.service.localeCompare(b.pair.service));
+  const openRow = open === null ? undefined : rows.find(r => r.pair.service === open);
   return <>
     <Table className="min-w-[640px] table-fixed"><TableHeader><TableRow>
       <TableHead>{t('Service')}</TableHead>
       {['Matching', 'Different', 'Spec only', 'Code only'].map(s => <TableHead key={s} className="w-28 text-center">{t(s)}</TableHead>)}
       <TableHead className="w-12" />
     </TableRow></TableHeader>
-      <TableBody>{rows.map(({ pair, diff, open: n }, i) => <motion.tr key={pair.service} className={cn('cursor-pointer border-b border-line transition-colors hover:bg-hover', !n && 'text-muted-foreground')} onClick={() => setOpen(pair)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i, 12) * 0.02 }}>
+      <TableBody>{rows.map(({ pair, diff, open: n }, i) => <motion.tr key={pair.service} className={cn('cursor-pointer border-b border-line transition-colors hover:bg-hover', !n && 'text-muted-foreground')} onClick={() => setOpen(pair.service)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i, 12) * 0.02 }}>
         <TableCell><button type="button" className="block max-w-full truncate text-left font-medium hover:underline" title={pair.service}>{pair.service}</button></TableCell>
         <TableCell className="text-center"><Count n={diff.matched.length} /></TableCell>
         <TableCell className="text-center"><Count n={diff.changed.length} tone="font-medium text-amber" /></TableCell>
@@ -53,7 +55,7 @@ export function SpecComparison({ pairs }: { pairs: SpecPair[] }) {
         <TableCell className="text-center"><Count n={diff.codeOnly.length} tone="font-medium text-primary-text" /></TableCell>
         <TableCell><ChevronRightIcon aria-hidden className="size-4 text-faint" /></TableCell>
       </motion.tr>)}</TableBody></Table>
-    {open && <DiffPanel pair={open} diff={rows.find(r => r.pair === open)!.diff} onClose={() => setOpen(null)} />}
+    {openRow && <DiffPanel pair={openRow.pair} diff={openRow.diff} onClose={() => setOpen(null)} />}
   </>;
 }
 
