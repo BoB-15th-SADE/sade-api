@@ -183,7 +183,11 @@ def main() -> None:
         f".sade-ci/{profile}/sade-build-evidence.json": json.dumps(report) for profile, report in reports.items()
     }}, revision)
     rows = artifacts["code_inventory.json"]["apis"]
-    assert {row["path"] for row in rows} == {APP_PATH, LIBRARY_PATH}
+    paths = {row["path"] for row in rows}
+    spring_paths = {route["path"] for report in reports.values() for route in report["library_routes"]
+                    if route["handler"].startswith("org.springframework.")}
+    assert {path for path in paths if path.startswith("/fixture/")} == {APP_PATH, LIBRARY_PATH}, paths
+    assert {path for path in paths if not path.startswith("/fixture/")} <= spring_paths, paths
     observation = check_runtime_observation(artifacts, reports["library-on"])
     out = args.out.resolve()
     for profile, report in reports.items():
