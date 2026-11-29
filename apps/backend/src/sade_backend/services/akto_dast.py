@@ -147,7 +147,8 @@ def execute(env, api, role, template) -> dict:
             if (not path.startswith("/") or path.startswith("//") or "?" in path or "#" in path
                     or any(part in (".", "..") for part in path.split("/"))):
                 raise ProblemException(422, "Template contains an unsafe probe path.")
-            request_path = api.request_path if template.kind == "passive" else api.request_path.rstrip("/") + path
+            request_path = (api.request_path if template.kind == "passive" else
+                            path if path in template.absolute_paths else api.request_path.rstrip("/") + path)
             record = base if template.kind == "passive" else _read(client, env.origin + request_path, headers, deadline)
             if record is None:
                 incomplete = True
