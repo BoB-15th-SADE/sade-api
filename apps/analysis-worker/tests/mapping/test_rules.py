@@ -1873,6 +1873,45 @@ def test_2_pods_of_one_gateway_are_one_writer():
     assert ("host:shop.example.com", "svc:nginx") in pairs
 
 
+def _shared_host_logs():
+    # orders (a pod) and pay (a container ID) each log their own requests under the internal host they were sent to.
+    host = "api.internal.example.com"
+    rows = [log_api(host, "GET", "/orders", calls=6, **{"sade.writers": ["orders"]}),
+            log_api(host, "GET", "/pay", calls=3, **{"sade.writers": ["c0ffee01"]}),
+            log_api(host, "GET", "/health", calls=4, **{"sade.writers": ["c0ffee01", "orders"]}),
+            log_api("orders", "GET", "/orders/{id}"), log_api("pay", "GET", "/pay/{id}")]
+    flow = {"sade.window": WINDOW,
+            "sade.services": [{"sade.service": host, "hosts": ["c0ffee01", "orders-7d9f8b6c4-k8m2q"]},
+                              {"sade.service": "orders", "hosts": ["orders-7d9f8b6c4-x2kqp"]},
+                              {"sade.service": "pay", "hosts": ["c0ffee01"]},
+                              {"sade.service": "web", "hosts": ["web"]}],
+            "sade.calls": [{"from": "clients", "to": host, "to_type": "service", "count": 9},
+                           {"from": "web", "to": host, "to_type": "service", "count": 4}]}
+    return logs(*rows), flow
+
+
+def test_2_one_host_logged_by_two_services_goes_to_each_of_them():
+    log_inventory, log_flow = _shared_host_logs()
+    inv, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert set(apis(inv)) == {"orders:GET:/orders", "pay:GET:/pay", "orders:GET:/health", "pay:GET:/health",
+                              "orders:GET:/orders/{}", "pay:GET:/pay/{}"}
+    assert "api.internal.example.com" not in {s["sade.service"] for s in inv["sade.services"]}
+    ids = {n["id"] for n in flow["nodes"]}
+    assert "host:api.internal.example.com" in ids and "svc:api.internal.example.com" not in ids
+    counts = {(e["source"], e["target"]): e for e in flow["edges"]}
+    assert {("host:api.internal.example.com", "svc:orders"), ("host:api.internal.example.com", "svc:pay"),
+            ("svc:web", "host:api.internal.example.com")} <= set(counts)
+
+
+def test_2_a_host_logged_by_machines_the_logs_do_not_know_stays_a_service():
+    # web-01 and web-02 write only the domain's rows: one program on two machines, not two services behind a host.
+    log_inventory, log_flow = _one_writer_logs("shop.example.com", "web-01", log_api("shop.example.com", "GET", "/items"))
+    log_flow["sade.services"][0]["hosts"] = ["web-01", "web-02"]
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    ids = {n["id"] for n in flow["nodes"]}
+    assert "svc:shop.example.com" in ids and "host:shop.example.com" not in ids
+
+
 # ---- a spec under another name is only suggested (chapter 2, 11-29) ---------------------------------
 
 def _paths(n, prefix="/api/shop/item"):

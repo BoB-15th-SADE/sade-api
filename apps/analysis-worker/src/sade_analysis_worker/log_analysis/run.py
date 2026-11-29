@@ -215,6 +215,7 @@ HTTP_METHODS = "'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'"
 COMPLETE = f"api_service != '' AND method IN ({HTTP_METHODS}) AND startsWith(path, '/')"
 WINDOW = "SELECT count() AS n, toString(min(`@timestamp`)) AS first, toString(max(`@timestamp`)) AS last FROM logs FINAL"
 MAX_BODY_SHAPES = 10
+MAX_WRITERS = 20
 ACCESS_COLUMN_READY = """
 SELECT count() = 1 AS ready FROM system.columns
 WHERE database = currentDatabase() AND table = 'logs' AND name = 'sade.access_event'
@@ -273,6 +274,9 @@ SELECT api_service AS service, method, path, status, observer AS observed, mode,
        /* source IPs (forwarded_ip, else client.ip), valid addresses only; the `drop` rows are returned for these:
           a gateway's copy of a request carries the user's IP (aggregate.client_ips) */
        groupUniqArrayIf(ip, isIPv4String(ip) OR isIPv6String(ip)) AS ips,
+       /* the machines that logged these rows, without a pod suffix: one request host (api.internal) logged by two
+          services goes to both (mapping/hosts.py) */
+       groupUniqArrayIf({MAX_WRITERS})(replaceRegexpOne(host, '{log_services.POD_SUFFIX}', ''), host != '') AS writers,
        arraySlice(arraySort(arrayDistinct(arrayFlatten(groupArray(qnames)))), 1, 50) AS query_names,
        /* masked bodies (keys kept, values replaced by <string>, <integer>...): a few shapes give the field names */
        groupUniqArrayIf({MAX_BODY_SHAPES})(req_body, startsWith(req_body, '{{') OR startsWith(req_body, '[')) AS req_bodies,
