@@ -5,6 +5,7 @@ import dataclasses
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .flow import FlowBuilder
+from .hosts import ENTRY_KEY, with_entry_hosts
 from .inventory import InventoryBuilder
 from .links import ApiIndex
 from .model import CountCallsByPath, Json, MappingInputs, OriginAddressSink
@@ -61,10 +62,11 @@ def _service_names(inputs: MappingInputs) -> tuple[ServiceNames, set[str]]:
                    if names.group(api["sade.service"]) not in external), "log")
     log_flow = inputs.log_flow or {}
     names.add_all((s["sade.service"] for s in log_flow.get("sade.services") or []), "log")
+    hosts = log_flow.get(ENTRY_KEY) or {}
     for call in log_flow.get("sade.calls") or []:
         if call.get("from") != "clients":
             names.add(call["from"], "log")
-        if call.get("to_type") == "service":
+        if call.get("to_type") == "service" and call["to"] not in hosts:
             names.add(call["to"], "log")
     return names, external
 
@@ -112,6 +114,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     `origin_address_sink` receives classified address counts outside the graph JSON.
     Discard its run-local rows if building fails; no database writes belong in this callback.
     """
+    inputs, _ = with_entry_hosts(inputs)
     declared = _code_aliases(inputs)
     inputs = _with_aliases(inputs, [{"alias": a["alias"], "service": a["service"]} for a in declared])
     names, external = _service_names(inputs)

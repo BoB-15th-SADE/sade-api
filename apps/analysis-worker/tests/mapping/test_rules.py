@@ -1818,3 +1818,45 @@ def test_2_a_declared_name_unused_by_specs_and_logs_is_not_listed():
     code = inventory(code_api("payment", "POST", "/payments"))
     inv, _ = run(code_inventory=code, code_flow=_named_flow("payment", "payment-1"))
     assert "sade.auto_aliases" not in _service_of(inv, "payment")
+
+
+# ---- request hosts a log names in place of a service (chapter 2, 11-29) -----------------------------
+
+def _host_logs():
+    rows = [log_api("shop.example.com", "GET", "/api/items"), log_api("203.0.113.7", "GET", "/api/items"),
+            log_api("shop-api", "GET", "/api/items")]
+    flow = {"sade.window": WINDOW,
+            "sade.services": [{"sade.service": "shop.example.com", "hosts": ["nginx"]},
+                              {"sade.service": "203.0.113.7", "hosts": ["nginx"]},
+                              {"sade.service": "shop-api", "hosts": ["c0ffee", "beef01"]}],
+            "sade.calls": [{"from": "clients", "to": "shop.example.com", "to_type": "service", "count": 5},
+                           {"from": "clients", "to": "203.0.113.7", "to_type": "service", "count": 2},
+                           {"from": "shop.example.com", "to": "shop-api", "to_type": "service", "count": 5}]}
+    return logs(*rows), flow
+
+
+def test_2_a_domain_or_ip_written_by_one_gateway_is_a_request_host_not_a_service():
+    log_inventory, log_flow = _host_logs()
+    code = inventory(code_api("shop-api", "GET", "/api/items"))
+    code_flow = {"nodes": {"service_nginx": {"kind": "service", "name": "nginx", "evidence": [{"file": "n.conf", "line": 1}]},
+                           "service_shop": {"kind": "service", "name": "shop-api", "evidence": [{"file": "a", "line": 1}]}},
+                 "edges": []}
+    inv, flow = run(code_inventory=code, code_flow=code_flow, log_inventory=log_inventory, log_flow=log_flow)
+    ids = {n["id"]: n for n in flow["nodes"]}
+    assert {"host:shop.example.com", "host:203.0.113.7"} <= set(ids)
+    assert ids["host:shop.example.com"]["type"] == "host"
+    assert not {"svc:shop.example.com", "svc:203.0.113.7"} & set(ids)
+    pairs = {(e["source"], e["target"]) for e in flow["edges"]}
+    assert ("host:shop.example.com", "svc:nginx") in pairs and ("host:203.0.113.7", "svc:nginx") in pairs
+    assert ("svc:nginx", "svc:shop-api") in pairs
+    assert not any(e["target"] == "svc:shop-api" and e["source"].startswith("client:") for e in flow["edges"])
+    assert {s["sade.service"] for s in inv["sade.services"]} == {"nginx", "shop-api"}
+    # the gateway's rows join the API of the service it passed them to: one row, no nginx-only copy
+    assert set(apis(inv)) == {"shop-api:GET:/api/items"}
+
+
+def test_2_a_dotted_name_with_several_writers_stays_a_service():
+    log_inventory, log_flow = _host_logs()
+    log_flow["sade.services"][0]["hosts"] = ["nginx-a", "nginx-b"]
+    _, flow = run(log_inventory=log_inventory, log_flow=log_flow)
+    assert "svc:shop.example.com" in {n["id"] for n in flow["nodes"]}

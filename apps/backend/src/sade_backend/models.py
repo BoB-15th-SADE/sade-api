@@ -949,7 +949,7 @@ class ServicePage(Model):
 
 # GET /flow, /flow/explore (result_flow.json, mapping_rules.md 9장)
 
-NodeType = Literal["service", "clients", "database", "external"]
+NodeType = Literal["service", "clients", "host", "database", "external"]
 EdgeKind = Literal["http", "route", "database"]
 FlowLayer = Literal["code", "spec", "log"]
 ExploreDirection = Literal["upstream", "downstream", "both"]

@@ -4974,6 +4974,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],
@@ -5479,6 +5480,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],
@@ -5560,6 +5562,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],

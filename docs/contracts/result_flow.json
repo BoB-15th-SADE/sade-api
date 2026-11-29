@@ -5,7 +5,7 @@
   "nodes": [
     {
       "id": "<string>",                           // 'svc:{서비스}', 'client:clients', DB는 mapping_rules.md 9장 (11-06), 'ext:{주소}'
-      "type": "<'service' | 'clients' | 'database' | 'external'>",
+      "type": "<'service' | 'clients' | 'host' | 'database' | 'external'>",
       "label": "<string>",
       "sources": { "code": "<bool>", "spec": "<bool>", "log": "<bool>" },
       "hosts": ["<string>"],                      // 서비스만. 없으면 []  [화면: 호스트 묶음]

@@ -2161,7 +2161,7 @@ export interface components {
        * Type
        * @enum {string}
        */
-      type: "service" | "clients" | "database" | "external";
+      type: "service" | "clients" | "host" | "database" | "external";
     };
     /** FlowResponse */
     FlowResponse: {
@@ -2329,7 +2329,7 @@ export interface components {
        * Node Kind
        * @enum {string}
        */
-      node_kind: "service" | "clients" | "database" | "external";
+      node_kind: "service" | "clients" | "host" | "database" | "external";
       /** Via */
       via: ("http" | "route" | "database") | null;
     };
@@ -2352,7 +2352,7 @@ export interface components {
        * Node Kind
        * @enum {string}
        */
-      node_kind: "service" | "clients" | "database" | "external";
+      node_kind: "service" | "clients" | "host" | "database" | "external";
       /** Parent */
       parent: string;
       /** Path */
