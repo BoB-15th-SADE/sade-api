@@ -107,6 +107,7 @@ def test_detail_uses_api_names():
         "hosts", "access", "mismatch", "sensitive_labels", "sensitive_state", "fields", "code", "usage",
         "external", "exposure", "reachable", "gateway_bypass", "exposure_from", "base_urls", "external_paths", "sensitive_analysis",
         "log_via", "external_target", "gateway_probe", "history", "priority", "owner_assignment",
+        "auth_evidence", "response_evidence", "access_scope", "access_scope_evidence", "external_access_unconfirmed",
     }
     assert out["external_target"] is False  # rows written before #154 have none
     assert out["gateway_probe"] is False  # rows written before 11-27 have none

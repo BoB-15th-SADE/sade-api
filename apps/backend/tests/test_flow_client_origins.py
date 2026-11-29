@@ -79,6 +79,9 @@ def stored(monkeypatch):
 
     monkeypatch.setattr(api.results, "resolve_run", resolve)
     monkeypatch.setattr(api.results, "get_flow", lambda conn, run_id: deepcopy(graph))
+    # Explore also lists the traces through the focus (settings aliases, then ClickHouse); none here.
+    monkeypatch.setattr(api.traces, "aliases", lambda conn, settings_version: {})
+    monkeypatch.setattr(api.traces, "traces_through", lambda *args, **kwargs: {"items": [], "next_cursor": None})
 
     def no_current_settings(*args, **kwargs):
         pytest.fail("Flow responses must not read current settings or reclassify stored origins")

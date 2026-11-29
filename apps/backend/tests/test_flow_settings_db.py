@@ -94,6 +94,11 @@ def test_unknown_run_is_404(client):
 # GET /flow
 
 
+def _as_shown(unresolved):
+    """Unresolved items as the API returns them: `evidence` defaults to an empty list."""
+    return [{**u, "evidence": u.get("evidence", [])} for u in unresolved]
+
+
 def test_flow_whole_graph(client, run):
     r = client.get("/api/v1/flow", params={"run_id": run["main"]})
     assert r.status_code == 200
@@ -102,7 +107,7 @@ def test_flow_whole_graph(client, run):
     want = fake_flow()
     assert {n["id"] for n in body["nodes"]} == {n["id"] for n in want["nodes"]}
     assert {e["id"] for e in body["edges"]} == {e["id"] for e in want["edges"]}
-    assert body["unresolved"] == want["unresolved"]
+    assert body["unresolved"] == _as_shown(want["unresolved"])
     assert set(body["layers"]) == {"code", "spec", "log"}
     assert body["truncated"] is False
     assert "sade.run_id" not in body
@@ -168,7 +173,7 @@ def test_explore_downstream_depth_1(client, run):
     assert body["graph"]["truncated"] is False
     assert body["traces"] == {"items": [], "next_cursor": None}
     # order-service is in the graph, so its unresolved calls come along (api.md 3장, 11-06 v1.2)
-    assert body["graph"]["unresolved"] == [{"from": "svc:order-service", "kind": "http", "count": 2}]
+    assert body["graph"]["unresolved"] == [{"from": "svc:order-service", "kind": "http", "count": 2, "evidence": []}]
 
 
 def test_explore_both_skips_siblings(client, run):
@@ -180,7 +185,7 @@ def test_explore_both_skips_siblings(client, run):
     assert {n["id"] for n in body["graph"]["nodes"]} == {
         "db:postgresql/user-db:5432/users", "svc:user-service", "svc:api-gateway",
     }
-    assert body["graph"]["unresolved"] == [{"from": "svc:api-gateway", "kind": "route", "count": 1}]
+    assert body["graph"]["unresolved"] == [{"from": "svc:api-gateway", "kind": "route", "count": 1, "evidence": []}]
 
 
 def test_explore_cycle_with_max_depth(client, run):
@@ -396,7 +401,7 @@ def nullable_run(conn):
         "repository_call": None, "resolution": "unresolved", "evidence": [{"file": "B.java", "line": None, "handler": None}],
     })
     flow = fake_flow()
-    flow["unresolved"].append({"from": "svc:payment-service", "kind": "database", "count": 3})
+    flow["unresolved"].append({"from": "svc:payment-service", "kind": "database", "count": 3, "evidence": []})
     with conn.transaction():
         insert_run(conn, run_id, apis, fake_services(), latest=False, flow=flow)
     yield {"run_id": run_id, "apis": apis, "flow": flow}
@@ -407,7 +412,7 @@ def test_flow_accepts_database_unresolved(client, nullable_run):
     r = client.get("/api/v1/flow", params={"run_id": nullable_run["run_id"]})
     assert r.status_code == 200, r.text
     body, flow = r.json(), nullable_run["flow"]
-    assert body["unresolved"] == flow["unresolved"]
+    assert body["unresolved"] == _as_shown(flow["unresolved"])
     assert body["nodes"] == [{**node, "client_origin": None} for node in flow["nodes"]]
     assert body["edges"] == flow["edges"]
 
@@ -419,11 +424,11 @@ def test_explore_every_node_is_200(client, nullable_run):
         assert r.status_code == 200, (node["id"], r.text)
         graph = r.json()["graph"]
         kept = {n["id"] for n in graph["nodes"]}
-        assert graph["unresolved"] == [u for u in flow["unresolved"] if u["from"] in kept]
+        assert graph["unresolved"] == _as_shown([u for u in flow["unresolved"] if u["from"] in kept])
     pay = client.get(
         "/api/v1/flow/explore", params={"run_id": nullable_run["run_id"], "focus": "svc:payment-service", "depth": 1}
     ).json()
-    assert {"from": "svc:payment-service", "kind": "database", "count": 3} in pay["graph"]["unresolved"]
+    assert {"from": "svc:payment-service", "kind": "database", "count": 3, "evidence": []} in pay["graph"]["unresolved"]
 
 
 def test_every_api_detail_is_200_and_keeps_nulls(client, nullable_run):
@@ -433,7 +438,8 @@ def test_every_api_detail_is_200_and_keeps_nulls(client, nullable_run):
         body = r.json()
         expected_code = payload["sade.code"]
         if expected_code is not None:
-            expected_code = {"owner_candidates": [], "first_change": None, "last_change": None, **expected_code}
+            expected_code = {"owner_candidates": [], "first_change": None, "last_change": None, "build_status": None,
+                             "environments": None, "library": None, "privacy_taint": None, **expected_code}
         assert body["code"] == expected_code
         assert body["mismatch"] == payload["sade.mismatch"]
     code_apis = [a for a in nullable_run["apis"] if a["sade.code"]]

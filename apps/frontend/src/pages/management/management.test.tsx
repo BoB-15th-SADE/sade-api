@@ -292,8 +292,8 @@ describe('Management dashboard', () => {
     ], next_cursor: null })));
     renderApp('/specs');
     expect(await screen.findByText('uploaded-orders')).toBeInTheDocument();
-    const source = screen.getByTitle(`File upload · ${filename}`);
-    expect(source).toHaveTextContent(`File upload · ${filename}`);
+    const source = screen.getByTitle(`File upload: ${filename}`);
+    expect(source).toHaveTextContent(`File upload: ${filename}`);
     expect(source).toHaveClass('truncate');
     expect(source.closest('tr')).not.toHaveTextContent('sha256');
     expect(screen.queryByText('generated-orders')).not.toBeInTheDocument();
