@@ -102,10 +102,15 @@ def test_unsupported_templates_and_unregistered_credentials_rejected(qa_server, 
 @pytest.mark.parametrize("template_id", [t.id for t in akto_dast.TEMPLATES.values()
                                          if not akto_dast.unsupported_reason(t)])
 def test_every_executable_template_returns_a_verdict(qa_server, template_id):
-    env, _, _ = qa_server
+    env, paths, _ = qa_server
     result = _execute(env, template_id)
+    # Count the HTTP requests observed by the transport, not just the verdict object.
+    assert paths and paths[0] == red_checks.DEMO_API.request_path
+    assert len(paths) == result["checked"]
     assert result["verdict"] in {"pass", "fail", "inconclusive", "not_applicable"}
     assert result["checked"] <= akto_dast.MAX_REQUESTS + 1
+    if result["verdict"] in {"pass", "fail"}:
+        assert len(result["requests"]) == len(paths) - (akto_dast.TEMPLATES[template_id].kind != "passive")
     assert all("response_payload" not in check for check in result["requests"])
 
 

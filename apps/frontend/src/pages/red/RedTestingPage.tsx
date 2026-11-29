@@ -1,20 +1,19 @@
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ClipboardList, FileSearch, History, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, FileSearch, History, SlidersHorizontal } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { PageHead } from '../../layout/Shell';
 import { useLang } from '../../i18n/i18n';
 import { detailKey, getRun, getRuns, runsKey, type Verdict, type RedCheckTarget } from './api';
 import { PassiveCheckPanel } from './PassiveCheckPanel';
 import { AktoRunHistory } from './AktoDastPanel';
-import { RedCatalog } from './RedCatalog';
 import { RedCheckPanel } from './RedCheckPanel';
 import { RedCheckResult, ResultBadge } from './RedCheckResult';
 import { useRedWords } from './words';
 
 const pageSize = 15;
 const verdicts: Verdict[] = ['mismatch', 'inconclusive', 'match'];
-type RedTab = 'setup' | 'response' | 'results' | 'catalog';
+type RedTab = 'setup' | 'response' | 'results';
 
 function RunHistory({ target, showRun, openSetup }: { target: RedCheckTarget | null; showRun: (id: string) => void; openSetup: () => void }) {
   const words = useRedWords();
@@ -105,12 +104,11 @@ export function RedTestingPage() {
   const [params, setParams] = useSearchParams();
   const current = params.get('tab');
   // Old shared links to ?tab=akto open its selection within Test setup.
-  const tab = current === 'results' || current === 'catalog' || current === 'response' ? current : 'setup';
+  const tab = current === 'results' || current === 'response' ? current : 'setup';
   const tabs = [
     { id: 'setup', icon: SlidersHorizontal, name: words('점검 설정', 'Test setup') },
     { id: 'response', icon: FileSearch, name: words('응답 점검', 'Response checks') },
     { id: 'results', icon: History, name: words('점검 결과', 'Test results') },
-    { id: 'catalog', icon: BookOpen, name: words('점검 카탈로그', 'Check catalog') },
   ] as const;
   const runId = params.get('runId');
   const method = params.get('method'), path = params.get('path');
@@ -136,7 +134,6 @@ export function RedTestingPage() {
         </button>;
       })}
     </nav>
-    {tab === 'catalog' && <RedCatalog openResponse={id => navigate('response', id)} />}
     {tab === 'response' && <PassiveCheckPanel key={params.get('category')} initialCategory={params.get('category') ?? undefined} />}
     {tab === 'results' && (runId ? <Detail id={runId} back={() => navigate('results')} /> :
       <div className="space-y-4"><RunHistory target={target} showRun={id => navigate('results', id)} openSetup={() => navigate('setup')} />
@@ -144,6 +141,6 @@ export function RedTestingPage() {
     {tab === 'setup' &&
       <RedCheckPanel target={target} initialAkto={current === 'akto'}
         clearTarget={() => setParams({})}
-        onComplete={id => navigate('results', id)} />}
+        onComplete={id => navigate('results', id)} openResponse={id => navigate('response', id)} />}
   </>;
 }

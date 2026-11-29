@@ -1,11 +1,13 @@
 # Executable Akto DAST checks
 
-In **DAST testing → Test setup**, choose **Akto DAST** under Test selection,
+In **DAST testing → Test setup**, browse the 185 review entries below the target and
+select a linked executable YAML, or choose **Akto DAST** under Test selection,
 then select a template and role for the environment and API already chosen
 above. The supported YAML files are bundled under
 `apps/backend/src/sade_backend/services/akto/`. This is distinct from the
 20-category, 185-title reference catalog: titles without bundled executable
-definitions are not treated as tests.
+definitions are not treated as tests. At present, 37 review titles link to
+executable bundled YAML; unsupported and unlinked titles disclose their status.
 
 The backend lists all 48 bundled YAML files at `GET /api/v1/red-checks/akto/catalog`.
 Currently 39 can execute. The other 9 report why they cannot run (unsupported

@@ -4,6 +4,7 @@ import { BookOpen, ChevronRight, KeyRound, LoaderCircle, Play, ShieldUser } from
 import { Button } from '../../components/ui/button';
 import { detailKey, getCatalog, inventoryMatches, runCheck, runsKey, type Environment, type RedCheckTarget } from './api';
 import { AktoRunSummary, useAktoDast } from './AktoDastPanel';
+import { RedCatalog } from './RedCatalog';
 import { useRedWords } from './words';
 
 export type { RedCheckTarget } from './api';
@@ -20,8 +21,9 @@ export function Field({ label, value, onChange, children }: {
   </label>;
 }
 
-function CheckForm({ environments, target, onComplete, initialAkto }: {
-  environments: Environment[]; target: RedCheckTarget | null; onComplete: (id: string) => void; initialAkto: boolean;
+function CheckForm({ environments, target, onComplete, initialAkto, openResponse }: {
+  environments: Environment[]; target: RedCheckTarget | null; onComplete: (id: string) => void;
+  initialAkto: boolean; openResponse: (category?: string) => void;
 }) {
   const words = useRedWords();
   const labelOf = (item: { label: string; label_en: string }) => words(item.label, item.label_en);
@@ -35,7 +37,7 @@ function CheckForm({ environments, target, onComplete, initialAkto }: {
   const [aktoSelected, setAktoSelected] = useState(initialAkto);
   const [templateId, setTemplateId] = useState('');
   const [aktoRoleId, setAktoRoleId] = useState('');
-  const akto = useAktoDast(aktoSelected);
+  const akto = useAktoDast(true);
   const activeTemplates = akto.templates.data?.templates.filter(item => item.executable) ?? [];
   const selectedTemplate = activeTemplates.find(item => item.id === templateId);
   const categoryGroup = useId();
@@ -84,7 +86,7 @@ function CheckForm({ environments, target, onComplete, initialAkto }: {
       { onSuccess: result => onComplete(result.id) });
   }
   if (!environment) return <p role="status">{words('등록된 테스트 환경이 없습니다.', 'No test environments have been registered.')}</p>;
-  return <div className="@container min-w-0"><fieldset disabled={mutation.isPending || akto.mutation.isPending}>
+  return <div className="@container min-w-0 space-y-5"><fieldset disabled={mutation.isPending || akto.mutation.isPending}>
     <div className="grid items-start gap-5 @[960px]:grid-cols-[minmax(0,1fr)_280px]">
       <div className="min-w-0 rounded-lg border border-line bg-card">
         <section className="space-y-4 border-b border-line p-4 sm:p-5">
@@ -104,7 +106,7 @@ function CheckForm({ environments, target, onComplete, initialAkto }: {
             </Field>
           </div>
         </section>
-        {api && <section className="p-4 sm:p-5">
+        {api && <section id="red-check-selection" className="p-4 sm:p-5">
           <h2 className="mb-4 text-base font-semibold">{words('점검 항목', 'Test selection')}</h2>
           <div className="grid overflow-hidden rounded-md border border-line @[550px]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.25fr)]">
               <fieldset className="min-w-0 border-b border-line @[550px]:border-e @[550px]:border-b-0">
@@ -182,10 +184,15 @@ function CheckForm({ environments, target, onComplete, initialAkto }: {
         {akto.mutation.isError && <p role="alert" className="mt-3 text-sm text-danger">{akto.mutation.error.message}</p>}
       </aside>
     </div>
-  </fieldset>{aktoSelected && akto.result && <div className="mt-4"><AktoRunSummary result={akto.result} /></div>}</div>;
+  </fieldset>{aktoSelected && akto.result && <AktoRunSummary result={akto.result} />}
+    <RedCatalog openResponse={openResponse} templates={akto.templates.data?.templates} selectTemplate={id => {
+      setAktoSelected(true); setTemplateId(id); akto.clearResult();
+      document.getElementById('red-check-selection')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }} />
+  </div>;
 }
 
-export function RedCheckPanel({ target, onComplete, clearTarget, initialAkto = false }: { target: RedCheckTarget | null; onComplete: (id: string) => void; clearTarget: () => void; initialAkto?: boolean }) {
+export function RedCheckPanel({ target, onComplete, clearTarget, initialAkto = false, openResponse }: { target: RedCheckTarget | null; onComplete: (id: string) => void; clearTarget: () => void; initialAkto?: boolean; openResponse: (category?: string) => void }) {
   const words = useRedWords();
   const catalog = useQuery({ queryKey: ['red-check-catalog'], queryFn: ({ signal }) => getCatalog(signal), retry: false });
   if (catalog.isPending) return <p role="status" className="text-sm text-muted-foreground">{words('테스트 환경을 불러오는 중…', 'Loading test environments…')}</p>;
@@ -204,5 +211,6 @@ export function RedCheckPanel({ target, onComplete, clearTarget, initialAkto = f
       ...env, apis: matches.filter(match => match.environment.id === env.id).map(match => match.api),
     }));
   }
-  return <CheckForm key={JSON.stringify(target)} environments={environments} target={target} onComplete={onComplete} initialAkto={initialAkto} />;
+  return <CheckForm key={JSON.stringify(target)} environments={environments} target={target} onComplete={onComplete}
+    initialAkto={initialAkto} openResponse={openResponse} />;
 }

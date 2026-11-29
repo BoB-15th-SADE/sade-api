@@ -2,7 +2,8 @@ import { useId, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, Search, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
-import { aktoCatalog } from './akto-catalog';
+import { aktoCatalog, bundledTemplateForTitle } from './akto-catalog';
+import type { AktoTemplate } from './AktoDastPanel';
 import { passiveCategories } from './passiveChecks';
 import { useRedWords } from './words';
 
@@ -12,7 +13,11 @@ function searchText(value: string) {
 
 const totalTests = aktoCatalog.reduce((total, category) => total + category.tests.length, 0);
 
-export function RedCatalog({ openResponse }: { openResponse: (category?: string) => void }) {
+export function RedCatalog({ openResponse, templates, selectTemplate }: {
+  openResponse: (category?: string) => void;
+  templates?: AktoTemplate[];
+  selectTemplate: (id: string) => void;
+}) {
   const words = useRedWords();
   const testsHeading = useId();
   const search = useRef<HTMLInputElement>(null);
@@ -26,6 +31,8 @@ export function RedCatalog({ openResponse }: { openResponse: (category?: string)
   });
   const current = matches.find(category => category.id === selected) ?? matches[0];
   const responseCategory = passiveCategories.find(category => category.id === current?.id)?.id;
+  const executableTitles = aktoCatalog.flatMap(category => category.tests)
+    .filter(title => templates?.some(template => template.id === bundledTemplateForTitle[title] && template.executable)).length;
   const formatCounts = (categories: number, tests: number) => words(
     `카테고리 ${categories}개 / 항목 ${tests}개`,
     `${categories} ${categories === 1 ? 'category' : 'categories'} / ${tests} ${tests === 1 ? 'entry' : 'entries'}`,
@@ -40,13 +47,14 @@ export function RedCatalog({ openResponse }: { openResponse: (category?: string)
     <header className="flex flex-wrap items-start justify-between gap-x-5 gap-y-3 border-b border-line p-4 sm:p-5">
       <div className="min-w-0 space-y-1.5">
         <h2 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base font-semibold">
-          {words('Akto 참고 카탈로그', 'Akto reference catalog')}
+          {words('Akto 점검 항목', 'Akto check entries')}
           <span className="rounded border border-line bg-sunk px-2 py-0.5 text-xs font-medium text-muted-foreground">
-            {words('참고 전용', 'Reference only')}
+            {words('실행 정의 대조', 'Execution coverage')}
           </span>
         </h2>
         <p className="text-sm text-muted-foreground">
-          {words('수집한 HTTP 응답을 점검하려면 응답 점검을 여세요.', 'Open response checks to analyze captured HTTP responses.')}
+          {words(`185개 항목 중 ${executableTitles}개는 연결된 YAML로 실행할 수 있습니다. 나머지는 실제 실행 정의가 준비되지 않았습니다.`,
+            `${executableTitles} of 185 entries have executable YAML. The rest need runnable definitions.`)}
         </p>
       </div>
       <Button type="button" variant="outline" size="sm" onClick={() => openResponse()}>
@@ -105,11 +113,19 @@ export function RedCatalog({ openResponse }: { openResponse: (category?: string)
         <div key={current.id} role="region" aria-label={words('세부 항목 목록', 'Catalog entries')}
           tabIndex={0} className="max-h-[32rem] overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
           {current.matchingTests.length > 0 ? <ul className="divide-y divide-line">
-            {current.matchingTests.map((test, index) => <li key={`${index}-${test}`}
-              className="flex items-start gap-2.5 px-4 py-2.5 text-sm sm:px-5">
-              <BookOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="[overflow-wrap:anywhere]">{test}</span>
-            </li>)}
+            {current.matchingTests.map((test, index) => {
+              const templateId = bundledTemplateForTitle[test];
+              const template = templates?.find(item => item.id === templateId);
+              return <li key={`${index}-${test}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm sm:px-5">
+                <BookOpen className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{test}</span>
+                {template?.executable ? <Button type="button" variant="outline" size="sm" onClick={() => selectTemplate(template.id)}>
+                  {words('선택해 실행', 'Select to run')}
+                </Button> : <span className="text-xs text-muted-foreground" title={template?.reason ?? undefined}>
+                  {template ? words('실행 엔진 미지원', 'Engine unsupported') : words('실행 정의 미연결', 'No linked definition')}
+                </span>}
+              </li>;
+            })}
           </ul> : <p className="p-4 text-sm text-muted-foreground sm:px-5">{words('등록된 항목이 없습니다.', 'No entries in this category.')}</p>}
         </div>
       </section>
