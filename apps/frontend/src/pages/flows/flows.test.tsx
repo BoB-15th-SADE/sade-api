@@ -177,6 +177,32 @@ describe('Flows page', () => {
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull());
   });
 
+  it('groups the APIs that only take or return a value by the start of their path, and lists a group beside the map', async () => {
+    const row = (kind: 'collect' | 'respond' | 'store', path: string, extra: object = {}) => ({ kind, evidence: ['code'], service: 'api', method: kind === 'respond' ? 'GET' : 'POST', path,
+      api_ref: `ref${path}`, field: 'email', part: 'body', direction: kind === 'respond' ? 'response' as const : 'request' as const, target: null, tables: [], outside: [],
+      file: null, line: null, node_ids: [ORDER], edge_ids: [], ...extra });
+    const rows = [
+      row('collect', '/api/orders'), row('store', '/api/orders', { target: 'order' }),
+      row('respond', '/api/admin/users'), row('respond', '/api/admin/users/{id}'), row('respond', '/api/admin/notices'),
+      row('respond', '/api/me'),
+    ];
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'email', category: 'personal', rows }] })));
+    renderApp('/flows?data=email');
+    const canvas = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-api-flow]');
+      expect(el).not.toBeNull();
+      return el!;
+    }, { timeout: 15_000 });
+    await waitFor(() => expect(within(canvas).getByText('/api/admin')).toBeInTheDocument());
+    // /api/orders stores the value, and /api/me is alone in its area: both are drawn as themselves.
+    for (const text of ['/api/orders', '/api/me', 'order']) expect(within(canvas).getByText(text)).toBeInTheDocument();
+    expect(within(canvas).queryByText('/api/admin/users')).toBeNull();
+    fireEvent.click(within(canvas).getByText('/api/admin'));
+    const detail = within(await screen.findByRole('complementary', { name: 'Details' }));
+    for (const path of ['/api/admin/users', '/api/admin/users/{id}', '/api/admin/notices']) expect(detail.getByRole('link', { name: path })).toBeInTheDocument();
+    expect(detail.getAllByText('Response body')).toHaveLength(3);
+  });
+
   it('lists a data type as a table, one API a row, with only the places code takes the value', async () => {
     renderApp('/flows?data=card_number');
     fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
