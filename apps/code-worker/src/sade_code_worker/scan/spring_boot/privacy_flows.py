@@ -9,17 +9,22 @@ privacy        per API (code.privacy_taint) and for the whole scan (code_flow.pr
 
 Sources and sinks are the analyzer's; the value model (field paths, Jackson READ_ONLY / WRITE_ONLY / @JsonIgnore,
 short-circuit evaluation, complete / partial / not_analyzed) is the privacy_taint model.
-Anything the model does not read is listed in `unresolved` and makes the result partial. Not runtime proof.
+Anything the model does not read is listed in `unresolved` and makes the result partial: also servlet / WebFlux
+filters, Spring's request logging filter, handler interceptors, body advice and aspects in the source, which run
+around every handler and are not followed. JDK digests, MACs and signatures are the only calls judged one-way.
+Not runtime proof.
 """
 
 import re
 from collections.abc import Callable, Collection
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.spring_boot import jdk_models as jdk
 from sade_code_worker.scan.spring_boot.call_resolution import invocation_arguments
+from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes, getter_field, lambda_parameters
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, _annotation_attribute, _literal_strings, _media_types, _receiver_type, _resolve_class, _text,
     _walk,
@@ -58,6 +63,33 @@ _DB_METHODS = {"save", "saveall", "saveandflush", "insert", "update", "persist",
                "batchupdate", "add", "create", "query"}
 _SAVE_RETURNS = {"save", "saveandflush", "merge"}
 _DB_RECEIVER = re.compile(r"(?i)(repository|repo|mapper|dao|jdbctemplate|entitymanager|session|template)$")
+# Code Spring runs around every handler, declared in source: the trace follows the handler only, so such code keeps
+# the result partial (a filter or aspect may log or send a personal value the trace never saw). Matched by the type a
+# class implements or extends (and the annotation), never by its name.
+_REQUEST_PATH_TYPES = {
+    "filter_not_traced": {"javax.servlet.Filter", "jakarta.servlet.Filter", "javax.servlet.http.HttpFilter",
+                          "jakarta.servlet.http.HttpFilter", "org.springframework.web.filter.OncePerRequestFilter",
+                          "org.springframework.web.filter.GenericFilterBean", "org.springframework.web.server.WebFilter"},
+    "request_logger_not_traced": {"org.springframework.web.filter.AbstractRequestLoggingFilter",
+                                  "org.springframework.web.filter.CommonsRequestLoggingFilter"},
+    "interceptor_not_traced": {"org.springframework.web.servlet.HandlerInterceptor",
+                               "org.springframework.web.servlet.AsyncHandlerInterceptor",
+                               "org.springframework.web.context.request.WebRequestInterceptor",
+                               "org.springframework.web.servlet.handler.HandlerInterceptorAdapter"},
+    "body_advice_not_traced": {"org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdvice",
+                               "org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice",
+                               "org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter"},
+}
+# Spring's own request logging filter registered as a bean: it logs the query string (and payload when asked)
+_LOGGING_FILTER_BEAN = re.compile(rb"\bnew\s+((?:[\w$]+\.)*(?:Commons|ServletContext)RequestLoggingFilter)\s*\(")
+_LOGGING_FILTERS = {"org.springframework.web.filter.CommonsRequestLoggingFilter",
+                    "org.springframework.web.filter.ServletContextRequestLoggingFilter"}
+# JDK one-way transforms: what a digest, MAC or signature gives back is not the value it was made from
+_ONE_WAY_TYPES = {"java.security.MessageDigest", "javax.crypto.Mac", "java.security.Signature",
+                  "javax.crypto.SecretKeyFactory"}
+# their calls whose result is not the value: the one-way ones, and the void ones that only feed the object (what is fed
+# comes out only through the one-way ones); getKeySpec, clone, ... are not judged
+_ONE_WAY_CALLS = {"digest", "doFinal", "sign", "generateSecret", "update", "init", "initSign", "initVerify", "reset"}
 _QUIET = {"method_reference", "class_literal", "instanceof_expression", "this", "super"}
 
 
@@ -122,6 +154,7 @@ class CallGraph:
 class _Member:
     name: str
     write_only: bool = False
+    entry: bool = False                      # a map entry put under this literal key (map.put("email", v))
 
 
 @dataclass(frozen=True)
@@ -132,6 +165,7 @@ class _Trace:
     line: int
     path: tuple[_Member, ...] = ()           # the value is this member path inside the traced object
     via: tuple[tuple[str, int, str], ...] = ()
+    fragment: bool = False                   # only a part of the value is left (substring, charAt, replace ...)
 
     def step(self, owner: JavaClass, method: JavaMethod, node: Node) -> "_Trace":
         site = (owner.file, node.start_point.row + 1, method.name)
@@ -153,9 +187,22 @@ class _Frame:
     receiver: _Value
     bags: frozenset[str] = frozenset()       # parameters that hold request data read by key
     objects_invalidated: bool = False
+    types: dict[str, str] = field(default_factory=dict)   # lambda parameters: the element type they stand for
+    created: set[str] = field(default_factory=set)        # locals holding an object made here with `new`
 
     def branch(self) -> "_Frame":
-        return replace(self, variables=self.variables.copy())
+        return replace(self, variables=self.variables.copy(), types=self.types.copy())
+
+
+def _created(frame: _Frame, name: str, value: Node | None) -> None:
+    if value is not None and value.type == "object_creation_expression":
+        frame.created.add(name)
+    else:
+        frame.created.discard(name)
+
+
+def _fragments(value: _Value) -> _Value:
+    return tuple(replace(trace, fragment=True) for trace in value)
 
 
 def _member(value: _Value, name: str) -> _Value:
@@ -231,6 +278,21 @@ def _type_name(owner: JavaClass, declared: str | None) -> str:
     return owner.imports.get(name, name)
 
 
+def _full_type(owner: JavaClass, declared: str | None) -> str:
+    """The qualified name of a type written in `owner`: its import, a JDK / Spring package it imports with *, or as written."""
+    name = _type_name(owner, declared)
+    if "." not in name:
+        for package in owner.wildcard_imports:
+            if any(f"{package}.{name}" in group for group in (*_REQUEST_PATH_TYPES.values(), _ONE_WAY_TYPES, _LOGGING_FILTERS, {"javax.crypto.Cipher"})):
+                return f"{package}.{name}"
+    return name
+
+
+def _is_static(method: JavaMethod) -> bool:
+    modifier = next((item for item in method.node.named_children if item.type == "modifiers"), None)
+    return modifier is not None and any(part.type == "static" for part in modifier.children)
+
+
 def _simple(declared: str | None) -> str:
     return (declared or "").split("<", 1)[0].strip().removesuffix("[]").rsplit(".", 1)[-1]
 
@@ -255,6 +317,7 @@ class _Review:
         self.steps = 0
         self.unresolved: set[str] = set()
         self.findings: dict[tuple, dict] = {}
+        self.expression_types = ExpressionTypes(flows.classes, self.resolve)
 
     # ----- sources -----
     def types(self, name: str, owner_type: str | None = None) -> frozenset[str]:
@@ -375,11 +438,16 @@ class _Review:
         if len(self.findings) >= _MAX_FLOWS and key not in self.findings:
             self.unresolved.add("finding_limit")
             return
+        created = key not in self.findings
         entry = self.findings.setdefault(key, {
             "source": {"field": trace.field, "file": trace.file, "line": trace.line, "types": sorted(trace.types)},
             "sink": {**sink, "file": frame.owner.file, "line": line, "function": f"{frame.owner.name}.{frame.method.name}"},
             "via": [{"file": file, "line": line_no, "handler": handler} for file, line_no, handler in trace.via]})
         entry["source"]["types"] = sorted(set(entry["source"]["types"]) | trace.types)
+        if created and trace.fragment:
+            entry["fragment"] = True             # only a part of the value reaches the sink
+        elif not trace.fragment:
+            entry.pop("fragment", None)          # the whole value reaches it too
 
     def invalidate_objects(self, frame: _Frame) -> None:
         # Object mutations are outside the value model. Do not carry stale claims across them.
@@ -397,6 +465,11 @@ class _Review:
         target = self.resolve(frame.owner, written)
         if target is None and _type_name(frame.owner, _simple(written)) in _RESPONSE_TYPES | {"ResponseEntity", "HttpEntity"}:
             return values[0]           # new ResponseEntity<>(body, headers, status): the body is the response
+        library = jdk.kind_of(self.library_type(frame.owner, written)) if target is None else None
+        if library in (jdk.STRING, jdk.BUILDER):
+            return self.rendered(self.merge(*values), "object_rendering_unresolved")   # new StringBuilder(email)
+        if library in (jdk.COLLECTION, jdk.MAP):
+            return self.merge(*values)                                                   # new ArrayList<>(emails)
         body = target.node.child_by_field_name("body") if target is not None and target.record_fields and target.node else None
         if body and len(target.record_fields) == len(values) and not any(
                 item.type == "constructor_declaration"
@@ -421,6 +494,331 @@ class _Review:
                 return True
             stack.extend(node.named_children)
         return False
+
+    # ----- library models (jdk_models) -----
+    def in_scan(self, owner: JavaClass, name: str) -> bool:
+        return self.expression_types.in_scan(owner, name)
+
+    def library_type(self, owner: JavaClass, written: str | None) -> str | None:
+        return self.expression_types.library_type(owner, written)
+
+    def rendered(self, value: _Value, reason: str) -> _Value:
+        """The values a text made of `value` shows: plain values, and map entries (a map renders its entries). An
+        object's own toString is not read: `reason`, and it is not followed."""
+        out = []
+        for trace in value:
+            if trace.path and not all(member.entry for member in trace.path):
+                self.unresolved.add(reason)
+            else:
+                out.append(replace(trace, path=()) if trace.path else trace)
+        return self.merge(tuple(out))
+
+    @staticmethod
+    def entry_values(value: _Value, key: str | None) -> _Value:
+        """map.get(key): entries under that literal key, and values put without one (None: every value)."""
+        out = []
+        for trace in value:
+            if trace.path and trace.path[0].entry:
+                if key is None or trace.path[0].name == key:
+                    out.append(replace(trace, path=trace.path[1:]))
+            else:
+                out.append(trace)
+        return tuple(out)
+
+    def add_to(self, receiver: Node | None, added: _Value, frame: _Frame) -> None:
+        """sb.append(x) / list.add(x) / map.put(k, v): the local variable at the root of the call chain holds them."""
+        node = receiver
+        while node is not None and node.type == "method_invocation" and _text(
+                node.child_by_field_name("name"), frame.owner.source) in jdk.BUILDER_ADD:
+            node = node.child_by_field_name("object")
+        if not added or node is not None and node.type == "object_creation_expression":
+            return                         # new StringBuilder().append(x)...: a temporary, its value is the chain's
+        name = _text(node, frame.owner.source) if node is not None and node.type == "identifier" else None
+        if name in frame.variables:
+            frame.variables[name] = self.merge(frame.variables[name], added)
+            if name not in frame.created:
+                # shortcut: a parameter or alias holds an object others see too; no alias tracking, partial instead
+                self.unresolved.add("object_mutation_unresolved")
+        else:
+            self.unresolved.add("object_mutation_unresolved")      # a field or an expression: not tracked
+
+    def type_of(self, node: Node | None, frame: _Frame, depth: int = 0) -> str | None:
+        """The declared type of an expression (expression_types), lambda parameters bound by this trace first."""
+        return self.expression_types.of(frame.owner, frame.method, node, frame.types, depth, frame.variables)
+
+    def class_method(self, target: JavaClass, name: str, arity: int) -> tuple[JavaClass, JavaMethod] | None:
+        return self.expression_types.class_method(target, name, arity)
+
+    @staticmethod
+    def getter_field(target: JavaClass, name: str) -> str | None:
+        return getter_field(target, name)
+
+    @staticmethod
+    def lambda_parameters(function: Node, source: bytes) -> list[str]:
+        return lambda_parameters(function, source)
+
+    def library_call(self, node: Node, name: str, receiver: Node | None, received: _Value, values: list[_Value],
+                     arguments: list[Node], frame: _Frame, depth: int) -> _Value | None:
+        """What a JDK call does with the values (jdk_models), or None when the receiver is not such a type or the
+        method is not modelled (the caller then treats it as a call it does not read)."""
+        if receiver is None or receiver.type == "this":
+            return None
+        owner, source = frame.owner, frame.owner.source
+        written = self.type_of(receiver, frame)
+        if written is None:
+            return None
+        flowing = self.merge(*values)
+        if written.startswith("static:"):
+            full = self.library_type(owner, written[7:])
+            if full is None:
+                return None
+            if (full, name) in jdk.STATIC_TEST or (full, name) in jdk.STATIC_CODERS:
+                return ()
+            if (full, name) in jdk.MAP_OF:
+                found = []
+                for index in range(0, len(arguments) - 1, 2):
+                    key = (_literal_strings(_text(arguments[index], source)) or [None])[0] \
+                        if arguments[index].type == "string_literal" else None
+                    if key is not None:
+                        found.extend(replace(trace, path=(_Member(key, entry=True), *trace.path)) for trace in values[index + 1])
+                    else:
+                        found.extend((*values[index], *values[index + 1]))
+                return self.merge(tuple(found))
+            if (full, name) in jdk.STATIC_KEEP:
+                if (full, name) in {("java.util.Objects", "toString"), ("java.util.Arrays", "toString")}:
+                    return self.rendered(flowing, "object_rendering_unresolved")
+                return flowing
+            return None
+        full = self.library_type(owner, written)
+        kind, element = jdk.kind_of(full), jdk.element_type(written)
+        if kind is None:
+            return None
+        if kind == jdk.STRING:
+            if name in jdk.STRING_FRAGMENT:
+                return self.rendered(self.merge(_fragments(received), flowing), "object_rendering_unresolved")
+            if name in jdk.STRING_KEEP:
+                return self.rendered(self.merge(received, flowing), "object_rendering_unresolved")
+            return () if name in jdk.STRING_TEST else None
+        if kind == jdk.BUILDER:
+            if name in jdk.BUILDER_ADD:
+                added = self.rendered(flowing, "object_rendering_unresolved")      # append(obj) is String.valueOf(obj)
+                self.add_to(receiver, added, frame)
+                return self.merge(received, added)
+            if name in jdk.BUILDER_FRAGMENT:
+                node_name = _text(receiver, source) if receiver is not None and receiver.type == "identifier" else None
+                if node_name in frame.variables:
+                    frame.variables[node_name] = _fragments(frame.variables[node_name])
+                if name == "replace" and len(values) == 3:          # replace(start, end, str) puts str in
+                    added = self.rendered(values[2], "object_rendering_unresolved")
+                    self.add_to(receiver, added, frame)
+                    return self.merge(_fragments(received), added)
+                return _fragments(received)
+            if name in jdk.BUILDER_KEEP:
+                return _fragments(received) if name in jdk.BUILDER_KEEP_FRAGMENT else received
+            return () if name in jdk.BUILDER_TEST else None
+        if kind == jdk.COLLECTION:
+            if name in jdk.COLLECTION_ADD:
+                self.add_to(receiver, flowing, frame)
+                return received if name == "set" else ()
+            if name in jdk.COLLECTION_KEEP:
+                return self.rendered(received, "object_rendering_unresolved") if name == "toString" else received
+            if name in {"forEach", "removeIf"} and arguments:
+                self.apply(arguments[0], received, element, frame, depth)
+                return ()
+            return () if name in jdk.COLLECTION_TEST else None
+        if kind == jdk.MAP:
+            pair = jdk.type_arguments(written)
+            if name in {"put", "putIfAbsent", "putFirst", "putLast"} and len(arguments) == 2:
+                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
+                    if arguments[0].type == "string_literal" else None
+                added = tuple(replace(trace, path=(_Member(key, entry=True), *trace.path)) for trace in values[1]) \
+                    if key is not None else self.merge(values[0], values[1])
+                self.add_to(receiver, added, frame)
+                return ()
+            if name in {"putAll", "merge"}:
+                self.add_to(receiver, flowing, frame)
+                return ()
+            if name in {"get", "getOrDefault", "remove"} and arguments:
+                key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
+                    if arguments[0].type == "string_literal" else None
+                return self.merge(self.entry_values(received, key), *values[1:])
+            if name in jdk.MAP_KEEP:
+                return self.rendered(received, "object_rendering_unresolved") if name == "toString" \
+                    else self.entry_values(received, None)
+            if name == "forEach" and arguments:
+                self.apply(arguments[0], self.entry_values(received, None), None, frame, depth,
+                           types=pair if len(pair) == 2 else ())
+                return ()
+            return () if name in jdk.MAP_TEST else None
+        if kind == jdk.ENTRY:
+            return received if name in jdk.ENTRY_KEEP else None
+        if kind == jdk.ITERATOR:
+            return received if name in jdk.ITERATOR_KEEP else () if name in jdk.ITERATOR_TEST else None
+        if kind == jdk.STREAM:
+            function = arguments[0] if arguments else None
+            if name in jdk.STREAM_SAME:
+                if function is not None and function.type in {"lambda_expression", "method_reference"}:
+                    self.apply(function, received, element, frame, depth)          # a predicate may log too
+                return received
+            if name in jdk.STREAM_MAP and function is not None:
+                return self.apply(function, received, element, frame, depth)
+            if name in jdk.STREAM_EACH and function is not None:
+                self.apply(function, received, element, frame, depth)
+                return ()
+            if name in jdk.STREAM_TEST:
+                if function is not None:
+                    self.apply(function, received, element, frame, depth)
+                return ()
+            if name == "collect":
+                return self.collect(function, received, element, frame, depth)
+            if name in jdk.STREAM_KEEP:
+                if name == "reduce" and arguments and arguments[-1].type in {"lambda_expression", "method_reference"}:
+                    return self.merge(received, self.apply(arguments[-1], received, element, frame, depth, arity=2))
+                return received
+            return None
+        if kind == jdk.OPTIONAL:
+            function = arguments[0] if arguments else None
+            if name in jdk.OPTIONAL_KEEP:
+                return self.merge(received, flowing)
+            if name in jdk.OPTIONAL_MAP and function is not None:
+                return self.apply(function, received, element, frame, depth)
+            if name in jdk.OPTIONAL_SAME and function is not None:
+                self.apply(function, received, element, frame, depth)
+                return received
+            if name in jdk.OPTIONAL_EACH:
+                results = [self.apply(item, received, element, frame, depth) for item in arguments]
+                return self.merge(received, *results) if name == "orElseGet" else ()
+            return () if name in jdk.OPTIONAL_TEST else None
+        if kind == jdk.B64_CODER:
+            if name == "withoutPadding":
+                return ()
+            return flowing if name in jdk.B64_KEEP else None              # Base64 is an encoding: the value is still there
+        return None
+
+    def collect(self, collector: Node | None, received: _Value, element: str | None, frame: _Frame, depth: int) -> _Value | None:
+        """stream.collect(Collectors.x(...)): the elements, or what the collector's functions give for them."""
+        if collector is None or collector.type != "method_invocation":
+            return None
+        source = frame.owner.source
+        name = _text(collector.child_by_field_name("name"), source)
+        holder = collector.child_by_field_name("object")
+        written = _text(holder, source) if holder is not None else ""
+        if holder is not None and self.library_type(frame.owner, written) != "java.util.stream.Collectors":
+            return None
+        if holder is None and "java.util.stream.Collectors" not in {
+                item for items in frame.owner.static_imports.values() for item in items} and not any(
+                item.startswith("java.util.stream.Collectors") for item in frame.owner.static_imports):
+            return None
+        functions = [item for item in invocation_arguments(collector) if item.type in {"lambda_expression", "method_reference"}]
+        if name == "joining":
+            return self.rendered(received, "object_rendering_unresolved")
+        results = [self.apply(item, received, element, frame, depth) for item in functions]
+        if name in {"toMap", "toUnmodifiableMap", "toConcurrentMap", "mapping", "flatMapping"} and results:
+            return self.merge(*results)
+        if name in {"groupingBy", "groupingByConcurrent", "partitioningBy", "toList", "toSet", "toUnmodifiableList",
+                    "toUnmodifiableSet", "toCollection", "filtering", "collectingAndThen", "counting", "minBy", "maxBy",
+                    "reducing"}:
+            return () if name == "counting" else self.merge(received, *results)
+        return None
+
+    def apply(self, function: Node | None, elements: _Value, element: str | None, frame: _Frame, depth: int,
+              *, types: tuple | list = (), arity: int = 1) -> _Value:
+        """Run a lambda or method reference on the elements (each parameter stands for them) and return its result."""
+        if function is None:
+            return ()
+        source = frame.owner.source
+        if function.type == "lambda_expression":
+            fork = frame.branch()
+            for index, item in enumerate(self.lambda_parameters(function, source)):
+                fork.variables[item] = tuple(trace.step(frame.owner, frame.method, function) for trace in elements)
+                known = types[index] if index < len(types) else element
+                if known:
+                    fork.types[item] = known
+            body = function.child_by_field_name("body")
+            if body is None:
+                return ()
+            result = self.statements(body, fork, depth)[0] if body.type == "block" else self.expression(body, fork, depth)
+            frame.objects_invalidated |= fork.objects_invalidated
+            for item in frame.variables:           # what the body added to an outer local (list.add inside forEach)
+                if item in fork.variables:
+                    frame.variables[item] = self.merge(frame.variables[item], fork.variables[item])
+            return result
+        if function.type == "method_reference":
+            return self.method_reference(function, elements, element, frame, depth, arity)
+        self.unresolved.add("call_target_unresolved")              # a function held in a variable: not read
+        return ()
+
+    def method_reference(self, function: Node, elements: _Value, element: str | None, frame: _Frame, depth: int,
+                         arity: int) -> _Value:
+        owner, method, source = frame.owner, frame.method, frame.owner.source
+        left = function.named_children[0] if function.named_children else None
+        name = _text(function, source).rsplit("::", 1)[-1].strip()
+        written = _text(left, source) if left is not None else ""
+        if left is not None and left.type == "this":
+            found = self.class_method(owner, name, arity)
+            if found is not None:
+                return self.invoke(*found, frame.receiver, [elements] * arity, frame, function, depth)
+        elif left is not None and (left.type in {"type_identifier", "scoped_type_identifier", "generic_type"}
+                                   or written[:1].isupper() and written not in frame.variables
+                                   and _receiver_type(owner, method, left, source) is None):
+            full = self.library_type(owner, written)
+            if full == "java.lang.String":
+                if name in jdk.STRING_KEEP or name == "valueOf":
+                    return self.rendered(elements, "object_rendering_unresolved")
+                if name in jdk.STRING_TEST:
+                    return ()
+            if full == "java.util.Objects":
+                if name in {"nonNull", "isNull", "hash", "hashCode", "equals"}:
+                    return ()
+                if name in {"toString", "requireNonNull"}:
+                    return self.rendered(elements, "object_rendering_unresolved") if name == "toString" else elements
+            target = self.resolve(owner, written) if full is None else None
+            if target is not None:
+                static = self.class_method(target, name, arity)
+                if static is not None and _is_static(static[1]):
+                    return self.invoke(*static, (), [elements] * arity, frame, function, depth)
+                instance = self.class_method(target, name, arity - 1)      # User::getEmail: the element is `this`
+                if instance is not None:
+                    return self.invoke(*instance, elements, [elements] * (arity - 1), frame, function, depth)
+                field_name = self.getter_field(target, name) if arity == 1 else None
+                if field_name is not None:
+                    return _member(elements, field_name)                  # Lombok getter / record accessor
+        elif left is not None:
+            if (self.logger(owner, method, left) and name in _LOG_METHODS) or (
+                    written in {"System.out", "System.err"} and name.startswith("print")):
+                for trace in self.rendered(elements, "log_object_rendering_unresolved"):
+                    self.record(trace, {"kind": "log", "call": name}, frame, function)
+                return ()
+            target = self.resolve(owner, self.type_of(left, frame) or "")
+            found = self.class_method(target, name, arity) if target is not None else None
+            if found is not None:
+                return self.invoke(*found, self.expression(left, frame, depth), [elements] * arity, frame, function, depth)
+        self.unresolved.add("call_target_unresolved")
+        return ()
+
+    def invoke(self, target: JavaClass, callee: JavaMethod, received: _Value, values: list[_Value], frame: _Frame,
+               node: Node, depth: int) -> _Value:
+        """Walk a method of the scan with these argument values (a method reference's target)."""
+        owner, method = frame.owner, frame.method
+        identity = (target.file, callee.node.start_byte)
+        if identity in self.stack or depth >= _MAX_CHAIN or self.flows.may_override(target, callee, self.module):
+            self.unresolved.add("call_target_unresolved")
+            return ()
+        body = callee.node.child_by_field_name("body")
+        if body is None or body.has_error:
+            self.unresolved.add("callee_parse_error")
+            return ()
+        parameters = {param[0]: tuple(trace.step(owner, method, node) for trace in value)
+                      for param, value in zip(callee.params, values)}
+        callee_frame = _Frame(target, callee, parameters, tuple(trace.step(owner, method, node) for trace in received))
+        self.stack.add(identity)
+        try:
+            result, _ = self.statements(body, callee_frame, depth + 1)
+        finally:
+            self.stack.remove(identity)
+        if callee_frame.objects_invalidated:
+            self.invalidate_objects(frame)
+        return result
 
     def accessor(self, owner: JavaClass, method: JavaMethod, receiver: Node | None, name: str) -> bool:
         """request.city() names a record component or field of the receiver's type: a read, not a change."""
@@ -450,6 +848,30 @@ class _Review:
         # Lombok @Slf4j and friends declare `log` without a field in the source
         return text == "log" and any(name in _LOMBOK_LOGS for name, _, _ in owner.annotations)
 
+    def one_way(self, owner: JavaClass, method: JavaMethod, receiver: Node | None, name: str) -> bool:
+        """md.digest(..) / mac.doFinal(..) / MessageDigest.getInstance("SHA-256").digest(..) on a JDK digest, MAC,
+        signature or key factory, or cipher.doFinal(..) on a cipher this method sets up to encrypt: the result is
+        not the personal value."""
+        while receiver is not None and receiver.type == "method_invocation":
+            receiver = receiver.child_by_field_name("object")    # MessageDigest.getInstance(..).digest(..)
+        if receiver is None:
+            return False
+        declared = _receiver_type(owner, method, receiver, owner.source) if receiver.type != "identifier" or \
+            _text(receiver, owner.source)[:1].islower() else _text(receiver, owner.source)
+        full = _full_type(owner, declared)
+        if full == "javax.crypto.Cipher":
+            # a cipher gives ciphertext only when this method sets *that* cipher up to encrypt (c.init(ENCRYPT_MODE..));
+            # decrypt gives the value back, and a cipher set up elsewhere (a field, another method) is not known
+            if receiver.type != "identifier" or _text(receiver, owner.source) not in {
+                    _text(item.child_by_field_name("name"), owner.source)
+                    for item in _walk(method.node) if item.type == "variable_declarator"}:
+                return False
+            name = re.escape(_text(receiver, owner.source))
+            modes = re.findall(rf"\b{name}\s*\.\s*init\s*\(\s*(?:(?:javax\.crypto\.)?Cipher\s*\.\s*)?(\w+)",
+                               _text(method.node, owner.source))
+            return bool(modes) and all(mode in {"ENCRYPT_MODE", "WRAP_MODE", "1", "3"} for mode in modes)
+        return full in _ONE_WAY_TYPES and name in _ONE_WAY_CALLS
+
     def call(self, node: Node, frame: _Frame, depth: int) -> _Value:
         owner, method = frame.owner, frame.method
         name = _text(node.child_by_field_name("name"), owner.source)
@@ -466,25 +888,32 @@ class _Review:
         if not received and not any(values):
             return ()
         flowing = self.merge(*values)
-        sink = self.flows.sinks.get((owner.file, node.start_point.row + 1))
+        sink = self.flows.sinks.get((owner.file, node.start_byte))   # this call node, not any call on its line
         if sink:                                  # a call the analyzer linked to a database or an outbound HTTP target
             for trace in flowing:
                 self.record(trace, {**sink, "call": name}, frame, node)
             return _stored(name, sink, values)
         if self.logger(owner, method, receiver) and (name in _LOG_METHODS or name.startswith("print")):
-            for trace in flowing:
-                if trace.path:
-                    self.unresolved.add("log_object_rendering_unresolved")
-                else:
-                    self.record(trace, {"kind": "log", "call": name}, frame, node)
+            for trace in self.rendered(flowing, "log_object_rendering_unresolved"):
+                self.record(trace, {"kind": "log", "call": name}, frame, node)
             return ()
         receiver_name = _text(receiver, owner.source)
         if (receiver is not None and receiver_name not in frame.variables
                 and _type_name(owner, receiver_name) in _RESPONSE_TYPES and name == "ok" and len(values) == 1):
             return values[0]
         if receiver_name == "String" and name in {"format", "valueOf", "join"} and "String" not in frame.variables:
-            return tuple(trace for trace in flowing if not trace.path)
+            return self.rendered(flowing, "object_rendering_unresolved")
         targets = self.flows.resolve(owner, method, node, self.module)
+        if not targets:
+            modelled = self.library_call(node, name, receiver, received, values, arguments, frame, depth)
+            if modelled is not None:
+                return modelled
+        if not targets and name == "getBytes" and received and not any(trace.path for trace in received):
+            if self.type_of(receiver, frame) not in {"String", "java.lang.String"}:
+                self.unresolved.add("call_target_unresolved")   # not shown to be String.getBytes: kept, not judged
+            return tuple(trace.step(owner, method, node) for trace in received)   # String.getBytes: the same characters
+        if not targets and self.one_way(owner, method, receiver, name):
+            return ()
         if (receiver is not None and receiver.type == "identifier" and len(values) == 1
                 and re.fullmatch(r"set[A-Z]\w*", name) and receiver_name in frame.variables
                 and all(_plain_setter(target, callee) for target, callee in targets)):
@@ -512,12 +941,19 @@ class _Review:
             for trace in flowing:
                 self.record(trace, {"kind": "database", "call": name, "guessed": True}, frame, node)
             return _stored(name, {"kind": "database"}, values)
-        if len(targets) != 1:
+        if not targets:
             self.unresolved.add("call_target_unresolved")
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
             return ()
-        target, callee = targets[0]
+        # several implementations / overloads the call may mean: each is walked and what any of them does counts
+        results = [self.walk_callee(target, callee, received, values, arguments, frame, node, depth)
+                   for target, callee in targets]
+        return self.merge(*results)
+
+    def walk_callee(self, target: JavaClass, callee: JavaMethod, received: _Value, values: list[_Value],
+                    arguments: list[Node], frame: _Frame, node: Node, depth: int) -> _Value:
+        owner, method = frame.owner, frame.method
         identity = (target.file, callee.node.start_byte)
         if identity in self.stack or depth >= _MAX_CHAIN or self.flows.may_override(target, callee, self.module):
             self.unresolved.add("call_target_unresolved")
@@ -587,6 +1023,7 @@ class _Review:
             name = _text(left, source)
             operator = _text(node.child_by_field_name("operator"), source)
             if left and left.type == "identifier" and name in frame.variables and operator == "=":
+                _created(frame, name, node.child_by_field_name("right"))
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
                 return frame.variables[name]
             self.unresolved.add("object_mutation_unresolved")
@@ -611,7 +1048,7 @@ class _Review:
                 frame.objects_invalidated |= fork.objects_invalidated
                 return ()
             right = self.expression(rhs, frame, depth)
-            return tuple(trace for trace in self.merge(left, right) if not trace.path) if operator == "+" else ()
+            return self.rendered(self.merge(left, right), "object_rendering_unresolved") if operator == "+" else ()
         if kind == "switch_expression":
             self.switch(node, frame, depth, None)
             arms = []
@@ -696,6 +1133,7 @@ class _Review:
                 for child in statement.named_children:
                     if child.type == "variable_declarator":
                         value = self.expression(child.child_by_field_name("value"), frame, depth)
+                        _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
             elif kind == "return_statement":
@@ -772,7 +1210,7 @@ class _Review:
 class PrivacyFlows:
     def __init__(self, classes: dict[tuple[str, str], JavaClass],
                  resolve: Callable[[JavaClass, JavaMethod, Node, str], list[tuple[JavaClass, JavaMethod]]],
-                 sinks: dict[tuple[str, int], dict], saved_rules: dict | None = None,
+                 sinks: dict[tuple[str, int], dict], saved_rules: dict | None = None,  # (file, call start byte)
                  reachable: Callable[[str], Collection[str]] | None = None):
         self.classes, self.resolve, self.sinks = classes, resolve, sinks
         self.reachable = reachable or (lambda module: {module})
@@ -782,6 +1220,8 @@ class PrivacyFlows:
         self.flows: list[dict] = []
         self.overrides: dict[tuple, bool] = {}
         self.resolver_types: set[bytes] | None = None
+        self.path_reasons: dict[str, tuple] = {}                 # module -> (reasons, aspects, exception handlers)
+        self.scoped_reasons: dict[tuple, set[str]] = {}          # (module, controller) -> reasons
 
     def resolved_argument(self, owner: JavaClass, declared: str) -> bool:
         """A handler argument Spring fills from the security context or a HandlerMethodArgumentResolver in the scan,
@@ -799,6 +1239,40 @@ class PrivacyFlows:
                 return True
             current = _resolve_class(self.classes, current, current.superclass)
         return False
+
+    def request_path(self, module: str, controller: JavaClass | None = None) -> set[str]:
+        """Reasons code that runs around a handler of the module is not followed: servlet / WebFlux filters, Spring's
+        request logging filter, handler interceptors and body advice (every handler), and the AspectJ aspects and
+        exception handlers whose scope takes `controller` (all of them when it is not known)."""
+        if module not in self.path_reasons:
+            reachable, found, aspects, handlers = self.reachable(module), set(), [], []
+            for clazz in self.classes.values():
+                if clazz.module not in reachable:
+                    continue
+                current, seen = clazz, set()
+                while current is not None and (current.file, current.line) not in seen and len(seen) < 6:
+                    seen.add((current.file, current.line))
+                    types = {_full_type(current, t) for t in [*current.interfaces, current.superclass] if t}
+                    found |= {reason for reason, known in _REQUEST_PATH_TYPES.items() if types & known}
+                    current = _resolve_class(self.classes, current, current.superclass) if current.superclass else None
+                if any(name == "Aspect" for name, _, _ in clazz.annotations):
+                    aspects.append(clazz)
+                if any(name == "ExceptionHandler" for methods in clazz.methods.values() for item in methods
+                       for name, _, _ in item.annotations):
+                    handlers.append(clazz)              # @ExceptionHandler (in @ControllerAdvice or a controller)
+                if any(_full_type(clazz, name.decode()) in _LOGGING_FILTERS for name in _LOGGING_FILTER_BEAN.findall(clazz.source)):
+                    found.add("request_logger_not_traced")
+            self.path_reasons[module] = found, aspects, handlers
+        found, aspects, handlers = self.path_reasons[module]
+        key = (module, controller.file, controller.line) if controller else (module,)
+        if key not in self.scoped_reasons:
+            scoped = set(found)
+            if any(controller is None or _aspect_scope(aspect, controller, self.classes) is not False for aspect in aspects):
+                scoped.add("aspect_not_traced")
+            if any(controller is None or _handler_scope(clazz, controller, self.classes) is not False for clazz in handlers):
+                scoped.add("exception_handler_not_traced")
+            self.scoped_reasons[key] = scoped
+        return self.scoped_reasons[key]
 
     def may_override(self, target: JavaClass, method: JavaMethod, module: str) -> bool:
         """A subclass in the scan may override the method the source call names: the callee is not known."""
@@ -867,6 +1341,7 @@ class PrivacyFlows:
                         review.unresolved.add("response_binding_unresolved")
                 except RecursionError:
                     review.unresolved.add("analysis_limit")
+            review.unresolved |= self.request_path(module, controller or owner)
         return {"status": "partial" if review.unresolved else "complete" if modeled else "not_analyzed",
                 "findings": list(review.findings.values()),
                 "unresolved": sorted(review.unresolved)}
@@ -877,3 +1352,168 @@ class PrivacyFlows:
                          "records, calls and return values to logs, API responses, databases and outbound HTTP calls in "
                          "source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
                 "flows": self.flows, "truncated": len(self.flows) >= _MAX_SCAN_FLOWS}
+
+
+# ---- where aspects and exception handlers apply (request_path) ------------------------------------------------------
+_ADVICE_ANNOTATIONS = {"ControllerAdvice", "RestControllerAdvice"}
+_ASPECT_ADVICE = {"Around", "Before", "After", "AfterReturning", "AfterThrowing"}
+_CONTROLLER_ANNOTATIONS = {"RestController", "Controller"}
+
+
+def _annotation_inner(raw: str) -> str:
+    return raw[raw.index("(") + 1:raw.rindex(")")] if "(" in raw and ")" in raw else ""
+
+
+def _supertypes(clazz: JavaClass, classes: dict) -> set[str]:
+    """Simple names of the class, its superclasses and the interfaces they implement (as far as the scan reads)."""
+    names, current, seen = set(), clazz, set()
+    while current is not None and (current.file, current.line) not in seen and len(seen) < 6:
+        seen.add((current.file, current.line))
+        names |= {current.name, *(_simple(item) for item in current.interfaces)}
+        if current.superclass:
+            names.add(_simple(current.superclass))
+        current = _resolve_class(classes, current, current.superclass) if current.superclass else None
+    return names
+
+
+def _in_package(clazz: JavaClass, package: str) -> bool:
+    return clazz.package == package or clazz.package.startswith(package + ".")
+
+
+def _advice_scope(advice: JavaClass, controller: JavaClass, classes: dict) -> bool | None:
+    """Does @ControllerAdvice / @RestControllerAdvice `advice` take `controller`? Its selectors (value / basePackages,
+    basePackageClasses, assignableTypes, annotations) are OR'ed, none = every controller. None: a selector not read."""
+    raw = next((raw for name, raw, _ in advice.annotations if name in _ADVICE_ANNOTATIONS), "")
+    inner = _annotation_inner(raw).strip()
+    if not inner:
+        return True
+    pairs = re.findall(r"(\w+)\s*=\s*(\{[^}]*\}|[^,]+)", inner) if re.match(r"\w+\s*=", inner) else [("value", inner)]
+    for key, value in pairs:
+        items = [item.strip() for item in value.strip().strip("{}").split(",") if item.strip()]
+        if key in ("value", "basePackages"):
+            if not all(re.fullmatch(r'"[\w.$]+"', item) for item in items):
+                return None
+            if any(_in_package(controller, item.strip('"')) for item in items):
+                return True
+        elif key in ("basePackageClasses", "assignableTypes", "annotations"):
+            if not all(re.fullmatch(r"[\w.$]+\.class", item) for item in items):
+                return None
+            names = [item.removesuffix(".class") for item in items]
+            if key == "annotations":
+                if {_simple(name) for name in names} & {name for name, _, _ in controller.annotations}:
+                    return True
+            elif key == "assignableTypes":
+                if {_simple(name) for name in names} & _supertypes(controller, classes):
+                    return True
+            else:
+                for name in names:
+                    target = _resolve_class(classes, advice, name)
+                    if target is None:
+                        return None
+                    if _in_package(controller, target.package):
+                        return True
+        else:
+            return None
+    return False
+
+
+def _handler_scope(clazz: JavaClass, controller: JavaClass, classes: dict) -> bool | None:
+    """@ExceptionHandler methods of `clazz` run for `controller`: a controller advice that takes it, or the controller
+    itself and the classes it extends (a handler in another controller is that controller's own)."""
+    if any(name in _ADVICE_ANNOTATIONS for name, _, _ in clazz.annotations):
+        return _advice_scope(clazz, controller, classes)
+    return clazz is controller or clazz.name in _supertypes(controller, classes)
+
+
+def _pointcut_text(raw: str) -> str | None:
+    """The pointcut expression of @Around("..") / @Before(pointcut = "..") / @Pointcut(".."), string literals joined
+    with +; None when it is not written as literals."""
+    inner = _annotation_inner(raw)
+    keyed = re.search(r"\b(?:pointcut|value)\s*=\s*", inner)
+    rest = inner[keyed.end():] if keyed else inner
+    literals = re.match(r'\s*((?:"(?:[^"\\]|\\.)*"\s*\+?\s*)+)', rest)
+    return "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', literals.group(1))) if literals else None
+
+
+def _full_name(clazz: JavaClass) -> str:
+    return ".".join(part for part in (clazz.package, clazz.qualified_name or clazz.name) if part)
+
+
+def _type_matches(pattern: str, clazz: JavaClass, classes: dict) -> bool:
+    """An AspectJ type pattern (com.x..*, com.x.web.*Controller, com.x.Base+) against a class of the scan."""
+    regex = re.compile(re.escape(pattern.rstrip("+")).replace(r"\.\.", "\\.(?:[\\w$]+\\.)*").replace(r"\*", "[\\w$]*"))
+    names = [_full_name(clazz)]
+    if pattern.endswith("+"):                    # the type and its subtypes
+        current, seen = clazz, set()
+        while current is not None and (current.file, current.line) not in seen and len(seen) < 6:
+            seen.add((current.file, current.line))
+            for item in [*current.interfaces, *([current.superclass] if current.superclass else [])]:
+                target = _resolve_class(classes, current, item)
+                names.append(_full_name(target) if target else _simple(item))
+            current = _resolve_class(classes, current, current.superclass) if current.superclass else None
+    if "." not in pattern:
+        names = [name.rsplit(".", 1)[-1] for name in names]
+    return any(regex.fullmatch(name or "") for name in names)
+
+
+def _pointcut_types(expression: str) -> list[str] | None:
+    """The type patterns of execution(..) / within(..) in a pointcut (args(..) does not limit the type); None when
+    it has anything else (!, bean(), this(), target(), @annotation(), @within() ...)."""
+    if "!" in expression:
+        return None
+    patterns, position = [], 0
+    while found := re.compile(r"(@?[\w$]+)\s*\(").search(expression, position):
+        depth, end = 0, None
+        for index in range(found.end() - 1, len(expression)):
+            depth += {"(": 1, ")": -1}.get(expression[index], 0)
+            if depth == 0:
+                end = index
+                break
+        if end is None:
+            return None
+        designator, body = found.group(1), expression[found.end():end]
+        position = end + 1
+        if designator == "args":
+            continue
+        if designator not in ("execution", "within") or "@" in body:
+            return None
+        if designator == "within":
+            patterns.append(body.strip())
+        else:
+            head = body.split("(", 1)[0].split()
+            patterns.append(head[-1].rsplit(".", 1)[0] if head and "." in head[-1] else "*")
+    return patterns
+
+
+def _aspect_scope(aspect: JavaClass, controller: JavaClass, classes: dict) -> bool | None:
+    """Does @Aspect `aspect` run on this controller's requests? Its advice pointcuts are read through the named
+    @Pointcut methods of the aspect. A type pattern that takes a class which is not a controller may wrap code a
+    handler calls: it applies to every API (shortcut: following the controller's calls would narrow it).
+    None: a pointcut not read."""
+    named, patterns = {}, []
+    advices = []
+    for methods in aspect.methods.values():
+        for method in methods:
+            for name, raw, _ in method.annotations:
+                if name == "Pointcut":
+                    named[method.name] = _pointcut_text(raw)
+                elif name in _ASPECT_ADVICE:
+                    advices.append(_pointcut_text(raw))
+    reference = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\(\s*\)")
+    for expression in advices:
+        for _ in range(5):                       # named pointcuts written in terms of each other
+            if expression is None or not reference.search(expression):
+                break
+            if any(named.get(name) is None for name in reference.findall(expression)):
+                return None
+            expression = reference.sub(lambda match: f"({named[match.group(1)]})", expression)
+        found = _pointcut_types(expression) if expression is not None and not reference.search(expression) else None
+        if found is None:
+            return None
+        patterns += found
+    if not advices:
+        return None                              # advice declared elsewhere (a superclass, XML): not read
+    if not patterns or any(_type_matches(pattern, controller, classes) for pattern in patterns):
+        return True
+    return any(_type_matches(pattern, clazz, classes) for pattern in patterns for clazz in classes.values()
+               if not {name for name, _, _ in clazz.annotations} & _CONTROLLER_ANNOTATIONS)

@@ -139,6 +139,15 @@
         "profile": "<string>",             // 선택: 설정 프로필 (예: dev, prod)
         "route_id": "<string>",            // 선택: Gateway 설정의 route id
         "raw_rewrite": "<string>",         // 선택: 해석하지 못한 RewritePath 원문
+        "conditions": ["<string>"],        // 선택: 경로·메서드·호스트 말고 요청을 가르는 조건(header, remoteaddr, cookie,
+                                            //   query 등). 해석하지 않는다. 이 조건이 있는 규칙은 외부 접근 근거가 되지 않는다.
+                                            //   읽는 곳: SCG predicate, nginx allow/deny, Kong ip-restriction·request-termination
+                                            //   플러그인(전역·서비스·라우트)과 route headers, Ingress 주소 제한 annotation
+                                            //   (nginx·haproxy·ALB, snippet의 allow/deny), canary-by-header/cookie,
+                                            //   konghq.com/plugins, global 라벨 KongClusterPlugin(Kong Ingress 전체),
+                                            //   Traefik middleware, HTTPRoute headers/queryParams.
+                                            //   annotation이 가리키는 플러그인·middleware를 스캔에서 못 찾으면
+                                            //   kong-plugin / traefik-middleware로 남긴다(무엇을 하는지 모름).
         "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경
@@ -175,8 +184,16 @@
         // null: 커스텀·공통 필터 등 때문에 판단하지 못함
         //
         // 캐시 필터만 보고 false로 판정하지 않음
+        // 11-30 Spring Cloud Gateway: route filters와 default-filters가 모두 본문을 바꾸지 않는 내장 필터
+        //   (StripPrefix, SetPath, RewritePath, 헤더·상태·Retry·RateLimiter 등)이면 true, ModifyRequestBody·
+        //   ModifyResponseBody·JsonToGrpc·RemoveJsonAttributesResponseBody가 있으면 false, 그 밖의 필터(자체 필터)가 있으면 null
         // 해석하지 않은 필터를 true로 판정하지 않음
         // null이어도 서비스 연결은 유지하고 필드 전달 판단만 보류
+
+        "edge": "<boolean>"
+        // 선택(11-30): 아무 라우트도 넘겨주지 않는 게이트웨이(요청이 들어오는 입구)의 규칙에만 씀
+        // true/false: 그 게이트웨이가 외부에서 닿는지. API exposure와 같은 판정(선언 역할, compose·K8s 공개, 호스트·TLS·443)
+        // 없음: 판단하지 못함. 매퍼는 입구를 외부 도달로 보지 않음(코드 스캔보다 노출을 크게 말하지 않음)
       },
 
       "database": {                         // kind=database_access일 때 필수

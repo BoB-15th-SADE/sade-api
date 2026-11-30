@@ -55,10 +55,30 @@ def ignored(declaration, rel):
 
 
 # ---------- rule matching ----------
-def matches(rule, method, path):
-    match = rule.get('match') or {}
-    if match.get('methods') and method not in match['methods']:
+ANY = None          # a method set that is not narrowed: every method
+WAYS = 20           # ways in read per operation
+
+
+def narrow(methods, rule):
+    """The methods a request can still have after passing `rule`: ANY, or a frozenset (empty = none passes).
+    '*' in a rule, or no methods at all, does not narrow."""
+    own = [str(m).upper() for m in (rule.get('match') or {}).get('methods') or []]
+    if not own or '*' in own:
+        return methods
+    own = frozenset(own)
+    return own if methods is ANY else methods & own
+
+
+def method_set(method):
+    """An operation's method as a method set: '*' or no method is ANY (never one method picked for it)."""
+    return ANY if method in (None, '', '*') else frozenset({str(method).upper()})
+
+
+def matches(rule, methods, path):
+    """Does `rule` take a request at `path` with one of `methods` (ANY = any method)?"""
+    if narrow(methods, rule) == frozenset():
         return False
+    match = rule.get('match') or {}
     for answered in rule.get('shadowed') or ():
         # a longer location of the same server answers it itself (nginx return 404 / try_files): never forwarded here
         if path == answered.get('exact') or ('prefix' in answered and path.startswith(answered['prefix'])):
@@ -134,15 +154,24 @@ def observation_level(kind):
 RANK = ['REACHES_CODE', 'NO_MATCHING_OPERATION', 'TARGET_NOT_IN_SCAN', 'NO_FORWARD_RULE', 'TARGET_UNKNOWN', 'LOOP', 'TOO_MANY_HOPS']
 
 
+def hop_limit_reached(rules_walked):
+    """One limit for both directions: a chain holds at most MAX_HOPS gateway rules. Walking on from a chain that
+    already holds MAX_HOPS rules is cut (TOO_MANY_HOPS), never read as the end of the chain."""
+    return rules_walked >= MAX_HOPS
+
+
 def connectivity(rules, operations, aliases):
-    """Per rule, what its forwarded request reaches, following gateway hops (at most MAX_HOPS). A prefix rule also
-    reaches what sits under its forwarded prefix; of several branches the best outcome is reported:
+    """Per rule, what its forwarded request reaches, following gateway hops (at most MAX_HOPS rules in a chain).
+    The request keeps the methods every rule on the way lets through: a rule that takes none of them is not a
+    branch, and only an operation with one of them is reached. A prefix rule also reaches what sits under its
+    forwarded prefix; of several branches the best outcome is reported:
        REACHES_CODE           a scanned service with an operation at (or under) the forwarded path
-       NO_MATCHING_OPERATION  a scanned service, but none of its operations sits there
+       NO_MATCHING_OPERATION  a scanned service, but none of its operations sits there with a method that gets through
        TARGET_NOT_IN_SCAN     a service not in this scan (other repository or third party)
-       NO_FORWARD_RULE        another gateway in this scan, but none of its rules takes the forwarded path
+       NO_FORWARD_RULE        another gateway in this scan, but none of its rules takes the forwarded request
        TARGET_UNKNOWN         the configuration does not name the target, or the rewrite cannot be applied
-       LOOP / TOO_MANY_HOPS   the hops do not end"""
+       LOOP                   the next rule is already on the chain
+       TOO_MANY_HOPS          the chain already holds MAX_HOPS rules and goes on: cut, its end is unknown"""
     services = services_of(operations, aliases)
     by_gateway = {}
     for i, r in enumerate(rules):
@@ -150,44 +179,52 @@ def connectivity(rules, operations, aliases):
 
     memo = {}
 
-    def follow(i, path, prefix, seen):
-        if (i, path, prefix) not in memo:
-            memo[(i, path, prefix)] = walk(i, path, prefix, seen)
-        return memo[(i, path, prefix)]
+    def follow(i, path, prefix, methods, seen):
+        """-> ((status, hops, forwarded path), cut)."""
+        key = (i, path, prefix, methods)
+        if key in memo: return memo[key], False
+        result, cut = walk(i, path, prefix, methods, seen)
+        # a LOOP / TOO_MANY_HOPS below depends on the rules walked before; only an outcome that cannot change is kept
+        if not cut or result[0] == 'REACHES_CODE': memo[key] = result
+        return result, cut
 
-    def walk(i, path, prefix, seen):
+    def walk(i, path, prefix, methods, seen):
+        """-> ((status, hops, forwarded path), cut: some branch below was LOOP / TOO_MANY_HOPS)."""
         rule = rules[i]
+        methods = narrow(methods, rule)
         path = rewrite(rule, path)
         target = rule.get('target_service')
-        if target is None or path is None: return 'TARGET_UNKNOWN', [], path
+        if target is None or path is None: return ('TARGET_UNKNOWN', [], path), False
         key = str(target).lower()
         if key not in by_gateway:
             label = services.get(key)
-            if not label: return 'TARGET_NOT_IN_SCAN', [target], path
-            reached = any(o.get('service') == label and template_covers(o['path'], path, prefix) for o in operations)
-            return ('REACHES_CODE' if reached else 'NO_MATCHING_OPERATION'), [target], path
-        if len(seen) >= MAX_HOPS: return 'TOO_MANY_HOPS', [target], path
-        method = ((rule.get('match') or {}).get('methods') or ['GET'])[0]
+            if not label: return ('TARGET_NOT_IN_SCAN', [target], path), False
+            reached = any(o.get('service') == label and template_covers(o['path'], path, prefix)
+                          and (methods is ANY or method_set(o.get('method')) is ANY or method_set(o.get('method')) <= methods)
+                          for o in operations)
+            return ('REACHES_CODE' if reached else 'NO_MATCHING_OPERATION', [target], path), False
         branches = []
         for j in by_gateway[key]:
             below = sample(rules[j])
-            if matches(rules[j], method, path):
+            if matches(rules[j], methods, path):
                 branches.append((j, path))
-            elif prefix and below.startswith(path.rstrip('/') + '/') and matches(rules[j], method, below):
+            elif prefix and below.startswith(path.rstrip('/') + '/') and matches(rules[j], methods, below):
                 branches.append((j, below))          # a deeper path under the forwarded prefix
-        if not branches: return 'NO_FORWARD_RULE', [target], path
-        best = None
+        if not branches: return ('NO_FORWARD_RULE', [target], path), False
+        if hop_limit_reached(len(seen)): return ('TOO_MANY_HOPS', [target], path), True
+        best, cut = None, False
         for j, p in branches:
             if j in seen:
-                result = ('LOOP', [], p)
+                result, below_cut = ('LOOP', [], p), True
             else:
-                result = follow(j, p, prefix and 'exact' not in (rules[j].get('match') or {}), seen | {j})
+                result, below_cut = follow(j, p, prefix and 'exact' not in (rules[j].get('match') or {}), methods, seen | {j})
+            cut = cut or below_cut
             if best is None or RANK.index(result[0]) < RANK.index(best[0]): best = result
-        return best[0], [target] + best[1], best[2]
+        return (best[0], [target] + best[1], best[2]), cut
 
     out = []
     for i, rule in enumerate(rules):
-        status, hops, forwarded = follow(i, sample(rule), 'exact' not in (rule.get('match') or {}), {i})
+        (status, hops, forwarded), _ = follow(i, sample(rule), 'exact' not in (rule.get('match') or {}), ANY, {i})
         level = observation_level((rule.get('evidence') or [{}])[0].get('kind', ''))
         out.append({'rule': i, 'from_service': rule['from_service'], 'path': sample(rule), 'status': status,
                     'hops': [rule['from_service']] + hops, 'forwarded_path': forwarded,
@@ -292,30 +329,78 @@ def exposure(route_map, operations):
     for i, r in enumerate(rules):
         if r.get('target_service'): into.setdefault(name(r['target_service']), []).append(i)
 
-    def back(target, method, path, chain, depth):
-        """Return the outside path and exact rule indices, in entry-to-service order."""
-        found = []
+    def takers(target, methods, path):
+        """Rules that hand a request to `target` at `path`: [(rule, path at its gateway, methods after it)]."""
+        out = []
         for i in into.get(name(target), []):
             r = rules[i]
             outside = unrewrite(r, path)
-            if outside is None or i in chain or not matches(r, method, re.sub(r'\{[^}]+\}', 'x', outside)): continue
-            upstream = depth < MAX_HOPS and bool(into.get(name(r['from_service'])))
-            deeper = back(r['from_service'], method, outside, chain + [i], depth + 1) if upstream else []
-            found += deeper or [(outside, [i, *reversed(chain)])]
-        return found
+            if outside is None: continue
+            after = narrow(methods, r)
+            if after == frozenset() or not matches(r, methods, re.sub(r'\{[^}]+\}', 'x', outside)): continue
+            out.append((i, outside, after))
+        return out
+
+    memo = {}
+
+    def back(target, methods, path, chain):
+        """Ways a request reaches `target` at `path`, walked with the same limit as connectivity:
+        ([(outside path, rules from the one next to `target` to the entry rule, methods)], {cut: 'LOOP' | 'TOO_MANY_HOPS'
+        | 'TOO_MANY_WAYS'}, the rules whose place on the chain the walk looked at). At most WAYS ways are read."""
+        key = (name(target), methods, path, len(chain))
+        if key in memo and not memo[key][2] & set(chain):
+            # the same walk from here: no rule it decided on is on this chain, so only the chain before it differs
+            found, cut, seen = memo[key]
+            return [(outside, chain + rest, after) for outside, rest, after in found], cut, seen
+        found, cut, seen = [], set(), set()
+        for i, outside, after in takers(target, methods, path):
+            seen.add(i)
+            if len(found) >= WAYS:
+                cut.add('TOO_MANY_WAYS')
+                break
+            if i in chain:
+                cut.add('LOOP')
+                continue
+            here = chain + [i]
+            upstream = takers(rules[i]['from_service'], after, outside)
+            seen.update(k for k, _, _ in upstream)
+            if upstream and all(k in here for k, _, _ in upstream):
+                # every rule that hands it to this rule's gateway is already on the chain: this rule only closes a
+                # loop; the request enters at the rule before it, not here
+                cut.add('LOOP')
+                continue
+            if upstream and hop_limit_reached(len(here)):
+                cut.add('TOO_MANY_HOPS')         # the chain goes on past the limit: where it starts is not known
+                continue
+            deeper, deeper_cut, deeper_seen = (back(rules[i]['from_service'], after, outside, here) if upstream
+                                               else ([], set(), set()))
+            cut |= deeper_cut
+            seen |= deeper_seen
+            if deeper:
+                room = WAYS - len(found)
+                if len(deeper) > room:
+                    cut.add('TOO_MANY_WAYS')
+                found += deeper[:room]
+            elif 'TOO_MANY_HOPS' not in deeper_cut:
+                found.append((outside, here, after))     # no rule further up takes it (or each one only loops): it enters here
+        if not seen & set(chain):
+            memo[key] = ([(outside, walked[len(chain):], after) for outside, walked, after in found], cut, seen)
+        return found, cut, seen
 
     out = {}
     for op in operations:
         if not op.get('id') or not op.get('path') or not op.get('service'): continue
-        method = op.get('method') if op.get('method') not in (None, '*') else 'GET'
         urls = []
-        for outside, indices in back(op['service'], method, op['path'], [], 0)[:20]:
-            r = rules[indices[0]]
+        own = method_set(op.get('method'))
+        ways, cut, _ = back(op['service'], own, op['path'], [])
+        for outside, walked, methods in ways:
+            i, last = walked[-1], walked[0]
+            chain = [rules[k]['from_service'] for k in reversed(walked)]
+            r = rules[i]
             e = r['evidence'][0]
-            hop = rules[indices[-1]]['evidence'][0]
-            chain = [rules[j]['from_service'] for j in indices]
+            hop = rules[last]['evidence'][0]        # the rule that hands the request to the service
             edge, why = edge_of(r['from_service'], r, gateways, entries)
-            for j in indices[1:]:
+            for j in reversed(walked[:-1]):          # every rule after the entry, in request order
                 next_rule = rules[j]
                 evidence = next_rule['evidence'][0]
                 if ((e.get('env') and evidence.get('env') and e['env'] != evidence['env'])
@@ -323,12 +408,18 @@ def exposure(route_map, operations):
                             or evidence.get('host_unresolved') or next_rule.get('target_confirmed') is False))):
                     edge, why = None, 'downstream forwarding conditions unverified'
                     break
+            # conditions the reader does not model (Header, RemoteAddr, Cookie, Query, ...) decide who gets through:
+            # such a way in is never the basis for "reachable from outside"
+            conditions = sorted({c for k in walked for c in rules[k].get('conditions') or ()})
             host = e.get('host') or e.get('host_pattern')
             scheme = 'https' if e.get('tls') else 'http'
             urls.append({'url': (f'{scheme}://{host}' if host else '') + outside, 'path': outside, 'host': host,
                          'gateways': chain, 'edge': edge, 'basis': why, 'env': e.get('env'), 'stage': e.get('stage'),
                          'observation_level': observation_level(e.get('kind', '')),
                          'evidence': {'file': e['file'], 'line': e['line']},
+                         # an operation for every method ('*') reached only through rules that take some of them
+                         **({'methods': sorted(methods)} if own is ANY and methods is not ANY else {}),
+                         **({'conditions': conditions} if conditions else {}),
                          'forward': {'env': hop.get('env'), **({'upstream': hop['upstream']} if hop.get('upstream') else {}),
                                      'evidence': {'file': hop['file'], 'line': hop['line']}}})
         basis = {'compose': 'ports published on the host by docker compose', 'kubernetes-service': 'Kubernetes Service type',
@@ -340,10 +431,19 @@ def exposure(route_map, operations):
         declared_internal = any(d['kind'] == 'declared' and d['exposure'] == 'internal' for d in direct)
         reason = None
         dev_public = [d for d in direct if d['exposure'] == 'public' and d.get('env') in DEV]
-        if any(u['edge'] for u in urls) or any(d['exposure'] == 'public' and d.get('env') not in DEV for d in direct):
+        conditioned = sorted({c for u in urls if u['edge'] and u.get('conditions') for c in u['conditions']})
+        if any(u['edge'] and not u.get('conditions') for u in urls) or \
+                any(d['exposure'] == 'public' and d.get('env') not in DEV for d in direct):
             status = 'EXPOSED'
+        elif conditioned:
+            status, reason = 'UNKNOWN', ('reached from outside only through gateway rules that also require conditions '
+                                         'not read (' + ', '.join(conditioned) + ')')
         elif dev_public:
             status, reason = 'UNKNOWN', f'published only in development configuration ({dev_public[0]["evidence"]["file"]})'
+        elif cut:
+            status, reason = 'UNKNOWN', ('a gateway chain to it is longer than ' + str(MAX_HOPS) + ' rules: where it starts is not known'
+                                         if 'TOO_MANY_HOPS' in cut else f'more than {WAYS} ways in: not all were read'
+                                         if 'TOO_MANY_WAYS' in cut else 'a gateway chain to it loops back to a rule already on it')
         elif declared_internal or (urls and all(u['edge'] is False for u in urls)):
             status = 'INTERNAL_ONLY'
         else:
@@ -351,6 +451,6 @@ def exposure(route_map, operations):
             status = 'UNKNOWN'
             reason = ('no port published and no gateway rule to it was read' if direct and not urls else
                       'reached only through gateways not shown to be reachable from outside' if urls else None)
-        if urls or direct or status != 'UNKNOWN':
+        if urls or direct or cut or status != 'UNKNOWN':
             out[op['id']] = {'status': status, 'urls': urls, 'direct': direct, **({'reason': reason} if reason else {})}
     return out

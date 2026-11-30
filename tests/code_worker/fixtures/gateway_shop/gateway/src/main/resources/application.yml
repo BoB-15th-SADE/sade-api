@@ -1,0 +1,17 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: gateway
+  cloud:
+    gateway:
+      routes:
+        - id: orders
+          uri: lb://order-service
+          predicates: [Path=/orders/**]
+        - id: members
+          uri: lb://member-service
+          predicates: [Path=/members/**, "Header=X-Internal, true"]
+        - id: ops
+          uri: lb://order-service
+          predicates: [Path=/ops/**]

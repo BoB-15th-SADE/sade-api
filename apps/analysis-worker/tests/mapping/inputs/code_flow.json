@@ -17,12 +17,12 @@
     {
       "from": "svc_gateway", "to": "svc_order", "kind": "route", "resolution": "resolved", "basis": "route_rule",
       "evidence": [ { "file": "gateway/application.yml", "line": 10 } ],
-      "route": { "match": { "kind": "segment_prefix", "path": "/shop", "methods": ["*"], "host": "*.shop.example.com" }, "rewrite": { "kind": "identity" }, "payload_passthrough": true }
+      "route": { "match": { "kind": "segment_prefix", "path": "/shop", "methods": ["*"], "host": "*.shop.example.com" }, "rewrite": { "kind": "identity" }, "payload_passthrough": true, "edge": true }
     },
     {
       "from": "svc_gateway", "to": "svc_payment", "kind": "route", "resolution": "resolved", "basis": "route_rule",
       "evidence": [ { "file": "gateway/application.yml", "line": 20 } ],
-      "route": { "match": { "kind": "prefix", "path": "/pay/", "methods": null, "host": "pay.example.com" }, "rewrite": { "kind": "replace_prefix", "from": "/pay", "to": "" }, "payload_passthrough": null }
+      "route": { "match": { "kind": "prefix", "path": "/pay/", "methods": null, "host": "pay.example.com" }, "rewrite": { "kind": "replace_prefix", "from": "/pay", "to": "" }, "payload_passthrough": null, "edge": true }
     },
     {
       "from": "svc_order", "to": "http_user", "kind": "http_call", "resolution": "resolved", "basis": "configured_address",

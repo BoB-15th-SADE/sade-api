@@ -1,5 +1,5 @@
 timestamp;service;direction;destination;port;method;path;status;request_id
 2026-11-07T10:00:02+09:00;order;OUTBOUND;payment;8080;POST;/payments;200;req-0002
-2026-11-07T10:00:02+09:00;order;OUTBOUND;api.tosspayments.com;443;POST;/v1/payments/confirm;200;req-0002
+2026-11-07T10:00:02+09:00;order;OUTBOUND;api.payments.example.com;443;POST;/v1/payments/confirm;200;req-0002
 2026-11-07T10:00:02+09:00;order;OUTBOUND;cart;8080;GET;/cart/items/77;200;req-0002
 2026-11-07T10:00:02+09:00;order;OUTBOUND;orders-db;5432;;;;req-0002

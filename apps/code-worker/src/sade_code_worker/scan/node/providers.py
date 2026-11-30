@@ -5,8 +5,10 @@
   providers: [{ provide: UserRepository, useExisting: OtherRepository }]          -> OtherRepository
   no provider entry, the declared class is abstract, and exactly one class in the scan extends it -> that class
   (like Spring choosing the one implementation of an interface).
-useFactory / useValue and string tokens are not followed: the call stays CALL_TARGET_UNRESOLVED. Several candidate
-classes (one per persistence driver, chosen by configuration) give CALL_TARGET_AMBIGUOUS: never a guess.
+  providers: [{ provide: UserRepository, useFactory: () => cond ? new A() : new B() }] -> A and B
+  providers: [{ provide: UserRepository, useValue: new A() }]                     -> A
+A factory or value that is not such a `new` (or string tokens) is not followed: CALL_TARGET_UNRESOLVED. Several
+candidate classes (one per persistence driver, chosen by configuration) are all followed: CALL_TARGET_SEVERAL.
 """
 
 from collections import defaultdict
@@ -131,18 +133,58 @@ class Providers:
             token = self.ev.deref(self.ev.obj_get(item, "provide"))
             if not isinstance(token, ClassV):
                 continue
-            implementation = None
+            implementations = []
             for key in ("useClass", "useExisting"):
                 if key in item.props:
-                    implementation = self.ev.deref(self.ev.obj_get(item, key))
+                    implementations = [self.ev.deref(self.ev.obj_get(item, key))]
+            if "useFactory" in item.props:
+                implementations = self._factory_classes(self.ev.deref(self.ev.obj_get(item, "useFactory")))
+            elif "useValue" in item.props:
+                value = self.ev.deref(self.ev.obj_get(item, "useValue"))
+                implementations = [value.cls if isinstance(value, InstV) else None]
             entry = self._map.setdefault(_key(token), [])
-            if isinstance(implementation, ClassV):
-                self.owners[_key(implementation)].add(owner)
-                if all(_key(existing) != _key(implementation) for existing in entry if existing is not None):
-                    entry.append(implementation)
+            for implementation in implementations or [None]:
+                if isinstance(implementation, ClassV):
+                    self.owners[_key(implementation)].add(owner)
+                    if all(_key(existing) != _key(implementation) for existing in entry if existing is not None):
+                        entry.append(implementation)
+                else:
+                    entry.append(None)          # an object the code builds in a way not read: not known
+                module.bindings.setdefault(_key(token), []).append(
+                    implementation if isinstance(implementation, ClassV) else None)
+
+    def _factory_classes(self, factory) -> list:
+        """useFactory: () => cond ? new A() : new B(): the classes its return expressions construct (None for a
+        return that is not `new SourceClass(..)` or such an instance).
+        shortcut: returns read as written (ternary, await, parentheses), not through helper calls; follow them when needed."""
+        if not isinstance(factory, FuncV) or factory.node is None:
+            return [None]
+        body = factory.node.child_by_field_name("body")
+        returned, stack = [], [body] if body is not None else []
+        if body is not None and body.type != "statement_block":
+            returned, stack = [body], []
+        while stack:
+            node = stack.pop()
+            if node.type == "return_statement":
+                returned.extend(child for child in node.named_children if child.type != "comment")
+            elif node.type not in ("arrow_function", "function_expression", "function_declaration", "method_definition") \
+                    or node is body:
+                stack.extend(node.named_children)
+        found = []
+        while returned:
+            node = returned.pop()
+            if node.type in ("parenthesized_expression", "await_expression"):
+                returned.extend(node.named_children)
+            elif node.type == "ternary_expression":
+                returned.extend(node.child_by_field_name(side) for side in ("consequence", "alternative")
+                                if node.child_by_field_name(side) is not None)
             else:
-                entry.append(None)              # useFactory / useValue: an object the code builds at runtime
-            module.bindings.setdefault(_key(token), []).append(implementation if isinstance(implementation, ClassV) else None)
+                try:
+                    value = self.ev.deref(self.ev.ev(node, Ctx(factory.file, factory.env, factory.this)))
+                except Exception:
+                    value = None
+                found.append(value.cls if isinstance(value, InstV) and isinstance(value.cls, ClassV) else None)
+        return found or [None]
 
     def _visible(self, module_key, token, seen, exported=False, conditional=False):
         if module_key in seen or module_key not in self.modules:

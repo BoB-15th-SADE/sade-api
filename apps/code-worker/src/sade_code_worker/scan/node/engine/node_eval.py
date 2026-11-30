@@ -313,6 +313,7 @@ class Evaluator:
         self.dynamic_requires = []
         self.class_assign_cache = {}
         self.budget_hit = False
+        self.exceeded = {}            # code-worker: 'steps' | 'deadline' -> times a BudgetExceeded was raised
         self.call_sites = []          # files of the active call sites (innermost last)
         self.listings = []            # fs.readdirSync folders listed statically (route auto-loading)
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
@@ -362,6 +363,17 @@ class Evaluator:
                         self.collect_entry_export(rel)
                     except BudgetExceeded:
                         self.budget_hit = True
+            # A Nest package whose entry starts its applications in other processes (fork / worker threads of a
+            # computed path) leaves no NestFactory.create on the startup path: each file that creates one is its
+            # own entry, read the same way.
+            found = {self.ix.package_of(app.site) for app in self.nest_apps}
+            for rel in sorted(self.ix.files):
+                if self.budget_hit:
+                    break
+                pkg = self.ix.package_of(rel)
+                if (pkg in self.startup_packages and pkg not in found and rel not in self.startup_entries
+                        and b'NestFactory.create' in self.ix.files[rel].src):
+                    self.run_module(rel)
             self.from_entry = False
             self.entry_directory = None
         for rel in sorted(self.ix.files):
@@ -427,8 +439,12 @@ class Evaluator:
 
     def tick(self):
         self.steps += 1
-        if self.steps > self.max_steps: raise BudgetExceeded()
-        if self.deadline is not None and self.steps % 2000 == 0 and time.monotonic() > self.deadline: raise BudgetExceeded()
+        if self.steps > self.max_steps:
+            self.exceeded['steps'] = self.exceeded.get('steps', 0) + 1    # a caller may swallow it: kept for an issue
+            raise BudgetExceeded()
+        if self.deadline is not None and self.steps % 2000 == 0 and time.monotonic() > self.deadline:
+            self.exceeded['deadline'] = self.exceeded.get('deadline', 0) + 1
+            raise BudgetExceeded()
 
     def top_ctx(self, f):
         return Ctx(f, {})
@@ -834,10 +850,23 @@ class Evaluator:
         f = b.file
         if b.kind in ('param', 'loop', 'catch'):
             key = (f.rel, b.node.id, name)
-            if key in ctx.env: return ctx.env[key]
-            if b.kind == 'param' and b.default is not None:
+            given = ctx.env.get(key)
+            # an argument bound by the call: its value, unless it says nothing (unknown, or undefined / null) and the
+            # parameter's TS type can say more below
+            if key in ctx.env and not (b.kind == 'param' and not b.path and (
+                    isinstance(given, Unknown) or isinstance(given, Const) and given.value is None)):
+                return given
+            if key not in ctx.env and b.kind == 'param' and b.default is not None:
                 return self.ev(b.default, Ctx(f, ctx.env, ctx.this, ctx.depth))
-            return Unknown(b.kind + ' ' + name)
+            if b.kind == 'param' and not b.path:
+                # code-worker (A5): function handle(repo: UserRepository) called with nothing known: the class it names
+                # shortcut: a class of the scan only (not a TS interface or a package type); widen when interfaces map to classes
+                params = param_patterns(b.node) if b.node is not None and b.node.type in FUNCTION_TYPES else []
+                if b.index < len(params) and params[b.index][2] is not None:
+                    typed = self.typed_instance(params[b.index][2], f, params[b.index][1])
+                    if isinstance(typed, InstV) and isinstance(typed.cls, ClassV):
+                        return typed
+            return given if key in ctx.env else Unknown(b.kind + ' ' + name)
         if b.kind == 'var':
             vctx = ctx if ctx.file is f and self.in_function(b.node) is not None else Ctx(f, {})
             v = self.declarator_value(b.node, vctx)

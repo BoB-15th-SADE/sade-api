@@ -157,6 +157,66 @@ def test_fastify_routes_with_plugins_prefixes_helpers_and_schemas():
     validate_flow(artifacts["code_flow.json"], [])
 
 
+def test_fastify_route_objects_under_nested_register_prefixes():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "store", "main": "src/server.js", "dependencies": {"fastify": "4"}}),
+        "src/server.js": ("const fastify = require('fastify');\nconst server = fastify();\n"
+                          "server.register(require('./api'), { prefix: '/api' });\nserver.listen({ port: 3000 });\n"),
+        "src/api.js": ("const routes = [{ method: 'GET', url: '/health', handler: async () => ({ ok: true }) }];\n"
+                       "module.exports = async function api(server) {\n"
+                       "  server.register(require('./items'), { prefix: '/v1' });\n"
+                       "  for (const route of routes) server.route(route);\n};\n"),
+        "src/items.js": ("module.exports = async function items(server) {\n"
+                         "  server.route({ method: ['GET', 'HEAD'], url: '/items/:id', handler: async (req) => ({ id: req.params.id }) });\n"
+                         "  server.route({ method: 'POST', path: '/items', handler: async (req) => req.body });\n"
+                         "  server.register(async (child) => {\n"
+                         "    child.route({ method: 'DELETE', url: '/:id', handler: async () => null });\n"
+                         "  }, { prefix: '/archive' });\n};\n"),
+    })
+    assert set(_apis(artifacts)) == {("GET", "/api/health"), ("GET", "/api/v1/items/{id}"), ("HEAD", "/api/v1/items/{id}"),
+                                     ("POST", "/api/v1/items"), ("DELETE", "/api/v1/archive/{id}")}
+
+
+def test_fastify_instance_handed_over_inside_an_object_argument():
+    files = {
+        "package.json": json.dumps({"name": "store", "type": "module", "dependencies": {"fastify": "4", "fastify-type-provider-zod": "2"}}),
+        "tsconfig.json": json.dumps({"compilerOptions": {"baseUrl": ".", "paths": {"@app/*": ["src/*"]}}}),
+        "src/main.ts": "import { main } from '@app/app.js';\nconst server = await main();\nawait server.listen({ port: 3000 });\n",
+        "src/app.ts": ("import fastify from 'fastify';\nimport { ZodTypeProvider } from 'fastify-type-provider-zod';\n"
+                       "import { bootstrapApp } from '@app/bootstrap.js';\nimport { registerAdmin } from '@app/admin.js';\n"
+                       "export const main = async () => {\n  const server = fastify({ logger: true }).withTypeProvider<ZodTypeProvider>();\n"
+                       "  await bootstrapApp({ server, db: {} });\n  registerAdmin({ app: server }, '/admin');\n  return server;\n};\n"),
+        "src/bootstrap.ts": ("import { registerV1Routes } from '@app/v1.js';\n"
+                             "export const bootstrapApp = async ({ server, db }) => {\n"
+                             "  await server.register(async (v1) => { await v1.register(registerV1Routes); }, { prefix: '/api/v1' });\n};\n"),
+        "src/v1.ts": ("import { registerItemRouter } from '@app/items.js';\n"
+                      "export const registerV1Routes = async (server) => {\n  await server.register(registerItemRouter, { prefix: '/items' });\n};\n"),
+        "src/items.ts": ("export const registerItemRouter = async (server) => {\n"
+                         "  server.route({ method: 'GET', url: '/:id', handler: async (req) => ({ id: req.params.id }) });\n};\n"),
+        "src/admin.ts": ("export function registerAdmin(options, base) {\n  const { app } = options;\n"
+                         "  app.route({ method: 'GET', url: base + '/stats', handler: async () => ({}) });\n}\n"),
+    }
+    assert set(_apis(_scan(files))) == {("GET", "/api/v1/items/{id}"), ("GET", "/admin/stats")}
+
+
+def test_fastify_evaluation_limit_is_an_issue_not_a_silent_empty_list(monkeypatch):
+    from sade_code_worker.scan.node.engine.node_eval import Evaluator
+
+    def tiny(self, steps=0):
+        self.steps, self.max_steps = 0, 0          # every unit out of steps at once
+    files = {
+        "package.json": json.dumps({"name": "store", "main": "src/server.js", "dependencies": {"fastify": "4"}}),
+        "src/server.js": ("const fastify = require('fastify');\nconst server = fastify();\n"
+                          "server.register(require('./items'), { prefix: '/api' });\nserver.listen({ port: 3000 });\n"),
+        "src/items.js": "module.exports = async function (server) {\n  server.get('/items', async () => []);\n};\n",
+    }
+    issues = _scan(files)["code_inventory.json"]["scan"]["issues"]
+    assert not any("Fastify registrations were read until" in issue["detail"] for issue in issues)
+    monkeypatch.setattr(Evaluator, "begin_unit", tiny)
+    issues = _scan(files)["code_inventory.json"]["scan"]["issues"]
+    assert any(issue["code"] == "API_MAPPING_UNRESOLVED" and "step budget" in issue["detail"] for issue in issues)
+
+
 def test_fastify_handlers_reach_databases_and_personal_data_flows():
     artifacts = _scan(MONOREPO)
     flow = artifacts["code_flow.json"]

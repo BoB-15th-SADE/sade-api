@@ -13,6 +13,7 @@ from .paths import GatewayRoute, _key_matches_route, _route_path_match
 DEFAULT_INTERNAL = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10")
 EXPOSURE_FROM_ORDER = ("log_ip", "log_service", "code_route", "settings_gateway", "spec_servers", "spec_x_internal")
 EXPOSED = {"public", "partner"}
+MAX_HOPS = 8  # gateway rules in one chain, the same limit as the code scan (routing_ir.MAX_HOPS)
 
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
@@ -99,6 +100,7 @@ class ExposureJudge:
         for client in clients:
             self.client_ips.setdefault(names.group(client["to"]), set()).update(client.get("ips") or [])
         self.has_clients = bool(clients)
+        self._outside: dict[tuple, bool | None] = {}       # _from_outside per (route, methods, path key, chain)
 
     # ---- observed: exposure ------------------------------------------------------------------
 
@@ -223,12 +225,49 @@ class ExposureJudge:
 
     # ---- configured: reachable ---------------------------------------------------------------
 
+    def _from_outside(self, route: GatewayRoute, methods: frozenset | None, path_key: str, chain: tuple[str, ...]) -> bool | None:
+        key = (id(route), methods, path_key, chain)
+        if key not in self._outside:
+            self._outside[key] = self._walk_outside(route, methods, path_key, chain)
+        return self._outside[key]
+
+    def _walk_outside(self, route: GatewayRoute, methods: frozenset | None, path_key: str, chain: tuple[str, ...]) -> bool | None:
+        """Does a request from outside get through `route` to path_key? Walks back through the gateways in
+        front of route.gateway, like the code scan's exposure: the methods narrow at every rule (None = any), at most
+        MAX_HOPS rules in a chain, a rule with unread conditions (header, client address, ...) is not proof, a loop or
+        a cut chain is not known. A gateway nothing forwards to is where requests come in; one that sits behind
+        gateways none of which forward this request is not shown to be reachable (not known)."""
+        own = (((route.edge.get("route") or {}).get("match")) or {}).get("methods")
+        if own and "*" not in own:
+            allowed = {str(item).upper() for item in own}
+            methods = frozenset(allowed) if methods is None else methods & allowed
+            if not methods:
+                return False                 # no method of the API passes every rule of this chain
+        reached = route.reaches("*", path_key)
+        if reached is not True:
+            return reached
+        if route.conditions:
+            return None
+        upstream = [r for r in self.routes if r.target == route.gateway]
+        if not upstream:
+            # nothing forwards to this gateway: it is an entry, as reachable as the code scan judged it (not judged: not known)
+            return (route.edge.get("route") or {}).get("edge")
+        if route.gateway in chain or len(chain) >= MAX_HOPS:
+            return None                      # loops back, or longer than MAX_HOPS rules: where it starts is not known
+        keys = route.gateway_keys("*", path_key)
+        if keys is None:
+            return None
+        if any(self._from_outside(r, methods, key, chain + (route.gateway,)) is True for key in keys for r in upstream):
+            return True
+        return None                          # the gateways in front take no such request: not shown to be reachable
+
     def _code_reachable(self, group: str, method: str, path_key: str) -> tuple[bool | None, bool]:
         """(code basis, uncertain). uncertain = a route with an unknown target or an unreadable
         condition might reach this API, so no other basis may say it is unreachable."""
         if not self.gateways or group in self.gateways:
             return None, False  # no material (no gateway, or the gateway's own API)
-        results = [route.reaches(method, path_key) for route in self.routes if route.target == group]
+        methods = None if method in ("*", None) else frozenset({str(method).upper()})
+        results = [self._from_outside(route, methods, path_key, (group,)) for route in self.routes if route.target == group]
         if any(r is True for r in results):
             return True, False
         if self.open_ended_routes or any(r is None for r in results):
@@ -316,6 +355,13 @@ class ExposureJudge:
             "sade.external": external(exposure, reachable),
             "sade.exposure_from": [name for name in EXPOSURE_FROM_ORDER if name in used],
         }
+
+
+def code_way_in(code_api: Mapping[str, Any] | None) -> bool:
+    """The code scan's multi-hop judgement (edge -> gateway -> ... -> service): one way in through a gateway reachable
+    from outside with no condition the scan does not read (code_inventory apis[].exposure.urls)."""
+    urls = ((code_api or {}).get("exposure") or {}).get("urls") or []
+    return any(u.get("edge") is True and not u.get("conditions") for u in urls)
 
 
 def external(exposure: str, reachable: bool | None) -> str:

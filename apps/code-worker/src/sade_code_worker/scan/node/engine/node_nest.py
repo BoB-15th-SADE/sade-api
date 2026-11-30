@@ -18,6 +18,19 @@ HTTP_DECORATORS = {'Get': 'GET', 'Post': 'POST', 'Put': 'PUT', 'Patch': 'PATCH',
 REQUEST_METHODS = ('GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'ALL', 'OPTIONS', 'HEAD', 'SEARCH')     # @nestjs/common RequestMethod order
 NEUTRAL_VERSION = object()
 UNKNOWN_VERSION = object()
+# code-worker: Nest classes whose behaviour is fixed and that do not log or send request values (upload
+# interceptors, the serializer, passport / throttler guards, the built-in pipes). Other interceptors, guards, pipes
+# and filters on a route run code the privacy trace does not follow.
+NEST_QUIET = {
+    'UseInterceptors': {'FileInterceptor', 'FilesInterceptor', 'FileFieldsInterceptor', 'AnyFilesInterceptor',
+                        'NoFilesInterceptor', 'ClassSerializerInterceptor'},
+    'UseGuards': {'AuthGuard', 'ThrottlerGuard'},
+    'UsePipes': {'ValidationPipe', 'ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe', 'ParseArrayPipe', 'ParseUUIDPipe',
+                 'ParseEnumPipe', 'DefaultValuePipe', 'ParseFilePipe', 'ParseDatePipe'},
+    'UseFilters': set(),
+}
+NEST_NOT_TRACED = {'UseInterceptors': 'interceptor_not_traced', 'UseGuards': 'guard_not_traced',
+                   'UsePipes': 'pipe_not_traced', 'UseFilters': 'exception_filter_not_traced'}
 IGNORED_PARAM_DECORATORS = {'Req', 'Request', 'Res', 'Response', 'Next', 'Session', 'Ip', 'HostParam'}
 PIPES = {'ParseIntPipe': {'type': 'integer'}, 'ParseFloatPipe': {'type': 'number'}, 'ParseBoolPipe': {'type': 'boolean'},
          'ParseUUIDPipe': {'type': 'string', 'format': 'uuid'}, 'ParseArrayPipe': {'type': 'array', 'items': {'type': 'string'}},
@@ -130,12 +143,17 @@ class NestBuilder:
                     ops += self.controller_ops(f, cls, decs)
                     continue
                 key = (f.rel, text(cls.child_by_field_name('name'), f.src))
+                reached = [app for app in self.a.applications if key in app.controllers]
+                # a controller no application reaches while some module graph was not fully read: the unread part may
+                # register it, so it is listed under that application with its composition uncertain, never dropped
+                uncertain = [] if reached else [app for app in self.a.applications if not app.complete]
                 for app in self.a.applications:
-                    if key in app.controllers:
+                    if key in app.controllers or app in uncertain:
                         service = self.a.service_of(app.instance.site)
                         cfg = self.service_config(service, app)
                         for op in self.controller_ops(f, cls, decs, service, cfg):
-                            op['application_conditions'] = app.controllers[key]
+                            op['application_conditions'] = app.controllers[key] if key in app.controllers else [
+                                'module composition uncertain: ' + '; '.join(app.problems[:3])]
                             op['registration_sites'] = [
                                 {'file': app.root_file, 'line': app.root_line, 'rule': 'application'},
                                 f.evidence(cls, 'controller'),
@@ -713,6 +731,21 @@ class NestBuilder:
         self.responses(op, m, mf, fv, mdict, class_decs, verb, res_param, facts, cfg)
         self.documentation(op, m, mf, mdict)
         self.access(op, f, cls, mdecs, decs, cfg, service, mf)
+        # code-worker: interceptors, guards, pipes and exception filters on this route (and pipes given to a parameter
+        # decorator: @Body(new TrimPipe())) run code the privacy trace does not follow
+        def first_name(node, src):
+            return re.match(r'\s*(?:new\s+)?([\w$]*)', text(node, src)).group(1)
+        for key, reason in NEST_NOT_TRACED.items():
+            used = [(a, mf) for a in (mdict.get(key) or [[]])[0] or []] + [(a, f) for a in (class_decs.get(key) or [[]])[0] or []]
+            if any(first_name(a, af.src) not in NEST_QUIET[key] for a, af in used):
+                self.a.unseen_paths.setdefault(op['id'], set()).add(reason)
+        for _, _, _, _, pdecs in param_patterns(m):
+            for d in pdecs or []:
+                dname, dargs = decorator_parts(d, mf.src)
+                if dname in ('Body', 'Query', 'Param', 'Headers') and any(
+                        a.type not in ('string', 'template_string') and first_name(a, mf.src) not in NEST_QUIET['UsePipes']
+                        for a in dargs):
+                    self.a.unseen_paths.setdefault(op['id'], set()).add('pipe_not_traced')
         if cfg.get('validation_pipe') or mdict.get('UsePipes') or class_decs.get('UsePipes'):
             if op['request_bodies'] or any(p['in'] in ('query', 'path') for p in op['parameters']):
                 op['responses'].setdefault('400', []).append({'media_type': 'application/json', 'schema': copy.deepcopy(NEST_EXCEPTION_BODY),

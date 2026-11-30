@@ -1,0 +1,2 @@
+gateways:
+  - {name: edge, kind: nginx, role: edge, env: prod, files: [edge/nginx.conf]}

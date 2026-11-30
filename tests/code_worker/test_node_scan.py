@@ -353,6 +353,89 @@ def test_express_served_application_and_repository_route_data():
                for edge in artifacts["code_flow.json"]["edges"])
 
 
+def _nest_controller(name, path):
+    return (f"import {{ Controller, Get }} from '@nestjs/common';\n@Controller('{path}')\n"
+            f"export class {name} {{\n  @Get()\n  list() {{ return []; }}\n}}\n")
+
+
+def _nest_module(name, controller, file):
+    return (f"import {{ Module }} from '@nestjs/common';\nimport {{ {controller} }} from './{file}';\n"
+            f"@Module({{ controllers: [{controller}] }})\nexport class {name} {{}}\n")
+
+
+def test_nest_modules_from_a_spread_array_and_an_unread_import_keep_their_apis():
+    files = {
+        "package.json": json.dumps({"name": "shop", "dependencies": {"@nestjs/core": "10", "@nestjs/common": "10"}}),
+        "src/main.ts": ("import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n"
+                        "const PREFIX = 'api/v1';\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n"
+                        "  app.setGlobalPrefix(PREFIX);\n  await app.listen(3000);\n}\nbootstrap();\n"),
+        "src/features.ts": ("import { UsersModule } from './users.module';\nimport { AdminModule } from './admin.module';\n"
+                            "const optional = process.env.ADMIN === 'on' ? [AdminModule] : [];\n"
+                            "export const features = [UsersModule, ...optional];\n"),
+        "src/app.module.ts": ("import { Module } from '@nestjs/common';\nimport { features } from './features';\n"
+                              "import { pluginModules } from './plugins';\n"
+                              "@Module({ imports: [...features, ...pluginModules()] })\nexport class AppModule {}\n"),
+        "src/plugins.ts": "export function pluginModules() { return require('./registry').load(); }\n",
+        "src/users.module.ts": _nest_module("UsersModule", "UsersController", "users.controller"),
+        "src/users.controller.ts": _nest_controller("UsersController", "users"),
+        "src/admin.module.ts": _nest_module("AdminModule", "AdminController", "admin.controller"),
+        "src/admin.controller.ts": _nest_controller("AdminController", "admin"),
+        "src/report.controller.ts": _nest_controller("ReportController", "reports"),
+    }
+    artifacts = _scan(files)
+    apis = list(_apis(artifacts))
+    assert sorted(path for _, _, path in apis) == ["/api/v1/admin", "/api/v1/reports", "/api/v1/users"]
+    conditional = {issue["at"]: issue["detail"] for issue in artifacts["code_inventory.json"]["scan"]["issues"]
+                   if issue["code"] == "API_CONDITIONAL"}
+    at = {path: f"/apis/{index}" for index, (_, _, path) in enumerate(apis)}
+    assert at["/api/v1/users"] not in conditional                       # reached through the spread array
+    assert "process.env.ADMIN" in conditional[at["/api/v1/admin"]]      # its own condition, kept through the variable
+    assert "module composition uncertain" in conditional[at["/api/v1/reports"]]   # the unread import may register it
+
+
+def test_nest_controllers_spread_from_an_aliased_esm_import():
+    files = {
+        "package.json": json.dumps({"name": "shop", "type": "module", "dependencies": {"@nestjs/core": "10", "@nestjs/common": "10"}}),
+        "tsconfig.json": '{\n  // paths without baseUrl, ESM imports written with .js\n  "compilerOptions": {"module": "NodeNext", "paths": {"src/*": ["./src/*"]},},\n}\n',
+        "src/workers/api.ts": ("import { NestFactory } from '@nestjs/core';\nimport { AppModule } from 'src/app.module.js';\n"
+                               "async function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nbootstrap();\n"),
+        "src/workers/jobs.ts": ("import { NestFactory } from '@nestjs/core';\nimport { JobsModule } from 'src/jobs.module.js';\n"
+                                "async function bootstrap() {\n  const app = await NestFactory.create(JobsModule);\n  await app.init();\n}\nbootstrap();\n"),
+        "src/jobs.module.ts": "import { Module } from '@nestjs/common';\n@Module({})\nexport class JobsModule {}\n",
+        "src/app.module.ts": ("import { Module } from '@nestjs/common';\nimport { controllers } from 'src/controllers.js';\n"
+                              "@Module({ controllers: [...controllers] })\nexport class AppModule {}\n"),
+        "src/controllers.ts": ("import { UsersController } from 'src/users/users.controller.js';\n"
+                               "import { OrdersController } from 'src/orders/orders.controller.js';\n"
+                               "export const controllers = [UsersController, OrdersController] as const;\n"),
+        "src/users/users.controller.ts": _nest_controller("UsersController", "users"),
+        "src/orders/orders.controller.ts": _nest_controller("OrdersController", "orders"),
+    }
+    artifacts = _scan(files)
+    assert sorted(path for _, _, path in _apis(artifacts)) == ["/orders", "/users"]
+    codes = _codes(artifacts)
+    assert not {"API_CONDITIONAL", "APPLICATION_SCAN_UNRESOLVED", "CONTROLLER_NOT_IN_APPLICATION"} & set(codes)
+
+
+def test_nest_factory_call_with_type_arguments_is_the_application():
+    files = {
+        "package.json": json.dumps({"name": "shop", "dependencies": {"@nestjs/core": "10", "@nestjs/common": "10"}}),
+        "src/main.ts": ("import { NestFactory } from '@nestjs/core';\nimport { NestExpressApplication } from '@nestjs/platform-express';\n"
+                        "import { AppModule } from './app.module';\nasync function bootstrap() {\n"
+                        "  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: true });\n"
+                        "  app.setGlobalPrefix('api');\n  await app.listen(3000);\n}\nbootstrap();\n"),
+        "src/app.module.ts": ("import { Module } from '@nestjs/common';\nimport { UsersController } from './users.controller';\n"
+                              "@Module({ controllers: [UsersController] })\nexport class AppModule {}\n"),
+        "src/users.controller.ts": _nest_controller("UsersController", "users"),
+        # another entry point without type arguments must not be the only application found
+        "src/cli.ts": ("import { NestFactory } from '@nestjs/core';\nimport { CliModule } from './cli.module';\n"
+                       "async function run() { const app = await NestFactory.create(CliModule); await app.init(); }\nrun();\n"),
+        "src/cli.module.ts": "import { Module } from '@nestjs/common';\n@Module({})\nexport class CliModule {}\n",
+    }
+    artifacts = _scan(files)
+    assert [path for _, _, path in _apis(artifacts)] == ["/api/users"]
+    assert not {"CONTROLLER_NOT_IN_APPLICATION", "APPLICATION_SCAN_UNRESOLVED"} & set(_codes(artifacts))
+
+
 def test_unsupported_framework_is_reported_not_silent():
     files = {"package.json": json.dumps({"name": "api", "dependencies": {"koa": "2", "@koa/router": "12"}}),
              "index.js": "const Koa = require('koa');\nconst app = new Koa();\napp.listen(3000);\n"}
@@ -619,9 +702,42 @@ def test_a_provider_with_use_class_names_the_implementation_behind_an_abstract_t
     assert len(database) == 1 and database[0]["entry_api"]["path"] == "/api/items"
     functions = [item["function"] for item in flow["call_graph"]["functions"]]
     assert "PrismaItemRepository.all" in functions
-    # two subclasses and no provider entry: not a guess
-    ambiguous = _scan(_nest_app())["code_flow.json"]
-    assert "CALL_TARGET_AMBIGUOUS" in [issue["code"] for issue in ambiguous["scan"]["issues"]]
+    # two subclasses and no provider entry: either may be the one, both are followed
+    several = _scan(_nest_app())["code_flow.json"]
+    assert "CALL_TARGET_SEVERAL" in [issue["code"] for issue in several["scan"]["issues"]]
+    functions = {item["function"] for item in several["call_graph"]["functions"]}
+    assert {"PrismaItemRepository.all", "MemoryItemRepository.all"} <= functions
+    assert [edge["entry_api"]["path"] for edge in several["edges"] if edge["kind"] == "database_access"] == ["/api/items"]
+
+
+def test_use_factory_and_use_value_name_the_classes_they_build():
+    factory = "{ provide: ItemRepository, useFactory: () => process.env.MEMORY ? new MemoryItemRepository() : new PrismaItemRepository() }"
+    files = _nest_app(providers=factory)
+    files["src/app.module.ts"] = files["src/app.module.ts"].replace(
+        "import { ItemRepository, PrismaItemRepository } from './repo';",
+        "import { ItemRepository, MemoryItemRepository, PrismaItemRepository } from './repo';")
+    flow = _scan(files)["code_flow.json"]
+    functions = {item["function"] for item in flow["call_graph"]["functions"]}
+    assert {"PrismaItemRepository.all", "MemoryItemRepository.all"} <= functions
+    flow = _scan(_nest_app(providers="{ provide: ItemRepository, useValue: new PrismaItemRepository() }"))["code_flow.json"]
+    functions = {item["function"] for item in flow["call_graph"]["functions"]}
+    assert "PrismaItemRepository.all" in functions and "MemoryItemRepository.all" not in functions
+    # a factory whose result is not a class of the scan: not known
+    flow = _scan(_nest_app(providers="{ provide: ItemRepository, useFactory: (db) => db.repository() }"))["code_flow.json"]
+    assert "CALL_TARGET_UNRESOLVED" in [issue["code"] for issue in flow["scan"]["issues"]]
+
+
+def test_a_parameter_typed_with_a_class_of_the_scan_is_followed():
+    files = {"package.json": json.dumps({"name": "t", "dependencies": {"express": "4", "@prisma/client": "5"}}),
+             "src/repo.ts": ("import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"
+                             "export class OrderRepo { all() { return prisma.order.findMany(); } }\n"),
+             "src/app.ts": ("import express from 'express';\nimport { OrderRepo } from './repo';\nconst app = express();\n"
+                            "export function listOrders(repo: OrderRepo) { return repo.all(); }\n"
+                            "app.get('/orders', (req, res) => { res.json(listOrders(undefined as any)); });\n"
+                            "app.listen(1);\n")}
+    flow = _scan(files)["code_flow.json"]
+    assert "OrderRepo.all" in {item["function"] for item in flow["call_graph"]["functions"]}
+    assert [edge["entry_api"]["path"] for edge in flow["edges"] if edge["kind"] == "database_access"] == ["/orders"]
 
 
 def test_a_route_registered_inside_a_condition_is_api_conditional():

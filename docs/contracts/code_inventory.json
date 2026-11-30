@@ -26,7 +26,16 @@
     "name": "<string>",                     // 필수: 저장소 이름
     "commit": "<string|null>",              // 필수: 분석 버전, 미확인 시 null
     "url": "<string>",                      // 선택: 저장소 URI
-    "scan_root": "<string>"                 // 선택: 저장소 내 분석 경로
+    "scan_root": "<string>",                // 선택: 저장소 내 분석 경로
+    "config_source": {                      // 선택 (11-30): 함께 읽은 외부 설정 저장소(Spring Cloud Config git)
+      "repo": "<string>", "ref": "<string>", // 필수 repo: 저장소, ref: 요청한 브랜치·커밋
+      "commit": "<string|null>",            // 필수: 고정한 설정 리비전. 읽지 못했으면 null
+      "path": "<string>",                   // 선택: 설정 경로
+      "readable": "<boolean>",              // 필수: false면 CONFIG_REPO_UNREADABLE, 앱 저장소 설정만 씀
+      "profiles": {"<module>": ["<string>"]} // 이 결과에 적용한 프로필(= 환경)
+    }
+    // 원격 설정은 스냅샷의 .sade-config/ 아래 파일로 근거에 남는다. {application}[-profile] > application[-profile] >
+    // 앱 저장소의 application.yml 순서로 같은 키를 덮는다. {cipher}·${vault...} 값은 해석하지 않고 미해결로 둔다
   },
   // scan_root 생략 시 저장소 전체 범위
   // code.file과 access.source.file은 항상 저장소 기준 상대 경로
@@ -149,6 +158,9 @@
           "settings": [{"key": "<string>", "value": "<string>", "file": "<string>", "line": "<integer>"}]
           // 결정에 쓴 설정값. library-controller는 by(auto-configuration|@Import), configuration, file 등을 둔다.
           // 기타 키(endpoint_id, sensitive, management_port, repository, domain_type ...)는 라이브러리별 설명
+          // requires: {file, line, artifact} 다른 라이브러리가 빌드에 있어야 실행 중에 등록되는 Actuator 엔드포인트
+          //   (prometheus -> micrometer-registry-prometheus 등)의 그 빌드 줄. 설정(include)에 이름만 있고 그 라이브러리가
+          //   없으면 API로 올리지 않고 ACTUATOR_ENDPOINT_NOT_REGISTERED 이슈로 남긴다(설정의 선언 ≠ 실행 중 등록)
         }
         // library-generated API의 code.file·line은 그 라이브러리를 넣은 빌드 파일 줄이다.
         // functional-route: code.file·line은 RouterFunction의 라우트 줄, handler {file, line, name}, conditions(선택).
@@ -161,7 +173,12 @@
       "exposure": {                         // 선택: 게이트웨이 규칙을 거꾸로 따라간 바깥 진입 경로
         "status": "<EXPOSED|INTERNAL_ONLY|UNKNOWN>", // 필수
         "urls": [{"url": "<string>", "path": "<string>", "gateways": ["<string>"], "edge": "<boolean>",
-                  "basis": "<string>", "evidence": {"file": "<string>", "line": "<integer>"}}], // 필수 array
+                  "basis": "<string>", "evidence": {"file": "<string>", "line": "<integer>"},
+                  "methods": ["<string>"],      // 선택: 경로의 규칙들이 통과시키는 메서드 (없으면 제한 없음)
+                  "conditions": ["<string>"]}], // 선택: 경로의 규칙에 걸린 해석하지 않은 조건 (header, remoteaddr 등)
+        // 필수 array. 정방향(reachability)과 같은 한도로 게이트웨이 규칙을 최대 8개까지 거꾸로 따라간다.
+        // 한도를 넘어 잘린 경로는 urls에 넣지 않고, 루프(LOOP)와 구분해 reason에 남긴다.
+        // conditions가 있는 경로만으로는 EXPOSED가 되지 않는다 (UNKNOWN + reason).
         "direct": [{"kind": "<compose|kubernetes-service|declared>", "name": "<string>",
                     "exposure": "<public|internal>"}], // 필수 array: 서비스 자체의 배포 선언
         "reason": "<string>"                // 선택: UNKNOWN의 이유 (개발 설정에만 공개된 포트 등)

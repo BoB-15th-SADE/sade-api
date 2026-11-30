@@ -251,6 +251,24 @@ def test_reader_follows_the_repository_sade_routing_yml_from_outside_the_scan_ro
     assert set(snapshot.files) == set(blobs)
 
 
+def test_the_repository_s_own_sade_config_files_are_never_read():
+    """.sade-config/ holds the external configuration repository's files: one of the application's own would pass for it."""
+    declaration = "gateways:\n  - name: edge\n    kind: nginx\n    files: ['.sade-config/*', 'infra/*.cfg']\n"
+    blobs = {".sade-config/application.yml": ("1" * 40, b"server:\n  port: 1\n"), "infra/edge.cfg": ("2" * 40, b"location / {}\n")}
+    snapshot = _declared_tree_reader(blobs).read("acme/shop", "a" * 40, declaration=declaration)
+    assert set(snapshot.files) == {"infra/edge.cfg"}
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+        for path, (_, data) in blobs.items():
+            member = tarfile.TarInfo("acme-shop-commit/" + path)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    public = GitHubSourceReader("https://api.github.com", "", client=httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(302, headers={"Location": "https://codeload.github.com/acme/shop/archive.tar.gz"})
+        if request.url.host == "api.github.com" else httpx.Response(200, content=archive_bytes.getvalue()))))
+    assert set(public.read("acme/shop", "a" * 40, declaration=declaration).files) == {"infra/edge.cfg"}
+
+
 def test_an_oversized_file_is_skipped_and_reading_goes_on():
     contents = {"docs/openapi.json": b"{" + b" " * 3000 + b"}",
                 "src/main/java/A.java": b"class A {}\n",
@@ -272,3 +290,69 @@ def test_an_oversized_file_is_skipped_and_reading_goes_on():
     snapshot = reader.read("acme/shop", "a" * 40)
     assert set(snapshot.files) == {"src/main/java/A.java", "src/main/resources/application.yml"}
     assert [issue["code"] for issue in snapshot.issues] == ["SOURCE_LIMIT"]
+
+
+def test_a_kotlin_gateway_is_read_by_the_default_scan_and_gives_the_rules_a_declaration_gives():
+    """Spring Cloud Gateway written in Kotlin (RouteLocatorBuilder): the default scan reads it, and its rules are the
+    ones a sade-routing.yml naming the file gives. A Java gateway stays as it was."""
+    from sade_code_worker.scan.routing.gateway_routes import extract_route_map
+    kotlin = (b"package gw\nimport org.springframework.cloud.gateway.route.RouteLocator\n"
+              b"import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder\n"
+              b"class Routes {\n  fun routes(b: RouteLocatorBuilder): RouteLocator = b.routes()\n"
+              b"    .route(\"orders\") { r -> r.path(\"/orders/**\").uri(\"http://order-service:8080\") }\n    .build()\n}\n")
+    java = (b"package gw;\nclass JavaRoutes {\n  RouteLocator routes(RouteLocatorBuilder b) {\n"
+            b"    return b.routes().route(\"pay\", r -> r.path(\"/pay/**\").uri(\"http://pay-service:8080\")).build();\n  }\n}\n")
+    contents = {"gateway/pom.xml": b"<project><artifactId>gateway</artifactId></project>",
+                "gateway/src/main/kotlin/gw/Routes.kt": kotlin, "gateway/src/main/java/gw/JavaRoutes.java": java}
+
+    def snapshot(files):
+        archive_bytes = io.BytesIO()
+        with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+            for path, data in files.items():
+                member = tarfile.TarInfo("acme-shop-commit/" + path)
+                member.size = len(data)
+                archive.addfile(member, io.BytesIO(data))
+
+        def respond(request):
+            if request.url.host == "api.github.com":
+                return httpx.Response(302, headers={"Location": "https://codeload.github.com/acme/shop/archive.tar.gz"})
+            return httpx.Response(200, content=archive_bytes.getvalue())
+
+        reader = GitHubSourceReader("https://api.github.com", "", client=httpx.Client(transport=httpx.MockTransport(respond)))
+        return reader.read("acme/shop", "a" * 40)
+
+    def rules(files):
+        return sorted((r["from_service"], r["target_service"], r["match"].get("segment_prefix") or r["match"].get("prefix"))
+                      for r in extract_route_map(files, {"operations": []})["rules"])
+
+    default = snapshot(contents)
+    assert "gateway/src/main/kotlin/gw/Routes.kt" in default.files
+    declared = snapshot({**contents, "sade-routing.yml": (
+        b"version: 1\ngateways:\n  - name: gateway\n    kind: spring-cloud-gateway\n    files: [gateway/src/main/kotlin/gw/Routes.kt]\n")})
+    assert rules(default.files) == rules(declared.files)
+    assert ("gateway", "order-service", "/orders") in rules(default.files)
+    assert ("gateway", "pay-service", "/pay") in rules(default.files)               # the Java gateway as before
+
+
+def test_only_reads_just_the_paths_it_accepts():
+    """A configuration repository: yml / yaml / properties only, nothing a scan would read besides (Java, Node, compose)."""
+    contents = {"config/order-service.yml": b"server:\n  port: 1\n", "config/app.properties": b"a=1\n",
+                "config/Readme.md": b"x", "src/main/java/A.java": b"class A {}\n",
+                "package.json": b"{\"name\": \"x\", \"dependencies\": {\"express\": \"4\"}}", "compose.yaml": b"services: {}\n"}
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+        for path, data in contents.items():
+            member = tarfile.TarInfo("acme-config-commit/" + path)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+
+    def respond(request):
+        if request.url.host == "api.github.com":
+            return httpx.Response(302, headers={"Location": "https://codeload.github.com/acme/config/archive.tar.gz"})
+        return httpx.Response(200, content=archive_bytes.getvalue())
+
+    reader = GitHubSourceReader("https://api.github.com", "", client=httpx.Client(transport=httpx.MockTransport(respond)))
+    snapshot = reader.read("acme/config", "a" * 40, "config",
+                           only=lambda path: path.startswith("config/") and path.endswith((".yml", ".yaml", ".properties")))
+    assert sorted(snapshot.files) == ["config/app.properties", "config/order-service.yml"]
+    assert not snapshot.node_paths

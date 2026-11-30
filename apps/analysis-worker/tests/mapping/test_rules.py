@@ -442,7 +442,7 @@ def route_flow(rewrite, match=None):
         "edges": [
             {
                 "from": "gw", "to": "svc", "kind": "route", "resolution": "resolved",
-                "route": {"match": match or {"kind": "prefix", "path": "/front/", "methods": ["GET"]}, "rewrite": rewrite, "payload_passthrough": True},
+                "route": {"match": match or {"kind": "prefix", "path": "/front/", "methods": ["GET"]}, "rewrite": rewrite, "payload_passthrough": True, "edge": True},
             }
         ],
     }
@@ -1179,7 +1179,9 @@ def test_9_database_edge_tables_and_estimated_labels():
 
 
 def route_edge(match, rewrite=None, to="b", resolution="resolved"):
-    return {"from": "gw", "to": to, "kind": "route", "resolution": resolution, "route": {"match": match, "rewrite": rewrite or {"kind": "identity"}}}
+    """A route of gateway gw, which the code scan judged reachable from outside (route.edge)."""
+    return {"from": "gw", "to": to, "kind": "route", "resolution": resolution,
+            "route": {"match": match, "rewrite": rewrite or {"kind": "identity"}, "edge": True}}
 
 
 CALLED = (log_api("b", "GET", "/b/items"), log_api("b", "POST", "/b/items"), log_api("c", "GET", "/c/x"))
@@ -1227,6 +1229,89 @@ def test_11_route_makes_api_reachable_without_logs():
 def test_11_route_conditions_are_read_backwards(match, rewrite, reached):
     got, _ = exposure_run([route_edge(match, rewrite)])
     assert got["b:GET:/b/items"]["sade.reachable"] is reached
+
+
+def test_11_route_with_unread_conditions_is_uncertain_not_reachable():
+    """A route that also needs a header or a client address (route.conditions) cannot say who reaches the API."""
+    edge = route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})
+    edge["route"]["conditions"] = ["header", "remoteaddr"]
+    got, _ = exposure_run([edge], log_rows=())
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", None, None, ["code_route"])
+    assert got["b:GET:/b/items"]["sade.external"] == "unknown"
+    plain = route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})
+    got, _ = exposure_run([edge, plain], log_rows=())
+    assert got["b:GET:/b/items"]["sade.reachable"] is True               # another way in without conditions still counts
+
+
+def chain_run(edges, services):
+    """Code routes between named services; b owns GET /b/items. Nothing was called."""
+    nodes = {s: {"kind": "service", "name": s} for s in services}
+    inv, _ = run(code_inventory=inventory(code_api("b", "GET", "/b/items")),
+                 code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": edges},
+                 log_inventory=logs(), log_flow={"sade.services": [], "sade.calls": [], "sade.clients": []}, settings={})
+    return apis(inv)["b:GET:/b/items"]
+
+
+def hop(source, target, path="/b", conditions=None, rewrite=None, methods=None, public=True):
+    """A route; public: the code scan's route.edge for its gateway (read where nothing forwards to that gateway)."""
+    edge = {"from": source, "to": target, "kind": "route", "resolution": "resolved",
+            "route": {"match": {"kind": "segment_prefix", "path": path, **({"methods": methods} if methods else {})},
+                      "rewrite": rewrite or {"kind": "identity"}, **({"edge": public} if public is not None else {})}}
+    if conditions:
+        edge["route"]["conditions"] = conditions
+    return edge
+
+
+def test_11_gateway_in_front_with_unread_conditions_is_not_reachable_proof():
+    """edge (allow/deny) -> gw -> b: the last route has no conditions, the one in front does."""
+    got = chain_run([hop("edge", "gw", "/", ["remoteaddr"]), hop("gw", "b")], ["edge", "gw", "b"])
+    assert (got["sade.reachable"], got["sade.external"]) == (None, "unknown")
+    got = chain_run([hop("edge", "gw", "/"), hop("gw", "b")], ["edge", "gw", "b"])
+    assert got["sade.reachable"] is True
+    # the gateway in front forwards other paths only: gw takes /b, but gw is not shown to be reachable (code scan: UNKNOWN)
+    got = chain_run([hop("edge", "gw", "/admin", ["remoteaddr"]), hop("gw", "b")], ["edge", "gw", "b"])
+    assert got["sade.reachable"] is None
+
+
+def test_11_gateway_chain_rewrites_are_followed_back():
+    strip = {"kind": "replace_prefix", "from": "/api", "to": ""}
+    got = chain_run([hop("edge", "gw", "/api", ["header"], strip), hop("gw", "b")], ["edge", "gw", "b"])
+    assert got["sade.reachable"] is None        # /api/b/items at edge -> /b/items at gw: the conditions apply
+    got = chain_run([hop("edge", "gw", "/other", ["header"], strip), hop("gw", "b")], ["edge", "gw", "b"])
+    assert got["sade.reachable"] is None
+
+
+@pytest.mark.parametrize(("rules", "reached"), [(8, True), (9, None)])
+def test_11_chain_limit_is_eight_rules_like_the_code_scan(rules, reached):
+    names = [f"g{i}" for i in range(rules)] + ["b"]
+    got = chain_run([hop(a, b, "/") if b != "b" else hop(a, b) for a, b in zip(names, names[1:])], names)
+    assert got["sade.reachable"] is reached
+
+
+def test_11_overlapping_gateway_rules_are_walked_once_per_chain():
+    """7 gateways in a row with 7 overlapping rules each (7**7 ways back): each rule is read once per chain."""
+    from unittest import mock
+    from sade_analysis_worker.mapping.paths import GatewayRoute
+    names = [f"g{k}" for k in range(7)] + ["b"]
+    edges = [hop(a, c, "/", ["remoteaddr"] if a == "g0" else None) if c != "b" else hop(a, c)
+             for a, c in zip(names, names[1:]) for _ in range(7)]
+    with mock.patch.object(GatewayRoute, "reaches", autospec=True, side_effect=GatewayRoute.reaches) as read:
+        got = chain_run(edges, names)
+    assert got["sade.reachable"] is None                # the entry rules all have unread conditions
+    assert read.call_count < 3000
+
+
+@pytest.mark.parametrize(("public", "reached"), [(True, True), (False, None), (None, None)])
+def test_11_an_entry_gateway_is_as_reachable_as_the_code_scan_judged_it(public, reached):
+    """edge -> gw -> b: nothing forwards to edge; the code scan's route.edge says whether outside gets in there
+    (an internal entry in front leaves b not shown to be reachable, as before: not proof it is not)."""
+    got = chain_run([hop("edge", "gw", "/", public=public), hop("gw", "b")], ["edge", "gw", "b"])
+    assert got["sade.reachable"] is reached
+
+
+def test_11_gateway_loop_in_front_is_not_known():
+    got = chain_run([hop("g1", "b"), hop("g2", "g1", "/"), hop("g1", "g2", "/")], ["g1", "g2", "b"])
+    assert got["sade.reachable"] is None
 
 
 def test_11_unreadable_or_open_route_gives_null_not_false():
@@ -1793,3 +1878,34 @@ def test_4_rows_the_inventory_hides_are_still_stored_with_their_marks():
     edge = {e["id"]: e for e in flow["edges"]}["svc:customer->ext:files.example.net#http"]
     assert [a["to_api"] for a in edge["apis"]] == [key]
     assert "sade.gateway_probe" not in json.loads(inventory_row("run-1", apis(inv)["customer:GET:/me"])[-1])
+
+
+def test_11_methods_narrow_at_every_gateway_like_the_code_scan():
+    """edge forwards GET only, gw POST only: POST /b/items passes gw but no request from outside carries it there."""
+    def reachable(code_method, edge_methods, gw_methods):
+        nodes = {s: {"kind": "service", "name": s} for s in ("edge", "gw", "b")}
+        edges = [hop("edge", "gw", "/", methods=edge_methods), hop("gw", "b", methods=gw_methods)]
+        inv, _ = run(code_inventory=inventory(code_api("b", code_method, "/b/items")),
+                     code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": edges},
+                     log_inventory=logs(), log_flow={"sade.services": [], "sade.calls": [], "sade.clients": []}, settings={})
+        return apis(inv)[f"b:{code_method}:/b/items"]["sade.reachable"]
+
+    assert reachable("POST", ["GET"], ["POST"]) is None          # gw takes it, edge does not forward it
+    assert reachable("POST", ["GET", "POST"], ["POST"]) is True
+    assert reachable("*", ["GET"], ["POST"]) is None             # an any-method API: {POST} & {GET} is empty
+    assert reachable("*", ["GET"], None) is True                 # GET passes both
+
+
+def test_12_the_code_scan_s_outside_paths_through_every_hop_are_used_as_they_are():
+    """code_inventory exposure.urls (the code scan followed edge -> gateway -> service): those paths, not a one-hop
+    rebuild from the route; an API without them still gets the route's own outside path."""
+    nodes = {"gw": {"kind": "service", "name": "gw"}, "b": {"kind": "service", "name": "b"}}
+    post = code_api("b", "POST", "/b/items")
+    post["exposure"] = {"status": "EXPOSED", "urls": [
+        {"url": "https://api.example.com/api/gw/b/items", "path": "/api/gw/b/items", "gateways": ["edge", "gw"]}]}
+    route = route_edge({"kind": "prefix", "path": "/gw/"}, {"kind": "replace_prefix", "from": "/gw", "to": ""})
+    inv, _ = run(code_inventory=inventory(code_api("b", "GET", "/b/items/{itemId}"), post),
+                 code_flow={"scan": {"id": "s1"}, "nodes": nodes, "edges": [route]}, log_inventory=logs(), settings={})
+    got = apis(inv)
+    assert got["b:POST:/b/items"]["sade.external_paths"] == [{"path": "/api/gw/b/items", "from": "code_route"}]
+    assert got["b:GET:/b/items/{}"]["sade.external_paths"] == [{"path": "/gw/b/items/{itemId}", "from": "code_route"}]

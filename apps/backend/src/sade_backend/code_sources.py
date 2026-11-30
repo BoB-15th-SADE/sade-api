@@ -45,6 +45,13 @@ class ScanBuildInput(BaseModel):
     artifact_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class ScanConfigInput(BaseModel):
+    """An external configuration repository (Spring Cloud Config git backend) read with the application."""
+    repo: str
+    ref: str = Field(default="main", min_length=1, max_length=255)     # a branch, or a commit
+    path: str | None = Field(default=None, max_length=512)               # the configuration path inside it
+
+
 class ScanInput(BaseModel):
     repo: str
     branch: str = Field(min_length=1)
@@ -56,6 +63,8 @@ class ScanInput(BaseModel):
     routing: str | None = Field(default=None, max_length=routing_declaration.MAX_TEXT_BYTES)
     # the commit a routing preview returned, so the scan reads what was previewed (a build pin sets its own)
     commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    # the application's external configuration repository; environment = the profiles above
+    config: ScanConfigInput | None = None
 
 
 class RoutingPreviewInput(BaseModel):
@@ -286,6 +295,13 @@ def create_scan(source_id: UUID, body: ScanInput):
             payload["routing_declaration"] = body.routing
         if body.commit:
             payload["commit"] = body.commit
+        if body.config is not None:
+            _check_repository(body.config.repo, body.config.ref)
+            path = (body.config.path or "").strip("/")
+            if path and (".." in path.split("/") or "\\" in path or ":" in path):
+                raise HTTPException(422, "config.path must be a repository-relative path")
+            _repository_access(conn, source_id, body.config.repo)   # the same connection's rules as the application
+            payload["config"] = {"repo": body.config.repo, "ref": body.config.ref, **({"path": path} if path else {})}
         if body.build is not None:
             build = body.build.model_dump()
             module = body.build.module

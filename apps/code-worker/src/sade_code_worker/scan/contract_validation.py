@@ -266,6 +266,7 @@ def validate_flow(value: dict) -> None:
                      "payload_passthrough" in detail, where + "/route")
             _require(detail["payload_passthrough"] is None or
                      type(detail["payload_passthrough"]) is bool, where + "/route/payload_passthrough")
+            _require("edge" not in detail or type(detail["edge"]) is bool, where + "/route/edge")
             if detail["match"] is not None:
                 match = _dict(detail["match"], where + "/route/match")
                 _require(match.get("kind") in {"exact", "prefix", "segment_prefix", "template"}, where + "/route/match/kind")

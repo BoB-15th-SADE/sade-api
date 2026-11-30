@@ -36,12 +36,30 @@ GENERIC_DIRS = {'conf', 'config', 'configs', 'conf.d', 'etc', 'deploy', 'deploym
                 'src', 'base', 'overlays', 'nginx', 'kong', 'ingress', 'gateway-config', '.'}
 METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE'}
 BODY_FILTERS = {'modifyrequestbody', 'modifyresponsebody', 'cacherequestbody'}
+# predicates that split traffic but do not decide who may send it: not a condition on being reachable
+NOT_ACCESS_CONDITIONS = {'weight'}
+# who may reach a route, set beside the route instead of in it: read as an access condition the scan does not model
+KONG_ACCESS_PLUGINS = {'ip-restriction': 'remoteaddr', 'request-termination': 'request-termination'}
+INGRESS_SOURCE_RANGES = {        # Ingress controller annotations that limit client addresses
+    'nginx.ingress.kubernetes.io/whitelist-source-range', 'nginx.ingress.kubernetes.io/allowlist-source-range',
+    'nginx.ingress.kubernetes.io/denylist-source-range', 'ingress.kubernetes.io/whitelist-source-range',
+    'haproxy.org/allow-list', 'haproxy.org/whitelist', 'haproxy.org/deny-list', 'haproxy.org/blacklist',
+    'haproxy-ingress.github.io/allowlist-source-range', 'haproxy-ingress.github.io/whitelist-source-range',
+    'haproxy-ingress.github.io/denylist-source-range', 'alb.ingress.kubernetes.io/inbound-cidrs'}
+INGRESS_SNIPPETS = ('nginx.ingress.kubernetes.io/server-snippet', 'nginx.ingress.kubernetes.io/configuration-snippet')
 LOCAL_HOSTS = {'localhost', '127.0.0.1', '0.0.0.0', '::1', 'host.docker.internal'}
 SCOPE = ('Declared gateway forwarding read from configuration by SADE CodeScan. Not proof that traffic reached the '
          'target; rules that could not be written exactly are listed in "skipped", not guessed.')
 ENV_WORDS = {'dev', 'develop', 'development', 'local', 'qa', 'stage', 'staging', 'stg', 'prod', 'production', 'prd', 'live',
              'real', 'sandbox', 'uat', 'preprod', 'beta', 'alpha'}
 LIVE = {'prod', 'production', 'prd', 'live', 'real'}
+
+
+def stage_of(env):
+    """live when the environment (or profile expression: dev,prod / !dev) includes a live one, else dev."""
+    named = {name for negation, name in re.findall(r'(!?)\s*([^\s()!&|,]+)', env) if not negation}
+    negated = {name for negation, name in re.findall(r'(!?)\s*([^\s()!&|,]+)', env) if negation}
+    return 'live' if named & LIVE or not named and not negated & LIVE else 'dev'
 
 
 def env_of_path(rel):
@@ -353,6 +371,9 @@ class Extractor:
         self.doc_env = None      # Spring profile of the configuration document being read
         self.declared = {}       # file -> sade-routing.yml gateway entry
         self.catalog = []        # deployment facts: compose services, Kubernetes Services and workloads
+        self.kong_plugins = {}   # KongPlugin / KongClusterPlugin name -> plugin name (Ingress konghq.com/plugins)
+        self.kong_global = set() # access conditions of KongClusterPlugins labelled global: every Kong Ingress
+        self.middlewares = {}    # Traefik Middleware name -> spec (Ingress router.middlewares)
 
     # files (the source snapshot: repository-relative path -> text)
     def walk(self):
@@ -407,13 +428,16 @@ class Extractor:
         return host.split('.')[0] if host.endswith(('.svc.cluster.local', '.svc', '.cluster.local')) else host
 
     def add(self, kind, gateway, rel, line, matcher, target, rewrite, methods=None, passthrough=True, route_id=None, where=None,
-            shadowed=None):
+            shadowed=None, conditions=()):
         declared = self.declared.get(rel) or {}
         gateway = declared.get('name') or gateway
         rule = {'from_service': gateway[:100], 'match': dict(matcher), 'target_service': target[:100] if target else None}
         if methods:
             methods = sorted({str(m).upper() for m in methods} & METHODS)
             if methods: rule['match']['methods'] = methods
+        conditions = sorted({str(c).lower() for c in conditions} - NOT_ACCESS_CONDITIONS)
+        if conditions:
+            rule['conditions'] = conditions  # who or what the rule takes beyond path/method/host, not modelled
         out = rewrite.emit() if rewrite else None
         if out: rule['rewrite'] = out
         rule['payload_passthrough'] = bool(passthrough)
@@ -423,7 +447,7 @@ class Extractor:
         env = declared.get('env') or self.doc_env or env_of_path(rel)
         if env:
             evidence['env'] = str(env).lower()
-            evidence['stage'] = 'live' if evidence['env'] in LIVE else 'dev'
+            evidence['stage'] = stage_of(evidence['env'])
         if declared.get('role'):
             evidence['entry_role'] = declared['role']
         rule['evidence'] = [evidence]
@@ -449,10 +473,59 @@ class Extractor:
                     if str(port or '').isdigit(): info.setdefault('port', int(port))
             elif re.fullmatch(r'(docker-)?compose([.-][\w.-]+)?\.ya?ml', name):
                 self.read_compose(rel)
+            elif name.lower().endswith(('.yml', '.yaml')):
+                self.access_objects(rel)
         for module, info in self.spring.items():
             service = info.get('name') if any(o['service'] == info.get('name') for o in self.report.get('operations', [])) \
                 else self.service_for_dir('' if module == '.' else module)
             if service and info.get('port'): self.port_services.setdefault(info['port'], service)
+
+    def access_objects(self, rel):
+        """KongPlugin and Traefik Middleware objects: an Ingress names them in an annotation, in any file."""
+        text = self.read(rel)
+        if not text or '{{' in text or not re.search(r'^kind:\s*(KongPlugin|KongClusterPlugin|Middleware)\b', text, re.M):
+            return
+        try:
+            docs = load_yaml_docs(text)
+        except Exception:
+            return
+        for doc in docs:
+            if not isinstance(doc, dict): continue
+            meta = doc.get('metadata') or {}
+            name, ns = str(meta.get('name') or ''), str(meta.get('namespace') or '')
+            if not name: continue
+            if doc.get('kind') in ('KongPlugin', 'KongClusterPlugin') and doc.get('disabled') is not True:
+                self.kong_plugins[name] = str(doc.get('plugin') or '')
+                if doc['kind'] == 'KongClusterPlugin' and str((meta.get('labels') or {}).get('global')).lower() == 'true'                         and self.kong_plugins[name] in KONG_ACCESS_PLUGINS:
+                    self.kong_global.add(KONG_ACCESS_PLUGINS[self.kong_plugins[name]])
+            elif doc.get('kind') == 'Middleware' and 'traefik' in str(doc.get('apiVersion') or ''):
+                for key in {name, f'{ns}-{name}' if ns else name}:
+                    self.middlewares[key] = doc.get('spec') or {}
+
+    def ingress_conditions(self, annotations):
+        """Access limits an Ingress sets in annotations: client address ranges, canary by header/cookie,
+        allow/deny in an nginx snippet, Kong plugins, Traefik middlewares. One the scan cannot resolve is kept
+        too, since it may limit who gets through."""
+        found = set()
+        if any(str(annotations.get(k) or '').strip() for k in INGRESS_SOURCE_RANGES):
+            found.add('remoteaddr')
+        if any(re.search(r'(^|[;{\s])(allow|deny)\s+\S', str(annotations.get(k) or '')) for k in INGRESS_SNIPPETS):
+            found.add('remoteaddr')
+        if str(annotations.get('nginx.ingress.kubernetes.io/canary') or '').lower() == 'true':
+            if annotations.get('nginx.ingress.kubernetes.io/canary-by-header'): found.add('header')
+            if annotations.get('nginx.ingress.kubernetes.io/canary-by-cookie'): found.add('cookie')
+        for ref in re.split(r'[,\s]+', str(annotations.get('konghq.com/plugins') or '')):
+            if not ref: continue
+            plugin = self.kong_plugins.get(ref)
+            if plugin is None: found.add('kong-plugin')          # named, not in the scan: what it does is not known
+            elif plugin in KONG_ACCESS_PLUGINS: found.add(KONG_ACCESS_PLUGINS[plugin])
+        for ref in re.split(r'[,\s]+', str(annotations.get('traefik.ingress.kubernetes.io/router.middlewares') or '')):
+            ref = ref.split('@')[0]
+            if not ref: continue
+            spec = self.middlewares.get(ref)
+            if spec is None: found.add('traefik-middleware')
+            elif spec.get('ipWhiteList') or spec.get('ipAllowList'): found.add('remoteaddr')
+        return found
 
     def read_compose(self, rel):
         text = self.read(rel)
@@ -582,7 +655,10 @@ class Extractor:
         gateway = self.gateway_name(rel, 'spring-cloud-gateway', own or (PurePosixPath(module).name if module != '.' else None))
         for flat in self.spring_docs(rel):
             _, profile = lookup(flat, 'spring.config.activate.on-profile', 'spring.profiles')
-            self.doc_env = str(profile).split(',')[0].strip() if isinstance(profile, (str, int)) and str(profile).strip() else None
+            # every profile the document is written for (dev,prod / prod | staging / !dev), not only the first
+            if isinstance(profile, (list, tuple)):
+                profile = ','.join(str(item) for item in profile)
+            self.doc_env = re.sub(r'\s+', '', str(profile)) if isinstance(profile, (str, int)) and str(profile).strip() else None
             if config_server:
                 _, app = lookup(flat, 'spring.application.name')
                 if isinstance(placeholder(app), str): gateway = placeholder(app)
@@ -639,7 +715,7 @@ class Extractor:
                 continue
             for host in hosts or [None]:
                 self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, passthrough, rid,
-                         entry_of_host(host) if host else None)
+                         entry_of_host(host) if host else None, conditions=other)
 
     @staticmethod
     def scg_args(item):
@@ -977,6 +1053,9 @@ class Extractor:
                     answering[id(server)].append(entry)
         rules = []
         for loc, declared_host, listen, server, scope_sets, host_unresolved in found:
+            # allow / deny (ngx_http_access_module) in this location or around it: which client addresses get in
+            # is a condition
+            restricted = any(d['name'] in ('allow', 'deny') for d in access_context[id(loc)])
             inner = [d for d in loc['block']]
             proxy = next((d for d in inner if d['name'] == 'proxy_pass'), None)
             if proxy is None:
@@ -1075,9 +1154,9 @@ class Extractor:
             if local_return:
                 where['local_response'] = str(local_return['args'][0])
             rules.append((0 if modifier == '=' else 1, -len(path), loc['line'], matcher, target, rewrite, where, shadowed,
-                          loc['file']))
-        for _, _, line, matcher, target, rewrite, where, shadowed, file in sorted(rules, key=lambda r: r[:3]):
-            self.add(kind, gateway, file, line, matcher, target, rewrite, where=where, shadowed=shadowed)
+                          loc['file'], ('remoteaddr',) if restricted else ()))
+        for _, _, line, matcher, target, rewrite, where, shadowed, file, conditions in sorted(rules, key=lambda r: r[:3]):
+            self.add(kind, gateway, file, line, matcher, target, rewrite, where=where, shadowed=shadowed, conditions=conditions)
 
     # ----- Kong declarative -----
     def kong(self, rel, doc):
@@ -1088,8 +1167,23 @@ class Extractor:
             if isinstance(up, dict) and up.get('name'):
                 upstreams[up['name']] = [host_of(t.get('target', ''))[:2] for t in up.get('targets') or [] if isinstance(t, dict)]
         services, routes = {}, []
+
+        def ref_name(ref):
+            return (ref.get('name') or ref.get('id')) if isinstance(ref, dict) else ref
+
+        def access(plugins):
+            return {KONG_ACCESS_PLUGINS[p['name']] for p in plugins or [] if isinstance(p, dict)
+                    and p.get('name') in KONG_ACCESS_PLUGINS and p.get('enabled', True) is not False and not p.get('consumer')}
+        on_service, on_route, everywhere = {}, {}, set()
+        for p in doc.get('plugins') or []:     # top-level plugins: global, or attached by service / route reference
+            if not isinstance(p, dict) or p.get('consumer'): continue
+            got = access([p])
+            if p.get('route'): on_route.setdefault(ref_name(p['route']), set()).update(got)
+            elif p.get('service'): on_service.setdefault(ref_name(p['service']), set()).update(got)
+            else: everywhere |= got
         for svc in doc.get('services') or []:
             if not isinstance(svc, dict): continue
+            on_service.setdefault(svc.get('name') or svc.get('id'), set()).update(access(svc.get('plugins')))
             if svc.get('url'):
                 host, port, path, problem = host_of(svc['url'])
             else:
@@ -1121,6 +1215,10 @@ class Extractor:
             if target is False: continue
             strip = route.get('strip_path', True) is not False
             hosts = [str(h) for h in route.get('hosts') or [] if h]
+            conditions = everywhere | on_service.get(sname, set()) | access(route.get('plugins'))
+            for key in {route.get('name'), route.get('id')} - {None}:
+                conditions |= on_route.get(key, set())
+            if route.get('headers'): conditions.add('header')
             for path in route.get('paths') or []:
                 path = str(path)
                 if path.startswith('~') or not path.startswith('/'):
@@ -1134,10 +1232,11 @@ class Extractor:
                         rewrite.old, rewrite.new = '', spath_clean
                 elif spath_clean:
                     rewrite.new = spath_clean
-                rules.append((-len(path), line, {'prefix': path}, target, rewrite, route.get('methods'), hosts))
-        for _, line, matcher, target, rewrite, methods, hosts in sorted(rules, key=lambda r: r[:2]):
+                rules.append((-len(path), line, {'prefix': path}, target, rewrite, route.get('methods'), hosts, conditions))
+        for _, line, matcher, target, rewrite, methods, hosts, conditions in sorted(rules, key=lambda r: r[:2]):
             for host in hosts or [None]:
-                self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, where=entry_of_host(host) if host else None)
+                self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, where=entry_of_host(host) if host else None,
+                         conditions=conditions)
 
     # ----- Kubernetes Ingress / Gateway API -----
     def ingress(self, rel, doc):
@@ -1150,6 +1249,9 @@ class Extractor:
         spec = doc.get('spec') or {}
         tls = {str(h).lower() for t in spec.get('tls') or [] if isinstance(t, dict) for h in t.get('hosts') or []}
         ingress_class = spec.get('ingressClassName') or annotations.get('kubernetes.io/ingress.class')
+        conditions = self.ingress_conditions(annotations)
+        if 'kong' in str(ingress_class or '').lower():
+            conditions |= self.kong_global
         for rule in spec.get('rules') or []:
             for item in ((rule or {}).get('http') or {}).get('paths') or []:
                 if not isinstance(item, dict): continue
@@ -1198,7 +1300,7 @@ class Extractor:
             if upstream: where['upstream'] = upstream
             if where.get('host') in tls or where.get('host_pattern') in tls: where['tls'] = True
             if ingress_class: where['ingress_class'] = str(ingress_class)
-            self.add(kind, gateway, rel, line, matcher, target, rewrite, where=where)
+            self.add(kind, gateway, rel, line, matcher, target, rewrite, where=where, conditions=conditions)
 
     def httproute(self, rel, doc):
         kind = 'kubernetes-httproute'
@@ -1240,9 +1342,10 @@ class Extractor:
                     self.skip(kind, rel, line, rewrite.problem, value)
                     continue
                 methods = [m.get('method')] if (m or {}).get('method') else None
+                conditions = {name for key, name in (('headers', 'header'), ('queryParams', 'query')) if (m or {}).get(key)}
                 for host in spec.get('hostnames') or [None]:
                     where = {**(entry_of_host(host) if host else {}), **({'upstream': upstream} if upstream else {})}
-                    self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, where=where or None)
+                    self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, where=where or None, conditions=conditions)
 
     def k8s_object(self, rel, doc):
         """Kubernetes Service (type decides exposure) and workload (pod labels, container ports, images) for the catalog."""

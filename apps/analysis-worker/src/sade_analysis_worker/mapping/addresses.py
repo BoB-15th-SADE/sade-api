@@ -117,7 +117,12 @@ class AddressBuilder:
     def _external_paths(self, entry: Any, path_template: str | None) -> list[Json]:
         found = [(path, "log") for path in entry.log_external_paths]
         if path_template:
-            for source, routes in (("code_route", self.routes), ("settings_gateway", self.settings_routes)):
+            # the code scan followed the gateway rules back through every hop (exposure.urls): its outside paths, as
+            # they are. Only an API it has none for (the gateway is in another scan) is read from the route one hop back
+            urls = ((entry.code.api.get("exposure") or {}).get("urls") or []) if entry.code else []
+            scanned = [url["path"] for url in urls if isinstance(url, dict) and isinstance(url.get("path"), str)]
+            found.extend((path, "code_route") for path in scanned)
+            for source, routes in (("code_route", [] if scanned else self.routes), ("settings_gateway", self.settings_routes)):
                 for route in routes:
                     if route.target == entry.group:
                         found.extend((path, source) for path in route.outside_paths(entry.method, entry.path_key, path_template))

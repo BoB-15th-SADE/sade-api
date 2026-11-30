@@ -593,7 +593,7 @@ def test_validator_rejects_missing_route_contract_field():
         validate_artifacts(invalid)
 
 
-def test_multiple_service_implementations_are_not_resolved_to_one_target():
+def test_multiple_service_implementations_are_all_followed():
     snapshot = SourceSnapshot("acme/app", "https://github.com/acme/app", "5" * 40, None, {
         "app/src/main/resources/application.yml": "spring:\n  application:\n    name: app\n",
         "app/src/main/java/x/C.java": '@RestController class C { private Work service; @GetMapping("/x") String x() { return service.run(); } }',
@@ -603,8 +603,10 @@ def test_multiple_service_implementations_are_not_resolved_to_one_target():
     })
     flow = scan_snapshot(snapshot, "scan-ambiguous")["code_flow.json"]
     assert flow["edges"] == []
-    assert flow["scan"]["status"] == "partial"
-    assert any(issue["code"] == "CALL_TARGET_AMBIGUOUS" for issue in flow["scan"]["issues"])
+    graph = flow["call_graph"]
+    names = {item["id"]: item["function"] for item in graph["functions"]}
+    assert {names[edge["to"]] for edge in graph["edges"] if names[edge["from"]] == "C.x"} == {"A.run", "B.run"}
+    assert any(issue["code"] == "CALL_TARGET_SEVERAL" for issue in flow["scan"]["issues"])
 
 
 def test_single_service_implementation_reaches_http_call():

@@ -327,7 +327,7 @@ def test_destination_type_reads_ports_service_types_category_and_names():
     assert aggregate.destination_type("pg-main", 0, services, {"pg-main": "postgresql"}) == ("database", "postgresql")
     assert aggregate.destination_type("ledger", 0, services, db_hint=True) == ("database", None)  # event.category
     assert aggregate.destination_type("cart-db", 0, services) == ("database", None)
-    assert aggregate.destination_type("api.tosspayments.com", 443, services) == ("external", None)
+    assert aggregate.destination_type("api.payments.example.com", 443, services) == ("external", None)
 
 
 def test_split_address_reads_a_url_like_log_inventory():

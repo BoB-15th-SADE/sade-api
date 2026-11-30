@@ -9,6 +9,8 @@ from itertools import product
 from pathlib import PurePosixPath
 import re
 
+from .exposure import code_way_in
+
 RULE_VERSION = "api-priority-v1"
 EVIDENCE_VERSION = "priority-evidence-v1"
 SIGNALS = ("S", "E", "H", "U", "M", "O", "D")
@@ -444,6 +446,12 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices):
                 add("public_access", scope == "public", source, kind, proof["input_ref"], proof["pointer"], code)
         signals["E"] = True
         context["public_access"] = scope == "public"
+    # one more basis beside the access scope: the code scan's multi-hop way in (edge gateway -> gateway -> service)
+    elif ways_in := [ref for ref in entry.codes if code_way_in(ref.api)]:
+        for ref in ways_in:
+            ref_id = ref.inputs.code_input_ref or "code:" + str((ref.inputs.code_inventory or {}).get("scan", {}).get("id") or "unknown")
+            add("E", True, "code", "declaration", ref_id, f"/apis/{ref.index}/exposure/urls", "CODE_MULTI_HOP_EXPOSURE")
+        signals["E"] = True
     else:
         missing.append("external_access_unconfirmed")
     if signals["U"] is True or signals["O"] is True:

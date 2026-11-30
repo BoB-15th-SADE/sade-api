@@ -9331,6 +9331,39 @@
         "title": "ScanBuildInput",
         "type": "object"
       },
+      "ScanConfigInput": {
+        "description": "An external configuration repository (Spring Cloud Config git backend) read with the application.",
+        "properties": {
+          "path": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "ref": {
+            "default": "main",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Ref",
+            "type": "string"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo"
+        ],
+        "title": "ScanConfigInput",
+        "type": "object"
+      },
       "ScanDetailView": {
         "properties": {
           "artifacts": {
@@ -9416,6 +9449,16 @@
               }
             ],
             "title": "Commit"
+          },
+          "config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanConfigInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "profiles": {
             "anyOf": [

@@ -21,6 +21,9 @@ from sade_code_worker import node_sources
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
+# files of an external configuration repository read with the application (config_repository.py); a repository's
+# own files there are never read, so nothing in it passes for that configuration
+EXTERNAL_CONFIG_PREFIX = ".sade-config/"
 
 
 def _read_order(path: str) -> tuple[int, str]:
@@ -53,6 +56,8 @@ class SourceSnapshot:
     node_paths: frozenset[str] = frozenset()
     node_issues: list[dict[str, str]] = field(default_factory=list)
     node_dependency_data: dict = field(default_factory=dict)
+    # the external configuration repository read with it (config_repository.py): {repo, ref, path?, commit, readable}
+    config_source: dict | None = None
 
 
 class GitHubSourceReader:
@@ -176,6 +181,10 @@ class GitHubSourceReader:
             return True
         if path.endswith(".java") and "/src/main/java/" in f"/{path}":
             return True
+        if path.endswith(".kt") and re.search(r"/src/main/(?:kotlin|java)/", f"/{path}"):
+            # Kotlin RouteLocatorBuilder routes (Spring Cloud Gateway in code); read after Java under the size limit.
+            # shortcut: only the gateway routes read Kotlin; its APIs and symbols are not analyzed here
+            return True
         if name.endswith(".json") and re.search(r"openapi|swagger|api", name, re.IGNORECASE):
             return True      # OpenAPI specs a code generator turns into controller interfaces at build time
         if name in {"pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts"}:
@@ -255,7 +264,8 @@ class GitHubSourceReader:
 
     def _public_archive(self, repo: str, commit: str, scan_root: str | None,
                         on_progress: Callable[[float], None] | None = None,
-                        declaration: str | None = None) -> SourceSnapshot | None:
+                        declaration: str | None = None,
+                        only: Callable[[str], bool] | None = None) -> SourceSnapshot | None:
         response = self.client.get(self.base + f"{self._repo_path(repo)}/tarball/{commit}")
         if response.status_code != 302:
             response.raise_for_status()
@@ -299,6 +309,8 @@ class GitHubSourceReader:
                     nonlocal total
                     skipped = legacy_skipped if skipped is None else skipped
                     member = members[path]
+                    if path.startswith(EXTERNAL_CONFIG_PREFIX):
+                        return True
                     if len(files) >= self.max_files:
                         issues.append({"code": "SOURCE_LIMIT", "at": "/repo", "detail": f"Source limit reached at {path}"})
                         return False
@@ -328,22 +340,24 @@ class GitHubSourceReader:
 
                 skipped: list[str] = []
                 legacy_skipped = skipped
-                wanted = sorted((path for path in members if self._wanted(path, scan_root)), key=_read_order)
+                wanted = sorted((path for path in members if (only(path) if only else self._wanted(path, scan_root))),
+                                key=_read_order)
                 for index, path in enumerate(wanted, 1):
                     if not fetch(path):
                         break
                     if on_progress:
                         on_progress(0.2 + 0.75 * index / len(wanted))
-                for path in sorted(self._referenced_files(files)):
+                for path in sorted(self._referenced_files(files) if not only else ()):
                     if path in members and path not in files and not fetch(path):
                         break
-                patterns = self._declared_patterns(files, declaration)
+                patterns = self._declared_patterns(files, declaration) if not only else []
                 for path in sorted(members):
                     if (path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
                             and not fetch(path)):
                         break
                 issues.extend(_skipped_issue(skipped))
-                node_paths, node_issues = self._node_phase(sorted(members), scan_root, files, fetch)
+                node_paths, node_issues = self._node_phase(sorted(members), scan_root, files, fetch) if not only \
+                    else (frozenset(), [])
                 if on_progress:
                     on_progress(1.0)
                 return SourceSnapshot(repo, f"https://github.com/{repo}", commit.lower(), scan_root,
@@ -353,8 +367,9 @@ class GitHubSourceReader:
 
     def read(self, repo: str, commit: str, scan_root: str | None = None,
              *, on_progress: Callable[[float], None] | None = None,
-             declaration: str | None = None) -> SourceSnapshot:
-        """declaration: routing YAML entered with the scan; the files it names are read too."""
+             declaration: str | None = None, only: Callable[[str], bool] | None = None) -> SourceSnapshot:
+        """declaration: routing YAML entered with the scan; the files it names are read too.
+        only: read just the paths it accepts (a configuration repository), under the same size limit."""
         if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
             raise ValueError("invalid commit SHA")
         if scan_root in {"", ".", "./"}:
@@ -362,7 +377,7 @@ class GitHubSourceReader:
         if scan_root and (scan_root.startswith("/") or ".." in PurePosixPath(scan_root).parts):
             raise ValueError("scan_root must be a repository-relative path")
         if not self.token and self.base == "https://api.github.com":
-            archived = self._public_archive(repo, commit, scan_root, on_progress, declaration)
+            archived = self._public_archive(repo, commit, scan_root, on_progress, declaration, only)
             if archived is not None:
                 return self._node_dependencies(archived)
         prefix = self._repo_path(repo)
@@ -410,6 +425,8 @@ class GitHubSourceReader:
             nonlocal total
             skipped = legacy_skipped if skipped is None else skipped
             path = entry.get("path", "")
+            if path.startswith(EXTERNAL_CONFIG_PREFIX):
+                return True
             if entry.get("mode") in {"120000", "160000"}:
                 issues.append({"code": "UNREADABLE_SOURCE", "at": "/repo", "detail": f"Unsupported Git entry: {path}"})
                 return True
@@ -443,24 +460,25 @@ class GitHubSourceReader:
 
         skipped: list[str] = []
         legacy_skipped = skipped
-        wanted = sorted((entry for entry in entries.values() if self._wanted(entry["path"], scan_root)),
+        wanted = sorted((entry for entry in entries.values()
+                         if (only(entry["path"]) if only else self._wanted(entry["path"], scan_root))),
                         key=lambda entry: _read_order(entry["path"]))
         for index, entry in enumerate(wanted, 1):
             if not fetch(entry):
                 break
             if on_progress:
                 on_progress(0.1 + 0.85 * index / len(wanted))
-        for path in sorted(self._referenced_files(files)):
+        for path in sorted(self._referenced_files(files) if not only else ()):
             if path in entries and path not in files and not fetch(entries[path]):
                 break
-        patterns = self._declared_patterns(files, declaration)
+        patterns = self._declared_patterns(files, declaration) if not only else []
         for path in sorted(entries):
             if path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns) and not fetch(entries[path]):
                 break
         issues.extend(_skipped_issue(skipped))
         node_paths, node_issues = self._node_phase(
             sorted(entries), scan_root, files,
-            lambda path, issues, skipped: fetch(entries[path], issues, skipped))
+            lambda path, issues, skipped: fetch(entries[path], issues, skipped)) if not only else (frozenset(), [])
         if on_progress:
             on_progress(1.0)
         parsed = urlparse(self.base)

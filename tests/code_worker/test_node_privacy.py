@@ -45,11 +45,12 @@ EXPRESS = {
 def test_express_values_reach_log_database_http_and_response():
     taints, flow = _taint(EXPRESS)
     signup = taints[("POST", "/signup")]
-    # nickname is read from an untyped JavaScript body: whatever it holds is not known, so the result stays partial
-    assert signup["status"] == "partial" and signup["unresolved"] == ["request_fields_partial"]
+    # nickname is read from an untyped JavaScript body: whatever it holds is not known, so the result stays partial;
+    # bcrypt is a package the scan does not read: what bcrypt.hash returns is not judged by its name either
+    assert signup["status"] == "partial" and signup["unresolved"] == ["call_target_unresolved", "request_fields_partial"]
     # nickname is not a Data Types field name: it is not followed
     assert _sinks(signup) == [("email", "database"), ("email", "http"), ("email", "log"), ("email", "response")]
-    # the password only reaches bcrypt.hash: a hash is not the personal value
+    # the password goes into bcrypt.hash and is not followed past it
     assert not any(finding["source"]["field"] == "password" for finding in signup["findings"])
     http = next(finding for finding in signup["findings"] if finding["sink"]["kind"] == "http")
     assert http["sink"]["path"] == "/events" and http["via"] == [{"file": "src/app.js", "line": 15, "handler": "audit"}]
@@ -126,3 +127,249 @@ def test_api_history_reads_javascript_route_declarations():
     code = {api["path"]: api["code"] for api in artifacts["code_inventory.json"]["apis"]}
     assert code["/a"]["first_change"]["author_login"] == "alice"
     assert code["/b"]["first_change"]["author_login"] == "bob"
+
+
+def _express(routes, deps=None, extra=None):
+    head = "const express = require('express');\nconst app = express();\n"
+    return {"package.json": json.dumps({"name": "x", "dependencies": {"express": "4", **(deps or {})}}),
+            "src/app.ts": head + routes + "app.listen(3000);\n", **(extra or {})}
+
+
+TYPED = "interface Signup { email: string; password: string }\n"
+
+
+def test_transform_is_judged_by_what_the_call_is_not_by_its_name():
+    taints, _ = _taint(_express(
+        TYPED + "import jwt from 'jsonwebtoken';\nimport { createHash } from 'crypto';\n"
+        "app.post('/token', (req: { body: Signup }, res) => { res.json({ token: jwt.sign({ email: req.body.email }, 'k') }); });\n"
+        "app.post('/hashed', (req: { body: Signup }, res) => {\n"
+        "  res.json({ id: createHash('sha256').update(req.body.email).digest('hex') });\n});\n"
+        "function sign(value: string) { return value.trim(); }\n"
+        "app.post('/own', (req: { body: Signup }, res) => { res.json({ who: sign(req.body.email) }); });\n",
+        {"jsonwebtoken": "9"}))
+    # jsonwebtoken is not read: a token carries its payload, so no complete
+    assert taints[("POST", "/token")]["status"] == "partial"
+    assert taints[("POST", "/token")]["unresolved"] == ["call_target_unresolved"]
+    # Node's own crypto: a digest is not the value it was made from
+    assert taints[("POST", "/hashed")]["status"] == "complete" and taints[("POST", "/hashed")]["findings"] == []
+    # an own function called sign is read: it gives the value back
+    assert _sinks(taints[("POST", "/own")]) == [("email", "response")]
+
+
+def test_express_middleware_on_the_path_is_followed_or_keeps_the_result_partial():
+    taints, _ = _taint(_express(
+        TYPED + "import cors from 'cors';\nimport morgan from 'morgan';\nimport other from 'some-mw';\n"
+        "function audit(req, res, next) { console.log(req.body.email); next(); }\n"
+        "app.use(cors());\n"
+        "app.post('/a', audit, (req: { body: Signup }, res) => res.json({ ok: true }));\n"
+        "app.post('/b', other(), (req: { body: Signup }, res) => res.json({ ok: true }));\n"
+        "app.post('/c', morgan('dev'), (req: { body: Signup }, res) => res.json({ ok: true }));\n"
+        "app.post('/d', (req: { body: Signup }, res) => res.json({ ok: true }));\n"
+        "app.use((err, req, res, next) => { console.error(req.body.password); res.status(500).end(); });\n",
+        {"cors": "2", "morgan": "1", "some-mw": "1"}))
+    a = taints[("POST", "/a")]
+    assert ("email", "log") in _sinks(a) and ("password", "log") in _sinks(a)  # middleware and error handler are read
+    assert taints[("POST", "/b")]["unresolved"] == ["middleware_not_traced"]
+    assert taints[("POST", "/c")]["unresolved"] == ["request_logger_not_traced"]
+    d = taints[("POST", "/d")]
+    assert d["status"] == "complete" and _sinks(d) == [("password", "log")]  # cors is passed over
+
+
+FASTIFY = {
+    "package.json": json.dumps({"name": "f", "dependencies": {"fastify": "4"}}),
+    "src/server.ts": (
+        "import Fastify from 'fastify';\nconst app = Fastify();\n"
+        "const body = { type: 'object', properties: { email: { type: 'string' } } };\n"
+        "app.post('/a', { schema: { body }, preHandler: async (request, reply) => { console.log(request.body.email); } },\n"
+        "  async (request) => ({ ok: true }));\n"
+        "app.post('/b', { schema: { body }, onSend: async (request, reply, payload) => payload }, async (request) => ({ ok: true }));\n"
+        "app.post('/c', { schema: { body } }, async (request) => ({ ok: true }));\n"
+        "app.listen({ port: 3000 });\n"),
+}
+
+
+def test_fastify_route_hooks_are_followed_and_others_keep_the_result_partial():
+    taints, _ = _taint(FASTIFY)
+    assert _sinks(taints[("POST", "/a")]) == [("email", "log")] and taints[("POST", "/a")]["status"] == "complete"
+    assert taints[("POST", "/b")]["unresolved"] == ["hook_not_traced"]
+    assert taints[("POST", "/c")]["status"] == "complete"
+    files = dict(FASTIFY)
+    files["src/hooks.ts"] = "export default async (app) => { app.addHook('onResponse', async (request) => {}); };\n"
+    files["src/server.ts"] = files["src/server.ts"].replace("Fastify()", "Fastify({ logger: true })")
+    taints, _ = _taint(files)
+    assert taints[("POST", "/c")]["unresolved"] == ["hook_not_traced", "request_logger_not_traced"]
+
+
+def test_fastify_hook_of_an_encapsulated_plugin_marks_only_its_routes():
+    files = {
+        "package.json": json.dumps({"name": "f", "dependencies": {"fastify": "4"}}),
+        "src/server.js": ("const fastify = require('fastify');\nconst app = fastify();\n"
+                          "app.register(require('./audited'), { prefix: '/audited' });\n"
+                          "app.register(require('./plain'), { prefix: '/plain' });\napp.listen({ port: 3000 });\n"),
+        "src/audited.js": ("module.exports = async function audited(server) {\n"
+                           "  server.addHook('onResponse', async (request) => {});\n"
+                           "  server.post('/items', { schema: { body: BODY } }, async (request) => ({ ok: true }));\n};\n"),
+        "src/plain.js": ("module.exports = async function plain(server) {\n"
+                         "  server.post('/items', { schema: { body: BODY } }, async (request) => ({ ok: true }));\n};\n"),
+    }
+    body = "{ type: 'object', properties: { email: { type: 'string' } } }"
+    files = {name: source.replace("BODY", body) for name, source in files.items()}
+    taints, _ = _taint(files)
+    assert taints[("POST", "/audited/items")]["unresolved"] == ["hook_not_traced"]
+    assert "hook_not_traced" not in taints[("POST", "/plain/items")]["unresolved"]
+    # the same hook on the root instance runs for every route
+    files["src/server.js"] = files["src/server.js"].replace(
+        "const app = fastify();\n", "const app = fastify();\napp.addHook('onRequest', async (request) => {});\n")
+    taints, _ = _taint(files)
+    assert "hook_not_traced" in taints[("POST", "/plain/items")]["unresolved"]
+
+
+def test_nest_interceptors_filters_and_middleware_keep_the_result_partial():
+    def nest(controller_extra="", method_extra="", module_extra="", main_extra=""):
+        files = dict(NEST)
+        files["src/users.controller.ts"] = files["src/users.controller.ts"].replace(
+            "@Controller('users')", controller_extra + "@Controller('users')").replace(
+            "  @Post()\n", "  @Post()\n" + method_extra)
+        files["src/app.module.ts"] += module_extra
+        files["src/main.ts"] += main_extra
+        return _taint(files)[0][("POST", "/users")]
+
+    assert nest()["status"] == "complete"
+    assert nest(method_extra="  @UseInterceptors(ClassSerializerInterceptor, FileInterceptor('f'))\n")["status"] == "complete"
+    assert nest(method_extra="  @UseInterceptors(AuditInterceptor)\n")["unresolved"] == ["interceptor_not_traced"]
+    assert nest(controller_extra="@UseFilters(new HttpErrorFilter())\n")["unresolved"] == ["exception_filter_not_traced"]
+    assert nest(module_extra="export const p = [{ provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }];\n")[
+        "unresolved"] == ["interceptor_not_traced"]
+    assert nest(main_extra="import morgan from 'morgan';\napp.use(morgan('tiny'));\n")[
+        "unresolved"] == ["request_logger_not_traced"]
+    assert nest(main_extra="import helmet from 'helmet';\napp.use(helmet());\n")["status"] == "complete"
+
+
+
+def test_a_method_of_a_personal_value_the_scan_does_not_model_is_not_dropped_quietly():
+    taints, _ = _taint(_express(
+        TYPED + "app.post('/a', (req: { body: Signup }, res) => { res.json({ ok: req.body.email.includes('@') }); });\n"
+        "app.post('/b', (req: { body: Signup }, res) => { res.json({ user: req.body.email.match(/^[^@]+/) }); });\n"
+        "app.post('/c', (req: { body: Signup }, res) => { res.json({ v: req.body.email.toPunycode() }); });\n"))
+    assert taints[("POST", "/a")]["status"] == "complete" and taints[("POST", "/a")]["findings"] == []
+    assert _sinks(taints[("POST", "/b")]) == [("email", "response")]           # match returns parts of the value
+    assert taints[("POST", "/c")]["unresolved"] == ["call_target_unresolved"]  # not known: partial, not dropped
+
+
+def test_nest_guards_and_pipes_of_the_app_keep_the_result_partial():
+    def nest(method_extra="", param="@Body() dto", module_extra="", main_extra=""):
+        files = dict(NEST)
+        files["src/users.controller.ts"] = files["src/users.controller.ts"].replace(
+            "  @Post()\n", "  @Post()\n" + method_extra).replace("@Body() dto", param)
+        files["src/app.module.ts"] += module_extra
+        files["src/main.ts"] += main_extra
+        return _taint(files)[0][("POST", "/users")]
+
+    assert nest(method_extra="  @UseGuards(AuthGuard('jwt'), ThrottlerGuard)\n")["status"] == "complete"
+    assert nest(method_extra="  @UseGuards(RolesGuard)\n")["unresolved"] == ["guard_not_traced"]
+    assert nest(method_extra="  @UsePipes(new ValidationPipe())\n")["status"] == "complete"
+    assert nest(method_extra="  @UsePipes(TrimPipe)\n")["unresolved"] == ["pipe_not_traced"]
+    assert nest(param="@Body(new TrimPipe()) dto")["unresolved"] == ["pipe_not_traced"]
+    assert nest(module_extra="export const p = [{ provide: APP_GUARD, useClass: ThrottlerGuard }];\n")["status"] == "complete"
+    assert nest(module_extra="export const p = [{ provide: APP_GUARD, useClass: JwtGuard }];\n")[
+        "unresolved"] == ["guard_not_traced"]
+    assert nest(main_extra="app.useGlobalPipes(new ValidationPipe({ errorHttpStatusCode: HttpStatus.BAD_REQUEST }));\n")[
+        "status"] == "complete"
+    assert nest(main_extra="app.useGlobalGuards(new KeyGuard());\n")["unresolved"] == ["guard_not_traced"]
+
+
+def test_node_crypto_decipher_gives_the_value_back_and_subtle_digest_does_not():
+    taints, _ = _taint(_express(
+        TYPED + "import { createDecipheriv, subtle } from 'crypto';\n"
+        "app.post('/open', (req: { body: Signup }, res) => {\n"
+        "  res.json({ v: createDecipheriv('aes-256-gcm', 'k', 'iv').update(req.body.email) });\n});\n"
+        "app.post('/digest', async (req: { body: Signup }, res) => {\n"
+        "  res.json({ v: await subtle.digest('SHA-256', req.body.email) });\n});\n"))
+    assert _sinks(taints[("POST", "/open")]) == [("email", "response")]
+    assert (taints[("POST", "/digest")]["status"], taints[("POST", "/digest")]["findings"]) == ("complete", [])
+
+
+def test_callbacks_given_to_a_call_are_read_with_the_variables_around_them():
+    taints, _ = _taint(_express(
+        TYPED + "import lib from 'some-lib';\n"
+        "app.post('/timer', (req: { body: Signup }, res) => { setTimeout(() => console.log(req.body.email), 0); res.end(); });\n"
+        "app.post('/args', (req: { body: Signup }, res) => { setTimeout((v) => console.log(v), 0, req.body.email); res.end(); });\n"
+        "app.post('/lib', (req: { body: Signup }, res) => { lib.run(() => { console.log(req.body.email); }); res.end(); });\n"
+        "app.post('/handed', (req: { body: Signup }, res) => { lib.wrap(() => req.body.email); res.end(); });\n"
+        "app.post('/number', (req: { body: Signup }, res) => { console.log(parseInt(req.body.email)); res.end(); });\n"
+        "app.post('/ask', (req: { body: Signup }, res) => { console.log(isNaN(req.body.email)); res.end(); });\n",
+        {"some-lib": "1"}))
+    for path in ("/timer", "/args", "/lib", "/number"):
+        assert (taints[("POST", path)]["status"], _sinks(taints[("POST", path)])) == ("complete", [("email", "log")]), path
+    # the callback gives the value to a package that is not read: not complete
+    assert (taints[("POST", "/handed")]["status"], taints[("POST", "/handed")]["unresolved"]) == (
+        "partial", ["call_target_unresolved"])
+    assert (taints[("POST", "/ask")]["status"], _sinks(taints[("POST", "/ask")])) == ("complete", [])
+
+
+def test_a_thrown_value_reaches_the_error_handler_err_or_keeps_the_result_partial():
+    routes = (TYPED +
+              "app.post('/throw', (req: { body: Signup }, res) => { throw new Error('bad ' + req.body.email); });\n"
+              "app.post('/next', (req: { body: Signup }, res, next) => { next(new Error(req.body.email)); });\n"
+              "app.post('/caught', (req: { body: Signup }, res) => {\n"
+              "  try { throw new Error(req.body.email); } catch (e) { console.log(e.message); }\n  res.end();\n});\n")
+    handler = "app.use((err, req, res, next) => { console.error(err.message); res.status(500).end(); });\n"
+    taints, _ = _taint(_express(routes + handler))
+    for path in ("/throw", "/next", "/caught"):
+        assert (taints[("POST", path)]["status"], _sinks(taints[("POST", path)])) == ("complete", [("email", "log")]), path
+    taints, _ = _taint(_express(routes))             # no error handler in source: Express's own one takes it
+    for path in ("/throw", "/next"):
+        assert (taints[("POST", path)]["status"], taints[("POST", path)]["unresolved"]) == (
+            "partial", ["thrown_value_unresolved"]), path
+    assert taints[("POST", "/caught")]["status"] == "complete"     # caught in the handler itself
+
+
+def test_a_function_given_as_an_argument_runs_where_the_callee_calls_it():
+    taints, _ = _taint(_express(
+        TYPED + "function g(x: string, cb: (v: string) => void) { cb(x); }\n"
+        "function h(x: string, done: (v: string) => void) { g(x, done); }\n"
+        "app.post('/cb', (req: { body: Signup }, res) => { g(req.body.email, k => console.log(k)); res.end(); });\n"
+        "app.post('/on', (req: { body: Signup }, res) => { h(req.body.email, k => console.log(k)); res.end(); });\n"))
+    for path in ("/cb", "/on"):                       # given on through another function too
+        assert (taints[("POST", path)]["status"], _sinks(taints[("POST", path)])) == ("complete", [("email", "log")]), path
+
+
+def test_a_throw_in_an_async_express_4_handler_does_not_reach_the_error_handler():
+    routes = (TYPED + "app.post('/a', async (req: { body: Signup }, res) => { throw new Error(req.body.email); });\n"
+              "app.use((err, req, res, next) => { console.error(err.message); res.status(500).end(); });\n")
+
+    def state(files):
+        taint = _taint(files)[0][("POST", "/a")]
+        return taint["status"], taint["unresolved"]
+    assert state(_express(routes)) == ("partial", ["thrown_value_unresolved"])        # an unhandled rejection
+    assert state(_express(routes, {"express": "^5.1.0"}))[0] == "complete"           # Express 5 passes it on
+    assert state(_express("import 'express-async-errors';\n" + routes, {"express-async-errors": "3"}))[0] == "complete"
+
+
+def test_a_nest_exception_with_a_personal_value_keeps_the_result_partial():
+    files = dict(NEST)
+    files["src/users.controller.ts"] = files["src/users.controller.ts"].replace(
+        "import { Body, Controller, Post } from '@nestjs/common';",
+        "import { BadRequestException, Body, Controller, Post } from '@nestjs/common';").replace(
+        "    await this.users.create(dto);\n", "    if (!dto.phone) { throw new BadRequestException(dto.email); }\n    await this.users.create(dto);\n")
+    taint = _taint(files)[0][("POST", "/users")]
+    assert taint["status"] == "partial" and taint["unresolved"] == ["thrown_value_unresolved"]
+
+
+
+def test_nest_privacy_follows_every_provider_behind_an_abstract_class():
+    files = dict(NEST)
+    files["src/notifier.ts"] = (
+        "import { Injectable, Logger } from '@nestjs/common';\n"
+        "export abstract class Notifier { abstract send(to: string): void; }\n"
+        "@Injectable()\nexport class MailNotifier extends Notifier {\n  private readonly logger = new Logger('mail');\n"
+        "  send(to: string) { this.logger.log(`mail ${to}`); }\n}\n"
+        "@Injectable()\nexport class QuietNotifier extends Notifier { send(to: string) { } }\n")
+    files["src/users.controller.ts"] = (
+        "import { Body, Controller, Post } from '@nestjs/common';\nimport { Notifier } from './notifier';\n"
+        "import { CreateUserDto } from './create-user.dto';\n@Controller('users')\nexport class UsersController {\n"
+        "  constructor(private readonly notifier: Notifier) {}\n  @Post()\n"
+        "  create(@Body() dto: CreateUserDto) { this.notifier.send(dto.email); return {}; }\n}\n")
+    taint = _taint(files)[0][("POST", "/users")]
+    assert taint["status"] == "complete"
+    assert _sinks(taint) == [("email", "log")]

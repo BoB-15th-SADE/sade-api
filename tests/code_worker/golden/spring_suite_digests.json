@@ -158,13 +158,13 @@
   "scan:378b5e0c2661ef982e2b4981a206f2e459555ef633de5ffd9254a06f010fbe05"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_gateway_profile_routes_keep_their_own_targets_and_rewrite_rules": [
-  "scan:5d96ee9e28d68a010f78721fe20293f100d5ac1a7829c5970b285e49df7baad8"
+  "scan:7d5658896838ae5bec4637814486162f9ce38312554c99d97d9735b72b8e6469"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_gateway_rewrite_links_only_gateway_route_to_target_api": [
-  "scan:5011bff26d6430eab7fe9d121e2bc9a5de3f76069771938ac64f132a69fcc106"
+  "scan:977c9401624da6fc1affc6498b2c6e7a1c2558692be24216e6817d2d9c7bf813"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_gateway_service_name_from_compose_environment_is_used_for_route": [
-  "scan:f23355070a3f7cb94ce0bb985160bf62693f33b268dc968865ef6d271d3fd955"
+  "scan:43e013fa2831407d7f0ac801a8aa0666002d450472bd3dcde6f5ace934f8e911"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_generic_property_service_name_is_candidate_without_address": [
   "scan:40e3da74a2e4bcda42ab11e83804184b67ed325be96c10f2307c40ec5890af98"
@@ -227,7 +227,7 @@
   "scan:be2ac1e9d518360dc0a236435047b9a0034fe06fb95913da02c84fce19c4df6d"
  ],
  "tests/code_worker/test_java_call_evidence.py::test_declared_field_injection_uses_literal_qualifier_and_primary": [
-  "scan:7cec17cd189b4df219af0ac0f08b627838e8bf84676fe192f2e0dc0333ae58aa"
+  "scan:a376bc10e90813059a259ded57500ba16108ce369dcbb9a37a9071fdf91515e6"
  ],
  "tests/code_worker/test_java_call_evidence.py::test_source_receiver_uses_explicit_field_and_local_scope": [
   "scan:281bc44d246b950ff5adc4512a158bcbf6bc4e57798678ff455d565122a781a2"
@@ -369,7 +369,7 @@
   "scan:8e241e0433cbcf307b6171a11cc8800bcc95aad4023d4e472b9098e267044da3"
  ],
  "tests/code_worker/test_library_endpoints.py::test_actuator_star_exposure_base_path_exclude_and_sensitive": [
-  "scan:6e69a0be952d978e39fa2f468d5fb2437e9c9d007cb9baec45bbcc09b06c20e7"
+  "scan:08c72e6fad1652aa1c2aea6c8b96dccfefc819aa7b1fe1c9d7d050503ca854ee"
  ],
  "tests/code_worker/test_library_endpoints.py::test_authorization_server_from_gradle_kotlin_dsl": [
   "scan:9b3632a0fc988c762bcb03abbe24751bb67e0c7e4ab47ba87dad9964024b5b14"
@@ -628,16 +628,16 @@
   "scan:d7edc9ee1309966ea71ec352ec273b91689969e6988fd9e45b9d2e0bb322afe8"
  ],
  "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_a_declared_file_connects_the_outside_path_to_the_service": [
-  "scan:bce7c5ec7ff5f946ce151d61a0d8a1b79bcf92e22c93977ce62affebeafc294a"
+  "scan:86d46623d4f60c0979d853f449eeb54a9caddde0666a0c670217753b809fd21a"
  ],
  "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_the_request_declaration_replaces_the_repository_file": [
-  "scan:156f4596138251015dbe547eb47dd3decb066106c7e8289fa9584ebbf507cf1b"
+  "scan:b0b0dbc2807fc29a752471a4791b9b6225d875f4fe7dcbf2d0a0752a7117e357"
  ],
  "tests/code_worker/test_routing_declaration.py::TestScanRequestDeclaration::test_without_a_declaration_the_file_is_not_read": [
   "scan:0088cadc0a7a95fcd3db4743052b6c075222f161281c0d05be9691e47055b6b2"
  ],
  "tests/code_worker/test_routing_exposure.py::EndToEnd::test_nginx_edge_to_spring_service": [
-  "scan:b091bd9b26e6b3ad05387910cc602ba8613b713c5bcc3571835c360e11c42dcd"
+  "scan:ca4a0f190083363584d8f8a3c73d3239c94dcdc4410c012c836439572356f27f"
  ],
  "tests/code_worker/test_scan_dto_properties.py::test_dto_fields_include_inheritance_and_merge_jackson_accessors": [
   "scan:f60668d453e4d5e1281da2611659ff670cdf58b6e0d2a207719b65e5636ea570"
@@ -921,19 +921,19 @@
   "scan:c87ceded889786c670c5e5474c13bde0552e7e2fc2ee5b60a30845330f06d3f0"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_gateway_root_wildcard_keeps_root_prefix": [
-  "scan:161796c188f8742226cd52ebe5feba600795a4ae26177a57e6f267ecc6875f70"
+  "scan:0dfdf1b618fbb32cccd62ab43aca05f8c88c7359ec0e4ccba621bea0b1d1289b"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_http_client_and_gateway_route_have_separate_edges": [
-  "scan:9b767fececed1154ea55a6612e915d9b273df4b411ae78fd0f78f905600015a1"
+  "scan:d815668e4ecd7d00491f94c35546dfd52b3041df92924e16f4c859198318bca8"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_inherited_interface_and_superclass_mappings_from_fixture": [
-  "scan:2d2368be8c87dd7ce9121364378b64d96fb4413659613da0a6460366bd40b463"
+  "scan:866616570fd97e043282b635cf703961cb29619d8facc10c9ca39804f038dd96"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_inventory_validator_rejects_invalid_api_provenance": [
   "scan:d3d5db861c0bdaae6cab526f1a7a3f82bb80401529d1cbcc513306ccdd78d0bf"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_lb_gateway_uri_matches_one_declared_service_as_candidate": [
-  "scan:6dd9d65bb0bcf75ab3d47864841a8883b3ec1acc417dc328a22d2682b96ce8e8"
+  "scan:ec112f6499ea7e8daa09b738690788441af568076ae7ed47c96f88e7837851cf"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_mapping_media_type_is_not_mistaken_for_api_path": [
   "scan:2f8deb702883f0c12014f434363672662c01c38651c0e30c1a87db57ec9def33"
@@ -969,7 +969,7 @@
   "scan:6acb5e6ec11e77ed37f2eb16ed679303b378fa7133ad4e7a00465cc3fabc03b7"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_validator_rejects_missing_route_contract_field": [
-  "scan:0cfd99e25e0f61c7324905ae82705510db6c6d93c209655d61b8c81d8ad05c83"
+  "scan:6b9ce337fa3ecd61383b92ff0eceddc3704bb6b583b6e35b6b3dc65d5f09d5da"
  ],
  "tests/code_worker/test_scan_pipeline.py::test_webclient_get_uri_is_recorded_as_http_call": [
   "scan:626ff294304a5f36de007b2103bf0d0727a7939f4ed5e21aa7d71ad0f5b8de2d"
@@ -984,7 +984,7 @@
   "scan:9a790b5d84546491a18509f3eba175174f5b9c7e7f4dcf57cd63c18db2b97180"
  ],
  "tests/code_worker/test_scan_sensitive_contract.py::test_gateway_route_with_unknown_payload_does_not_break_classification": [
-  "scan:74b63d12a4cb0027fc0d386e15f00309dc07d68582158b4f08f52d926129f7df"
+  "scan:0448ea3500a2f811e6f2435bfb11a51a93e17d3bc090a71887b5758abc22d6cf"
  ],
  "tests/code_worker/test_scan_sensitive_contract.py::test_generated_scan_can_be_classified": [
   "scan:45c10e6a5ddf350f8813d7224f7e3d32532e7b2f8c9924bb9431beab61363245"
@@ -1169,7 +1169,7 @@
   "scan:c1cf22055b16204397a6a8a8fa94143c9c51e2d74cf2cef0d18feb3b1f6bf986"
  ],
  "tests/code_worker/test_spring_golden_fixtures.py::test_spring_fixture_output_is_unchanged[spring_shop]": [
-  "scan:daf9658610741ee453e105378aa72b829fda16ca1ec71260684df76b35f60e49"
+  "scan:2e007e101fe17c50ba20b267170801d28ae18df773e53b574a7c2ee951a0735e"
  ],
  "tests/code_worker/test_taint_accuracy.py::test_a_lambda_that_logs_a_personal_value_is_a_flow": [
   "scan:d6a3ee2c69f01ddd8e2e3471b43bfca94eb57393f5506548ac5d502ba0eb8bf6",
@@ -1198,7 +1198,7 @@
   "scan:0597d2c9aff48180ae432f648ad36b073f86a44595c04ec32c47ecc06ac11152",
   "scan:6527c95937924271b39ef22d9b9b1a620bf56a34f7bbcaca11df0a4b8bd58da0",
   "scan:785515318bc98767f5e5bbba7af700b57956ed85104424e1d3b86685ad307398",
-  "scan:cd57409d38866b06e4bc7e06f29a0214f9f97d8c3d96c8aadeb43f6e5505c8f1",
+  "scan:a2c6c0208baec2e2b18d319ef10060c5450a945b45134cb64dff9ed3a3053eb2",
   "scan:d04036067e5093da33c11f84250ceba2be967e42f73e66d8ef4adaaa552ab7ec"
  ],
  "tests/code_worker/test_taint_accuracy.py::test_an_argument_a_resolver_fills_is_not_request_data": [
@@ -1222,7 +1222,7 @@
  "tests/code_worker/test_taint_accuracy.py::test_real_repository_patterns": [
   "scan:6527c95937924271b39ef22d9b9b1a620bf56a34f7bbcaca11df0a4b8bd58da0",
   "scan:785515318bc98767f5e5bbba7af700b57956ed85104424e1d3b86685ad307398",
-  "scan:cd57409d38866b06e4bc7e06f29a0214f9f97d8c3d96c8aadeb43f6e5505c8f1",
+  "scan:a2c6c0208baec2e2b18d319ef10060c5450a945b45134cb64dff9ed3a3053eb2",
   "scan:d04036067e5093da33c11f84250ceba2be967e42f73e66d8ef4adaaa552ab7ec"
  ],
  "tests/code_worker/test_taint_accuracy.py::test_request_bag_source": [
@@ -1232,9 +1232,9 @@
   "scan:c898a89c9604cbe717bcc92b2141a78564b9f8f755b465f60e8e283a81f39c40"
  ],
  "tests/code_worker/test_taint_accuracy.py::test_switch_cases_and_for_each_variables_are_followed": [
-  "scan:572151d8b6bb1ddf1efd86a0cf8a1b65197097320e8f17abe200581d59699afc",
-  "scan:2aa1cd4aa5835668a7ad38b00e1e8281e70499079e1e3fbe373e4b11f1baf64c",
-  "scan:3aa3ea0ef2d69f4a62d1ab8a04e11e0dbc67fa2429729a3161c661fabda13fca",
+  "scan:6bcf988f041f5027b06ddb84c925d35f0326b84cdad1fc96348418c97e7759ae",
+  "scan:3187817de9f07a91b37a9884b85b34d863617b4af243f34bfe51de8800434a84",
+  "scan:8affaf3477eaffd9fd8677542cfb62c8c41087a5935671c4a100fb53bdbd7686",
   "scan:fd8a0cef4796b96a6e195487e665e9944c64e7f5138038a8a03fc7e1769d6708"
  ],
  "tests/code_worker/test_taint_accuracy.py::test_values_in_an_array_reach_the_logger": [

@@ -41,6 +41,7 @@ _NON_ROUTING_PLUGINS = {
     "@fastify/cookie", "@fastify/cors", "@fastify/env", "@fastify/helmet", "@fastify/multipart",
     "@fastify/rate-limit", "@fastify/sensible", "@fastify/session", "@fastify/swagger",
 }
+ROUTE_HOOKS_NOT_TRACED = ("preParsing", "preSerialization", "onSend", "onResponse", "onError", "onTimeout", "onRequestAbort")
 SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts)$")
 
 
@@ -223,13 +224,34 @@ class FastifyReader:
                     env[(function.file.rel, function.node.id, name)] = Unknown("parameter")
         return ctx
 
-    def instance_names(self, function: FuncV, indexes: set[int]) -> set[str]:
+    def instance_names(self, function: FuncV, indexes: set[int], held: dict | None = None) -> set[str]:
         params = [pattern for _, pattern, *_ in param_patterns(function.node)]
-        return {text(params[i], function.file.src) for i in indexes
-                if i < len(params) and params[i] is not None and params[i].type == "identifier"}
+        names = {text(params[i], function.file.src) for i in indexes
+                 if i < len(params) and params[i] is not None and params[i].type == "identifier"}
+        for i, keys in (held or {}).items():       # the instance as a property of an object parameter
+            param = params[i] if i < len(params) else None
+            if param is not None and param.type == "identifier":
+                names |= {f"{text(param, function.file.src)}.{key}" for key in keys}          # opts.server
+            elif param is not None and param.type == "object_pattern":
+                names |= self._destructured(param, function.file.src, keys)                   # ({ server })
+        return names
 
-    def visit_function(self, function: FuncV, prefix: str, depth: int, indexes: set[int], values: list) -> None:
-        names = self.instance_names(function, indexes)
+    @staticmethod
+    def _destructured(pattern, src, keys) -> set[str]:
+        """Local names an object pattern binds to the properties `keys`: { server } / { server: app }."""
+        found = set()
+        for prop in pattern.named_children:
+            if prop.type == "shorthand_property_identifier_pattern" and text(prop, src) in keys:
+                found.add(text(prop, src))
+            elif prop.type == "pair_pattern" and text(prop.child_by_field_name("key"), src).strip("'\"") in keys:
+                value = prop.child_by_field_name("value")
+                if value is not None and value.type == "identifier":
+                    found.add(text(value, src))
+        return found
+
+    def visit_function(self, function: FuncV, prefix: str, depth: int, indexes: set[int], values: list,
+                       held: dict | None = None) -> None:
+        names = self.instance_names(function, indexes, held)
         if not names:
             return
         signature = tuple(self.ev.sig(value) if value is not None else None for value in values) \
@@ -258,7 +280,7 @@ class FastifyReader:
         node = self._strip(node)
         if node is None:
             return False
-        if node.type == "identifier":
+        if node.type in ("identifier", "member_expression"):          # app, or opts.server handed over in an object
             return text(node, f.src) in names
         if node.type == "call_expression":
             fn = node.child_by_field_name("function")
@@ -290,6 +312,10 @@ class FastifyReader:
             stack.extend(reversed(node.named_children))
             if node.type == "variable_declarator":
                 name, value = node.child_by_field_name("name"), self._strip(node.child_by_field_name("value"))
+                if name is not None and name.type == "object_pattern" and value is not None and value.type == "identifier":
+                    # const { server } = opts, where opts.server is the instance
+                    held = {key.split(".", 1)[1] for key in names if key.startswith(text(value, f.src) + ".")}
+                    names |= self._destructured(name, f.src, held)
                 if name is None or name.type != "identifier" or value is None:
                     continue
                 local = text(name, f.src)
@@ -375,6 +401,26 @@ class FastifyReader:
                                                 "detail": f"{f.rel}:{line_of(node)}: {target.module} registers routes "
                                                           f"under {where} that are not in the source; they are not listed"})
                             break
+            elif held := self._held_instances(args, f, names):
+                # bootstrap({ server, db }): the instance handed over as a property of an object argument
+                target = self._value(fn, ctx)
+                if isinstance(target, FuncV) and target.node is not None:
+                    self.with_invocation(node, f, lambda *given: self.visit_function(*given, held=held), target, prefix,
+                                         depth + 1, set(), [self._value(arg, ctx) for arg in args])
+
+    def _held_instances(self, args, f, names) -> dict:
+        """{argument index: {property}} for object literal arguments that carry the instance: { server } / { app: x }."""
+        held = {}
+        for index, arg in enumerate(args):
+            arg = self._strip(arg)
+            if arg is None or arg.type != "object":
+                continue
+            for prop in arg.named_children:
+                if prop.type == "shorthand_property_identifier" and text(prop, f.src) in names:
+                    held.setdefault(index, set()).add(text(prop, f.src))
+                elif prop.type == "pair" and self._instance_expr(prop.child_by_field_name("value"), f, names):
+                    held.setdefault(index, set()).add(text(prop.child_by_field_name("key"), f.src).strip("'\""))
+        return held
 
     def with_invocation(self, node, f, action, *args, iteration=None):
         enclosing = self.invocations
@@ -396,6 +442,8 @@ class FastifyReader:
             for registry in (self.a.handler_funcs, self.a.wrapper_funcs, self.a.hook_funcs):
                 if original in registry:
                     registry[op["id"]] = registry.pop(original)
+            if original in self.a.unseen_paths:          # the untraced hooks move with the operation's new id
+                self.a.unseen_paths[op["id"]] = self.a.unseen_paths.pop(original)
             if self.startup_instance is not None:
                 op["registration"] = {
                     **self.startup_instance.evidence(),
@@ -689,6 +737,8 @@ class FastifyReader:
                 items = raw.named_children if hasattr(raw, "type") and raw.type == "array" else [raw] if hasattr(raw, "type") else []
                 hooks.extend(item for item in items if item.type != "comment")
         declared = self.declared_auth(options, url)
+        # hooks after the handler or around parsing (onSend, onResponse, preSerialization …) are not traced
+        unseen = sorted(hook for hook in ROUTE_HOOKS_NOT_TRACED if options is not None and hook in options.props)
         hook_functions = []           # what runs before the handler for this route: traced as part of the API's flow
         for hook in hooks:
             value = self._value(hook, options.ctx or Ctx(options.file, {})) if options is not None else None
@@ -696,6 +746,8 @@ class FastifyReader:
                 item = self.ev.deref(item) if item is not None else None
                 if isinstance(item, FuncV) and item.node is not None:
                     hook_functions.append(item)
+                else:
+                    unseen.append(text(hook, f.src)[:80])     # a hook the evaluator cannot name: its code is not read
         path = _path(prefix, url)
         site = getattr(self, "call_site", None)
         wrapper = None
@@ -761,6 +813,8 @@ class FastifyReader:
                     self.a.wrapper_funcs[op["id"]] = wrapper
             if hook_functions:
                 self.a.hook_funcs[op["id"]] = hook_functions
+            if unseen:
+                self.a.unseen_paths.setdefault(op["id"], set()).add("hook_not_traced")
             self.ops.append(op)
 
     def shared(self, value, depth: int = 0):

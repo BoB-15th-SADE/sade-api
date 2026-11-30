@@ -193,9 +193,18 @@ def _analyze(files, packages, supported, services, adapter, report, applications
         inventory_issues.extend(http_issues)
     if any("fastify" in package.frameworks for package in supported):
         from sade_code_worker.scan.node.fastify import fastify_operations
+        before = dict(adapter.ev.exceeded)
         fastify_ops, fastify_issues = fastify_operations(adapter, files, supported)
         report["operations"].extend(fastify_ops)
         inventory_issues.extend(fastify_issues)
+        # the reader turns a value it cannot compute into "unknown", the evaluation limit included: say it was reached
+        hit = [kind for kind, count in sorted(adapter.ev.exceeded.items()) if count > before.get(kind, 0)]
+        if hit:
+            limits = {"deadline": f"the scan deadline ({ENGINE_TIMEOUT_SECONDS}s, evaluation stops at 70%)",
+                      "steps": "the step budget of an analysis unit"}
+            inventory_issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                                     "detail": "Fastify registrations were read until " + " and ".join(limits[kind] for kind in hit)
+                                               + " ran out: routes registered past that point are not listed"})
     language_of = {path: ("typescript" if re.search(r"\.[cm]?tsx?$", path) else "javascript") for path in files}
     by_name = {settings.name: settings for settings in services.values()}
 
@@ -205,6 +214,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     starts: list[tuple] = []                     # (entry api, handler function, service) for flows and privacy
     wrappers: dict = {}                          # API index -> route wrapper handler (flows only)
     hooks: dict = {}                             # API index -> route hook functions (flows only)
+    request_paths: dict = {}                     # API index -> code on its request path besides the handler (privacy)
     reported: set = set()
     shared: dict = {}                            # (code, detail) -> (issue, API indexes): see the loop
     nest_scope = _nest_scope(applications, controllers, inventory_issues)
@@ -255,6 +265,10 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 wrappers[index] = adapter.wrapper_funcs[op["id"]]
             if op.get("id") in adapter.hook_funcs:
                 hooks[index] = adapter.hook_funcs[op["id"]]
+            from sade_code_worker.scan.node.privacy import request_path
+            # files a route goes through to its registration (plugins); None when the reader did not record it
+            through = {site[0] for site in op["registration_site"]} | {op["source"]["file"]} if op.get("registration_site") else None
+            request_paths[index] = (request_path(adapter, op), op.get("framework"), op["service"], through)
         eligible.append(bool(api["path"]) and "{" not in (op.get("raw_path") or ""))
         for issue in issues:
             if issue.pop("shared", False):
@@ -332,10 +346,19 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                 apis[index]["code"]["framework"])
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
-    from sade_code_worker.scan.node.privacy import NodePrivacy, sink_sites
-    privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules)
+    from sade_code_worker.scan.node.privacy import NodePrivacy, async_throws, service_paths, sink_sites
+    privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules, async_throws(packages, files))
+    everywhere = service_paths(files, adapter.service_of)
+    # a plugin file no route is registered through: where it is registered is not seen, so its hooks count everywhere
+    registered = set().union(*(paths[3] for paths in request_paths.values() if paths[3]))
     for entry, func, _, index in starts:
-        apis[index]["code"]["privacy_taint"] = privacy.run(entry, func, apis[index])
+        (functions, reasons), framework, service, through = request_paths.get(index, (([], set()), None, None, None))
+        reasons = reasons | everywhere.get((service, framework), set())
+        for key, scoped in everywhere.items():          # hooks of encapsulated plugins: routes through that file
+            if len(key) == 3 and key[:2] == (service, framework) and (
+                    through is None or key[2] in through or key[2] not in registered):
+                reasons = reasons | scoped
+        apis[index]["code"]["privacy_taint"] = privacy.run(entry, func, apis[index], (functions, reasons))
     analysis = Analysis(apis, definitions, nodes, edges, inventory_issues, flow_issues,
                         openapi_meta=metas, openapi_constraints=constraints, definition_sources=sources,
                         api_history_eligible=eligible, call_graph=call_graph, privacy_flows=privacy.output(),
@@ -358,10 +381,13 @@ def _nest_scope(applications, controllers, issues) -> dict | None:
             continue
         incomplete = [app for app in applications if not app.complete]
         if incomplete:
+            # the part of the module graph not read may register it: listed, marked uncertain, never dropped
+            problems = "; ".join(p for app in incomplete for p in app.problems[:3])
             issues.append({"code": "APPLICATION_SCAN_UNRESOLVED", "at": "/apis",
                            "detail": f"Module graph of {', '.join(app.root_file for app in incomplete)} is not fully "
-                                     f"static ({'; '.join(p for app in incomplete for p in app.problems[:3])}); "
-                                     f"{file} ({name}) is not listed"})
+                                     f"static ({problems}); {file} ({name}) is listed with its module composition uncertain"})
+            verdicts[(file, name)] = [f"module composition uncertain: {problems}"]
+            continue
         else:
             roots = ", ".join(f"{app.root_file}:{app.root_line}" for app in applications) or "no NestFactory.create found"
             issues.append({"code": "CONTROLLER_NOT_IN_APPLICATION", "at": "/apis",

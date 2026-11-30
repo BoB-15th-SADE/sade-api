@@ -51,7 +51,8 @@ def _annotation_string(raw: str) -> str | None:
 
 def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
                            candidates: list[JavaClass]) -> tuple[JavaClass | None, list[dict], bool]:
-    """Read direct field injection, literal qualifiers and declared component preference."""
+    """Read direct field injection, literal qualifiers and declared component preference. A @Profile / @Conditional
+    bean is chosen too: the caller decides what else may run when it is not active."""
     _, field_name = _receiver_binding(owner, method, receiver, owner.source)
     if field_name is None:
         return None, [], False
@@ -82,8 +83,6 @@ def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
     if len(choices) != 1:
         return None, [], bool(qualifier)
     choice, line = choices[0]
-    if any(name == "Profile" or name.startswith("Conditional") for name, _, _ in choice.annotations):
-        return None, [], bool(qualifier)
     return choice, [owner.source_ref((qualifier or injected)[1], f"injected field {field_name}"),
                     choice.source_ref(line, f"Spring bean candidate {choice.qualified_name}")], bool(qualifier)
 
@@ -112,7 +111,40 @@ def _declared_type(owner: JavaClass, name: str, classes: dict) -> str | None:
     return None
 
 
-def _argument_type(node: Node, owner: JavaClass, method: JavaMethod, classes: dict) -> str | None:
+_BOXES = {"boolean": "java.lang.Boolean", "byte": "java.lang.Byte", "char": "java.lang.Character",
+          "short": "java.lang.Short", "int": "java.lang.Integer", "long": "java.lang.Long", "float": "java.lang.Float",
+          "double": "java.lang.Double"}
+_WIDENING = {"byte": {"short", "int", "long", "float", "double"}, "short": {"int", "long", "float", "double"},
+             "char": {"int", "long", "float", "double"}, "int": {"long", "float", "double"}, "long": {"float", "double"},
+             "float": {"double"}}
+
+
+def _assignable(argument: str, parameter: str, owner: JavaClass, classes: dict) -> bool:
+    """A value of type `argument` can be passed where `parameter` is declared: the same type, primitive widening,
+    boxing, Object, or a class of the scan that extends / implements it."""
+    if argument == parameter or parameter == "java.lang.Object" and argument not in _PRIMITIVES:
+        return True
+    if parameter in _WIDENING.get(argument, ()) or _BOXES.get(argument) == parameter or _BOXES.get(parameter) == argument:
+        return True
+    if argument == "null":
+        return parameter not in _PRIMITIVES
+    seen, queue = set(), [_resolve_class(classes, owner, argument)]
+    while queue and len(seen) < 16:
+        current = queue.pop(0)
+        if current is None or (current.file, current.line) in seen:
+            continue
+        seen.add((current.file, current.line))
+        for parent in [current.superclass, *current.interfaces]:
+            if parent and _declared_type(current, parent.split("<", 1)[0], classes) == parameter:
+                return True
+            if parent:
+                queue.append(_resolve_class(classes, current, parent))
+    return False
+
+
+def _argument_type(node: Node, owner: JavaClass, method: JavaMethod, classes: dict, types=None) -> str | None:
+    if node.type == "null_literal":
+        return "null"
     if node.type in _LITERAL_TYPES:
         return _LITERAL_TYPES[node.type]
     if node.type.endswith("_integer_literal"):
@@ -120,9 +152,11 @@ def _argument_type(node: Node, owner: JavaClass, method: JavaMethod, classes: di
     if node.type.endswith("_floating_point_literal"):
         return "float" if _text(node, owner.source).endswith(("F", "f")) else "double"
     if node.type == "parenthesized_expression" and len(node.named_children) == 1:
-        return _argument_type(node.named_children[0], owner, method, classes)
-    type_name = _receiver_type(owner, method, node, owner.source)
-    return _declared_type(owner, type_name, classes) if type_name else None
+        return _argument_type(node.named_children[0], owner, method, classes, types)
+    type_name = types.of(owner, method, node) if types is not None else _receiver_type(owner, method, node, owner.source)
+    if not type_name or type_name.startswith("static:"):
+        return None
+    return _declared_type(owner, type_name.split("<", 1)[0], classes)
 
 
 def invocation_arguments(call: Node) -> list[Node]:
@@ -135,21 +169,26 @@ def _method_parameters(owner: JavaClass, method: JavaMethod, classes: dict) -> t
 
 
 def overload_candidates(call: Node, owner: JavaClass, current: JavaMethod, target: JavaClass,
-                        name: str, classes: dict) -> list[JavaMethod]:
-    """Disambiguate fully known exact parameter types within the existing arity subset."""
+                        name: str, classes: dict, types=None) -> list[JavaMethod]:
+    """The overloads of `name` the call can mean: same arity, then the one whose parameter types equal the argument
+    types the source tells (expression_types when given), else those every known argument can be passed to. An
+    argument or parameter whose type is not known fits any. More than one left: all of them (the caller follows each)."""
     arguments = invocation_arguments(call)
     matches = [method for method in target.methods.get(name, []) if len(method.params) == len(arguments)]
     if len(matches) <= 1:
         return matches
-    typed_arguments = tuple(_argument_type(node, owner, current, classes) for node in arguments)
-    if None in typed_arguments:
-        return matches
+    typed_arguments = tuple(_argument_type(node, owner, current, classes, types) for node in arguments)
     signatures = [_method_parameters(target, method, classes) for method in matches]
-    if any(None in signature for signature in signatures):
-        return matches
     exact = [method for method, signature in zip(matches, signatures, strict=True)
-             if signature == typed_arguments]
-    return exact if len(exact) == 1 else matches
+             if all(a is None or p is None or a == p for a, p in zip(typed_arguments, signature, strict=True))]
+    if len(exact) == 1 and None not in typed_arguments:
+        return exact
+    fitting = [method for method, signature in zip(matches, signatures, strict=True)
+               if all(a is None or p is None or _assignable(a, p, owner, classes)
+                      for a, p in zip(typed_arguments, signature, strict=True))]
+    if len(fitting) == 1:
+        return fitting
+    return [method for method in exact if method in fitting] or fitting or matches
 
 
 @dataclass(frozen=True)

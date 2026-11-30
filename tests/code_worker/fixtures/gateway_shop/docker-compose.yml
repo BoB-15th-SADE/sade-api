@@ -1,0 +1,13 @@
+services:
+  edge:
+    image: nginx:1.27
+    ports: ["443:443"]
+    volumes: ["./edge/nginx.conf:/etc/nginx/nginx.conf:ro"]
+  gateway:
+    build: ./gateway
+  order-service:
+    build: ./order-service
+  member-service:
+    build: ./member-service
+  db:
+    image: postgres:16
