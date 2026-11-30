@@ -13,7 +13,9 @@ from sade_code_worker.scan.spring_boot.http_client import _restclient_call
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaSymbols, _children, _parse_classes, _text, _walk, controller_mappings,
 )
-from sade_code_worker.scan.spring_boot.library_input import LibraryInputError, ci_module, library_snapshot
+from sade_code_worker.scan.spring_boot.library_input import (
+    LibraryInputError, binary_members, ci_module, library_snapshot,
+)
 
 
 ENRICHMENT_VERSION = "spring-ci-library-v1"
@@ -152,6 +154,50 @@ def _load_libraries(module, dependencies, attachments, approved):
             reasons.add("dependency_binary_digest_missing")
         libraries[dep["gav"]] = Library(dep, classes, owners, binary_owners, JavaSymbols(classes))
     return libraries, reasons
+
+
+def pinned_library_classes(snapshot, build, ci_input, approved_attachments):
+    """Parse only dependency sources backed by the selected build and supplied binary bytes."""
+    if ci_input is None:
+        return {}
+    from sade_code_worker.scan.spring_boot.code_declarations import pinned_identity, source_hashes
+
+    identity, mismatch = pinned_identity(snapshot, build)
+    if mismatch:
+        return {}
+    artifact = {"payload": {"build": identity,
+                            "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
+    try:
+        module_record, attachments = ci_module(artifact, ci_input)
+    except LibraryInputError:
+        return {}
+    # A coordinate or an attested digest alone does not prove which bytecode was scanned.
+    selected = [dep for dep in module_record["dependencies"] if isinstance(dep, dict)
+                and dep.get("binary_sha256") and dep.get("binary_ref") and dep.get("sources_ref")]
+    libraries, _ = _load_libraries(identity["module"], selected, attachments, approved_attachments or {})
+    result = {}
+    for library in libraries.values():
+        if library.binary_owners is None:
+            continue
+        try:
+            members = binary_members(approved_attachments[library.dependency["binary_ref"]])
+        except (KeyError, LibraryInputError):
+            continue
+        dependency = {key: library.dependency[key] for key in DEPENDENCY_KEYS}
+        coordinates = dependency["gav"].split(":")
+        if any(part in {".", ".."} for part in coordinates):
+            continue
+        module = "dependency/" + "/".join(coordinates) + "/" + dependency["binary_sha256"]
+        for clazz in library.classes.values():
+            owner = _owner(clazz)
+            if owner not in library.binary_owners:
+                continue
+            clazz.module = module
+            clazz.file = clazz.file.replace("dependency/src/main/java/", module + "/src/main/java/", 1)
+            clazz.dependency = dependency
+            clazz.binary_methods = members.get(owner, set())
+            result[(module, owner)] = clazz
+    return result
 
 
 def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attachments):

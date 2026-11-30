@@ -338,6 +338,8 @@ class JavaClass:
     generated: bool = False      # rebuilt from an OpenAPI spec: the generator writes it at build time
     node: Node | None = None     # the declaration in the parsed source
     language: str = "java"
+    dependency: dict[str, str] | None = None  # selected CI binary and source artifact identity
+    binary_methods: set[tuple[str, str]] = field(default_factory=set)
 
     def source_ref(self, line: int | None = None, handler: str | None = None) -> dict[str, Any]:
         result: dict[str, Any] = {"file": self.file, "line": line or self.line}

@@ -134,6 +134,31 @@ def _method_parameters(owner: JavaClass, method: JavaMethod, classes: dict) -> t
     return tuple(_declared_type(owner, type_name, classes) for _, type_name, _ in method.params)
 
 
+def binary_method_available(owner: JavaClass, method: JavaMethod, classes: dict) -> bool:
+    """A dependency source method must also exist in the selected binary's class metadata."""
+    if owner.dependency is None:
+        return True
+    primitive = {"boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I",
+                 "long": "J", "float": "F", "double": "D", "void": "V"}
+
+    def descriptor(raw):
+        raw = raw.split("<", 1)[0].strip().replace("...", "[]")
+        dimensions = 0
+        while raw.endswith("[]"):
+            dimensions += 1
+            raw = raw[:-2]
+        resolved = raw if raw in primitive else _declared_type(owner, raw, classes)
+        if resolved is None:
+            return None
+        return "[" * dimensions + primitive.get(resolved, "L" + resolved.replace(".", "/") + ";")
+
+    args = [descriptor(raw) for _, raw, _ in method.params]
+    returns = descriptor(method.returns)
+    if None in args or returns is None:
+        return False
+    return (method.name, "(" + "".join(args) + ")" + returns) in owner.binary_methods
+
+
 def overload_candidates(call: Node, owner: JavaClass, current: JavaMethod, target: JavaClass,
                         name: str, classes: dict) -> list[JavaMethod]:
     """Disambiguate fully known exact parameter types within the existing arity subset."""
@@ -200,22 +225,32 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
                  "javac plugin" if languages == {"java"} else "compiler")
         issues.append({"code": code, "at": "/edges",
                        "detail": label + " call evidence: " + ", ".join(reasons)})
-    by_name = {".".join(filter(None, (clazz.package, clazz.qualified_name))): clazz for clazz in classes.values()}
-    sources = {clazz.file: clazz.source for clazz in classes.values()}
+    by_name = {}
+    for clazz in classes.values():
+        name = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+        dep = clazz.dependency
+        by_name[(name, dep["gav"] if dep else None, dep["binary_sha256"] if dep else None)] = clazz
+    sources = {clazz.file: clazz.source for clazz in classes.values() if clazz.file in snapshot.files}
     calls: dict[tuple[str, int, str], CompilerCall] = {}
     for symbol in verified["symbols"]:
         declaration = symbol["declaration"]
-        if declaration["module"] is None:          # a library method: no source to continue into
-            continue
-        target = by_name.get(declaration["owner"].replace("$", "."))
+        dep = declaration["dependency"]
+        target = by_name.get((declaration["owner"].replace("$", "."),
+                              dep["gav"] if dep else None, dep["binary_sha256"] if dep else None))
         name, _, rest = declaration["signature"].partition("(")
         parameters = tuple(part for part in rest.partition(")")[0].split(",") if part)
         candidates = target.methods.get(name, []) if target else []
         exact = [method for method in candidates if _method_parameters(target, method, classes) == parameters]
         same_arity = [method for method in candidates if len(method.params) == len(parameters)]
-        chosen = exact if len(exact) == 1 else same_arity      # javac erases generics; our types keep them
+        chosen = exact if len(exact) == 1 else ([] if dep else same_arity)
+        if dep:
+            chosen = [method for method in chosen if binary_method_available(target, method, classes)] if target else []
         source = sources.get(symbol["file"])
         if len(chosen) != 1 or source is None:
+            if dep:
+                issues.append({"code": "LIBRARY_FLOW_UNVERIFIED", "at": "/edges",
+                               "detail": f"Selected library source or method could not be verified at "
+                                         f"{symbol['file']}:{symbol['line']}"})
             continue
         site = (symbol["file"], symbol["line"], symbol["column"])
         offset = offsets.get(site)
