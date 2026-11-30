@@ -255,10 +255,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--target-host", help="Deployment address a gateway forwards to (Service name, host name)")
     parser.add_argument("--target-port", type=int, help="Deployment port a gateway forwards to")
     parser.add_argument("--namespace", help="Kubernetes namespace of the deployment")
+    parser.add_argument("--image-digest", help="Digest of the image actually deployed (sha256:...)")
+    parser.add_argument("--config-revision", help="Revision of the configuration applied to this deployment")
+    parser.add_argument("--observed-at", help="RFC 3339 timestamp of the runtime capture")
+    parser.add_argument("--gateway-routes", type=Path, help="JSON array of observed gateway routes with host, method and path")
     parser.add_argument("--out", required=True, type=Path, help="Path to sade-build-evidence.json")
     args = parser.parse_args(argv)
     try:
-        if any(args.out.resolve() == path.resolve() for path in (args.jar, args.mappings) if path is not None):
+        if any(args.out.resolve() == path.resolve() for path in (args.jar, args.mappings, args.gateway_routes) if path is not None):
             raise ValueError("Output must be separate from the input files")
         mappings = (_load_mappings(args.mappings) if args.mappings is not None
                     else _load_mappings(url=args.mappings_url) if args.mappings_url else None)
@@ -268,6 +272,18 @@ def main(argv: list[str] | None = None) -> None:
                                         target={"host": args.target_host, "port": args.target_port,
                                                 "namespace": args.namespace}
                                         if args.target_host or args.target_port or args.namespace else None)
+        report["capture"].update({key: value for key, value in {
+            "image_digest": args.image_digest, "config_revision": args.config_revision, "observed_at": args.observed_at,
+        }.items() if value is not None})
+        if args.gateway_routes is not None:
+            with args.gateway_routes.open("rb") as stream:
+                routes = stream.read(MAX_REPORT_BYTES + 1)
+            if len(routes) > MAX_REPORT_BYTES:
+                raise ValueError("Gateway route report exceeds the supported size")
+            report["gateway_routes"] = json.loads(routes)
+        from sade_code_worker.scan.build_reports import _parse
+
+        _parse(json.dumps(report))
         _write_report(args.out, report)
     except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
         parser.error(str(exc))

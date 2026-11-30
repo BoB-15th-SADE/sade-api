@@ -127,7 +127,10 @@
             }
           },
           "revision_match": {"enum": ["match", "different", "unknown"]},
+          "ci_build_match": {"enum": ["match", "different", "unknown"]},
           "capture": {"$ref": "#/$defs/build_capture"},
+          "registered_routes": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/observed_route"}},
+          "gateway_routes": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/observed_gateway_route"}},
           "library_routes": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/library_route"}},
           "library_candidates": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/library_route"}},
           "bytecode_complete": {"type": "boolean"}
@@ -225,6 +228,9 @@
         "environment": {"$ref": "#/$defs/capture_label"},
         "context_path": {"type": "string", "pattern": "^/[A-Za-z0-9._~/-]*$", "maxLength": 512},
         "mappings_sha256": {"$ref": "#/$defs/build_hash"},
+        "image_digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+        "config_revision": {"$ref": "#/$defs/capture_label"},
+        "observed_at": {"type": "string", "format": "date-time"},
         "target": {
           "description": "The deployment's address as gateways name it, from the deployment pipeline.",
           "type": "object",
@@ -240,6 +246,25 @@
       "additionalProperties": false
     },
     "capture_label":{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}$"},
+    "observed_route": {
+      "type": "object",
+      "properties": {
+        "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"]},
+        "path": {"type": "string", "minLength": 1, "maxLength": 512}
+      },
+      "required": ["method", "path"],
+      "additionalProperties": false
+    },
+    "observed_gateway_route": {
+      "type": "object",
+      "properties": {
+        "host": {"type": "string", "minLength": 1, "maxLength": 253},
+        "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"]},
+        "path": {"type": "string", "minLength": 1, "maxLength": 512}
+      },
+      "required": ["host", "method", "path"],
+      "additionalProperties": false
+    },
     "auto_configurations": {"type": "array", "maxItems": 1500, "items": {"type": "string", "minLength": 1}},
     "library_route": {
       "type": "object",

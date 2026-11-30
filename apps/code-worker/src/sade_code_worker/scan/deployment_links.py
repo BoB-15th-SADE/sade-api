@@ -53,30 +53,40 @@ def _pick(deployments: list[dict], env: str | None, upstream: dict | None) -> tu
     return candidates[0], None
 
 
-def link_deployments(analysis, deployments: list[dict]) -> None:
+def link_deployments(analysis, deployments: list[dict], *, unverified_services: set[str]) -> None:
     """deployments: [{service, environment, deployment_version, build_sha256, target, routes}] from deploy captures."""
-    if not deployments:
+    if not deployments and not unverified_services:
         return
     by_service: dict[str, list[dict]] = {}
     for deployment in deployments:
         by_service.setdefault(deployment["service"], []).append(deployment)
     for index, api in enumerate(analysis.apis):
+        service = api["service"]["name"]
+        if not deployments and service not in unverified_services:
+            continue
         urls = (api.get("exposure") or {}).get("urls") or []
         if not urls or not api["method"] or not api["path"]:
             continue
         key = (api["method"], make_path_key(api["path"], "declared"))
         for url in urls:
             forward = url.get("forward") or {}
-            deployment, reason = _pick(by_service.get(api["service"]["name"], []),
+            deployment, reason = _pick(by_service.get(service, []),
                                        forward.get("env") or url.get("env"), forward.get("upstream"))
             if deployment is None or deployment["routes"] is None:
                 url["route_status"] = "configuration"
-                url["route_status_reason"] = reason or "the deployment capture lists no registered routes"
+                url["route_status_reason"] = ("the deployment JAR could not be matched to CI"
+                                              if service in unverified_services and not by_service.get(service)
+                                              else reason or "the deployment capture lists no registered routes")
                 continue
             url["deployment"] = {key_: deployment[key_] for key_ in ("environment", "deployment_version", "build_sha256")}
             if deployment["target"]:
                 url["deployment"]["target"] = deployment["target"]
             url["route_status"] = "deployed" if key in deployment["routes"] else "not_deployed"
+            gateway_host = url.get("host")
+            if url["route_status"] == "deployed" and gateway_host and deployment.get("observed_at"):
+                gateway_key = (gateway_host.lower(), api["method"], make_path_key(url["path"], "declared"))
+                if gateway_key in deployment.get("gateway_routes", ()):
+                    url["gateway_observation"] = {"host": gateway_host, "observed_at": deployment["observed_at"]}
             if url["route_status"] == "not_deployed":
                 analysis.inventory_issues.append({
                     "code": "GATEWAY_TARGET_NOT_REGISTERED", "at": f"/apis/{index}/exposure",

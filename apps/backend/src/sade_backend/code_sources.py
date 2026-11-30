@@ -340,10 +340,15 @@ def get_scan(scan_id: str):
         registered = evidence.get("library_routes", [])
         builds.append({"file": evidence["file"], "service": evidence["service"],
                        "build_sha256": evidence["build"]["sha256"], "revision_match": evidence["revision_match"],
+                       "ci_build_match": evidence.get("ci_build_match"),
                        "profile": capture.get("profile"), "deployment_version": capture.get("deployment_version"),
                        "environment": capture.get("environment"), "target": capture.get("target"),
+                       "image_digest": capture.get("image_digest"), "config_revision": capture.get("config_revision"),
+                       "observed_at": capture.get("observed_at"),
                        "bytecode_complete": evidence.get("bytecode_complete"),
                        "registered_count": len(registered) if registered or capture.get("mappings_sha256") else None,
+                       "registered_api_count": len(evidence["registered_routes"]) if "registered_routes" in evidence else None,
+                       "gateway_route_count": len(evidence["gateway_routes"]) if "gateway_routes" in evidence else None,
                        "candidate_count": len(candidates) if "library_candidates" in evidence else None,
                        "candidates": candidates[:12]})
     return {"scan_id": scan_id, "job_id": str(job_id),

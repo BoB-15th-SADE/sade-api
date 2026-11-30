@@ -31,6 +31,18 @@ inputs:
   namespace:
     description: Optional Kubernetes namespace of this deployment
     required: false
+  image-digest:
+    description: Digest of the image actually deployed, including the sha256 prefix
+    required: false
+  config-revision:
+    description: Revision of the deployment configuration that was applied
+    required: false
+  observed-at:
+    description: RFC 3339 timestamp of the runtime capture, required with gateway-routes
+    required: false
+  gateway-routes:
+    description: Path to a JSON array of observed gateway routes with host, method and path
+    required: false
   revision:
     description: Optional full source commit SHA (defaults to the workflow checkout commit)
     required: false
@@ -54,6 +66,10 @@ runs:
         SADE_TARGET_HOST: ${{ inputs.target-host }}
         SADE_TARGET_PORT: ${{ inputs.target-port }}
         SADE_NAMESPACE: ${{ inputs.namespace }}
+        SADE_IMAGE_DIGEST: ${{ inputs.image-digest }}
+        SADE_CONFIG_REVISION: ${{ inputs.config-revision }}
+        SADE_OBSERVED_AT: ${{ inputs.observed-at }}
+        SADE_GATEWAY_ROUTES: ${{ inputs.gateway-routes }}
         SADE_OUTPUT: ${{ inputs.output }}
       run: |
         set -euo pipefail
@@ -67,4 +83,8 @@ runs:
         if [[ -n "$SADE_TARGET_HOST" ]]; then options+=(--target-host "$SADE_TARGET_HOST"); fi
         if [[ -n "$SADE_TARGET_PORT" ]]; then options+=(--target-port "$SADE_TARGET_PORT"); fi
         if [[ -n "$SADE_NAMESPACE" ]]; then options+=(--namespace "$SADE_NAMESPACE"); fi
+        if [[ -n "$SADE_IMAGE_DIGEST" ]]; then options+=(--image-digest "$SADE_IMAGE_DIGEST"); fi
+        if [[ -n "$SADE_CONFIG_REVISION" ]]; then options+=(--config-revision "$SADE_CONFIG_REVISION"); fi
+        if [[ -n "$SADE_OBSERVED_AT" ]]; then options+=(--observed-at "$SADE_OBSERVED_AT"); fi
+        if [[ -n "$SADE_GATEWAY_ROUTES" ]]; then options+=(--gateway-routes "$SADE_GATEWAY_ROUTES"); fi
         uv run --frozen --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python -m sade_code_worker.scan.build_evidence "${options[@]}"

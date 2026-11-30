@@ -3411,14 +3411,26 @@ export interface components {
       candidate_count: number | null;
       /** Candidates */
       candidates: components["schemas"]["LibraryRouteCandidateView"][];
+      /** Ci Build Match */
+      ci_build_match?: ("match" | "different" | "unknown") | null;
+      /** Config Revision */
+      config_revision?: string | null;
       /** Deployment Version */
       deployment_version?: string | null;
       /** Environment */
       environment?: string | null;
       /** File */
       file: string;
+      /** Gateway Route Count */
+      gateway_route_count?: number | null;
+      /** Image Digest */
+      image_digest?: string | null;
+      /** Observed At */
+      observed_at?: string | null;
       /** Profile */
       profile?: string | null;
+      /** Registered Api Count */
+      registered_api_count?: number | null;
       /** Registered Count */
       registered_count: number | null;
       /**

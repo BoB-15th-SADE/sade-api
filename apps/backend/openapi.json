@@ -8991,6 +8991,33 @@
             "title": "Candidates",
             "type": "array"
           },
+          "ci_build_match": {
+            "anyOf": [
+              {
+                "enum": [
+                  "match",
+                  "different",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Build Match"
+          },
+          "config_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Revision"
+          },
           "deployment_version": {
             "anyOf": [
               {
@@ -9017,6 +9044,40 @@
             "title": "File",
             "type": "string"
           },
+          "gateway_route_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Route Count"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
           "profile": {
             "anyOf": [
               {
@@ -9027,6 +9088,17 @@
               }
             ],
             "title": "Profile"
+          },
+          "registered_api_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered Api Count"
           },
           "registered_count": {
             "anyOf": [

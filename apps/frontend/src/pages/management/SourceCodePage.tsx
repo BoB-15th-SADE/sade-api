@@ -200,6 +200,14 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
             <span className="ml-2 text-muted-foreground" title={build.build_sha256}>{build.build_sha256.slice(0, 12)}</span>
           </summary>
           <p className="mb-2 mt-2 text-muted-foreground">{t('Registered library routes')} {build.registered_count ?? t('Not collected')}, {t('Library route candidates')} {build.candidate_count ?? t('Not collected')}</p>
+          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 break-all">
+            <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'JAR matches' : build.ci_build_match === 'different' ? 'JAR differs' : 'JAR unverified')}</dd>
+            {build.image_digest && <><dt>{t('Image digest')}</dt><dd className="font-mono">{build.image_digest}</dd></>}
+            {build.config_revision && <><dt>{t('Configuration revision')}</dt><dd>{build.config_revision}</dd></>}
+            {build.observed_at && <><dt>{t('Observed at')}</dt><dd><Time value={build.observed_at} why="Not available" /></dd></>}
+            {build.registered_api_count != null && <><dt>{t('Registered app APIs')}</dt><dd>{build.registered_api_count}</dd></>}
+            {build.gateway_route_count != null && <><dt>{t('Observed gateway routes')}</dt><dd>{build.gateway_route_count}</dd></>}
+          </dl>}
           {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">{t('Build revision needs verification against this scan.')}</p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
