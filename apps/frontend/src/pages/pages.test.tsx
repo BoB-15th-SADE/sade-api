@@ -473,6 +473,22 @@ describe('API details', () => {
     expect(lines.some(c => c?.startsWith('—'))).toBe(false);
   });
 
+  it('shows each SQL command with read and write roles for its tables', async () => {
+    const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
+    server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({
+      ...api, code: { ...api.code!, db_access: [{
+        ...api.code!.db_access[0]!, statements: [{
+          command: 'UPDATE', tables_complete: true,
+          tables: [{ name: 'users', access: 'write' }, { name: 'orders', access: 'read' }],
+        }],
+      }] },
+    })));
+    renderApp(`/apis/${api.api_ref}`);
+    expect(await screen.findByText('UPDATE')).toBeInTheDocument();
+    expect(screen.getByText('users').parentElement).toHaveTextContent('users · Write');
+    expect(screen.getByText('orders').parentElement).toHaveTextContent('orders · Read');
+  });
+
   it('shows a dash for access rule arguments the scan could not read', async () => {
     const api = API_DETAILS.find(a => a.code?.access?.length)!;
     server.use(

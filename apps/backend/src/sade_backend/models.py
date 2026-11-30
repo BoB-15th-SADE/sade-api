@@ -178,6 +178,17 @@ class DbTable(Model):
     schema_: str | None = Field(alias="schema")
 
 
+class DbStatementTable(DbTable):
+    schema_: str | None = Field(default=None, alias="schema")
+    access: Literal["read", "write", "read_write"]
+
+
+class DbStatement(Model):
+    command: Literal["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"] | None
+    tables_complete: bool
+    tables: list[DbStatementTable] | None
+
+
 class RepositoryCall(Model):
     type_name: str
     method_name: str
@@ -195,6 +206,7 @@ class DbAccess(Model):
     system: str | None
     operation: Literal["read", "write", "read_write"] | None
     tables: list[DbTable] | None
+    statements: list[DbStatement] | None = None
     entity_type: str | None
     repository_call: RepositoryCall | None
     resolution: Literal["resolved", "candidate", "unresolved"]

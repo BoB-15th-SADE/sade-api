@@ -118,3 +118,30 @@ def test_explicit_query_with_unknown_verb_does_not_use_derived_method_name():
                        Item findByName();
                    }''', "repository.findByName();")
     assert edges[0]["database"]["operation"] is None
+
+
+def test_native_repository_query_uses_sql_table_instead_of_entity_table():
+    edges = _edges('@Entity @Table(name="items") class Item {}',
+                   '''interface ItemRepository extends JpaRepository<Item, Long> {
+                       @Query(value="SELECT * FROM archive", nativeQuery=true) Item archived();
+                   }''', "repository.archived();")
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "archive"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "archive", "access": "read"}],
+    }]
+
+
+def test_repository_jpql_join_maps_all_explicit_entities():
+    edges = _edges('''@Entity @Table(name="items") class Item {}
+                   @Entity @Table(name="owners") class Owner {}''',
+                   '''interface ItemRepository extends JpaRepository<Item, Long> {
+                       @Query("SELECT i FROM Item i JOIN Owner o ON o.id = i.ownerId") Item joined();
+                   }''', "repository.joined();")
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "items"}, {"name": "owners"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "items", "access": "read"}, {"name": "owners", "access": "read"}],
+    }]

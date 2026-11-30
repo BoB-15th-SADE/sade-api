@@ -205,7 +205,14 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
           <ul className="m-0 flex list-none flex-col gap-1 p-0">{code.db_access.map((d, i) => <li key={d.database ?? i}>
             <span className={mono}>{d.database ?? t('Database not identified')}</span>
             {d.operation && <span className="ml-2 text-muted-foreground">{t(OPERATION_WORD[d.operation] ?? d.operation)}</span>}
-            {d.tables && d.tables.length > 0 && <span className="ml-2 font-mono text-[13.5px] text-muted-foreground">{d.tables.map(x => (x.schema ? `${x.schema}.${x.name}` : x.name)).join(', ')}</span>}
+            {!d.statements?.length && d.tables && d.tables.length > 0 && <span className="ml-2 font-mono text-[13.5px] text-muted-foreground">{d.tables.map(x => (x.schema ? `${x.schema}.${x.name}` : x.name)).join(', ')}</span>}
+            {d.statements?.map((statement, index) => <div key={index} className="ml-3 flex flex-wrap gap-x-2 text-[13.5px] text-muted-foreground">
+              <span className={mono}>{statement.command ?? t('SQL command unresolved')}</span>
+              {statement.tables?.map((table, tableIndex) => <span key={tableIndex}>
+                <span className={mono}>{table.schema ? `${table.schema}.${table.name}` : table.name}</span> · {t(OPERATION_WORD[table.access])}
+              </span>)}
+              {!statement.tables_complete && <span>{t('Table list incomplete')}</span>}
+            </div>)}
             {d.conditional_call && <span className="ml-2 text-muted-foreground">{t('Conditional call candidate')}</span>}
           </li>)}</ul>
         </KeyValue>}

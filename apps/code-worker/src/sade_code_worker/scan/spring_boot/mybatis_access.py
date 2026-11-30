@@ -50,7 +50,7 @@ def _sql_statement(sql: str, operation: str) -> tuple[str, list[dict] | None, di
                       sql, re.I)):
         return operation, None, None
     parsed_operation, tables, query = _sql_details(re.sub(r"#\{[^}]+\}", "?", sql))
-    return operation or parsed_operation, tables, query
+    return parsed_operation or operation, tables, query
 
 
 def _annotation_statement(owner: JavaClass, method: JavaMethod

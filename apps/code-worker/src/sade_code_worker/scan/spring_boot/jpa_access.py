@@ -12,6 +12,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     _declaration, _qualified_type, _sql_details,
 )
+from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql
 
 
 _MANAGERS = {"jakarta.persistence.EntityManager": "jpa",
@@ -42,6 +43,8 @@ class JpaCallFact:
     execution: dict[str, str]
     entity: JavaClass | None
     sources: list[dict]
+    jpql_refs: tuple[tuple[JavaClass, str], ...] = ()
+    jpql_complete: bool = False
 
 
 def _qualified(owner: JavaClass, type_name: str | None) -> str | None:
@@ -59,23 +62,31 @@ def _entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
     return candidate if candidate and any(name == "Entity" for name, _, _ in candidate.annotations) else None
 
 
-def _jpql_entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
-                 statement: str) -> JavaClass | None:
-    if re.search(r"\bJOIN\b|,", statement, re.I):
-        return None
-    match = re.search(r"\b(?:FROM|UPDATE)\s+([A-Za-z_][\w.]*)\b", statement, re.I)
-    if match is None:
-        return None
-    name = match.group(1)
-    candidates = []
-    for clazz in classes.values():
-        if clazz.module != owner.module or not any(a == "Entity" for a, _, _ in clazz.annotations):
+def _jpql_refs(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
+               statement: str) -> tuple[tuple[tuple[JavaClass, str], ...], bool]:
+    parsed = analyze_sql(statement)
+    if len(parsed) != 1 or not parsed[0]["tables_complete"]:
+        return (), False
+    refs = []
+    complete = True
+    for table in parsed[0]["tables"] or []:
+        if table.get("schema"):
+            complete = False  # JPQL association path: its join table cannot be inferred from the name.
             continue
-        raw = next(raw for a, raw, _ in clazz.annotations if a == "Entity")
-        alias = next(iter(_annotation_attribute(raw, "name")), None) or clazz.name
-        if name in {alias, clazz.qualified_name, ".".join(filter(None, (clazz.package, clazz.qualified_name)))}:
-            candidates.append(clazz)
-    return candidates[0] if len(candidates) == 1 else None
+        name = table["name"]
+        candidates = []
+        for clazz in classes.values():
+            if clazz.module != owner.module or not any(a == "Entity" for a, _, _ in clazz.annotations):
+                continue
+            raw = next(raw for a, raw, _ in clazz.annotations if a == "Entity")
+            alias = next(iter(_annotation_attribute(raw, "name")), None) or clazz.name
+            if name in {alias, clazz.qualified_name, ".".join(filter(None, (clazz.package, clazz.qualified_name)))}:
+                candidates.append(clazz)
+        if len(candidates) == 1:
+            refs.append((candidates[0], table["access"]))
+        else:
+            complete = False
+    return tuple(refs), complete
 
 
 class JpaIndex:
@@ -131,12 +142,16 @@ class JpaIndex:
         sql = constants.value(first, owner.source, owner) if first and language else None
         parsed_operation, tables, query = _sql_details(sql)
         entity = None
+        jpql_refs = ()
+        jpql_complete = False
         if query:
             query["language"] = language
             if language == "jpql":
-                entity = _jpql_entity(self.classes, owner, query["statement"])
+                jpql_refs, jpql_complete = _jpql_refs(self.classes, owner, query["statement"])
+                entity = jpql_refs[0][0] if jpql_complete and len(jpql_refs) == 1 else None
                 tables = None
-        operation = parsed_operation if parsed_operation == _QUERY_EXECUTION[name] else _QUERY_EXECUTION[name]
+        operation = parsed_operation or _QUERY_EXECUTION[name]
         sources = [owner.source_ref(creation.start_point.row + 1)]
         return JpaCallFact(technology, operation, tables, query,
-                           {"type_name": query_type, "method_name": name}, entity, sources)
+                           {"type_name": query_type, "method_name": name}, entity, sources,
+                           jpql_refs, jpql_complete)

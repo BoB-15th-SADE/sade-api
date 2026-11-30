@@ -1900,6 +1900,8 @@ export interface components {
        * @enum {string}
        */
       resolution: "resolved" | "candidate" | "unresolved";
+      /** Statements */
+      statements?: components["schemas"]["DbStatement"][] | null;
       /** System */
       system: string | null;
       /** Tables */
@@ -1913,6 +1915,27 @@ export interface components {
        */
       kind: "startup" | "scheduled";
       source: components["schemas"]["SourceLocation"];
+    };
+    /** DbStatement */
+    DbStatement: {
+      /** Command */
+      command: ("SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "CREATE" | "ALTER" | "DROP" | "TRUNCATE") | null;
+      /** Tables */
+      tables: components["schemas"]["DbStatementTable"][] | null;
+      /** Tables Complete */
+      tables_complete: boolean;
+    };
+    /** DbStatementTable */
+    DbStatementTable: {
+      /**
+       * Access
+       * @enum {string}
+       */
+      access: "read" | "write" | "read_write";
+      /** Name */
+      name: string;
+      /** Schema */
+      schema?: string | null;
     };
     /** DbTable */
     DbTable: {

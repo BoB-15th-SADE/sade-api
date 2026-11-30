@@ -477,8 +477,16 @@ class FlowBuilder:
                 if access["database"] != target:
                     continue
                 operation = access["operation"]
+                roles = {}
+                for statement in access.get("statements") or []:
+                    for referenced in statement.get("tables") or []:
+                        key = (referenced["name"], referenced.get("schema") or "")
+                        roles.setdefault(key, set()).add(referenced["access"])
                 for table in access["tables"] or []:
-                    tables.setdefault((table["name"], table.get("schema") or "", operation or ""), set()).add(api["sade.api_key"])
+                    key = (table["name"], table.get("schema") or "")
+                    table_roles = roles.get(key) or {operation}
+                    role = "read_write" if "read_write" in table_roles or len(table_roles) > 1 else next(iter(table_roles))
+                    tables.setdefault((key[0], key[1], role or ""), set()).add(api["sade.api_key"])
                 # write sends request fields, read returns response fields, unknown counts both
                 directions = {"read": {"response"}, "write": {"request"}}.get(operation, {"request", "response"})
                 labels |= {label for f in api["sade.fields"] if f["direction"] in directions for label in f["sensitive"]["labels"]}

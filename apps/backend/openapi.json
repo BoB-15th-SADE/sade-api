@@ -4219,6 +4219,20 @@
             "title": "Resolution",
             "type": "string"
           },
+          "statements": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DbStatement"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statements"
+          },
           "system": {
             "anyOf": [
               {
@@ -4277,6 +4291,91 @@
           "source"
         ],
         "title": "DbEntryOrigin",
+        "type": "object"
+      },
+      "DbStatement": {
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "enum": [
+                  "SELECT",
+                  "INSERT",
+                  "UPDATE",
+                  "DELETE",
+                  "MERGE",
+                  "CREATE",
+                  "ALTER",
+                  "DROP",
+                  "TRUNCATE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DbStatementTable"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables"
+          },
+          "tables_complete": {
+            "title": "Tables Complete",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "tables_complete",
+          "tables"
+        ],
+        "title": "DbStatement",
+        "type": "object"
+      },
+      "DbStatementTable": {
+        "properties": {
+          "access": {
+            "enum": [
+              "read",
+              "write",
+              "read_write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema"
+          }
+        },
+        "required": [
+          "name",
+          "access"
+        ],
+        "title": "DbStatementTable",
         "type": "object"
       },
       "DbTable": {

@@ -1166,6 +1166,8 @@
   "May reach an outbound HTTP call": "외부 HTTP 호출에 전달될 수 있음",
   "Some value paths need further review.": "일부 값의 전달 경로는 추가 확인이 필요해요.",
   "Database Access": "DB 접근",
+  "SQL command unresolved": "SQL 명령 미확인",
+  "Table list incomplete": "테이블 목록 미완성",
   "Operation": "작업",
   "Tables": "테이블",
   "Repository Call": "Repository 호출",

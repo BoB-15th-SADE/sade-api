@@ -141,6 +141,10 @@
             "system": "<string | null>",
             "operation": "<'read' | 'write' | 'read_write' | null>",
             "tables": [ { "name": "<string>", "schema": "<string | null>" } ],   // null = 미해석
+            "statements": [                  // 선택: code_flow의 문장별 명령·테이블 역할
+              { "command": "<SQL 명령 | null>", "tables_complete": "<boolean>",
+                "tables": [ { "name": "<string>", "schema": "<string | null>", "access": "<read | write | read_write>" } ] }
+            ],
             "entity_type": "<string | null>",
             "repository_call": { "type_name": "<string>", "method_name": "<string>" },   // 없으면 null
             "resolution": "<'resolved' | 'candidate' | 'unresolved'>",

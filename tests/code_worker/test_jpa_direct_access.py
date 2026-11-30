@@ -185,3 +185,58 @@ def test_named_query_records_execution_without_treating_name_as_sql():
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] is None
     assert "query" not in edges[0]["database"]
+
+
+def test_native_sql_join_records_all_read_tables():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createNativeQuery("SELECT * FROM users u JOIN orders o ON o.user_id = u.id").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "users"}, {"name": "orders"}]
+    assert detail["statements"][0]["command"] == "SELECT"
+    assert detail["statements"][0]["tables_complete"] is True
+
+
+def test_jpql_entity_join_maps_each_physical_table():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        import jakarta.persistence.Entity;
+        import jakarta.persistence.Table;
+        @Entity @Table(name="app_users") class User { }
+        @Entity @Table(name="purchase_orders") class Order { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u JOIN Order o ON o.userId = u.id").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "app_users"}, {"name": "purchase_orders"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "app_users", "access": "read"},
+                   {"name": "purchase_orders", "access": "read"}],
+    }]
+
+
+def test_jpql_association_join_does_not_claim_complete_table_list():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        import jakarta.persistence.Entity;
+        import jakarta.persistence.Table;
+        @Entity @Table(name="app_users") class User { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u JOIN u.orders o").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] is None
+    assert detail["statements"][0]["tables_complete"] is False
+    assert detail["statements"][0]["tables"] == [{"name": "app_users", "access": "read"}]
