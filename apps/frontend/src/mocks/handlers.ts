@@ -15,6 +15,7 @@ import {
   type SortKey,
   type FlowEdge,
   type FlowExplore,
+  type DataFlows,
   type FlowGraph,
   type FlowNode,
   type SourceName,
@@ -35,7 +36,7 @@ import { inventoryCsv } from './inventoryCsv';
 import { comparePriorityTies } from './inventoryPriority';
 import { mockPriorityV4, mockPriorityV5 } from './priority';
 import { inventoryXlsx, XLSX_TYPE } from './inventoryXlsx';
-import { FLOW_DATASETS, type FlowDatasetName } from './flow';
+import { DATA_FLOWS, FLOW_DATASETS, type FlowDatasetName } from './flow';
 import { analysisState, ANALYSIS_STATES, EMPTY_ANALYSIS_COUNTS } from '../api/analysis';
 import { logHandlers, resetLogMocks } from './logs';
 import { overviewHandlers, resetOverviewMocks } from './overview';
@@ -667,6 +668,14 @@ export const handlers = [
     const layers = parseLayers(url);
     if (layers instanceof Response) return layers;
     const body: FlowGraph = { ...filterFlow(layers), truncated: mockState.flowTruncated };
+    return HttpResponse.json(body, { headers: runHeaders(run.run_id) });
+  }),
+
+  http.get(`${BASE}/flow/data-flows`, async ({ request }) => {
+    await delay(LATENCY_MS);
+    const { run, error } = resolveRun(new URL(request.url));
+    if (error) return error;
+    const body: DataFlows = { flow_available: true, types: DATA_FLOWS };
     return HttpResponse.json(body, { headers: runHeaders(run.run_id) });
   }),
 

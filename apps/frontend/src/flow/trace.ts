@@ -1,6 +1,5 @@
 // Which drawn nodes and lines a highlight lights up: a request's path, the attack paths, or one
 // node and its neighbours.
-import type { PathSet } from './exposure';
 import type { FlowView } from './view';
 import type { TraceItem } from '../api/types';
 
@@ -36,6 +35,12 @@ export function tracePath(path: readonly string[], view: FlowView): Highlight {
 }
 
 // Flow-level paths on the drawn view: the drawn nodes and edges that are on them.
+// Nodes and FlowEdge ids to light, before they are matched to the drawn view.
+export interface PathSet {
+  nodes: Set<string>;
+  edges: Set<string>;
+}
+
 export function pathsOnView(paths: PathSet, view: FlowView): Highlight {
   const nodes = new Set(view.nodes.filter(n => paths.nodes.has(n.id)).map(n => n.id));
   const edges = new Set(view.edges.filter(e => e.parts.some(p => paths.edges.has(p.id))).map(e => e.id));

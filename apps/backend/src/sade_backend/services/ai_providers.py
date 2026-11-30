@@ -18,11 +18,11 @@ class ProviderError(Exception):
 ERRORS = {
     'missing_credentials': '모델 연결 정보가 없습니다. 설정에서 키를 등록해 주세요.',
     'free_only': '무료 전용 모드입니다. Gemini 무료 모델이나 내부망에 있는 로컬 모델만 실행할 수 있습니다.',
-    'quota_exceeded': '무료 이용 한도에 도달했습니다. 잠시 후 다시 실행해 주세요. 유료 모델로 전환하지 않았습니다.',
+    'quota_exceeded': '모델 사용 한도를 넘었습니다. 잠시 후 다시 실행해 주세요.',
     'authentication_failed': '모델 키나 접근 권한을 확인해 주세요.',
     'provider_unavailable': '모델 서버에 연결하지 못했습니다. 잠시 후 연결을 확인해 주세요.',
     'invalid_request': '모델이 요청 형식이나 모델 ID를 지원하지 않습니다. 연결 설정을 확인해 주세요.',
-    'provider_busy': '무료 모델 서버에 요청이 몰려 점검하지 못했습니다. 잠시 후 다시 실행해 주세요. 유료 모델로 전환하지 않았습니다.',
+    'provider_busy': '모델 서버에 요청이 몰렸습니다. 잠시 후 다시 실행해 주세요.',
     'invalid_output': '모델 응답의 형식이나 근거를 검증하지 못했습니다. 결과로 저장하지 않았습니다.',
     'interrupted': '서버가 다시 시작되어 점검이 중단됐습니다. 다시 실행해 주세요.',
 }
@@ -130,18 +130,66 @@ def generate(provider: str, model: str, credential: dict, region: str, system: s
     except ProviderError:
         raise
     except Exception as exc:
-        from pydantic import ValidationError
-        status = getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
-        if isinstance(exc, (ValidationError,json.JSONDecodeError)):
-            code='invalid_output'
-        elif status==429 or 'throttl' in type(exc).__name__.lower():
-            code='quota_exceeded'
-        elif status in (401,403):
-            code='authentication_failed'
-        elif status in (400,404):
-            code='invalid_request'
-        elif status in (500,502,503,504):
-            code='provider_busy'
+        raise ProviderError(_error_code(exc)) from None
+
+
+def _error_code(exc: Exception) -> str:
+    from pydantic import ValidationError
+    status = getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
+    if isinstance(exc, (ValidationError,json.JSONDecodeError)):
+        code='invalid_output'
+    elif status==429 or 'throttl' in type(exc).__name__.lower():
+        code='quota_exceeded'
+    elif status in (401,403):
+        code='authentication_failed'
+    elif status in (400,404):
+        code='invalid_request'
+    elif status in (500,502,503,504):
+        code='provider_busy'
+    else:
+        code='provider_unavailable'
+    return code
+
+
+MAX_MODELS = 300
+
+
+def list_models(provider: str, credential: dict, region: str = 'us-east-1', base_url: str = '',
+                auth_method: str = 'aws_keys') -> list[str]:
+    """Model IDs the credential can use for text generation, from the provider's own model list."""
+    if not credential and provider != 'openai_compatible':
+        raise ProviderError('missing_credentials')
+    try:
+        if provider == 'gemini':
+            from google import genai
+            with genai.Client(api_key=credential['api_key'], http_options={'timeout': 30000}) as client:
+                ids = [m.name.removeprefix('models/') for m in client.models.list()
+                       if m.name and 'generateContent' in (m.supported_actions or [])]
+        elif provider in ('openai', 'openai_compatible'):
+            from openai import OpenAI
+            if provider == 'openai_compatible' and not base_url:
+                raise ProviderError('invalid_request')
+            with OpenAI(api_key=credential.get('api_key') or 'not-needed', timeout=30, max_retries=0,
+                        base_url=base_url if provider == 'openai_compatible' else 'https://api.openai.com/v1') as client:
+                ids = [m.id for m in client.models.list()]
+        elif provider == 'bedrock':
+            import boto3
+            from botocore.config import Config
+            if auth_method != 'aws_keys':
+                raise ProviderError('invalid_request')  # listing needs the control-plane API: access keys only
+            client = boto3.client('bedrock', region_name=region, aws_access_key_id=credential['access_key_id'],
+                                  aws_secret_access_key=credential['secret_access_key'],
+                                  aws_session_token=credential.get('session_token'),
+                                  config=Config(connect_timeout=10, read_timeout=30, retries={'max_attempts': 0}))
+            try:
+                summaries = client.list_foundation_models(byOutputModality='TEXT')['modelSummaries']
+            finally:
+                client.close()
+            ids = [x['modelId'] for x in summaries if 'ON_DEMAND' in (x.get('inferenceTypesSupported') or [])]
         else:
-            code='provider_unavailable'
-        raise ProviderError(code) from None
+            raise ProviderError('invalid_request')
+    except ProviderError:
+        raise
+    except Exception as exc:
+        raise ProviderError(_error_code(exc)) from None
+    return sorted(dict.fromkeys(ids))[:MAX_MODELS]

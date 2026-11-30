@@ -40,6 +40,12 @@ export type AuthFinding = Schemas['ApiAuthDeclaration'] | Schemas['ApiAuthCheck'
 export type FlowGraph = Ok<'/api/v1/flow'>;
 export type FlowExplore = Ok<'/api/v1/flow/explore'>;
 export type TableReach = Ok<'/api/v1/flow/table-reach'>;
+export type DataFlows = Ok<'/api/v1/flow/data-flows'>;
+export type DataFlowType = Schemas['DataFlowType'];
+export type DataFlowRow = Schemas['DataFlowRow'];
+export type MissedFields = Schemas['MissedFields'];
+export type MissedField = Schemas['MissedField'];
+export type DataFlowTable = Schemas['DataFlowTable'];
 export type Problem = Schemas['Problem'];
 
 // ---------- parts ----------

@@ -4,7 +4,6 @@ import type { ClientOrigin, FlowNode } from '../api/types';
 import { FLOW_GRAPH, ORDER, ORDERS_DB, SCENARIO_FLOW } from '../mocks/flow';
 import { API_DETAILS } from '../mocks/data';
 import { nodeLabel, externalOrigin, roleOf } from './grouping';
-import { attackPaths } from './exposure';
 import { accessReading } from './panels';
 import { flowSummary } from './summary';
 import { buildView } from './view';
@@ -24,7 +23,6 @@ describe('stored typed client origins', () => {
     expect(externalOrigin(n)).toBe(external);
     const g = graph(metadata);
     expect(accessReading(ORDER, g.nodes, g.edges).direct).toBe(external);
-    expect(attackPaths(g).edges.size).toBe(external ? 2 : 0);
     expect(buildView(g).nodes.map(n => n.column)).toEqual([0, 1, 2]);
     expect(buildView(g).nodes[0]!.exposed).toBe(true); // Existing flag meaning is not rewritten.
   });
@@ -32,19 +30,17 @@ describe('stored typed client origins', () => {
   it('does not translate a configured Partner name or reclassify from ids, labels, preview or completeness', () => {
     const n = client({ ...origin('partner'), partner_name: 'Public Clients', settings_version: 3, complete: false, ip_count: 4096, ips_truncated: true });
     expect(nodeLabel(n, text => `translated ${text}`)).toBe('Public Clients');
-    expect(attackPaths(graph(n.client_origin)).edges.size).toBe(2);
     expect(nodeLabel({ ...n, client_origin: null })).toBe('Unsplit Clients');
     expect(roleOf({ ...n, type: 'external' }, new Set())).toBe('external');
     expect(nodeLabel({ ...n, type: 'service', label: 'real-service' })).toBe('real-service');
   });
 
-  it('loads the stored old scenario as legacy with no confirmed external attack seed', () => {
+  it('loads the stored old scenario as legacy', () => {
     const old = SCENARIO_FLOW.nodes.find(n => n.type === 'clients')!;
     expect(old.id).toBe('client:clients');
     expect(old.label).toBe('clients');
     expect(old.client_origin ?? null).toBeNull();
     expect(nodeLabel(old)).toBe('Unsplit Clients');
-    expect(attackPaths(SCENARIO_FLOW).edges.size).toBe(0);
   });
 
   it('keeps whole-run External and Partner API metrics independent of client source scopes', () => {

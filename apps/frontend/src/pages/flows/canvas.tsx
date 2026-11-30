@@ -198,7 +198,7 @@ const edgeTypes = { line: FlowLine };
 export const LEGEND = {
   external: 'To External',
   width: 'Call Volume',
-  attack: 'Sensitive Data Exposure Paths',
+  attack: 'Sensitive data flow',
   sensitive: 'Sensitive',
   public: 'Public',
   sameServer: 'Same Server',

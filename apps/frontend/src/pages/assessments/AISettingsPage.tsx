@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Dialog } from 'radix-ui';
 import { Aperture, Building2, Cable, Cloud, KeyRound, LoaderCircle, Sparkles, Upload } from 'lucide-react';
 import { request } from '../../api/client';
-import { useAIConfig, type AIConfig, type AIProviderId, type AIProvider } from '../../api/ai';
+import { useAIConfig, type AIConfig, type AIProviderId, type AIProvider, type ProviderModels } from '../../api/ai';
 import { PageHead } from '../../layout/Shell';
 import { ErrorState, Loading } from '../../components/states';
 import { Tag } from '../../components/values';
@@ -109,9 +109,10 @@ function ContextEditor({ data }: { data: AIConfig }) {
 
 function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIProvider; freeOnly: boolean; focusModel: boolean }) {
   const t = useT(), cache = useQueryClient();
-  const deleteButton = useRef<HTMLButtonElement>(null), modelInput = useRef<HTMLInputElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const focusModelField = () => document.getElementById('ai-model')?.focus();
   useEffect(() => {
-    if (focusModel) modelInput.current?.focus();
+    if (focusModel) focusModelField();
   }, [focusModel]);
   const [model, setModel] = useState(p.model), [key, setKey] = useState('');
   const savedExtra = (p.extra_models ?? []).join(', ');
@@ -138,6 +139,17 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
     } });
   const blocked = freeOnly && p.provider !== 'gemini' && p.provider !== 'openai_compatible';
   const changed = model !== p.model || extraModels.join(', ') !== savedExtra || region !== p.region || baseUrl !== (p.base_url ?? '') || auth !== (p.auth_method ?? 'aws_keys') || !!(key || access || secret || session);
+  // The provider's own model list: with the saved key when there is one, or the key typed here.
+  const models = useMutation({ mutationFn: async () => (await request<ProviderModels>('POST', '/ai/providers/' + p.provider + '/models', { body: {
+    api_key: key || null, access_key_id: access || null, secret_access_key: secret || null, session_token: session || null,
+    region, base_url: p.provider === 'openai_compatible' ? baseUrl : null, auth_method: auth,
+  } })).data });
+  const loadModels = models.mutate;
+  useEffect(() => {
+    if (p.has_credentials || p.provider === 'openai_compatible' && p.base_url) loadModels();
+  }, [p.has_credentials, p.provider, p.base_url, loadModels]);
+  const options = models.data?.models ?? [];
+  const listed = options.length > 0;
   const busy = save.isPending || test.isPending || remove.isPending;
   const configured = p.configured ?? p.credential_source === 'saved';
   return <Card title={<span className="flex items-center gap-2"><ProviderIcon provider={p.provider} />{PROVIDER_NAMES[p.provider]}</span>}
@@ -167,11 +179,39 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
           </> : <label className="grid gap-2 text-[14px]" htmlFor="ai-key">{t(p.provider === 'bedrock' ? 'Bedrock API key' : 'API key')}<Input id="ai-key" type="password" value={key} onChange={e => setKey(e.target.value)}
             placeholder={t(p.has_credentials && (p.provider !== 'bedrock' || auth === (p.auth_method ?? 'aws_keys')) ? 'Key configured. Enter only to replace it.' : 'Enter an API key')} autoComplete="new-password" /></label>}
           {p.provider === 'openai_compatible' && <label className="grid gap-2 text-[14px]" htmlFor="ai-base-url">{t('Base URL')}<Input id="ai-base-url" type="url" required value={baseUrl} placeholder={t('Base URL')} onChange={e => setBaseUrl(e.target.value)} autoComplete="off" /></label>}
-          <label className="grid max-w-sm gap-2 text-[14px]" htmlFor="ai-model">{t('Model ID')}<Input ref={modelInput} id="ai-model" required maxLength={200} value={model} onChange={e => setModel(e.target.value)} autoComplete="off" /></label>
-          <label className="grid max-w-sm gap-2 text-[14px]" htmlFor="ai-extra-models">{t('Other model IDs (optional)')}
-            <Input id="ai-extra-models" maxLength={1700} value={extra} onChange={e => setExtra(e.target.value)} autoComplete="off" placeholder={t('Separate with commas')} />
-            <span className="text-xs text-muted-foreground">{t('The chat can also pick these models with the same key. The connection test checks only the model above.')}</span>
-          </label>
+          <div className="flex items-end gap-2">
+            {listed ? (
+              <label className="grid max-w-sm flex-1 gap-2 text-[14px]" htmlFor="ai-model">{t('Model')}
+                <select id="ai-model" required value={model} onChange={e => setModel(e.target.value)} className={cn(control, 'h-9 w-full')}>
+                  {!options.some(o => o.id === model) && <option value={model}>{model}</option>}
+                  {options.map(o => <option key={o.id} value={o.id} disabled={!o.allowed}>{o.id}{o.allowed ? '' : ` (${t('free-only mode')})`}</option>)}
+                </select>
+              </label>
+            ) : (
+              <label className="grid max-w-sm flex-1 gap-2 text-[14px]" htmlFor="ai-model">{t('Model ID')}<Input id="ai-model" required maxLength={200} value={model} onChange={e => setModel(e.target.value)} autoComplete="off" /></label>
+            )}
+            <Button type="button" variant="outline" disabled={models.isPending || (!p.has_credentials && !key && !access && p.provider !== 'openai_compatible')} onClick={() => loadModels()}>
+              {models.isPending ? <LoaderCircle className="size-4 animate-spin" /> : null}{t('Load models')}
+            </Button>
+          </div>
+          {models.isError && <AIError error={models.error} />}
+          {listed ? (
+            <fieldset className="max-w-sm"><legend className="mb-2 text-[14px]">{t('Other models for the chat (optional)')}</legend>
+              <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-2 text-[13.5px]">
+                {options.filter(o => o.allowed && o.id !== model).map(o => (
+                  <label key={o.id} className="flex items-center gap-2 font-mono">
+                    <input type="checkbox" checked={extraModels.includes(o.id)} disabled={!extraModels.includes(o.id) && extraModels.length >= 8}
+                      onChange={e => setExtra((e.target.checked ? [...extraModels, o.id] : extraModels.filter(x => x !== o.id)).join(', '))} />{o.id}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : (
+            <label className="grid max-w-sm gap-2 text-[14px]" htmlFor="ai-extra-models">{t('Other model IDs (optional)')}
+              <Input id="ai-extra-models" maxLength={1700} value={extra} onChange={e => setExtra(e.target.value)} autoComplete="off" placeholder={t('Separate with commas')} />
+              <span className="text-xs text-muted-foreground">{t('The chat can also pick these models with the same key. The connection test checks only the model above.')}</span>
+            </label>
+          )}
         </div>
       </fieldset>
       <AIError error={save.error || test.error || remove.error || p.error_message} />
@@ -183,7 +223,7 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
     </form>
     <Dialog.Root open={confirmDelete} onOpenChange={value => { if (!remove.isPending) setConfirmDelete(value); }}>
       <Dialog.Portal><Dialog.Overlay className="fixed inset-0 z-50 bg-black/30" />
-        <Dialog.Content onCloseAutoFocus={e => { e.preventDefault(); (remove.isSuccess ? modelInput : deleteButton).current?.focus(); }} className="fixed top-1/2 left-1/2 z-50 w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 space-y-4 border bg-card p-5 shadow-card">
+        <Dialog.Content onCloseAutoFocus={e => { e.preventDefault(); if (remove.isSuccess) focusModelField(); else deleteButton.current?.focus(); }} className="fixed top-1/2 left-1/2 z-50 w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 space-y-4 border bg-card p-5 shadow-card">
           <Dialog.Title className="text-[15px] font-semibold">{t('Delete provider configuration?')}</Dialog.Title>
           <Dialog.Description className="text-[14px] leading-relaxed text-muted-foreground">{t('Delete the saved configuration for {provider}? Assessment history and environment credentials are retained.', { provider: PROVIDER_NAMES[p.provider] })}</Dialog.Description>
           <AIError error={remove.error} />

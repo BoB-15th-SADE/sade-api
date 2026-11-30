@@ -13,6 +13,7 @@ export type AIProvider = {
   extra_models?: string[];
 };
 export type AIControl = { id: string; title: string; url: string };
+export type ProviderModels = { models: { id: string; allowed: boolean }[]; free_only: boolean };
 export type AIConfig = {
   context: { version: number; business_context: string; infrastructure_md: string; infrastructure_filename: string; active_provider: AIProviderId };
   providers: AIProvider[]; framework: { name: string; version: string; sha256: string; captured_at: string; source_url: string; control_count: number; controls: AIControl[] };

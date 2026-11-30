@@ -302,11 +302,9 @@ const SUMMARY_VIEW: Record<SummaryRow, { label: string; hint: string }> = {
   external: { label: 'External Access APIs', hint: 'APIs classified as Public or Partner in Inventory Access Scope.' },
   partner: { label: 'Partner Access APIs', hint: 'APIs classified as Partner in Inventory Access Scope.' },
   sensitive: { label: 'Sensitive APIs', hint: 'APIs with recorded classification labels. Runtime value transfer and absence of sensitive data in unclassified APIs are not verified.' },
-  bypass: { label: 'Gateway Bypass APIs', hint: 'Confirmed Gateway Bypass classifications only. Unclassified counts are unavailable; zero does not establish that every API uses a gateway.' },
 };
 
-// Only the counts that light something on the map: external access, partner access, sensitive data and
-// gateway bypass. A zero lights nothing, so it is left out; the run total lives on Overview and Inventory.
+// Only the counts that light something on the map: external access, partner access and sensitive data. A zero lights nothing, so it is left out; the run total lives on Overview and Inventory.
 export function SummaryBar({ items, picked, onPick }: { items: SummaryItem[]; picked: SummaryRow | null; onPick: (row: SummaryRow | null) => void }) {
   const t = useT();
   const shown = items.filter(i => i.row !== 'discovered' && i.count !== 0);

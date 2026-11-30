@@ -1,4 +1,4 @@
-// Flows screen state kept in the address (#/flows?focus=...&attack=1), so reload and Back show the
+// Flows screen state kept in the address (#/flows?focus=...&data=card_number), so reload and Back show the
 // same picture. Unknown values fall back to the defaults.
 import { SOURCES, type ExploreDirection, type SourceName } from '../../api/types';
 
@@ -15,8 +15,8 @@ export interface FlowParams {
   direction: ExploreDirection;
   depth: number;
   trace: string | null;
-  // Attack path view on. It and a chosen request replace each other.
-  attack: boolean;
+  // The sensitive data type whose flow is lit (a label id such as card_number). It and a chosen request replace each other.
+  data: string | null;
   externalsExpanded: boolean;
   // API view only: the API's impact (up to three steps and its data stores) instead of its direct relations.
   impact: boolean;
@@ -37,7 +37,7 @@ export function readFlowParams(p: URLSearchParams): FlowParams {
     direction: DIRECTIONS.includes(direction as ExploreDirection) ? (direction as ExploreDirection) : DEFAULT_DIRECTION,
     depth: (DEPTHS as readonly number[]).includes(depth) ? depth : DEFAULT_DEPTH,
     trace: p.get('trace') || null,
-    attack: p.get('attack') === '1',
+    data: p.get('data') || null,
     externalsExpanded: p.get('externals') === 'expanded',
     impact: p.get('impact') === '1',
     mode: p.get('mode') === 'api' ? 'api' : 'map',
@@ -45,7 +45,7 @@ export function readFlowParams(p: URLSearchParams): FlowParams {
 }
 
 // null removes a key. Defaults are removed too, so the address stays short.
-export type FlowChange = Partial<Record<'run_id' | 'api' | 'layers' | 'focus' | 'dir' | 'depth' | 'trace' | 'attack' | 'externals' | 'impact' | 'mode', string | null>>;
+export type FlowChange = Partial<Record<'run_id' | 'api' | 'layers' | 'focus' | 'dir' | 'depth' | 'trace' | 'data' | 'externals' | 'impact' | 'mode', string | null>>;
 
 export function applyFlowChange(prev: URLSearchParams, change: FlowChange): URLSearchParams {
   const next = new URLSearchParams(prev);

@@ -33,12 +33,13 @@ from sade_backend.models import (
     ServiceItem,
     ServicePage,
     StatusResponse,
+    DataFlows,
     TableReachResponse,
     RunRef,
     read_sources,
 )
 from sade_backend.problems import ProblemException
-from sade_backend.services import api_owners, client_ips, framework_checks, impact
+from sade_backend.services import api_owners, client_ips, data_flows, framework_checks, impact
 from sade_backend.services.assessment_score import aggregate_score
 from sade_backend.services import flow as flows
 from sade_backend.services import inventory_csv, inventory_xlsx, log_store, results, settings, table_reach, traces
@@ -617,6 +618,19 @@ def flow_table_reach(
     if not any(n.get("id") == node for n in graph.nodes):
         raise ProblemException(404, "No database node with this id in the run", headers={RUN_HEADER: run.run_id})
     return TableReachResponse.model_validate(table_reach.reach(graph, apis, node))
+
+
+@router.get("/flow/data-flows", response_model=DataFlows, responses=problems.responses(404, 422))
+def flow_data_flows(response: Response, run_id: RunIdQuery = None) -> DataFlows:
+    """Per sensitive data type: the APIs that receive or return it, the calls, tables, outside hosts and logs it reaches."""
+    with db.connection() as conn:
+        run = _run_or_404(conn, run_id)
+        if run is None:
+            return DataFlows(flow_available=False, types=[])
+        graph = flows.Graph.from_payload(results.get_flow(conn, run.run_id))
+        apis = framework_checks.load_apis(conn, run.run_id)
+    response.headers[RUN_HEADER] = run.run_id
+    return data_flows.analyze(graph, apis)
 
 
 @router.get("/flow/explore", response_model=ExploreResponse, responses=problems.responses(400, 404, 422))

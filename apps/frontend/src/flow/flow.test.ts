@@ -14,14 +14,12 @@ import {
   PG,
   SMTP,
   USER,
-  USERS_DB,
   type FlowDatasetName,
 } from '../mocks/flow';
 import type { ApiListItem } from '../api/types';
 import { LEGACY_PRIORITY } from '../mocks/priority';
 import { CALL_STEPS, callStep, countShown, edgeLook, EXTERNAL_COLOR, LINE_GREY, lineFlow, LINE_FLOWS } from './appearance';
 import { layoutInput } from './drawing';
-import { attackPaths } from './exposure';
 import { sameServer } from './grouping';
 import { layoutGraph, toElk, trunksFor } from './layout';
 import { drawnLines, lineEdge, lineLit } from './lines';
@@ -122,46 +120,6 @@ describe('roles and servers', () => {
 });
 
 
-describe('attackPaths', () => {
-  it('keeps paths from Clients through a sensitive service to a database or outside target', () => {
-    const paths = attackPaths(FLOW_GRAPH);
-    expect(paths.edges.has(`${GATEWAY}->${CATALOG}#route`)).toBe(false);
-    expect(paths.edges.has(`${CATALOG}->${CATALOG_DB}#database`)).toBe(false);
-    expect([...paths.nodes].sort()).toEqual([CLIENTS, GATEWAY, ORDER, PAYMENT, USER, ORDERS_DB, USERS_DB, CACHE_DB, PG, SMTP].sort());
-    expect(paths.edges.size).toBe(edges.length - 2);
-  });
-
-  it('needs Clients: code-only data has no attack path', () => {
-    expect(attackPaths(graphOf('code-only')).edges.size).toBe(0);
-    expect(attackPaths(graphOf('logs-only')).edges.size).toBeGreaterThan(0);
-  });
-
-  it('every lit line in the big dataset lies between lit nodes', () => {
-    const graph = graphOf('large');
-    const paths = attackPaths(graph);
-    expect(paths.edges.size).toBeGreaterThan(0);
-    for (const x of graph.edges.filter(y => paths.edges.has(y.id))) {
-      expect(paths.nodes.has(x.source) && paths.nodes.has(x.target)).toBe(true);
-    }
-  });
-
-  it('needs the sensitive node before the end, and an end after it', () => {
-    const graph = {
-      nodes: [n('c'), n('s-plain'), n('s-secret', { sensitive: true }), n('d1', { sensitive: true })],
-      edges: [e('c', 's-plain'), e('s-plain', 'd1', 'database'), e('s-plain', 's-secret')],
-    };
-    expect(attackPaths(graph)).toEqual({ nodes: new Set(), edges: new Set() });
-  });
-
-  it('follows a loop that is the only way past the sensitive node, and stops', () => {
-    const graph = {
-      nodes: [n('c'), n('s-a'), n('s-b', { sensitive: true }), n('x1')],
-      edges: [e('c', 's-a'), e('s-a', 's-b'), e('s-b', 's-a'), e('s-a', 'x1')],
-    };
-    expect([...attackPaths(graph).edges].sort()).toEqual(graph.edges.map(x => x.id).sort());
-  });
-});
-
 describe('highlights on the drawn view', () => {
   const loop = [CLIENTS, GATEWAY, ORDER, PAYMENT, ORDER, ORDERS_DB];
 
@@ -180,11 +138,11 @@ describe('highlights on the drawn view', () => {
     expect([...hit.edges].some(x => x.includes(PG))).toBe(false);
   });
 
-  it('lights the attack paths on the drawn view', () => {
-    const hit = pathsOnView(attackPaths(FLOW_GRAPH), buildView(FLOW_GRAPH));
-    expect(hit.nodes.has(ORDER)).toBe(true);
-    expect(hit.edges.has(`${CATALOG}->${CATALOG_DB}#database`)).toBe(false);
+  it('lights the given nodes and FlowEdge ids on the drawn view', () => {
+    const hit = pathsOnView({ nodes: new Set([ORDER, PAYMENT]), edges: new Set([`${ORDER}->${PAYMENT}#http`]) }, buildView(FLOW_GRAPH));
+    expect([...hit.nodes].sort()).toEqual([ORDER, PAYMENT].sort());
     expect(hit.nodes.has(CATALOG_DB)).toBe(false);
+    expect(hit.edges.size).toBe(1);
   });
 
   it('lights a node under the mouse: itself, its neighbours and the lines between', () => {

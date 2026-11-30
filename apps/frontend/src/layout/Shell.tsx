@@ -301,7 +301,7 @@ export function Shell({ children }: { children: ReactNode }) {
     <>
       <Sidebar />
       <div className="fixed top-(--sade-shell-inset) right-[calc(var(--sade-shell-inset)+var(--sade-chat-push,0px))] bottom-(--sade-shell-inset) left-(--sade-sbw) overflow-auto overscroll-y-contain rounded-xl border bg-background [scrollbar-gutter:stable]">
-        <main className={cn('flex flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
+        <main className={cn('flex min-h-full flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
           <NewResultsBanner />
           {children}
         </main>

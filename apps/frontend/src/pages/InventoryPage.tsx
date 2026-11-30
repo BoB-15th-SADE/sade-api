@@ -476,7 +476,8 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
           {/* Fixed column widths, so columns stay put from page to page whatever the rows hold; the path takes the rest.
               No minimum width: the table fits the screen and never scrolls sideways. */}
           {/* The fixed columns take 732px (882px with Base URL); narrower, the table scrolls sideways instead of
-              crushing the path column. */}
+              crushing the path column. The rows scroll under a fixed header so the page fits the screen. */}
+          <div className="min-h-[200px] flex-1 overflow-auto [&>[data-slot=table-container]]:overflow-visible [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-[1] [&_thead]:bg-card">
           <Table className={cn("table-fixed [&_th]:leading-tight [&_th]:whitespace-normal", showBaseUrl ? 'min-w-[1110px]' : 'min-w-[960px]', CENTERED_TABLE)}>
             <colgroup>
               <col className="w-[84px]" />
@@ -530,6 +531,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
                 : <PadRows count={pageSize - rows.length} cols={columns} className={ROW} />)}
             </TableBody>
           </Table>
+          </div>
           {apis.isError && rows.length > 0 && <ErrorState error={apis.error} what="APIs" onRetry={() => void apis.refetch()} />}
           {total !== undefined && <Pager page={page} size={pageSize} total={total} setPage={setPage} setSize={setPageSize} label={t('Pages')} always />}
         </>
@@ -599,7 +601,7 @@ export function InventoryPage() {
       {!params.get('scan_id') && <UnknownServiceNote rows={latest?.logs?.unknown_service_rows} />}
       {/* Names that look like another service: merged only when a person chooses (shown run only). */}
       {!params.get('scan_id') && !linkedRunId && run.kind === 'ready' && run.runId && <SameServiceCard runId={run.runId} />}
-      <Section>
+      <Section fill className="min-h-[440px]">
         {linkedRunId && runId ? <ApiTable key={runId} runId={runId} picked={picked} onPick={pick} /> :
           <RunGate what="APIs">{id => <ApiTable key={id} runId={id} picked={picked} onPick={pick} />}</RunGate>}
       </Section>

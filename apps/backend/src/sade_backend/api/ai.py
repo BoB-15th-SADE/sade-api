@@ -23,6 +23,11 @@ def provider_save(provider:m.Provider,body:m.ProviderInput):
 def provider_delete(provider:m.Provider):
     with db.connection() as conn: return service.delete_provider(conn,provider)
 
+@router.post('/providers/{provider}/models', response_model=m.ProviderModels, responses=problems.responses(400, 409, 422, 429, 503))
+def provider_models(provider:m.Provider,body:m.ModelsInput) -> m.ProviderModels:
+    """Models the credential can use, from the provider. Typed credentials are used for this call only, not saved."""
+    with db.connection() as conn: return service.list_provider_models(conn,provider,body)
+
 @router.post('/providers/{provider}/test')
 def provider_test(provider:m.Provider):
     return service.test_provider(provider)

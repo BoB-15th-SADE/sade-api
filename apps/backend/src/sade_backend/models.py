@@ -275,6 +275,16 @@ class PrivacySink(Model):
     line: int
     call: str | None = None
     function: str | None = None
+    # http: the called method, path and, for a call to a known service, its name (null: an outside or unknown host).
+    method: str | None = None
+    path: str | None = None
+    target: str | None = None
+    # database: the table written or read.
+    table: str | None = None
+    operation: str | None = None
+    # database: the call was taken for a database call by its name alone; the table is not known. The code worker writes
+    # it only when true, so absent stays None and the sink reads back as written.
+    guessed: bool | None = None
 
 
 class PrivacyTrace(Model):
@@ -1282,6 +1292,60 @@ class ReachTable(Model):
 class TableReachResponse(Model):
     node: str
     tables: list[ReachTable]
+
+
+# GET /flow/data-flows: where each sensitive data type goes (collect, respond, transfer, store, external, log)
+
+DataFlowKind = Literal["collect", "respond", "transfer", "store", "external", "log"]
+
+
+DbOperation = Literal["select", "insert", "update", "upsert", "delete", "read", "write"]
+
+
+class DataFlowTable(Model):
+    """A table an API touches. operations: the calls the code makes on it, by common name (select, insert, update,
+    upsert, delete); a call whose name says neither keeps the code's read or write. calls: the names as written."""
+
+    name: str
+    operations: list[DbOperation]
+    calls: list[str]
+
+
+class DataFlowRow(Model):
+    """One place a data type shows up, each from code, spec or logs (`evidence`). target: the called API, the table
+    the code traces the value into, the outside call or the log call; null for request and response rows.
+    tables and outside: what the API itself touches according to code (every table it reads or writes, every outside
+    host it calls). They are facts about the API, not a claim that this data goes there."""
+
+    kind: DataFlowKind
+    evidence: list[Literal["code", "spec", "log"]]
+    service: str
+    method: str | None
+    path: str | None
+    api_ref: str | None
+    field: str | None
+    part: Literal["body", "header", "query", "path", "cookie"] | None  # where the field sits, for request and response rows
+    direction: Literal["request", "response"] | None
+    target: str | None
+    tables: list[DataFlowTable]
+    outside: list[str]
+    file: str | None
+    line: int | None
+    node_ids: list[str]
+    edge_ids: list[str]
+
+
+class DataFlowType(Model):
+    """category: from the built-in data type (Data Types); null for a label Data Types does not know."""
+
+    label: str
+    category: Literal["personal", "financial", "credential"] | None
+    rows: list[DataFlowRow]
+
+
+class DataFlows(Model):
+    flow_available: bool
+    types: list[DataFlowType]
 
 
 # GET, PATCH /settings (api.md 3-2장)

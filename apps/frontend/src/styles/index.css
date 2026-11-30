@@ -22,6 +22,10 @@
   --sade-canvas: #e7ecf2;
   --sade-canvas-dot: #b3bdca;
   --sade-canvas-focus: #e4ecf2;
+  /* API flow lines by source: the layer switch hues, deep enough to read on the light canvas. */
+  --sade-flow-code: #3d7fbf;
+  --sade-flow-spec: #7a68cf;
+  --sade-flow-log: #d9714f;
   --sade-sel: #eef2f6;
   --sade-text: #111827;
   --sade-muted: #566173;
@@ -63,6 +67,9 @@
   --sade-canvas: #111820;
   --sade-canvas-dot: #2a3542;
   --sade-canvas-focus: #142030;
+  --sade-flow-code: #9cc8f0;
+  --sade-flow-spec: #bfb2f0;
+  --sade-flow-log: #f5a58c;
   --sade-sel: #1b2733;
   --sade-text: #e3e9ef;
   --sade-muted: #98a5b2;

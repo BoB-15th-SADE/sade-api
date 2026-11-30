@@ -110,6 +110,38 @@ def delete_provider(conn, provider: str) -> dict:
 class Ping(m.StrictModel):
     ok: bool
 
+def list_provider_models(conn, provider: str, body: m.ModelsInput) -> dict:
+    """The provider's own model list for the typed credential, or the saved one when nothing is typed."""
+    saved = provider_row(conn, provider)
+    typed = {k: v.get_secret_value() for k, v in body if isinstance(v, m.SecretStr) and v.get_secret_value().strip()}
+    region = body.region or saved['region']
+    base_url = body.base_url if body.base_url is not None else saved['base_url']
+    auth_method = body.auth_method or saved['auth_method']
+    aws_keys = provider == 'bedrock' and auth_method == 'aws_keys'
+    allowed = {'access_key_id', 'secret_access_key', 'session_token'} if aws_keys else {'api_key'}
+    if typed.keys() - allowed:
+        raise ProblemException(422, '선택한 인증 방식의 연결 정보만 입력해 주세요.')
+    # The saved key goes only to the address it was saved for.
+    secret = typed or (credentials(saved) if base_url == saved['base_url'] else {})
+    if aws_keys and typed and not all(typed.get(k) for k in ('access_key_id', 'secret_access_key')):
+        raise ProblemException(422, '연결 정보를 모두 입력해 주세요.')
+    if not secret and provider != 'openai_compatible':
+        raise ProblemException(409, providers.ERRORS['missing_credentials'])
+    try:
+        ids = providers.list_models(provider, secret, region, base_url, auth_method)
+    except providers.ProviderError as exc:
+        status = {'quota_exceeded': 429, 'authentication_failed': 400, 'missing_credentials': 409,
+                  'invalid_request': 422}.get(exc.code, 503)
+        raise ProblemException(status, providers.ERRORS[exc.code]) from None
+    free = providers.free_only()
+    def allowed(model: str) -> bool:
+        try:
+            providers.enforce_cost(provider, model, base_url)
+            return True
+        except providers.ProviderError:
+            return False
+    return {'models': [{'id': x, 'allowed': allowed(x)} for x in ids], 'free_only': free}
+
 def test_provider(provider: str) -> dict:
     with db.connection() as conn: row=provider_row(conn,provider)
     secret=credentials(row)

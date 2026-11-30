@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type P
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router';
 import { ArrowUp, History, LoaderCircle, PanelRightClose, PanelRightOpen, SquarePen, Settings2, Trash2, X } from 'lucide-react';
+import { ASK_EVENT } from './ask';
+import { MissedFields } from './missed-fields';
 import { useApiDetail } from '../../api/hooks';
 import { Method } from '../../components/values';
 import { Button } from '@/components/ui/button';
@@ -69,8 +71,20 @@ export function AssessmentAssistant() {
   const [open, setOpenState] = useState(() => remembered().open === true);
   const setOpen = (next: boolean) => { setOpenState(next); remember({ open: next }); };
   const runId = params.get('run_id') ?? (run.kind === 'ready' ? run.runId : null);
-  const screenApi = useScreenApi();
+  // An API picked on screen with Ask (askSadeAi) stands in for the API in the address until the page changes.
   const { pathname } = useLocation();
+  const [asked, setAsked] = useState<{ apiRef: string; pathname: string } | null>(null);
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      // The router's path: with a hash router window.location.pathname is the same on every screen.
+      setAsked({ apiRef: (e as CustomEvent<{ apiRef: string }>).detail.apiRef, pathname });
+      setOpen(true);
+    };
+    window.addEventListener(ASK_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_EVENT, onAsk);
+  });
+  const addressApi = useScreenApi();
+  const screenApi = asked && asked.pathname === pathname ? asked.apiRef : addressApi;
   const page = pathname.startsWith('/apis/') ? '/apis' : pathname;
   return <AssistantPanel key={runId ?? ''} runId={runId} screenApi={screenApi} page={page} open={open} onOpenChange={setOpen} />;
 }
@@ -141,6 +155,8 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   const [turns, setTurns] = useState<DisplayTurn[]>([]);
   const chats = useChats(runId, open && view === 'history');
   const messages = useRef<HTMLDivElement>(null);
+  // Red Agent's missed-field check, started from the quick action; each start runs it again.
+  const [fieldRun, setFieldRun] = useState(0);
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [collapsed, setCollapsed] = useState(() => remembered().collapsed === true);
@@ -287,9 +303,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
           <img src="/logo-white.svg" alt="" width={22} height={28} className="h-7 w-[22px] object-contain invert dark:invert-0" />
           <div className="min-w-0 flex-1">
             <h2 className="m-0 text-base font-semibold">{t('SADE AI')}</h2>
-            <p className="m-0 truncate text-xs text-muted-foreground">
-              {checkId ? t('About check {n}', { n: shortNumber(checkId) }) : t('Ask about your current API analysis.')}
-            </p>
+            {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: shortNumber(checkId) })}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
@@ -329,7 +343,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             </li>)}</ul>}
           {(opening.isError || remove.isError) && <p role="alert" className="m-0 px-4 py-3 text-sm text-danger">{(opening.error ?? remove.error)!.message}</p>}
         </div> : <div ref={messages} role="log" aria-relevant="additions" className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
-          {!turns.length && !chat.isPending && !chat.isError && <div className="mx-auto mt-12 max-w-[19rem] text-center">
+          {!turns.length && !fieldRun && !chat.isPending && !chat.isError && <div className="mx-auto mt-12 max-w-[19rem] text-center">
             <p className="m-0 text-lg font-semibold">{t('What would you like to know?')}</p>
             <p className="mt-2 mb-0 text-sm leading-relaxed text-muted-foreground">{t(runId ? 'Ask about your current API analysis.' : 'Complete an analysis to ask about your APIs.')}</p>
           </div>}
@@ -344,9 +358,19 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" />{t('AI is answering…')}</p>
           </div>}
           {chat.isError && <p role="alert" className="m-0 rounded-lg border border-line px-3 py-2 text-sm text-danger">{chat.error.message}</p>}
+          {fieldRun > 0 && runId && <div className="space-y-3">
+            <UserMessage>{t('Find missed personal data fields')}</UserMessage>
+            <MissedFields runId={runId} run={fieldRun} />
+          </div>}
         </div>}
         <form className="shrink-0 border-t border-line px-4 py-3" onSubmit={submit}>
           {focusApi && runId && <ScreenApi runId={runId} apiRef={focusApi} onRemove={() => setLeft(focusApi)} />}
+          {runId && provider && <div className="mb-2 flex">
+            <button type="button" onClick={() => setFieldRun(n => n + 1)}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-muted-foreground hover:bg-sunk hover:text-foreground">
+              <img src="/logo-white.svg" alt="" className="size-3.5 object-contain invert dark:invert-0" />{t('Find missed personal data fields')}
+            </button>
+          </div>}
           <div className="flex items-end gap-2">
             <textarea ref={composer} value={input} onChange={event => setInput(event.target.value)} maxLength={1000} rows={2} disabled={!runId || !provider}
               placeholder={t('Ask about this analysis')} aria-label={t('Ask about this analysis')}

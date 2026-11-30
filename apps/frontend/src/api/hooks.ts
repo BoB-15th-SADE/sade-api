@@ -5,6 +5,7 @@ import { ApiError, apiGet, request } from './client';
 import { latestStatusQuery } from './run';
 import { validAssessmentScore } from './assessment-score';
 import type {
+  DataFlows,
   TableReach,
   ExploreDirection,
   FlowExplore,
@@ -254,6 +255,15 @@ export function useFlow(runId: string, layers: readonly SourceName[] | undefined
     queryFn: ({ signal }) => apiGet<FlowGraph>('/flow', { run_id: runId, layers }, signal),
     // Keep the old graph on screen while another layer set loads.
     placeholderData: keepPreviousData,
+  });
+}
+
+// Per sensitive data type: where it is received, returned, passed on, stored, sent out and logged (computed per request).
+export function useDataFlows(runId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['flow-data-flows', runId],
+    queryFn: ({ signal }) => apiGet<DataFlows>('/flow/data-flows', { run_id: runId }, signal),
+    enabled,
   });
 }
 

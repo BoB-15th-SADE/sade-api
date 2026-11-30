@@ -33,7 +33,6 @@ describe('Flows aggregate counts and deferred service highlights', () => {
     await waitFor(() => expect(metric('Sensitive APIs')).toBeEnabled());
     fireEvent.click(metric('Sensitive APIs'));
     await waitFor(() => expect(metric('Sensitive APIs')).toHaveAttribute('aria-pressed', 'true'));
-    fireEvent.click(metric('Gateway Bypass APIs'));
     expect(requests().filter(u => u.pathname === '/api/v1/apis')).toEqual([]);
     expect(requests().some(u => /findings|policy-summary/.test(u.pathname))).toBe(false);
   });

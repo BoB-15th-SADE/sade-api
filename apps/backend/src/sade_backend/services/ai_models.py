@@ -46,6 +46,30 @@ class ProviderInput(StrictModel):
             raise ValueError('Base URL must be an HTTP(S) URL without credentials, query or fragment') from None
         return value.rstrip('/')
 
+class ModelsInput(StrictModel):
+    """Credentials to list models with before saving them; empty fields use the saved connection."""
+    api_key: SecretStr | None = None
+    access_key_id: SecretStr | None = None
+    secret_access_key: SecretStr | None = None
+    session_token: SecretStr | None = None
+    region: str | None = Field(default=None, pattern=r'^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$')
+    base_url: str | None = Field(default=None, max_length=2000)
+    auth_method: Literal['aws_keys', 'api_key'] | None = None
+
+    @field_validator('base_url')
+    @classmethod
+    def valid_base_url(cls, value):
+        return ProviderInput.valid_base_url(value) if value else value
+
+class ModelOption(BaseModel):
+    id: str
+    # False while free-only mode is on and this model is not one it lets run.
+    allowed: bool
+
+class ProviderModels(BaseModel):
+    models: list[ModelOption]
+    free_only: bool
+
 class AssessmentChatInput(StrictModel):
     run_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]

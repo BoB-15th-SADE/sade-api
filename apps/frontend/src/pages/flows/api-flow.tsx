@@ -1,0 +1,454 @@
+// API flow: one data type drawn API by API, in columns. Clients, the APIs that receive or return it (an API another
+// API calls sits one column further right), and where code takes the value: a table, an outside call, a log call.
+// APIs that only take or return the value are grouped by the start of their path; a group lists its APIs beside the map.
+// A line's color is its strongest source (code, spec, log), the same colors as the layer switch. Picking a node keeps
+// its path lit and opens a short detail beside the map.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import {
+  Background, BackgroundVariant, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider, useReactFlow,
+  type Edge, type Node, type NodeProps,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import type { DataFlowRow, DataFlowTable, DataFlowType, SourceName } from '../../api/types';
+import { Icon, type IconName } from '../../components/Icon';
+import { Method } from '../../components/values';
+import { askSadeAi } from '../assessments/ask';
+import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+
+type Kind = 'clients' | 'api' | 'group' | 'table' | 'external' | 'log' | 'more';
+interface FlowNodeData extends Record<string, unknown> {
+  kind: Kind;
+  title: string;
+  method?: string;
+  sub?: string;
+  count?: number;
+  dim: boolean;
+  picked: boolean;
+}
+type FlowNode = Node<FlowNodeData>;
+type Evidence = DataFlowRow['evidence'][number];
+
+// What one API carries of the data type, gathered from its rows. `tables`: every table the API uses, which says
+// nothing about this value by itself; `sinks` and `calls` are where code takes the value.
+export interface ApiInfo {
+  key: string;
+  service: string;
+  method: string;
+  path: string;
+  apiRef: string | null;
+  fields: { name: string; part: string | null; direction: 'request' | 'response' }[];
+  evidence: Evidence[];
+  tables: DataFlowTable[];
+  file: string | null;
+  line: number | null;
+  sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[] }[];
+  calls: string[];
+}
+
+const MAX_APIS = 14;
+const READABLE = 0.8;
+const NODE_W = 220;
+const COL = 360;
+const ROW = 96;
+const NODE_H = 80;
+export const PART_NAME: Record<string, string> = { body: 'body', header: 'Header', query: 'Query', path: 'Path', cookie: 'Cookie' };
+export const placeOf = (direction: 'request' | 'response' | null, part: string | null) =>
+  part === 'body' || !part ? (direction === 'response' ? 'Response body' : 'Request body') : PART_NAME[part] ?? part;
+
+// One API: its service, method and path with parameters unnamed, as the server keys APIs. A transfer's target is
+// written the same way ("payment-service POST /payments").
+const keyOf = (service: string | null, method: string | null, path: string | null) =>
+  `${service ?? ''} ${method ?? ''} ${(path ?? '').replace(/\{[^}]*\}/g, '{}')}`;
+export const UNKNOWN_TABLE = 'Unknown table';
+export const fileLine = (file: string | null, line: number | null) => (file ? `${file.split('/').pop()}${line ? `:${line}` : ''}` : null);
+const strongest = (evidence: Iterable<Evidence>): SourceName => {
+  const all = new Set(evidence);
+  return all.has('code') ? 'code' : all.has('spec') ? 'spec' : 'log';
+};
+
+export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
+  const apis = new Map<string, ApiInfo>();
+  const at = (row: DataFlowRow) => {
+    const key = keyOf(row.service, row.method, row.path);
+    const info = apis.get(key) ?? { key, service: row.service, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [] };
+    apis.set(key, info);
+    return info;
+  };
+  for (const row of type.rows) {
+    if (!row.method || !row.path) continue;
+    const info = at(row);
+    if (row.kind === 'collect' || row.kind === 'respond') {
+      info.fields.push({ name: row.field ?? '', part: row.part, direction: row.kind === 'collect' ? 'request' : 'response' });
+      info.evidence = [...new Set([...info.evidence, ...row.evidence])];
+      if (!info.tables.length) info.tables = row.tables;
+      info.file ??= row.file; info.line ??= row.line;
+    } else if (row.kind === 'store' || row.kind === 'external' || row.kind === 'log') {
+      // A store with no table: code stores the value but which table is not known (a guessed call has no evidence).
+      const targets = (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean);
+      for (const target of targets.length ? targets : row.kind === 'store' ? [UNKNOWN_TABLE] : []) {
+        info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence });
+      }
+    } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
+      info.calls.push(row.target);
+    }
+  }
+  return apis;
+}
+
+// How many APIs take or return the type: the same APIs Inventory lists for it.
+export const apiCount = (type: DataFlowType) => [...apisOf(type).values()].filter(a => a.fields.length).length;
+
+// Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
+// logs, and other APIs it sends it to. `at`: the code line, when known.
+// `guessed`: no evidence confirms it.
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean }
+export function destinationsOf(api: ApiInfo): Destination[] {
+  const out: Destination[] = [];
+  for (const s of api.sinks) {
+    const name = s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
+    const known = out.find(d => d.kind === s.kind && d.name === name);
+    if (known) { known.guessed &&= !s.evidence.length; continue; }
+    const table = s.kind === 'table' ? api.tables.find(t => t.name === s.target) : undefined;
+    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length });
+  }
+  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false });
+  return out;
+}
+
+// `groups`: each group node's APIs, by key.
+interface Graph { nodes: FlowNode[]; edges: Edge[]; groups: Map<string, string[]> }
+
+// The path up to its first segment past /api and a version, so the APIs of one area share a group.
+export const prefixOf = (path: string) => {
+  const out: string[] = [];
+  for (const part of path.split('/').filter(Boolean)) {
+    out.push(part);
+    if (!/^(api|v\d+)$/i.test(part)) break;
+  }
+  return '/' + out.join('/');
+};
+const fieldsLine = (apis: ApiInfo[]) => {
+  const fields = [...new Set(apis.flatMap(a => a.fields.map(f => f.name)))];
+  return fields.slice(0, 2).join(', ') + (fields.length > 2 ? ` +${fields.length - 2}` : '');
+};
+
+function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
+  // Calls between services carrying the type. A response goes back from the callee to the caller.
+  const calls: { caller: string; callee: string; back: boolean; evidence: Evidence[] }[] = [];
+  for (const row of type.rows) {
+    if (row.kind !== 'transfer' || !row.target) continue;
+    const [service, method, path] = row.target.split(' ');
+    calls.push({ caller: keyOf(row.service, row.method, row.path), callee: keyOf(service ?? null, method ?? null, path ?? null),
+      back: row.direction === 'response', evidence: row.evidence });
+  }
+  // An API is drawn alone when code takes the value somewhere from it or it calls or is called by another API.
+  // The others only take or return the value; they are grouped by the start of their path.
+  const inCalls = new Set(calls.flatMap(c => [c.caller, c.callee]));
+  const byPrefix = new Map<string, ApiInfo[]>();
+  const alone: ApiInfo[] = [];
+  for (const a of apis.values()) {
+    if (a.sinks.length || inCalls.has(a.key)) alone.push(a);
+    else byPrefix.set(prefixOf(a.path), [...(byPrefix.get(prefixOf(a.path)) ?? []), a]);
+  }
+  for (const [prefix, members] of byPrefix) if (members.length === 1) { alone.push(members[0]!); byPrefix.delete(prefix); }
+  const weight = (a: ApiInfo) => a.sinks.length * 2 + calls.filter(c => c.caller === a.key || c.callee === a.key).length + a.fields.length;
+  const ranked = alone.sort((a, b) => weight(b) - weight(a) || a.key.localeCompare(b.key));
+  const shown = showAll ? ranked : ranked.slice(0, MAX_APIS);
+  const shownKeys = new Set(shown.map(a => a.key));
+  const shownCalls = calls.filter(c => shownKeys.has(c.caller) && shownKeys.has(c.callee) && c.caller !== c.callee);
+
+  // An API called by another sits one column right of its caller, as many columns as the calls go. A cycle stops
+  // growing once the depth passes the number of APIs.
+  const depth = new Map(shown.map(a => [a.key, 0]));
+  for (let i = 0; i < shown.length; i++) {
+    let moved = false;
+    for (const c of shownCalls) {
+      const next = Math.min(shown.length - 1, depth.get(c.caller)! + 1);
+      if (next > depth.get(c.callee)!) { depth.set(c.callee, next); moved = true; }
+    }
+    if (!moved) break;
+  }
+  const apiCols = Math.max(0, ...depth.values()) + 1;
+  const destCol = 1 + apiCols;
+
+  const nodes: FlowNode[] = [];
+  const add = (id: string, col: number, data: { kind: Kind; title: string; method?: string; sub?: string; count?: number }) =>
+    nodes.push({ id, type: 'flow', position: { x: col * COL, y: 0 }, width: NODE_W, height: NODE_H, data: { ...data, dim: false, picked: false } });
+  add('clients', 0, { kind: 'clients', title: 'Clients' });
+
+  const lines = new Map<string, { source: string; target: string; back: boolean; evidence: Set<Evidence> }>();
+  const line = (source: string, target: string, evidence: Iterable<Evidence>, back = false) => {
+    const id = `${source}>${target}`;
+    const known = lines.get(id) ?? { source, target, back, evidence: new Set<Evidence>() };
+    for (const e of evidence) known.evidence.add(e);
+    lines.set(id, known);
+  };
+  // From Clients: a request carries the value in; an API that only returns it gets the arrow back at Clients. An API
+  // another API calls is reached through that call, not from Clients.
+  const callees = new Set(calls.map(c => c.callee));
+  const fromClients = (id: string, members: ApiInfo[]) => {
+    const fields = members.flatMap(a => a.fields);
+    if (fields.length && !callees.has(id)) line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
+  };
+
+  const ends = new Map<string, number>();
+  for (const api of shown) {
+    add(api.key, 1 + depth.get(api.key)!, { kind: 'api', title: api.path, method: api.method, sub: fieldsLine([api]) });
+    fromClients(api.key, [api]);
+    for (const sink of api.sinks) {
+      const id = `${sink.kind}:${sink.target}`;
+      if (!ends.has(id)) {
+        ends.set(id, nodes.length);
+        add(id, destCol, { kind: sink.kind, title: sink.kind === 'log' ? (fileLine(sink.file, sink.line) ?? sink.target) : sink.target,
+          sub: !sink.evidence.length ? 'Guessed' : sink.kind === 'table' ? api.tables.find(t => t.name === sink.target)?.operations.join(', ') || undefined
+            : sink.kind === 'external' ? 'Outside call' : 'Log' });
+      }
+      line(api.key, id, sink.evidence);
+    }
+  }
+  for (const c of shownCalls) line(c.caller, c.callee, c.evidence, c.back);
+  if (!showAll && ranked.length > MAX_APIS) {
+    add('more', 1, { kind: 'more', title: 'More APIs', count: ranked.length - MAX_APIS });
+    line('clients', 'more', []);
+  }
+  const groups = new Map<string, string[]>();
+  for (const [prefix, members] of [...byPrefix].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
+    const id = `group:${prefix}`;
+    groups.set(id, members.map(a => a.key));
+    add(id, 1, { kind: 'group', title: prefix, sub: fieldsLine(members), count: members.length });
+    fromClients(id, members);
+  }
+
+  // Rows: Clients on top, APIs by rank then the groups, then each later column in the order of what feeds it, to
+  // keep lines short.
+  const row = new Map<string, number>([['clients', 0]]);
+  for (let col = 1; col <= destCol; col++) {
+    const here = nodes.filter(n => n.position.x === col * COL);
+    const feed = (id: string) => {
+      const from = [...lines.values()].filter(l => l.target === id && row.has(l.source)).map(l => row.get(l.source)!);
+      return from.length ? from.reduce((a, b) => a + b, 0) / from.length : Infinity;
+    };
+    const order = col === 1 ? here : [...here].sort((a, b) => feed(a.id) - feed(b.id) || a.id.localeCompare(b.id));
+    order.forEach((n, i) => { row.set(n.id, i); n.position = { x: n.position.x, y: i * ROW }; });
+  }
+
+  const edges: Edge[] = [...lines.entries()].map(([id, l]) => {
+    const tone = l.evidence.size ? `var(--sade-flow-${strongest(l.evidence)})` : 'var(--color-line)';
+    const arrow = { type: MarkerType.ArrowClosed, width: 14, height: 14, color: tone };
+    return { id, source: l.source, target: l.target, ...(l.back ? { markerStart: arrow } : { markerEnd: arrow }),
+      // Dashed: seen only in logs, or a guess no evidence confirms.
+      style: { stroke: tone, strokeWidth: 1.4, ...(!l.evidence.size || strongest(l.evidence) === 'log' ? { strokeDasharray: '4 3' } : {}) } };
+  });
+  return { nodes, edges, groups };
+}
+
+const ICON: Record<Exclude<Kind, 'api' | 'more' | 'group'>, IconName> = { clients: 'user', table: 'database', external: 'globe', log: 'flag' };
+
+// A group's box holds how many APIs it has, stacked to read as several.
+function FlowNodeView({ data }: NodeProps<FlowNode>) {
+  return (
+    <div className={cn('flex flex-col items-center text-center transition-opacity', data.dim && 'opacity-25')} style={{ width: NODE_W }}>
+      <div className={cn('relative flex h-10 min-w-10 items-center justify-center rounded-lg border bg-card px-2', data.kind === 'more' && 'border-dashed',
+        data.kind === 'group' && 'shadow-[3px_3px_0_-1px_var(--color-card),3px_3px_0_0_var(--color-line)]', data.picked && 'ring-2 ring-primary')}>
+        <Handle type="target" position={Position.Left} className="!opacity-0" />
+        {data.kind === 'api' ? <Method method={data.method ?? ''} />
+          : data.kind === 'more' ? <span className="text-[13px] font-semibold">+{data.count}</span>
+            : data.kind === 'group' ? <span className="text-[13px] font-semibold tabular-nums">{data.count}</span>
+              : <Icon name={ICON[data.kind]} className="size-[18px] text-muted-foreground" />}
+        <Handle type="source" position={Position.Right} className="!opacity-0" />
+      </div>
+      <span className={cn('mt-1.5 max-w-full truncate text-[12.5px] text-foreground', data.kind !== 'clients' && data.kind !== 'more' && 'font-mono')} title={data.title}>{data.title}</span>
+      {data.sub && data.kind !== 'more' && <span className="max-w-full truncate font-mono text-[11.5px] text-muted-foreground" title={data.sub}>{data.sub}</span>}
+    </div>
+  );
+}
+const NODE_TYPES = { flow: FlowNodeView };
+
+// A tag grows with its words: parts move to a second line whole, and a long name breaks anywhere.
+export function Tag({ icon, children, className }: { icon?: IconName; children: ReactNode; className?: string }) {
+  return (
+    <span className={cn('inline-flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-xl border border-line bg-sunk px-2 py-0.5 text-[12px] leading-tight text-muted-foreground', className)}>
+      {icon && <Icon name={icon} className="size-3.5 flex-none" />}{children}
+    </span>
+  );
+}
+
+// A field and where it sits in the request or response.
+export function FieldTag({ name, direction, part, icon = false }: { name: string; direction: 'request' | 'response'; part: string | null; icon?: boolean }) {
+  return (
+    <Tag icon={icon ? (direction === 'request' ? 'enter' : 'back') : undefined}>
+      <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{name}</span>
+      <span className="whitespace-nowrap">{placeOf(direction, part)}</span>
+    </Tag>
+  );
+}
+
+const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph' };
+
+// One place the value goes; the code line and the raw call names show on hover. A guess is dashed and says so.
+export function DestinationTag({ to }: { to: Destination }) {
+  return (
+    <span className="max-w-full" title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
+      <Tag icon={DESTINATION_ICON[to.kind]} className={to.guessed ? 'border-dashed' : undefined}>
+        <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{to.name}</span>
+        {to.operations.map(op => <span key={op} className="whitespace-nowrap font-medium">{op}</span>)}
+        {to.guessed && <span className="whitespace-nowrap">Guessed</span>}
+      </Tag>
+    </span>
+  );
+}
+
+function Detail({ id, apis, groups, runId, onClose }: { id: string; apis: Map<string, ApiInfo>; groups: Map<string, string[]>; runId: string; onClose: () => void }) {
+  const api = apis.get(id);
+  const members = groups.get(id)?.map(key => apis.get(key)!);
+  const users = [...apis.values()].filter(a => a.sinks.some(s => `${s.kind}:${s.target}` === id));
+  const head = api
+    ? <span className="flex min-w-0 items-baseline gap-1.5"><Method method={api.method} /><span className="truncate font-mono" title={api.path}>{api.path}</span></span>
+    : <span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate font-mono">{id.slice(id.indexOf(':') + 1)}</span>{members && <span className="text-muted-foreground tabular-nums">{members.length}</span>}</span>;
+  return (
+    <aside className="h-full w-[300px] flex-none overflow-y-auto border-l border-line bg-card p-4 text-[13px]" aria-label="Details">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        {head}
+        <span className="flex flex-none gap-1">
+          {api?.apiRef && (
+            <Button size="sm" variant="outline" onClick={() => askSadeAi(api.apiRef!)}>
+              <img src="/logo-white.svg" alt="" className="size-3.5 object-contain invert dark:invert-0" />Ask
+            </Button>
+          )}
+          <button type="button" aria-label="Close" className="text-muted-foreground hover:text-foreground" onClick={onClose}><Icon name="close" /></button>
+        </span>
+      </div>
+      {api ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1">
+            {api.fields.map((f, i) => <FieldTag key={i} name={f.name} direction={f.direction} part={f.part} />)}
+          </div>
+          {destinationsOf(api).length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {destinationsOf(api).map(d => <DestinationTag key={`${d.kind}:${d.name}`} to={d} />)}
+            </div>
+          )}
+          {fileLine(api.file, api.line) && <div className="font-mono text-[12px] text-muted-foreground">{fileLine(api.file, api.line)}</div>}
+          {api.apiRef && <Button asChild variant="outline" size="sm" className="mt-2 w-full"><Link to={`/apis/${api.apiRef}?run_id=${encodeURIComponent(runId)}`}>Open API details</Link></Button>}
+        </div>
+      ) : members ? (
+        <ul className="m-0 list-none divide-y divide-line p-0">
+          {members.map(a => (
+            <li key={a.key} className="space-y-1 py-2 first:pt-0">
+              <span className="flex flex-wrap items-baseline gap-1.5">
+                <Method method={a.method} />
+                {a.apiRef
+                  ? <Link className="font-mono [overflow-wrap:anywhere] hover:underline" to={`/apis/${a.apiRef}?run_id=${encodeURIComponent(runId)}`}>{a.path}</Link>
+                  : <span className="font-mono [overflow-wrap:anywhere]">{a.path}</span>}
+              </span>
+              <span className="flex flex-wrap gap-1">
+                {a.fields.map((f, i) => <FieldTag key={i} name={f.name} direction={f.direction} part={f.part} />)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <ul className="m-0 list-none space-y-1.5 p-0">
+          {users.map(a => {
+            const s = a.sinks.find(x => `${x.kind}:${x.target}` === id)!;
+            return (
+              <li key={a.key} className="flex flex-wrap items-baseline gap-1.5">
+                <Method method={a.method} /><span className="font-mono">{a.path}</span>
+                {s.field && <Tag><span className="font-mono">{s.field}</span></Tag>}
+                {fileLine(s.file, s.line) && <span className="font-mono text-[12px] text-muted-foreground">{fileLine(s.file, s.line)}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </aside>
+  );
+}
+
+function Canvas({ type, runId }: { type: DataFlowType; runId: string }) {
+  const apis = useMemo(() => apisOf(type), [type]);
+  const [showAll, setShowAll] = useState(false);
+  const laid = useMemo(() => buildGraph(type, apis, showAll), [type, apis, showAll]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const flow = useReactFlow();
+  const box = useRef<HTMLDivElement>(null);
+  // Readable size, centered when it fits; a graph too tall or wide starts from its top left. Again when the box
+  // changes size, until a node is picked.
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => {
+      if (pickedRef.current) return;
+      const b = flow.getNodesBounds(laid.nodes);
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
+      const zoom = Math.min(1, Math.max(READABLE, (w - 48) / b.width));
+      const x = b.width * zoom + 48 <= w ? (w - b.width * zoom) / 2 - b.x * zoom : 24 - b.x * zoom;
+      const y = b.height * zoom + 48 <= h ? (h - b.height * zoom) / 2 - b.y * zoom : 24 - b.y * zoom;
+      void flow.setViewport({ x, y, zoom });
+    };
+    const frame = requestAnimationFrame(fit);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => requestAnimationFrame(fit));
+    observer?.observe(el);
+    return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
+  }, [laid, flow]);
+  // The picked node's whole path, both ways.
+  const lit = useMemo(() => {
+    if (!picked) return null;
+    const out = new Set([picked]);
+    for (const dir of ['source', 'target'] as const) {
+      const queue = [picked];
+      while (queue.length) {
+        const at = queue.pop()!;
+        for (const e of laid.edges) {
+          const [from, to] = dir === 'source' ? [e.source, e.target] : [e.target, e.source];
+          if (from === at && !out.has(to)) { out.add(to); if (to !== 'clients') queue.push(to); }
+        }
+      }
+    }
+    return out;
+  }, [picked, laid]);
+  // Bring the picked path into view once the detail has taken its room. A path too long to read whole keeps the
+  // picked node in the middle instead.
+  useEffect(() => {
+    if (!lit || lit.size < 2 || !picked) return;
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = box.current;
+      const path = laid.nodes.filter(n => lit.has(n.id));
+      const b = flow.getNodesBounds(path);
+      if (!el || ((b.width + 60) * READABLE <= el.clientWidth && (b.height + 60) * READABLE <= el.clientHeight)) {
+        void flow.fitView({ nodes: path.map(n => ({ id: n.id })), padding: 0.15, minZoom: READABLE, maxZoom: 1, duration: 250 });
+        return;
+      }
+      const at = laid.nodes.find(n => n.id === picked);
+      if (at) void flow.setCenter(at.position.x + NODE_W / 2, at.position.y + NODE_H / 2, { zoom: Math.max(flow.getZoom(), READABLE), duration: 250 });
+    }));
+    return () => cancelAnimationFrame(frame);
+  }, [lit, picked, laid, flow]);
+  const nodes = useMemo(() => laid.nodes.map(n => ({ ...n, data: { ...n.data, dim: !!lit && !lit.has(n.id), picked: n.id === picked } })), [laid, lit, picked]);
+  const edges = useMemo(() => laid.edges.map(e => {
+    const on = lit && lit.has(e.source) && lit.has(e.target);
+    return { ...e, style: { ...e.style, opacity: lit && !on ? 0.12 : 1, strokeWidth: on ? 2 : 1.4 } };
+  }), [laid, lit]);
+  const detail = picked && picked !== 'clients' && picked !== 'more' ? picked : null;
+  return (
+    <div className="flex h-full min-h-0">
+      <div ref={box} className="relative min-w-0 flex-1" data-api-flow={type.label}>
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} nodesDraggable={false} nodesConnectable={false} proOptions={{ hideAttribution: true }}
+          onNodeClick={(_, n) => { if (n.id === 'more') setShowAll(true); else setPicked(p => (p === n.id ? null : n.id)); }}
+          onPaneClick={() => setPicked(null)} minZoom={0.2} maxZoom={2}>
+          <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} color="var(--color-canvas-dot)" />
+        </ReactFlow>
+      </div>
+      {detail && <Detail id={detail} apis={apis} groups={laid.groups} runId={runId} onClose={() => setPicked(null)} />}
+    </div>
+  );
+}
+
+export function ApiFlow({ type, runId }: { type: DataFlowType; runId: string }) {
+  return <ReactFlowProvider><Canvas key={type.label} type={type} runId={runId} /></ReactFlowProvider>;
+}

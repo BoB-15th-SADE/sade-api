@@ -128,6 +128,13 @@ export interface paths {
     /** Provider Delete */
     delete: operations["provider_delete_api_v1_ai_providers__provider__delete"];
   };
+  "/api/v1/ai/providers/{provider}/models": {
+    /**
+     * Provider Models
+     * @description Models the credential can use, from the provider. Typed credentials are used for this call only, not saved.
+     */
+    post: operations["provider_models_api_v1_ai_providers__provider__models_post"];
+  };
   "/api/v1/ai/providers/{provider}/test": {
     /** Provider Test */
     post: operations["provider_test_api_v1_ai_providers__provider__test_post"];
@@ -242,6 +249,13 @@ export interface paths {
      * @description Search the pinned origin's stored IP snapshot, using native IP keyset order.
      */
     get: operations["get_client_ips_api_v1_flow_client_ips_get"];
+  };
+  "/api/v1/flow/data-flows": {
+    /**
+     * Flow Data Flows
+     * @description Per sensitive data type: the APIs that receive or return it, the calls, tables, outside hosts and logs it reaches.
+     */
+    get: operations["flow_data_flows_api_v1_flow_data_flows_get"];
   };
   "/api/v1/flow/explore": {
     /**
@@ -360,6 +374,13 @@ export interface paths {
      * built-in YAML; sending `default_yaml` back restores it. Policies that cannot run (needs_data, unsupported): 422.
      */
     put: operations["put_policy_api_v1_policies__policy_id__put"];
+  };
+  "/api/v1/red-agent/missed-fields": {
+    /**
+     * Missed Fields
+     * @description Fields no Data Types rule marked that the model reads as a sensitive type. Nothing is saved.
+     */
+    post: operations["missed_fields_api_v1_red_agent_missed_fields_post"];
   };
   "/api/v1/rules/sensitive": {
     /**
@@ -1764,6 +1785,82 @@ export interface components {
       /** Type Id */
       type_id: string;
     };
+    /**
+     * DataFlowRow
+     * @description One place a data type shows up, each from code, spec or logs (`evidence`). target: the called API, the table
+     * the code traces the value into, the outside call or the log call; null for request and response rows.
+     * tables and outside: what the API itself touches according to code (every table it reads or writes, every outside
+     * host it calls). They are facts about the API, not a claim that this data goes there.
+     */
+    DataFlowRow: {
+      /** Api Ref */
+      api_ref: string | null;
+      /** Direction */
+      direction: ("request" | "response") | null;
+      /** Edge Ids */
+      edge_ids: string[];
+      /** Evidence */
+      evidence: ("code" | "spec" | "log")[];
+      /** Field */
+      field: string | null;
+      /** File */
+      file: string | null;
+      /**
+       * Kind
+       * @enum {string}
+       */
+      kind: "collect" | "respond" | "transfer" | "store" | "external" | "log";
+      /** Line */
+      line: number | null;
+      /** Method */
+      method: string | null;
+      /** Node Ids */
+      node_ids: string[];
+      /** Outside */
+      outside: string[];
+      /** Part */
+      part: ("path" | "query" | "header" | "cookie" | "body") | null;
+      /** Path */
+      path: string | null;
+      /** Service */
+      service: string;
+      /** Tables */
+      tables: components["schemas"]["DataFlowTable"][];
+      /** Target */
+      target: string | null;
+    };
+    /**
+     * DataFlowTable
+     * @description A table an API touches. operations: the calls the code makes on it, by common name (select, insert, update,
+     * upsert, delete); a call whose name says neither keeps the code's read or write. calls: the names as written.
+     */
+    DataFlowTable: {
+      /** Calls */
+      calls: string[];
+      /** Name */
+      name: string;
+      /** Operations */
+      operations: ("select" | "insert" | "update" | "upsert" | "delete" | "read" | "write")[];
+    };
+    /**
+     * DataFlowType
+     * @description category: from the built-in data type (Data Types); null for a label Data Types does not know.
+     */
+    DataFlowType: {
+      /** Category */
+      category: ("personal" | "financial" | "credential") | null;
+      /** Label */
+      label: string;
+      /** Rows */
+      rows: components["schemas"]["DataFlowRow"][];
+    };
+    /** DataFlows */
+    DataFlows: {
+      /** Flow Available */
+      flow_available: boolean;
+      /** Types */
+      types: components["schemas"]["DataFlowType"][];
+    };
     /** DataTypeCount */
     DataTypeCount: {
       /** Apis */
@@ -2682,6 +2779,83 @@ export interface components {
       /** Status Code */
       status_code: string | null;
     };
+    /** MissedApi */
+    MissedApi: {
+      /** Api Ref */
+      api_ref: string;
+      /**
+       * Direction
+       * @enum {string}
+       */
+      direction: "request" | "response";
+      /** Method */
+      method: string;
+      /** Path */
+      path: string;
+      /** Service */
+      service: string;
+    };
+    /**
+     * MissedField
+     * @description One field the rules did not mark, in one place (body, query, path...) of one kind of resource, with every API
+     * it appears in. The same name elsewhere (tenants' name, inquiries' name) is another line, judged on its own.
+     */
+    MissedField: {
+      /** Apis */
+      apis: components["schemas"]["MissedApi"][];
+      /** Field */
+      field: string;
+      /** Label */
+      label: string;
+      /** Name */
+      name: string;
+      /** Part */
+      part: string;
+      /** Reason */
+      reason: string;
+      /** Resource */
+      resource: string;
+    };
+    /** MissedFields */
+    MissedFields: {
+      /** Checked */
+      checked: number;
+      /** Items */
+      items: components["schemas"]["MissedField"][];
+      /** Model */
+      model: string;
+      /** Provider */
+      provider: string;
+      /** Truncated */
+      truncated: boolean;
+    };
+    /** ModelOption */
+    ModelOption: {
+      /** Allowed */
+      allowed: boolean;
+      /** Id */
+      id: string;
+    };
+    /**
+     * ModelsInput
+     * @description Credentials to list models with before saving them; empty fields use the saved connection.
+     */
+    ModelsInput: {
+      /** Access Key Id */
+      access_key_id?: string | null;
+      /** Api Key */
+      api_key?: string | null;
+      /** Auth Method */
+      auth_method?: ("aws_keys" | "api_key") | null;
+      /** Base Url */
+      base_url?: string | null;
+      /** Region */
+      region?: string | null;
+      /** Secret Access Key */
+      secret_access_key?: string | null;
+      /** Session Token */
+      session_token?: string | null;
+    };
     /**
      * OpenApiDocumentView
      * @description Unmodified standard OpenAPI document, including customer extensions.
@@ -3237,6 +3411,8 @@ export interface components {
       file: string;
       /** Function */
       function?: string | null;
+      /** Guessed */
+      guessed?: boolean | null;
       /**
        * Kind
        * @enum {string}
@@ -3244,6 +3420,16 @@ export interface components {
       kind: "log" | "response" | "database" | "http";
       /** Line */
       line: number;
+      /** Method */
+      method?: string | null;
+      /** Operation */
+      operation?: string | null;
+      /** Path */
+      path?: string | null;
+      /** Table */
+      table?: string | null;
+      /** Target */
+      target?: string | null;
     };
     /** PrivacySource */
     PrivacySource: {
@@ -3332,6 +3518,13 @@ export interface components {
       secret_access_key?: string | null;
       /** Session Token */
       session_token?: string | null;
+    };
+    /** ProviderModels */
+    ProviderModels: {
+      /** Free Only */
+      free_only: boolean;
+      /** Models */
+      models: components["schemas"]["ModelOption"][];
     };
     /** ReachApi */
     ReachApi: {
@@ -5095,6 +5288,65 @@ export interface operations {
       };
     };
   };
+  /**
+   * Provider Models
+   * @description Models the credential can use, from the provider. Typed credentials are used for this call only, not saved.
+   */
+  provider_models_api_v1_ai_providers__provider__models_post: {
+    parameters: {
+      path: {
+        provider: "gemini" | "openai" | "bedrock" | "openai_compatible";
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ModelsInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ProviderModels"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
   /** Provider Test */
   provider_test_api_v1_ai_providers__provider__test_post: {
     parameters: {
@@ -5897,6 +6149,40 @@ export interface operations {
     };
   };
   /**
+   * Flow Data Flows
+   * @description Per sensitive data type: the APIs that receive or return it, the calls, tables, outside hosts and logs it reaches.
+   */
+  flow_data_flows_api_v1_flow_data_flows_get: {
+    parameters: {
+      query?: {
+        /** @description Result run to read. Default: latest completed run */
+        run_id?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DataFlows"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
    * Explore Flow
    * @description Nodes reached from `focus` along edge direction within `depth` steps, and the edges walked.
    *
@@ -6363,6 +6649,61 @@ export interface operations {
       };
       /** @description Unprocessable Content */
       422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Missed Fields
+   * @description Fields no Data Types rule marked that the model reads as a sensitive type. Nothing is saved.
+   */
+  missed_fields_api_v1_red_agent_missed_fields_post: {
+    parameters: {
+      query?: {
+        /** @description Result run to read. Default: latest completed run */
+        run_id?: string | null;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["MissedFields"];
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
         content: {
           "application/json": components["schemas"]["Problem"];
           "application/problem+json": unknown;

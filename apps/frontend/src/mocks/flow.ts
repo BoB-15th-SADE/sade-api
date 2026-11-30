@@ -3,7 +3,7 @@
 // code resolved / candidate / null edges, unresolved calls, services with 0, 1 and 2 hosts,
 // a server with two services (app-01), a service Clients reach past the gateway (user-service),
 // and a path with no sensitive service (catalog-service -> catalog DB).
-import type { ClientOrigin, EdgeApi, EdgeTable, FlowEdge, FlowEdgeKind, FlowGraph, FlowLayer, FlowNode, FlowUnresolved, SourceName, TraceItem } from '../api/types';
+import type { ClientOrigin, DataFlowRow, DataFlowType, EdgeApi, EdgeTable, FlowEdge, FlowEdgeKind, FlowGraph, FlowLayer, FlowNode, FlowUnresolved, SourceName, TraceItem } from '../api/types';
 import { ago } from './data';
 // The integration scenario's result_flow, as the mapper stored it (sade.run_id left out).
 import scenarioFlow from './backend/scenario-flow.json';
@@ -141,6 +141,32 @@ export function flowLayers(nodes: FlowNode[], edges: FlowEdge[]): Record<SourceN
     log: layer(edges.filter(e => e.observed)),
   };
 }
+
+// /flow/data-flows for FLOW_GRAPH: card numbers come in at order-service (which also writes the orders table), go to
+// payment-service and the PG, and code traces them into the payments table. Email is received by user-service only.
+const place = (row: Partial<DataFlowRow> & Pick<DataFlowRow, 'kind' | 'service' | 'node_ids' | 'edge_ids'>): DataFlowRow => ({
+  evidence: ['code'], method: null, path: null, api_ref: null, field: null, part: null, direction: null, target: null, tables: [], outside: [],
+  file: null, line: null, ...row,
+});
+const edgeId = (source: string, target: string, kind: FlowEdgeKind) => `${source}->${target}#${kind}`;
+export const DATA_FLOWS: DataFlowType[] = [
+  { label: 'card_number', category: 'financial', rows: [
+    place({ kind: 'collect', service: 'order-service', method: 'POST', path: '/api/orders', field: 'cardNumber', part: 'body', direction: 'request', api_ref: 'ref-orders',
+      tables: [{ name: 'orders', operations: ['insert'], calls: ['insert'] }], file: 'order/OrderController.java', line: 23,
+      node_ids: [GATEWAY, ORDER], edge_ids: [edgeId(GATEWAY, ORDER, 'route')] }),
+    place({ kind: 'collect', service: 'payment-service', method: 'POST', path: '/payments', field: 'cardNumber', direction: 'request',
+      outside: ['pay.example-pg.com:443'], node_ids: [PAYMENT], edge_ids: [] }),
+    place({ kind: 'transfer', service: 'order-service', method: 'POST', path: '/api/orders', direction: 'request', target: 'payment-service POST /payments',
+      node_ids: [ORDER, PAYMENT], edge_ids: [edgeId(ORDER, PAYMENT, 'http')] }),
+    place({ kind: 'store', service: 'payment-service', method: 'POST', path: '/payments', field: 'cardNumber', target: 'payments',
+      file: 'payment/PaymentService.java', line: 44, node_ids: [PAYMENT, CACHE_DB], edge_ids: [edgeId(PAYMENT, CACHE_DB, 'database')] }),
+    place({ kind: 'external', service: 'payment-service', method: 'POST', path: '/payments', direction: 'request', target: 'pay.example-pg.com:443',
+      node_ids: [PAYMENT, PG], edge_ids: [edgeId(PAYMENT, PG, 'http')] }),
+  ] },
+  { label: 'email', category: 'personal', rows: [
+    place({ kind: 'collect', service: 'user-service', method: 'POST', path: '/admin/users/{id}/reset-password', field: 'email', direction: 'request', node_ids: [USER], edge_ids: [] }),
+  ] },
+];
 
 export const FLOW_GRAPH: Omit<FlowGraph, 'truncated'> = {
   nodes: FLOW_NODES,
