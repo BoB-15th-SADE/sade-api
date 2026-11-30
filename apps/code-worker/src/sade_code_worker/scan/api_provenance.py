@@ -99,6 +99,15 @@ def _method_identity(source: str, *, line: int | None = None, handler: str | Non
 
 def _identity_for(path: str):
     """Java sources keep the original method identity; JavaScript / TypeScript sources use the Node.js one."""
+    if path.endswith(".kt"):
+        from pathlib import PurePosixPath
+        from sade_code_worker.scan.spring_boot.kotlin_bridge import to_java
+
+        def kotlin_identity(source: str, **kwargs):
+            rendered, parse_error, _ = to_java(PurePosixPath(path), source.encode("utf-8"), {})
+            return None if parse_error else _method_identity(rendered.decode("utf-8"), **kwargs)
+
+        return kotlin_identity
     if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")):
         from sade_code_worker.scan.node.history import route_identity
         return route_identity

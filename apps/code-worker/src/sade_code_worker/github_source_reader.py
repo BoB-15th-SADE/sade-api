@@ -29,7 +29,7 @@ def _read_order(path: str) -> tuple[int, str]:
     if name in {"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} or (
             name.startswith(("application", "bootstrap")) and name.endswith((".yml", ".yaml", ".properties"))):
         return 0, path
-    return (1 if name.endswith(".java") else 2), path
+    return (1 if name.endswith((".java", ".kt")) else 2), path
 
 
 def _skipped_issue(skipped: list[str]) -> list[dict[str, str]]:
@@ -165,6 +165,8 @@ class GitHubSourceReader:
         if name in {BUILD_EVIDENCE_FILE, CI_INPUT_FILE}:
             return True
         if path.endswith(".java") and "/src/main/java/" in f"/{path}":
+            return True
+        if path.endswith(".kt") and any(root in f"/{path}" for root in ("/src/main/kotlin/", "/src/main/java/")):
             return True
         if path.endswith(".xml") and any(f"/src/main/{directory}/" in f"/{path}"
                                          for directory in ("java", "resources")):

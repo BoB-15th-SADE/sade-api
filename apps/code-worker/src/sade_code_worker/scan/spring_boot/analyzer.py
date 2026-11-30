@@ -1597,6 +1597,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
+            if method_owner.language == "kotlin":
+                api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
                 api["code"]["registration"] = {"kind": "library-controller", **why}
             if api_owner.generated:
