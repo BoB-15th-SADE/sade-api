@@ -2687,7 +2687,7 @@ export interface components {
        * Source
        * @enum {string}
        */
-      source: "codeowners" | "manual" | "none";
+      source: "codeowners" | "last_editor" | "manual" | "none";
       /** Updated At */
       updated_at: string | null;
       /** Version */
@@ -2701,7 +2701,7 @@ export interface components {
        * Mode
        * @enum {string}
        */
-      mode: "codeowners" | "manual";
+      mode: "automatic" | "codeowners" | "manual";
       /** Owners */
       owners?: string[];
       /** Run Id */

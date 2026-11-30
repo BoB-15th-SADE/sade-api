@@ -6563,6 +6563,7 @@
           "source": {
             "enum": [
               "codeowners",
+              "last_editor",
               "manual",
               "none"
             ],
@@ -6605,6 +6606,7 @@
           },
           "mode": {
             "enum": [
+              "automatic",
               "codeowners",
               "manual"
             ],

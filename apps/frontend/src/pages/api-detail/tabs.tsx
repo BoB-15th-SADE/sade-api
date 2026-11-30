@@ -73,7 +73,7 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
 
 const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
 
-// The confirmed owners, from CODEOWNERS or changed by a person; a person's change outlives later scans.
+// Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.
 function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
   const t = useInventoryT();
@@ -95,7 +95,7 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
         <Button type="submit" size="sm" disabled={save.isPending}>{t('Save')}</Button>
         <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => setEditing(false)}>{t('Cancel')}</Button>
         {assignment.source === 'manual' && <Button type="button" variant="outline" size="sm" disabled={save.isPending}
-          onClick={() => save.mutate({ mode: 'codeowners', owners: [], baseVersion: assignment.version }, done)}>{t('Return to CODEOWNERS')}</Button>}
+          onClick={() => save.mutate({ mode: 'automatic', owners: [], baseVersion: assignment.version }, done)}>{t('Restore automatic owner')}</Button>}
       </div>
       {save.isError && <p role="alert" className="text-[13.5px] text-danger">{save.error.message}</p>}
     </form>
@@ -104,7 +104,8 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {assignment.owners.length ? <span className={mono}>{assignment.owners.join(', ')}</span> : <span className="text-muted-foreground">{t('No assigned owner')}</span>}
       {(assignment.owners.length > 0 || assignment.source === 'manual') && <span className="text-[13px] text-muted-foreground">
-        {t(assignment.source === 'manual' ? 'Manually changed' : 'Automatically assigned from CODEOWNERS')}</span>}
+        {t(assignment.source === 'manual' ? 'Manually changed' : assignment.source === 'last_editor'
+          ? 'Automatically assigned from last editor' : 'Automatically assigned from CODEOWNERS')}</span>}
       <Button variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
         title={historical ? t('Open the latest analysis to change the owner.') : undefined}
         onClick={() => { setDraft(assignment.owners.join(', ')); setEditing(true); save.reset(); }}>{t('Change Owner')}</Button>

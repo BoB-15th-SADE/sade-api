@@ -424,8 +424,10 @@ function build(row: Row): ApiDetail {
     priority: structuredClone(LEGACY_PRIORITY),
     fields: row.fields ?? defaultFields(row),
     code,
-    owner_assignment: { owners: code?.owner_candidates.map(candidate => candidate.handle) ?? [],
-      source: code ? 'codeowners' : 'none', version: code ? 1 : 0, updated_at: null },
+    owner_assignment: { owners: code?.owner_candidates.length ? code.owner_candidates.map(candidate => candidate.handle)
+      : code?.last_change?.author_login ? [`@${code.last_change.author_login}`] : [],
+      source: code?.owner_candidates.length ? 'codeowners' : code?.last_change?.author_login ? 'last_editor' : 'none',
+      version: code ? 1 : 0, updated_at: null },
     usage: {
       calls: row.calls ?? 0,
       first_seen: row.calls ? ago(30 * 24 * 60) : null,
