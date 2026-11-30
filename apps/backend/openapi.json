@@ -4219,6 +4219,32 @@
         "title": "DeleteCodeInventoriesInput",
         "type": "object"
       },
+      "DeploymentRepositoryInput": {
+        "properties": {
+          "deployment_repo": {
+            "maxLength": 201,
+            "title": "Deployment Repo",
+            "type": "string"
+          },
+          "deployment_source_id": {
+            "format": "uuid",
+            "title": "Deployment Source Id",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 201,
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "deployment_source_id",
+          "deployment_repo"
+        ],
+        "title": "DeploymentRepositoryInput",
+        "type": "object"
+      },
       "DetectedVsClosed": {
         "additionalProperties": false,
         "properties": {
@@ -9913,6 +9939,33 @@
             "title": "Candidates",
             "type": "array"
           },
+          "ci_build_match": {
+            "anyOf": [
+              {
+                "enum": [
+                  "match",
+                  "different",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Build Match"
+          },
+          "config_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Revision"
+          },
           "deployment_version": {
             "anyOf": [
               {
@@ -9939,6 +9992,40 @@
             "title": "File",
             "type": "string"
           },
+          "gateway_route_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Route Count"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
           "profile": {
             "anyOf": [
               {
@@ -9949,6 +10036,17 @@
               }
             ],
             "title": "Profile"
+          },
+          "registered_api_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered Api Count"
           },
           "registered_count": {
             "anyOf": [
@@ -18486,6 +18584,153 @@
           }
         },
         "summary": "Delete Connection"
+      }
+    },
+    "/api/v1/sources/code/{source_id}/deployment-repository": {
+      "delete": {
+        "operationId": "remove_deployment_repository_api_v1_sources_code__source_id__deployment_repository_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "maxLength": 201,
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Deployment Repository"
+      },
+      "get": {
+        "operationId": "get_deployment_repository_api_v1_sources_code__source_id__deployment_repository_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "maxLength": 201,
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DeploymentRepositoryInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Deployment Repository Api V1 Sources Code  Source Id  Deployment Repository Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Deployment Repository"
+      },
+      "put": {
+        "operationId": "set_deployment_repository_api_v1_sources_code__source_id__deployment_repository_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentRepositoryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentRepositoryInput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Deployment Repository"
       }
     },
     "/api/v1/sources/code/{source_id}/repos": {
