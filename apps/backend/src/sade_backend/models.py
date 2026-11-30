@@ -282,8 +282,9 @@ class PrivacySink(Model):
     # database: the table written or read.
     table: str | None = None
     operation: str | None = None
-    # database: the call was taken for a database call by its name alone; the table is not known.
-    guessed: bool = False
+    # database: the call was taken for a database call by its name alone; the table is not known. The code worker writes
+    # it only when true, so absent stays None and the sink reads back as written.
+    guessed: bool | None = None
 
 
 class PrivacyTrace(Model):

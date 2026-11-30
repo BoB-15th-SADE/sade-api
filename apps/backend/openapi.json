@@ -9167,9 +9167,15 @@
             "title": "Function"
           },
           "guessed": {
-            "default": false,
-            "title": "Guessed",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guessed"
           },
           "kind": {
             "enum": [
