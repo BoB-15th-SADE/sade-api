@@ -1,0 +1,136 @@
+"""Kotlin calls have separate source-only and compiler-backed outcomes."""
+
+import base64
+import json
+from hashlib import sha1, sha256
+from pathlib import Path
+import importlib.util
+
+from sade_common.ci_capture import package_compiler_capture
+from sade_common.spring_path_resolution import canonical_sha256
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+
+
+FILE = "src/main/kotlin/demo/Notify.kt"
+SOURCE = '''package demo
+import org.springframework.web.bind.annotation.*
+import org.springframework.web.client.RestTemplate
+@RestController class Notify(private val factory: Clients) {
+    @PostMapping("/notify") fun notify(to: String): String {
+        val client = factory.create()
+        client.send(to)
+        return "ok"
+    }
+}
+class Clients { fun create() = EmailClient(RestTemplate()) }
+class EmailClient(private val rest: RestTemplate) {
+    fun send(to: String) { rest.postForObject("http://mailer/send", to, String::class.java) }
+}
+'''
+FILES = {"build.gradle.kts": 'plugins { kotlin("jvm") version "2.1.21" }', FILE: SOURCE}
+BUILD = {"repository_id": "github.com/acme/demo", "commit": "a" * 40, "module": ".",
+         "build_id": "kotlin-ci-42", "artifact_sha256": None}
+
+
+def _scan(ci=None):
+    files = {**FILES, **({".sade-ci/sade-ci-input.json": ci} if ci else {})}
+    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", BUILD["commit"], None, files)
+    return scan_snapshot(snapshot, "scan-kotlin")
+
+
+def _http(artifacts):
+    return [edge for edge in artifacts["code_flow.json"]["edges"]
+            if edge["kind"] == "http_call" and (edge.get("entry_api") or {}).get("path") == "/notify"]
+
+
+def _ci():
+    raw = SOURCE.encode()
+    provenance = {"source_sha256": sha256(raw).hexdigest(),
+                  "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+    line = 7
+    column = SOURCE.splitlines()[line - 1].index("client.send") + 1
+    report = "\n".join([
+        "sade-kotlin-symbols-v1",
+        f"F\t{FILE}\t{provenance['source_sha256']}",
+        "\t".join(["C", FILE, str(line), str(column), provenance["source_sha256"],
+                   "demo.EmailClient", "demo.EmailClient", "send(java.lang.String):void", "module"]),
+    ]) + "\n"
+    manifest_sha = canonical_sha256({path: sha256(text.encode()).hexdigest() for path, text in FILES.items()})
+    manifest, symbols = package_compiler_capture(
+        build=BUILD, toolchain={"jdk": "21", "spring_boot": "3.3",
+                                "build_tool": {"name": "gradle", "version": "8"}},
+        source_manifest_sha256=manifest_sha, approved_sources={FILE: provenance}, raw_report=report.encode(),
+        resolved_gavs=set(), approved_dependencies=[], approved_attachments={}, symbol_ref="ci:kotlin")
+    assert symbols is not None
+    assert json.loads(symbols)["language"] == "kotlin"
+    return json.dumps({"build": {key: value for key, value in BUILD.items() if key != "repository_id"},
+                       "ci": {"manifest": manifest,
+                              "attachments": {"ci:kotlin": base64.b64encode(symbols).decode()}}})
+
+
+def test_kotlin_source_only_and_compiler_backed_flow_are_distinct():
+    source_only = _scan()
+    compiler_backed = _scan(_ci())
+    assert not _http(source_only)
+    assert _http(compiler_backed)
+    assert any(edge.get("compiler_resolved") for edge in compiler_backed["code_flow.json"]["call_graph"]["edges"])
+
+
+def test_kotlin_compiler_record_for_changed_source_is_ignored():
+    body = json.loads(_ci())
+    body["ci"]["manifest"]["payload"]["modules"][0]["source_manifest_sha256"] = "0" * 64
+    artifacts = _scan(json.dumps(body))
+    assert not _http(artifacts)
+    assert any("Kotlin compiler call evidence" in issue["detail"]
+               for issue in artifacts["code_flow.json"]["scan"]["issues"]
+               if issue["code"] == "COMPILER_PLUGIN_EVIDENCE_PARTIAL")
+
+
+def test_source_and_build_scans_can_be_measured_separately(tmp_path):
+    for folder, artifacts in (("source", _scan()), ("build", _scan(_ci()))):
+        root = tmp_path / folder
+        root.mkdir()
+        for name in ("code_inventory.json", "code_flow.json"):
+            (root / name).write_text(json.dumps(artifacts[name]))
+    script = Path(__file__).parents[2] / "deploy/integrations/spring/compare_kotlin_scans.py"
+    spec = importlib.util.spec_from_file_location("compare_kotlin_scans", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    result = module.compare(tmp_path / "source", tmp_path / "build",
+                            {"apis": [["POST", "/notify"]],
+                             "calls": [["Notify.notify", "EmailClient.send"]]})
+    assert result["source_only"]["api_recall"] == 1
+    assert result["source_only"]["call_recall"] == 0
+    assert result["build_enriched"]["call_recall"] == 1
+    assert result["build_enriched"]["compiler_resolved_calls"] == 1
+
+
+def test_ci_packager_keeps_java_and_kotlin_compiler_reports(tmp_path):
+    script = Path(__file__).parents[2] / "deploy/integrations/spring/ci_scan.py"
+    spec = importlib.util.spec_from_file_location("ci_scan", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    java = "src/main/java/demo/Other.java"
+    java_source = b"package demo; class Other { void run() {} }\n"
+    kotlin_source = SOURCE.encode()
+    sources = {java: java_source, FILE: kotlin_source}
+    approved = {path: {"source_sha256": sha256(raw).hexdigest(),
+                       "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+                for path, raw in sources.items()}
+    conf = {"repo": "acme/demo", "branch": "main", "source_manifest_sha256": "1" * 64,
+            "toolchain": {"jdk": "21", "spring_boot": "3.3", "build_tool": {"name": "gradle", "version": "8"}},
+            "approved_sources": approved}
+    java_report = tmp_path / "java.tsv"
+    java_report.write_text(f"sade-javac-symbols-v1\nF\t{java}\t{approved[java]['source_sha256']}\n")
+    kotlin_report = tmp_path / "kotlin.tsv"
+    kotlin_report.write_text(f"sade-kotlin-symbols-v1\nF\t{FILE}\t{approved[FILE]['source_sha256']}\n")
+    resolved = tmp_path / "resolved.json"
+    resolved.write_text("[]")
+    body = module.scan_request(conf, BUILD, java_report, resolved, kotlin_report)
+    docs = [json.loads(base64.b64decode(body["ci"]["attachments"][row["ref"]]))
+            for row in body["ci"]["manifest"]["payload"]["attachments"] if row["kind"] == "compiler_symbols"]
+    assert {doc["language"] for doc in docs} == {"java", "kotlin"}
+    assert all(doc["coverage"] == "complete" for doc in docs)
+    kotlin_only = module.scan_request(conf, BUILD, tmp_path / "missing-java.tsv", resolved, kotlin_report)
+    assert kotlin_only["ci"]["manifest"]["payload"]["coverage"] == "partial"

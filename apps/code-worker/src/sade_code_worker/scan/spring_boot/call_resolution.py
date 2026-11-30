@@ -183,7 +183,8 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         return {}, []
     artifact = {"schema_version": SCHEMA_VERSION, "kind": "code_artifact",
                 "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
-    anchors, _ = _callsite_index(snapshot, list(_methods(classes)), identity["module"])
+    anchors, _, offsets = _callsite_index(snapshot, [(owner, method) for owner, method in _methods(classes)
+                                                   if owner.file in snapshot.files], identity["module"])
     verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors)
     issues = []
     if verified["status"] != "accepted":
@@ -194,8 +195,11 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
             code = "COMPILER_PLUGIN_EVIDENCE_LOMBOK"
         else:
             code = "COMPILER_PLUGIN_EVIDENCE_PARTIAL"
+        languages = {anchor["language"] for anchor in anchors.values()}
+        label = ("Kotlin compiler" if languages == {"kotlin"} else
+                 "javac plugin" if languages == {"java"} else "compiler")
         issues.append({"code": code, "at": "/edges",
-                       "detail": "javac plugin call evidence: " + ", ".join(reasons)})
+                       "detail": label + " call evidence: " + ", ".join(reasons)})
     by_name = {".".join(filter(None, (clazz.package, clazz.qualified_name))): clazz for clazz in classes.values()}
     sources = {clazz.file: clazz.source for clazz in classes.values()}
     calls: dict[tuple[str, int, str], CompilerCall] = {}
@@ -213,10 +217,10 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         source = sources.get(symbol["file"])
         if len(chosen) != 1 or source is None:
             continue
-        lines = source.split(b"\n")
-        if symbol["line"] > len(lines):
+        site = (symbol["file"], symbol["line"], symbol["column"])
+        offset = offsets.get(site)
+        if offset is None:
             continue
-        offset = sum(len(line) + 1 for line in lines[:symbol["line"] - 1]) + symbol["column"] - 1
         calls[(symbol["file"], offset, name)] = CompilerCall(
             target, chosen[0], f"{declaration['owner']}#{declaration['signature'].partition(':')[0]}", parameters)
     return calls, issues

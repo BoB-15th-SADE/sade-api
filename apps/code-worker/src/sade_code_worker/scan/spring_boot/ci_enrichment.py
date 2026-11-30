@@ -1,6 +1,7 @@
 """Join approved CI symbols and library declarations without changing legacy scan output."""
 from collections import Counter, defaultdict
 from hashlib import sha1, sha256
+import re
 from typing import NamedTuple
 
 from sade_common.ci_symbols import verify_compiler_symbols
@@ -42,14 +43,29 @@ def _method_location(owner, method):
     return owner.file, method.node.start_point.row + 1
 
 
+def _source_callsite(owner, node, name, snapshot):
+    """Map a Kotlin bridge call back to one unambiguous call on its original source line."""
+    line = node.start_point.row + 1
+    if owner.language != "kotlin":
+        return line, node.start_point.column + 1
+    original = snapshot.files[owner.file].encode("utf-8").splitlines()
+    if line > len(original) or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name):
+        return None
+    pattern = rb"(?<![A-Za-z_0-9])(?:[A-Za-z_][A-Za-z_0-9]*\.)*" + name.encode() + rb"\s*\("
+    matches = list(re.finditer(pattern, original[line - 1]))
+    return (line, matches[0].start() + 1) if len(matches) == 1 else None
+
+
 def _callsite_index(snapshot, methods, module):
-    anchors, callers, files = {}, {}, {}
+    anchors, callers, offsets, files = {}, {}, {}, {}
     conflicts = set()
     for owner, method in methods:
+        if owner.file not in snapshot.files or owner.language not in {"java", "kotlin"}:
+            continue
         if module != "." and not owner.file.startswith(module + "/"):
             continue
         if owner.file not in files:
-            data = owner.source
+            data = snapshot.files[owner.file].encode("utf-8")
             blob = snapshot.blob_shas.get(owner.file)
             hasher = sha256 if len(blob or snapshot.commit or "") == 64 else sha1
             computed = hasher(f"blob {len(data)}\0".encode() + data).hexdigest()
@@ -62,14 +78,19 @@ def _callsite_index(snapshot, methods, module):
         for node in _walk(body):
             if node.type != "method_invocation" or node.child_by_field_name("object") is None:
                 continue
-            key = (owner.file, node.start_point.row + 1, node.start_point.column + 1)
+            name = _text(node.child_by_field_name("name"), owner.source)
+            position = _source_callsite(owner, node, name, snapshot)
+            if position is None:
+                continue
+            key = (owner.file, *position)
             if key in anchors:
                 conflicts.add(key)
-            anchors[key] = {**provenance, "method": _text(node.child_by_field_name("name"), owner.source)}
+            anchors[key] = {**provenance, "method": name, "language": owner.language}
             callers[key] = _method_location(owner, method)
+            offsets[key] = node.start_byte
     for key in conflicts:
-        del anchors[key], callers[key]
-    return anchors, callers
+        del anchors[key], callers[key], offsets[key]
+    return anchors, callers, offsets
 
 
 def _type_references(method, owner, classes):
@@ -148,7 +169,7 @@ def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attach
     methods = defaultdict(list)
     for owner, method in all_methods:
         methods[_method_location(owner, method)].append((owner, method))
-    anchors, callers = _callsite_index(snapshot, all_methods, module)
+    anchors, callers, _ = _callsite_index(snapshot, all_methods, module)
     compiler = verify_compiler_symbols(artifact, ci_input, approved, anchors)
     libraries, reasons = _load_libraries(module, module_record["dependencies"], attachments, approved)
     evidence = {row["id"]: row for row in code["evidence"]}
