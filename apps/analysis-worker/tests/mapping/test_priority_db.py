@@ -107,7 +107,7 @@ def test_invalid_new_publication_keeps_previous_latest_and_writes_no_partial_res
         elif damage == "contradiction":
             priority["signals"].update(S=False, U=True)
         elif damage == "grade":
-            priority["grade"] = "P4"
+            priority["grade"] = "P2" if priority["grade"] == "P1" else "P1"
         else:
             priority["provisional"] = 1
     with pytest.raises(ValueError):

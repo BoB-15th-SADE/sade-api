@@ -134,9 +134,9 @@ def test_it_opens_on_a_summary_then_the_apis_by_grade_then_the_inventory():
     # By grade, the list's order kept inside a grade; unassessed last. The Inventory sheet keeps the list's order.
     assert [r[1] for r in rows[1:]] == ["GET /p1", "GET /p3", "GET /p3b", "GET /legacy"]
     assert [r[1] for r in inventory[1:]] == ["/legacy", "/p3", "/p1", "/p3b"]
-    assert rows[1][:6] == ["P1", "GET /p1", "user-service", "외부 HTTP 구간으로 민감정보가 전달됨 (로그로 확인)", "—", "—"]
+    assert rows[1][:6] == ["P1", "GET /p1", "user-service", "외부 HTTP, 민감정보", "—", "—"]
     # Only the unknown items that could lift P3 to P2 are named, as the data to add.
-    assert rows[2][3:7] == ["민감정보를 다룸", "P2", "요청 경로/쿼리, OpenAPI 명세, 인증 선언", "코드, 로그"]
+    assert rows[2][3:7] == ["민감 분류", "P2", "요청 경로/쿼리, OpenAPI 명세, 인증 선언", "코드, 로그"]
     assert rows[4][:6] == ["미평가", "GET /legacy", "user-service", "이 결과에는 우선순위 평가가 없음. 다시 분석 필요", "—", "—"]
 
 
@@ -181,3 +181,36 @@ def test_could_go_higher_only_names_items_that_change_the_grade():
     assert inventory_priority.needs(p2, "en") == ["url.scheme"]
     p1 = read_priority(_priority("P1", ["P1_EXTERNAL_HTTP_SENSITIVE"]))
     assert inventory_priority.raisers(p1) == (None, [])
+
+
+def test_v4_export_and_chat_show_the_decisive_floor_and_keep_internal_access():
+    from sade_backend import api_ref
+    from sade_backend.dev.fake_results import api
+    from sade_backend.models import ApiDetail
+    from sade_backend.services import ai_assessments, ai_chat
+
+    rules = ["V4_MATRIX", "P1_URL_LONG_CREDENTIAL"]
+    p = _priority("P1", rules)
+    p.update(rule_version="api-priority-v4", missing_inputs=["db_write_unconfirmed"], assessment={
+        "impact": "medium", "reachability": "unknown", "matrix_rank": "P3", "applied_rules": rules,
+        "unknowns": ["db_write_unconfirmed"], "evidence": [], "auth_conflict_direction": None,
+        "code_anonymous": None, "spec_anonymous": None, "sensitive_response": [],
+        "management": {"registration_gap": None, "field_mismatch": None},
+        "sort": {"db_write": None, "calls": None, "dependency_count": None, "last_called_at": None},
+        "environment": None, "deployment_version": None,
+    })
+    raw = api("user-service", "GET", "/example", status="documented", sources="code")
+    raw.update({"sade.priority": p, "sade.access_scope": "internal", "sade.exposure": "unknown"})
+    detail = ApiDetail.model_validate({**raw, "api_ref": api_ref.encode(raw["sade.api_key"])})
+    facts = ai_assessments.evidence_projection([detail.model_dump(mode="json")])[0]["facts"]
+    by_name = {fact["field"]: fact["value"] for fact in facts}
+    assert by_name["priority"]["reachability"] == "unknown"
+    assert by_name["exposure"]["scope"] == "internal"
+
+    tabs = dict(sheets(inventory_xlsx.render([raw], lang="ko")))
+    row = tabs["우선순위"][1]
+    primary = ai_chat._priority_candidate(detail)["review_reason"]
+    assert primary == "URL, 장기 자격증명"
+    assert row[3] == f"{primary}, 중간 × 미확인 → P3"
+    assert row[5] == "API에 연결된 DB 쓰기"
+    assert ["P4", "이전 v4 분석에서 부여하지 않는 등급", "0"] in tabs["요약"]

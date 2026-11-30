@@ -112,6 +112,25 @@ def summary_for(events):
     return doc["sade.apis"][0]
 
 
+def test_partial_sensitive_inspection_is_directional_and_precedes_example_sampling():
+    message = metadata(observation(direction="response", sensitive=False, scheme="https"), complete=True)
+    message["coverage"]["request_body"] = "partial"
+    events = [(json.dumps(message), f"row-{i}", "csv", WINDOW["from"], "") for i in range(20)]
+    clean = summary_for(events)["sade.priority_evidence"]
+    assert "partial_sensitive_environments" not in clean
+    message["coverage"]["response_body"] = "partial"
+    events.append((json.dumps(message), "row-20", "csv", WINDOW["to"], ""))
+    partial = summary_for(events)["sade.priority_evidence"]
+    assert partial["partial_sensitive_environments"] == [None] and partial["examples_truncated"]
+    for invalid in (True, [], ["stage", "stage"], ["e" * 201], [5]):
+        with pytest.raises(ValueError, match="partial sensitive inspection"):
+            pe.validate({**partial, "partial_sensitive_environments": invalid}, WINDOW)
+    negative = metadata(observation(direction="response", sensitive=False, scheme="https"), complete=True)
+    complete = summary_for([(json.dumps(negative), "done", "csv", WINDOW["to"], "")])["sade.priority_evidence"]
+    with pytest.raises(ValueError, match="partial sensitive inspection"):
+        pe.validate({**complete, "partial_sensitive_environments": [None]}, WINDOW)
+
+
 def test_whole_event_facts_examples_cap_legacy_and_no_cross_event_combination():
     events = [(json.dumps(metadata(observation(scheme="https"))), "sensitive-A", "csv", WINDOW["from"], "198.51.100.1"),
               (json.dumps(metadata(observation(sensitive=False))), "http-B", "kafka", WINDOW["to"], "")]
@@ -165,3 +184,24 @@ def test_period_and_scope_mismatch_rejected():
     with pytest.raises(ValueError):
         summary_for([("", "same-event", "csv", WINDOW["from"], ""),
                      ("", "same-event", "csv", WINDOW["to"], "")])
+
+
+def test_plaintext_and_o_union_are_scoped_to_observation_and_distinct_event():
+    both = observation()
+    both["sensitive"][0].update(type_id="password", location="query", credential_kind="password", context_confirmed=True)
+    split = metadata(observation(scheme="https"), observation(kind="service_http", sensitive=False), complete=True)
+    def record(raw, identifier, time):
+        return json.dumps(raw), identifier, "csv", time, ""
+    seen = record(metadata(both, complete=True), "both", "2026-11-15 10:00:00.500")
+    plain = record(metadata(observation(sensitive=False), complete=True), "plain", WINDOW["to"])
+    mixed = record(split, "split", WINDOW["from"])
+    summary = summary_for([plain, seen, seen, mixed])["sade.priority_evidence"]
+    assert summary["schema_version"] == pe.SUMMARY_VERSION
+    assert summary["facts"]["external_http"]["true_count"] == 2
+    assert summary["o_events"] == {"count": 1, "last_seen_at": "2026-11-15T10:00:00.500000Z"}
+    assert summary_for([mixed])["sade.priority_evidence"]["facts"]["external_http"]["false_count"] == 1
+    assert summary_for([mixed])["sade.priority_evidence"]["o_events"] == {"count": 0, "last_seen_at": None}
+    assert summary_for([seen, record({}, "legacy", WINDOW["to"])])["sade.priority_evidence"]["o_events"]["count"] is None
+    summary["o_events"]["count"] = 3
+    with pytest.raises(ValueError):
+        pe.validate(summary, WINDOW)

@@ -9,7 +9,7 @@ import { useLang } from '../../i18n/i18n';
 import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
 import { analysisState } from '../../api/analysis';
 import { LookText, SourceBadges } from '../inventory/look';
-import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { PriorityBadge, priorityReason, reasonOrder } from '../../components/priority';
 import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
 import { useInventoryT } from '../inventory/words';
 import { AccessRules, Findings, SensitiveValue, SpecMatch } from './parts';
@@ -44,7 +44,7 @@ function Fact({ label, children, action }: { label: string; children: ReactNode;
 // The five answers a reviewer looks for first, each in its own box.
 function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailTab) => void; narrow?: boolean }) {
   const t = useInventoryT();
-  const reasons = api.priority?.matched_rules ?? [];
+  const reasons = reasonOrder(api.priority);
   const observedScopes = api.access_scope_evidence?.filter(entry => entry.source === 'log' && entry.state === 'confirmed').map(entry => entry.scope) ?? [];
   const internalObservation = observedScopes.length > 0 && observedScopes.every(scope => scope === 'internal');
   return (
@@ -52,7 +52,7 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
       ? 'grid-cols-2 [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b'
       : 'grid-cols-4 [&>*:not(:last-child)]:border-r max-[1100px]:grid-cols-2 max-[1100px]:[&>*:nth-child(2)]:border-r-0 max-[1100px]:[&>*:nth-child(-n+2)]:border-b')} aria-label={t('Key Facts')}>
       <Fact label="Management Priority" action={<button type="button" className="text-[13px] text-primary-text hover:underline" onClick={() => onTab('manage')}>{t('Why')}</button>}>
-        <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{t(PRIORITY_REASON[r])}</span>)}</span>
+        <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{priorityReason(api.priority!, r, t)}</span>)}</span>
       </Fact>
       <Fact label="Access Scope">
         <LookText look={accessScopeLook(api.access_scope)} />

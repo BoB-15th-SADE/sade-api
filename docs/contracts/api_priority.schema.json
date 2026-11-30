@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:sade:api-priority:v1",
-  "title": "SADE run-pinned API management priority v1",
+  "$id": "urn:sade:api-priority",
+  "title": "SADE run-pinned API management priority",
   "type": "object",
   "properties": {
     "grade": {
@@ -10,6 +10,7 @@
         "P2",
         "P3",
         "P4",
+        "P5",
         null
       ]
     },
@@ -26,12 +27,15 @@
     "rule_version": {
       "enum": [
         "api-priority-v1",
+        "api-priority-v4",
+        "api-priority-v5",
         null
       ]
     },
     "evidence_version": {
       "enum": [
         "priority-evidence-v1",
+        "priority-evidence-v2",
         null
       ]
     },
@@ -49,7 +53,21 @@
           "P3_EXTERNAL",
           "P3_AUTH_CONFLICT",
           "P3_MAINTENANCE",
-          "P4_EVALUATED_NEGATIVE"
+          "P4_EVALUATED_NEGATIVE",
+          "V4_MATRIX",
+          "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+          "P2_EXTERNAL_HIGH_IMPACT",
+          "P3_EXTERNAL_MEDIUM_IMPACT",
+          "P3_HIGH_IMPACT_UNKNOWN_REACH",
+          "P3_EXTERNAL_HTTP",
+          "P4_CHECK_AUTH",
+          "P4_CHECK_WRITE",
+          "P4_CHECK_DATA",
+          "P4_CHECK_REACHABILITY",
+          "P4_CHECK_AUTH_COMPARISON",
+          "P4_CHECK_FIELD_COMPARISON",
+          "P4_CHECK_METHOD_REACH",
+          "P5_CHECKS_COMPLETE"
         ]
       },
       "uniqueItems": true
@@ -595,6 +613,264 @@
         "last_called_at"
       ],
       "additionalProperties": false
+    },
+    "assessment": {
+      "type": "object",
+      "properties": {
+        "impact": {
+          "enum": [
+            "high",
+            "medium",
+            "low",
+            "unknown"
+          ]
+        },
+        "reachability": {
+          "enum": [
+            "public",
+            "partner",
+            "unknown"
+          ]
+        },
+        "matrix_rank": {
+          "enum": [
+            "P2",
+            "P3",
+            null
+          ]
+        },
+        "applied_rules": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "V4_MATRIX",
+              "P2_URL_CREDENTIAL",
+              "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+              "P3_AUTH_CONFLICT",
+              "P3_MAINTENANCE",
+              "P1_EXTERNAL_HTTP_SENSITIVE",
+              "P1_URL_LONG_CREDENTIAL",
+              "P2_EXTERNAL_HIGH_IMPACT",
+              "P3_EXTERNAL_MEDIUM_IMPACT",
+              "P3_HIGH_IMPACT_UNKNOWN_REACH",
+              "P3_EXTERNAL_HTTP",
+              "P4_CHECK_AUTH",
+              "P4_CHECK_WRITE",
+              "P4_CHECK_DATA",
+              "P4_CHECK_REACHABILITY",
+              "P4_CHECK_AUTH_COMPARISON",
+              "P4_CHECK_FIELD_COMPARISON",
+              "P4_CHECK_METHOD_REACH",
+              "P5_CHECKS_COMPLETE"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "unknowns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "auth_conflict_direction": {
+          "enum": [
+            "code_stricter",
+            "code_weaker",
+            null
+          ]
+        },
+        "code_anonymous": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "spec_anonymous": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sensitive_response": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "declared",
+              "observed"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "management": {
+          "type": "object",
+          "properties": {
+            "registration_gap": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "field_mismatch": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "registration_gap",
+            "field_mismatch"
+          ],
+          "additionalProperties": false
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "deployment_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "sort": {
+          "type": "object",
+          "properties": {
+            "db_write": {
+              "enum": [
+                true,
+                false,
+                null
+              ]
+            },
+            "calls": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "dependency_count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "last_called_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "o_event_count": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "o_last_seen_at": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "evidence_basis": {
+              "enum": [
+                "observation",
+                "declaration",
+                "inference",
+                null
+              ]
+            }
+          },
+          "required": [
+            "db_write",
+            "calls",
+            "dependency_count",
+            "last_called_at"
+          ],
+          "additionalProperties": false
+        },
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "status",
+              "reason"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_applicable",
+                  "unknown"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "data_level": {
+          "enum": [
+            "high",
+            "medium",
+            "none",
+            "unknown"
+          ]
+        },
+        "sensitive_write": {
+          "enum": [
+            true,
+            null
+          ]
+        }
+      },
+      "required": [
+        "impact",
+        "reachability",
+        "matrix_rank",
+        "applied_rules",
+        "unknowns",
+        "evidence",
+        "auth_conflict_direction",
+        "code_anonymous",
+        "spec_anonymous",
+        "sensitive_response",
+        "management",
+        "environment",
+        "deployment_version",
+        "sort"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -676,7 +952,8 @@
               "P1",
               "P2",
               "P3",
-              "P4"
+              "P4",
+              "P5"
             ]
           },
           "provisional": {
@@ -764,6 +1041,9 @@
                 "const": true
               }
             }
+          },
+          "rule_version": {
+            "const": "api-priority-v1"
           }
         }
       },
@@ -813,6 +1093,9 @@
         "properties": {
           "grade": {
             "const": "P1"
+          },
+          "rule_version": {
+            "const": "api-priority-v1"
           }
         }
       },
@@ -832,6 +1115,9 @@
         "properties": {
           "grade": {
             "const": "P2"
+          },
+          "rule_version": {
+            "const": "api-priority-v1"
           }
         }
       },
@@ -851,6 +1137,9 @@
         "properties": {
           "grade": {
             "const": "P3"
+          },
+          "rule_version": {
+            "const": "api-priority-v1"
           }
         }
       },
@@ -870,6 +1159,9 @@
         "properties": {
           "grade": {
             "const": "P4"
+          },
+          "rule_version": {
+            "const": "api-priority-v1"
           }
         }
       },
@@ -882,6 +1174,387 @@
             }
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule_version": {
+            "const": "api-priority-v4"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "assessment"
+        ],
+        "properties": {
+          "grade": {
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              null
+            ]
+          },
+          "provisional": {
+            "const": false
+          },
+          "evidence_version": {
+            "const": "priority-evidence-v1"
+          },
+          "matched_rules": {
+            "items": {
+              "enum": [
+                "V4_MATRIX",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE",
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL"
+              ]
+            }
+          },
+          "assessment": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "checks"
+                  ]
+                },
+                {
+                  "required": [
+                    "data_level"
+                  ]
+                },
+                {
+                  "required": [
+                    "sensitive_write"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "applied_rules": {
+                "items": {
+                  "enum": [
+                    "V4_MATRIX",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL"
+                  ]
+                }
+              },
+              "sort": {
+                "not": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "o_event_count"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "o_last_seen_at"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "evidence_basis"
+                      ]
+                    }
+                  ]
+                },
+                "properties": {
+                  "db_write": {
+                    "enum": [
+                      true,
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule_version": {
+            "enum": [
+              "api-priority-v1",
+              null
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "assessment"
+          ]
+        },
+        "properties": {
+          "matched_rules": {
+            "items": {
+              "enum": [
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_SENSITIVE_EXTERNAL",
+                "P2_URL_CREDENTIAL",
+                "P2_PUBLIC_ANON_WRITE",
+                "P2_AUTH_CONFLICT",
+                "P3_SENSITIVE",
+                "P3_EXTERNAL",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE",
+                "P4_EVALUATED_NEGATIVE"
+              ]
+            }
+          },
+          "grade": {
+            "enum": [
+              "P1",
+              "P2",
+              "P3",
+              "P4",
+              null
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "rule_version": {
+            "const": "api-priority-v5"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "assessment"
+        ],
+        "properties": {
+          "evidence_version": {
+            "const": "priority-evidence-v2"
+          },
+          "provisional": {
+            "const": false
+          },
+          "matched_rules": {
+            "items": {
+              "enum": [
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_HIGH_IMPACT",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_EXTERNAL_MEDIUM_IMPACT",
+                "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE",
+                "P3_EXTERNAL_HTTP",
+                "P4_CHECK_AUTH",
+                "P4_CHECK_WRITE",
+                "P4_CHECK_DATA",
+                "P4_CHECK_REACHABILITY",
+                "P4_CHECK_AUTH_COMPARISON",
+                "P4_CHECK_FIELD_COMPARISON",
+                "P4_CHECK_METHOD_REACH",
+                "P5_CHECKS_COMPLETE"
+              ]
+            }
+          },
+          "assessment": {
+            "required": [
+              "checks",
+              "data_level",
+              "sensitive_write"
+            ],
+            "properties": {
+              "matrix_rank": {
+                "type": "null"
+              },
+              "applied_rules": {
+                "items": {
+                  "enum": [
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_HIGH_IMPACT",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_EXTERNAL_MEDIUM_IMPACT",
+                    "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P3_EXTERNAL_HTTP",
+                    "P4_CHECK_AUTH",
+                    "P4_CHECK_WRITE",
+                    "P4_CHECK_DATA",
+                    "P4_CHECK_REACHABILITY",
+                    "P4_CHECK_AUTH_COMPARISON",
+                    "P4_CHECK_FIELD_COMPARISON",
+                    "P4_CHECK_METHOD_REACH",
+                    "P5_CHECKS_COMPLETE"
+                  ]
+                }
+              },
+              "sort": {
+                "required": [
+                  "o_event_count",
+                  "o_last_seen_at",
+                  "evidence_basis"
+                ]
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "grade": {
+                  "const": "P1"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "matched_rules": {
+                  "items": {
+                    "pattern": "^P1_"
+                  }
+                },
+                "assessment": {
+                  "properties": {
+                    "applied_rules": {
+                      "items": {
+                        "pattern": "^P1_"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "grade": {
+                  "const": "P2"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "matched_rules": {
+                  "items": {
+                    "pattern": "^P2_"
+                  }
+                },
+                "assessment": {
+                  "properties": {
+                    "applied_rules": {
+                      "items": {
+                        "pattern": "^P2_"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "grade": {
+                  "const": "P3"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "matched_rules": {
+                  "items": {
+                    "pattern": "^P3_"
+                  }
+                },
+                "assessment": {
+                  "properties": {
+                    "applied_rules": {
+                      "items": {
+                        "pattern": "^P3_"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "grade": {
+                  "const": "P4"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "matched_rules": {
+                  "items": {
+                    "pattern": "^P4_"
+                  }
+                },
+                "assessment": {
+                  "properties": {
+                    "applied_rules": {
+                      "items": {
+                        "pattern": "^P4_"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "grade": {
+                  "const": "P5"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "matched_rules": {
+                  "items": {
+                    "pattern": "^P5_"
+                  }
+                },
+                "assessment": {
+                  "properties": {
+                    "applied_rules": {
+                      "items": {
+                        "pattern": "^P5_"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
       }
     }
   ]

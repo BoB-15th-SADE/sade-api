@@ -20,7 +20,7 @@ const wide = (s: string) => [...s].reduce((n, ch) => n + (/[ᄀ-ᇿ　-鿿가-�
 
 // Style indexes into cellXfs below (the backend's numbers).
 const TEXT = 0, HEADER = 1, NUMBER = 3, GRADE = 4, TITLE = 9, NOTE = 10, BOLD = 11, BOLD_NUMBER = 12;
-const GRADE_STYLE: Record<string, number> = { P1: 5, P2: 6, P3: 7, P4: 8 };
+const GRADE_STYLE: Record<string, number> = { P1: 5, P2: 6, P3: 7, P4: 8, P5: GRADE };
 const CHECKS = new Set(['Code', 'Spec', 'Log']);
 const NUMBERS = new Set(['Spec Differences', 'Calls', 'Calls (not in grade)']);
 // A style per column from its English name.
@@ -54,8 +54,14 @@ function sheet(header: string[], rows: string[][], style: number[]): string {
 
 // Two small tables: APIs per grade, then the missing data and how many APIs it could change.
 function summarySheet(rows: ApiDetail[], lang: Lang): string {
-  const w = (key: string) => SUMMARY_WORDS[key]![lang === 'en' ? 0 : 1];
   const s = summary(rows, lang);
+  const v4Words: Record<string, [string, string]> = {
+    where: ['Source', '출처'], none: ['No unknown inputs', '미확인 입력 없음'],
+    helps: ['API count per unknown input', '미확인 입력별 API 수'],
+    highest: ['Unknown inputs are recorded for this run.', '분석 시점의 미확인 입력입니다.'],
+    calls: ['Comparable call counts order APIs within a grade.', '같은 등급에서는 관측 기간이 같은 호출 수를 정렬에 사용합니다.'],
+  };
+  const w = (key: string) => ((s.v4 || s.v5) && v4Words[key] || SUMMARY_WORDS[key]!)[lang === 'en' ? 0 : 1];
   const lines: [string | number | null, number][][] = [
     [[w('title'), TITLE]], [],
     [[w('grade'), HEADER], [w('meaning'), HEADER], [w('apis'), HEADER]],

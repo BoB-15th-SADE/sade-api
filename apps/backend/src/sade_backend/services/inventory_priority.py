@@ -1,20 +1,15 @@
-"""The Summary and Priority sheets of the Inventory workbook: the same APIs, read by management priority.
-
-Priority sheet: one row per API, grade first (P1 to P4, then unassessed; the list's own order inside a grade). For
-each API it says why it has its grade, the highest grade it could still reach and, by a short name, the missing data
-that could lift it. Only data that could change the grade is named. Summary sheet: how many APIs per grade, and which missing data holds back the most
-APIs, so a gap of the whole run is read once instead of on every row.
-
-The words follow the Management tab (frontend `pages/api-detail/priority.tsx`). Calls are shown for reference and
-never change the order. Pure and read only: the stored grade is never recalculated, the "could go higher" check only
-asks which unknown item, if found true, would meet a higher rung of the stored ladder.
+"""Inventory workbook reads the decision and tie-break inputs pinned to each run.
+The possible-grade ladder below applies only to historical v1 results.
 """
 
+import json
+from datetime import datetime
+from pathlib import Path
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from sade_backend.models import ApiPriority, read_priority
+from sade_backend.models import ApiPriority, PRIORITY_GRADES, PRIORITY_V4, PRIORITY_V5, PriorityAssessmentV5, read_priority
 from sade_backend.services.inventory_csv import ACCESS_SCOPE_WORDS, DASH, STATUS_WORDS, Lang, _words
 
 # (English, Korean) per column, in sheet order.
@@ -41,7 +36,7 @@ NUMBER_COLUMNS = frozenset({"Calls (not in grade)"})
 CHECK_COLUMNS: frozenset[str] = frozenset()
 GRADE_COLUMN = "Priority"
 
-ORDER = ("P1", "P2", "P3", "P4")
+ORDER = PRIORITY_GRADES
 UNASSESSED = {"en": "Unassessed", "ko": "미평가"}
 REANALYSE = {"en": "No assessment in this result. Reanalysis is required.",
              "ko": "이 결과에는 우선순위 평가가 없음. 다시 분석 필요"}
@@ -57,24 +52,29 @@ GRADE_MEANING = _words(
     unassessed=("Not enough data to judge yet", "아직 판정할 자료가 부족함"),
 )
 
-# The ladder clause each stored rule stands for, in plain words.
-RULE_WORDS = _words(
-    P1_EXTERNAL_HTTP_SENSITIVE=("Sensitive data sent over external HTTP (seen in logs)",
-                                "외부 HTTP 구간으로 민감정보가 전달됨 (로그로 확인)"),
-    P1_URL_LONG_CREDENTIAL=("A password or long-lived credential sent in the URL (seen in logs)",
-                            "URL에 비밀번호/장기 자격증명이 실려 전달됨 (로그로 확인)"),
-    P2_SENSITIVE_EXTERNAL=("Handles sensitive data and is reached from outside", "민감정보를 다루고 외부에서 접근됨"),
-    P2_URL_CREDENTIAL=("A credential goes in the URL path or query", "URL 경로/쿼리에 자격증명이 들어감"),
-    P2_PUBLIC_ANON_WRITE=("Anyone can change data without signing in", "로그인 없이 누구나 데이터를 바꿀 수 있음"),
-    P2_AUTH_CONFLICT=("Code and spec disagree on auth, with sensitive data or external access",
-                      "코드와 명세의 인증 선언이 다르고, 민감정보나 외부 접근이 있음"),
-    P3_SENSITIVE=("Handles sensitive data", "민감정보를 다룸"),
-    P3_EXTERNAL=("Reached from outside", "외부에서 접근됨"),
-    P3_AUTH_CONFLICT=("Code and spec disagree on auth", "코드와 명세의 인증 선언이 다름"),
-    P3_MAINTENANCE=("Not in the spec, a Shadow API, or fields differ from the spec",
-                    "명세에 없거나(Shadow 포함) 명세와 필드가 다름"),
-    P4_EVALUATED_NEGATIVE=("Every condition checked and none found", "모든 조건을 확인했고 해당 없음"),
-)
+# These labels also ground chat. The frontend checks parity when it builds its localized view.
+_LABELS = json.loads(Path(__file__).with_name("priority_labels.json").read_text(encoding="utf-8"))
+RULE_WORDS = _words(**_LABELS["rules"])
+INPUT_WORDS = _words(**_LABELS["inputs"])
+MATRIX_WORDS = _words(**_LABELS["matrix"])
+
+
+def reason_labels(priority: ApiPriority, lang: Lang) -> list[str]:
+    """Stored explanations, with the decisive rule first when a v4 floor upgraded the grade."""
+    rules = priority.matched_rules
+    assessment = priority.assessment
+    if priority.rule_version == PRIORITY_V4 and assessment and priority.grade != assessment.matrix_rank:
+        rules = sorted(rules, key=lambda rule: not rule.startswith(f"{priority.grade}_"))
+
+    def label(rule: str) -> str:
+        if rule == "V4_MATRIX" and assessment:
+            terms = MATRIX_WORDS[lang]
+            return f"{terms[assessment.impact]} × {terms[assessment.reachability]} → {assessment.matrix_rank or DASH}"
+        return RULE_WORDS[lang].get(rule, rule)
+
+    return [label(rule) for rule in rules]
+
+
 # The data that would tell each unknown item: a short name for the rows, and the Management tab's "add data" words
 # once in the summary.
 NEED_TAGS = _words(
@@ -106,7 +106,7 @@ def _ladder(v: Mapping[str, bool]) -> int:
 
 def raisers(priority: ApiPriority) -> tuple[int | None, list[str]]:
     """The best grade an unknown item could still reach, and the unknown items that could raise it."""
-    if priority.rule_version is None:
+    if priority.rule_version != "api-priority-v1":
         return None, []
     known = {k: v is True for k, v in priority.signals.model_dump().items()}
     now = ORDER.index(priority.grade) + 1 if priority.grade in ORDER else 5
@@ -128,6 +128,8 @@ def raisers(priority: ApiPriority) -> tuple[int | None, list[str]]:
 
 def needs(priority: ApiPriority, lang: Lang) -> list[str]:
     """The short names of the data to add, once each, in ladder order."""
+    if priority.assessment:
+        return [INPUT_WORDS[lang].get(tag, tag) for tag in priority.assessment.unknowns]
     out: list[str] = []
     for key in raisers(priority)[1]:
         if NEED_TAGS[lang][key] not in out:
@@ -135,15 +137,38 @@ def needs(priority: ApiPriority, lang: Lang) -> list[str]:
     return out
 
 
-def rank(payload: Mapping[str, Any]) -> int:
-    """Sort key: P1 first, unassessed last."""
-    grade = read_priority(payload.get("sade.priority")).grade
-    return ORDER.index(grade) if grade in ORDER else len(ORDER)
+def sort_key(priority: ApiPriority, api_key: str) -> tuple:
+    grade = ORDER.index(priority.grade) if priority.grade in ORDER else len(ORDER)
+    assessment = priority.assessment
+    if assessment is None:
+        return (grade,)
+    facts = assessment.sort
+    if isinstance(assessment, PriorityAssessmentV5):
+        def newest(value):
+            return (value is None, -datetime.fromisoformat(value).timestamp() if value else 0)
+
+        if priority.grade == "P1":
+            return (grade, -facts.o_event_count if facts.o_event_count is not None else 1,
+                    *newest(facts.o_last_seen_at), api_key)
+        if priority.grade is None:
+            return grade, api_key
+        return (grade, ("observation", "declaration", "inference", None).index(facts.evidence_basis),
+                -facts.calls if facts.calls is not None else 1,
+                -facts.dependency_count if facts.dependency_count is not None else 1,
+                *newest(facts.last_called_at), api_key)
+    impact = ("high", "medium", "low", "unknown").index(assessment.impact)
+    scope = ("public", "partner", "unknown").index(assessment.reachability)
+    write = (True, False, None).index(facts.db_write)
+    # Null counts follow a known zero. Keep the same precedence as results._V4_TIES.
+    calls = -facts.calls if facts.calls is not None else 1
+    dependencies = -facts.dependency_count if facts.dependency_count is not None else 1
+    last = -datetime.fromisoformat(facts.last_called_at).timestamp() if facts.last_called_at else 0
+    return grade, impact, scope, write, calls, dependencies, facts.last_called_at is None, last, api_key
 
 
 def ordered(payloads: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """By grade, keeping the list's order inside each grade (a stable sort)."""
-    return sorted(payloads, key=rank)
+    return sorted(payloads, key=lambda p: sort_key(read_priority(p.get("sade.priority")), p.get("sade.api_key", "")))
 
 
 def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | None]:
@@ -152,10 +177,10 @@ def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | No
     sources = payload.get("sade.sources") or {}
     usage = payload.get("sade.usage") or {}
     legacy = priority.rule_version is None
-    why = JOIN.join(RULE_WORDS[lang].get(rule, rule) for rule in priority.matched_rules)
+    why = JOIN.join(reason_labels(priority, lang))
     best, _ = raisers(priority)
     return [
-        priority.grade or UNASSESSED[lang],
+        priority.grade or (DASH if priority.assessment else UNASSESSED[lang]),
         f"{payload.get('http.request.method') or ''} {payload.get('sade.path_template') or ''}".strip(),
         payload.get("sade.service"),
         why or (REANALYSE[lang] if legacy else NOT_JUDGED[lang]),
@@ -186,16 +211,38 @@ SUMMARY_WORDS = _words(
 )
 
 
-def summary(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en") -> dict[str, Any]:
+def summary(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", priority_version: str | None = None) -> dict[str, Any]:
     """Counts per grade, and per missing data the number of APIs it could change, most first."""
+    v4 = priority_version == PRIORITY_V4
+    v5 = priority_version == PRIORITY_V5
     grades: Counter[str] = Counter()
     data: Counter[str] = Counter()
     for payload in payloads:
         priority = read_priority(payload.get("sade.priority"))
+        v4 |= priority.rule_version == PRIORITY_V4
+        v5 |= priority.rule_version == PRIORITY_V5
         grades[priority.grade or "unassessed"] += 1
         data.update(needs(priority, lang))
-    rows = [(UNASSESSED[lang] if g == "unassessed" else g, GRADE_MEANING[lang][g], grades[g])
-            for g in (*ORDER, "unassessed")]
+    meanings = GRADE_MEANING[lang]
+    if v4:
+        meanings = _words(
+            P1=("Delivery problem observed in this run", "현재 분석에서 전달 문제 관측"),
+            P2=("Impact and reachability, or a P2 floor", "영향과 도달성 조합 또는 P2 하한"),
+            P3=("Impact and reachability, or a P3 floor", "영향과 도달성 조합 또는 P3 하한"),
+            P4=("Not assigned in v4 runs", "이전 v4 분석에서 부여하지 않는 등급"),
+            unassessed=("No grade assigned", "등급 없음"),
+        )[lang]
+    if v5:
+        meanings = _words(
+            P1=("Delivery issue observed in this run", "해당 분석에서 전송 문제 관측"),
+            P2=("URL credential or confirmed external impact", "URL 자격증명 또는 확인된 외부 영향"),
+            P3=("Impact, authentication, management gap or observed external HTTP", "영향, 인증 충돌, 관리 공백 또는 외부 평문 관측"),
+            P4=("An identified check could change the grade", "상위 등급을 결정할 구체적인 확인 항목 있음"),
+            P5=("Applicable checks completed", "적용 범위 점검 완료"),
+            unassessed=("Insufficient evidence to start assessment", "판정을 시작할 근거 부족"),
+        )[lang]
+    rows = [(UNASSESSED[lang] if g == "unassessed" else g, meanings[g], grades[g])
+            for g in (*(ORDER if v5 else ORDER[:4]), "unassessed")]
     where = {NEED_TAGS[lang][k]: NEED_WORDS[lang][k] for k in NEED_TAGS[lang]}
-    found = [(tag, where[tag], n) for tag, n in sorted(data.items(), key=lambda kv: (-kv[1], kv[0]))]
-    return {"grades": rows, "total": sum(grades.values()), "data": found}
+    found = [(tag, where.get(tag, DASH), n) for tag, n in sorted(data.items(), key=lambda kv: (-kv[1], kv[0]))]
+    return {"v4": v4, "v5": v5, "grades": rows, "total": sum(grades.values()), "data": found}

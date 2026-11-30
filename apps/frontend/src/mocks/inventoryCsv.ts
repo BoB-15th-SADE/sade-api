@@ -13,7 +13,7 @@ export const COLUMNS: [string, string][] = [
 const DASH = '—';
 const words = <K extends string>(pairs: Record<K, [string, string]>) => (lang: Lang, key: K) => pairs[key]?.[lang === 'en' ? 0 : 1] ?? key;
 const STATUS = words({ documented: ['Documented', '등록됨'], not_in_spec: ['Undocumented', 'Spec 누락'], shadow: ['Shadow', 'Shadow'], unknown: ['No Spec', 'Spec 없음'] });
-const EXTERNAL = words({ public: ['Public', '외부 노출'], none: ['Internal', '내부'], unknown: [DASH, DASH] });
+const ACCESS_SCOPE = words({ public: ['Public', '공개'], partner: ['Partner', '파트너'], internal: ['Internal', '내부'], unknown: [DASH, DASH] });
 const BASE_FROM = words({ settings: ['Settings', '설정'], log: ['Logs', '로그'], code_route: ['Gateway route', '게이트웨이 라우트'], spec: ['Spec servers', 'Spec 서버 주소'] });
 const EXPOSURE_FROM = words({
   log_ip: ['source IPs of this API in logs', '로그의 API 출발지 IP'],
@@ -39,6 +39,11 @@ function time(iso: string | null | undefined, offset: number): string {
 
 export function cells(a: ApiDetail, lang: Lang, offset: number): string[] {
   const ko = lang === 'ko';
+  const assessment = a.priority?.assessment;
+  const reasons = assessment
+    ? assessment.applied_rules.map(rule => rule === 'V4_MATRIX'
+        ? `V4_MATRIX (${assessment.impact} × ${assessment.reachability} → ${assessment.matrix_rank})` : rule)
+    : a.priority?.reasons.map(reason => reason.code) ?? ['LEGACY_PRIORITY_MISSING'];
   const baseUrls = a.base_urls
     .map(b => `${b.url} (${BASE_FROM(lang, b.from)}${b.calls === null ? '' : ', ' + (ko ? `호출 ${num(b.calls)}회` : `${num(b.calls)} calls`)})`)
     .join('; ');
@@ -54,14 +59,14 @@ export function cells(a: ApiDetail, lang: Lang, offset: number): string[] {
   return [
     a.method, a.path_template, a.service,
     ...SOURCES.map(s => (a.sources[s] ? '✓' : '')),
-    baseUrls, EXTERNAL(lang, a.external), evidence, STATUS(lang, a.status), a.mismatch ? String(a.mismatch.length) : '',
+    baseUrls, ACCESS_SCOPE(lang, a.access_scope ?? 'unknown'), evidence, STATUS(lang, a.status), a.mismatch ? String(a.mismatch.length) : '',
     String(a.usage.calls ?? 0), time(a.usage.first_seen, offset), time(a.usage.last_seen, offset), codes,
     a.sensitive_labels.join(', '), gateway,
     a.external_paths.map(x => `${x.path} (${PATH_FROM(lang, x.from)})`).join('; '),
     a.hosts.join('; '), a.code?.handler ?? '',
     a.code?.file ? (a.code.line === null ? a.code.file : `${a.code.file}:${a.code.line}`) : '',
-    a.priority?.grade ?? '', a.priority?.status ?? 'unassessed',
-    (a.priority?.reasons.map(r => r.code) ?? ['LEGACY_PRIORITY_MISSING']).join('; '),
+    a.priority?.grade ?? (a.priority?.assessment ? DASH : ''), a.priority?.status ?? 'unassessed',
+    reasons.join('; '),
     a.priority?.rule_version ?? '',
   ];
 }
