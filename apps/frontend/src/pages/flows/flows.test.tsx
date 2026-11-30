@@ -177,16 +177,16 @@ describe('Flows page', () => {
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Details' })).toBeNull());
   });
 
-  it('lists a data type as a table: the field, its APIs, and where it goes', async () => {
+  it('lists a data type as a table, one API a row, with only the places code takes the value', async () => {
     renderApp('/flows?data=card_number');
     fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
     const table = within(await screen.findByRole('table'));
-    const line = table.getByRole('button', { name: 'cardNumber' }).closest('tr')!;
-    expect(line).toHaveTextContent('Request body');
-    expect(line).toHaveTextContent('+1');
-    for (const text of ['payments', 'pay.example-pg.com:443', 'orders', 'insert']) expect(line).toHaveTextContent(text);
-    fireEvent.click(table.getByRole('button', { name: 'cardNumber' }));
-    expect(table.getAllByText('/payments').length).toBeGreaterThan(0);
+    const payments = table.getByText('/payments').closest('tr')!;
+    for (const text of ['cardNumber', 'Request body', 'payments', 'pay.example-pg.com:443']) expect(payments).toHaveTextContent(text);
+    // /api/orders only uses the orders table; code is seen sending the value on to /payments, not storing it.
+    const orders = table.getByText('/api/orders').closest('tr')!;
+    expect(orders).toHaveTextContent('payment-service POST /payments');
+    expect(orders).not.toHaveTextContent('insert');
   });
 
   it('pages the table twenty lines at a time', async () => {

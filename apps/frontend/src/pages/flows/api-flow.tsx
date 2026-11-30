@@ -28,8 +28,9 @@ interface FlowNodeData extends Record<string, unknown> {
 type FlowNode = Node<FlowNodeData>;
 type Evidence = DataFlowRow['evidence'][number];
 
-// What one API carries of the data type, gathered from its rows.
-interface ApiInfo {
+// What one API carries of the data type, gathered from its rows. `tables`: every table the API uses, which says
+// nothing about this value by itself; `sinks` and `calls` are where code takes the value.
+export interface ApiInfo {
   key: string;
   method: string;
   path: string;
@@ -40,6 +41,7 @@ interface ApiInfo {
   file: string | null;
   line: number | null;
   sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[] }[];
+  calls: string[];
 }
 
 const MAX_APIS = 14;
@@ -63,7 +65,7 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
   const apis = new Map<string, ApiInfo>();
   const at = (row: DataFlowRow) => {
     const key = keyOf(row.method, row.path);
-    const info = apis.get(key) ?? { key, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [] };
+    const info = apis.get(key) ?? { key, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [] };
     apis.set(key, info);
     return info;
   };
@@ -79,21 +81,26 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
       for (const target of (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean)) {
         info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence });
       }
+    } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
+      info.calls.push(row.target);
     }
   }
   return apis;
 }
 
-// The tables an API touches, with the ones code stores this value in marked by where it does so.
-export function tablesOf(tables: DataFlowTable[], stored: { target: string; file: string | null; line: number | null }[]) {
-  const out = tables.map(t => ({ table: t, at: null as string | null }));
-  for (const s of stored) {
-    const at = fileLine(s.file, s.line) ?? '';
-    const known = out.find(x => x.table.name === s.target);
-    if (known) known.at ??= at;
-    else out.push({ table: { name: s.target, operations: [], calls: [] }, at });
+// Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
+// logs, and other APIs it sends it to. `at`: the code line, when known.
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null }
+export function destinationsOf(api: ApiInfo): Destination[] {
+  const out: Destination[] = [];
+  for (const s of api.sinks) {
+    const name = s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
+    if (out.some(d => d.kind === s.kind && d.name === name)) continue;
+    const table = s.kind === 'table' ? api.tables.find(t => t.name === s.target) : undefined;
+    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line) });
   }
-  return out.sort((a, b) => Number(b.at !== null) - Number(a.at !== null));
+  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null });
+  return out;
 }
 
 interface Graph { nodes: FlowNode[]; edges: Edge[] }
@@ -210,12 +217,14 @@ function Tag({ icon, children, className }: { icon?: IconName; children: ReactNo
   );
 }
 
-// A table tag. `at`: where code stores the value in it, which marks the tag.
-export function TableTag({ table, at = null }: { table: DataFlowTable; at?: string | null }) {
+const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph' };
+
+// One place the value goes; the code line and the raw call names show on hover.
+export function DestinationTag({ to }: { to: Destination }) {
   return (
-    <span title={[at, table.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
-      <Tag icon="database" className={at !== null ? 'border-(--sade-flow-code)' : undefined}>
-        <span className="text-foreground">{table.name}</span>{table.operations.map(op => <span key={op} className="font-medium">{op}</span>)}
+    <span title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
+      <Tag icon={DESTINATION_ICON[to.kind]}>
+        <span className="text-foreground">{to.name}</span>{to.operations.map(op => <span key={op} className="font-medium">{op}</span>)}
       </Tag>
     </span>
   );
@@ -245,14 +254,9 @@ function Detail({ id, apis, runId, onClose }: { id: string; apis: Map<string, Ap
           <div className="flex flex-wrap gap-1">
             {api.fields.map((f, i) => <Tag key={i}><span className="font-mono text-foreground">{f.name}</span>{placeOf(f.direction, f.part)}</Tag>)}
           </div>
-          {(api.tables.length > 0 || api.sinks.some(s => s.kind === 'table')) && (
+          {destinationsOf(api).length > 0 && (
             <div className="flex flex-wrap gap-1">
-              {tablesOf(api.tables, api.sinks.filter(s => s.kind === 'table')).map(({ table, at }) => <TableTag key={table.name} table={table} at={at} />)}
-            </div>
-          )}
-          {api.sinks.some(s => s.kind !== 'table') && (
-            <div className="flex flex-wrap gap-1">
-              {api.sinks.filter(s => s.kind !== 'table').map((s, i) => <Tag key={i} icon={s.kind === 'external' ? 'globe' : 'flag'}><span className="text-foreground">{s.target}</span>{fileLine(s.file, s.line)}</Tag>)}
+              {destinationsOf(api).map(d => <DestinationTag key={`${d.kind}:${d.name}`} to={d} />)}
             </div>
           )}
           {fileLine(api.file, api.line) && <div className="font-mono text-[12px] text-muted-foreground">{fileLine(api.file, api.line)}</div>}
