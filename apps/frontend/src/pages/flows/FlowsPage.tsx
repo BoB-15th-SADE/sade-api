@@ -42,7 +42,7 @@ import { ImpactSummary } from './impact-panel';
 import { ApiAnswers } from './api-answers';
 import { ApiFlowList, useApiFlowRows } from './api-list';
 import { UnresolvedDatabasePanel } from './unresolved-database';
-import { DataFlowPanel, DataPicker, DataTree, dataLights, lineSensitivity } from './data-flows';
+import { DataPicker, DataTable, dataLights } from './data-flows';
 import { RED, RedAgentPanel, RedSnake } from './red-agent';
 
 const DIRECTION_LABEL = { upstream: 'Upstream', downstream: 'Downstream', both: 'Both Ways' } as const;
@@ -274,12 +274,10 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const [dataPick, setDataPick] = useState<{ label: string; row: number } | null>(null);
   const dataRow = dataType && dataPick?.label === dataType.label ? dataPick.row : null;
   const setDataRow = (row: number | null) => setDataPick(row === null || !dataType ? null : { label: dataType.label, row });
-  // A chosen data type opens as its tree; the service map shows the same type lit.
-  const [dataView, setDataView] = useState<'tree' | 'map'>('tree');
-  const [reveal, setReveal] = useState<{ kind: DataFlowType['rows'][number]['kind']; n: number } | null>(null);
-  const showTree = !!dataType && dataView === 'tree';
+  // A chosen data type opens as its table; the service map shows the same type lit.
+  const [dataView, setDataView] = useState<'table' | 'map'>('table');
+  const showTable = !!dataType && dataView === 'table';
   const [redOpen, setRedOpen] = useState(false);
-  const sensitivity = useMemo(() => (apiMode ? undefined : lineSensitivity(dataFlows.data?.types, lines)), [apiMode, dataFlows.data, lines]);
   const dataPaths = useMemo(() => (dataType ? dataLights(dataType, dataRow) : null), [dataType, dataRow]);
   const picked = !trace && !dataPaths && summaryRow ? summary?.find(s => s.row === summaryRow && s.count !== null && s.count > 0) : undefined;
   // One highlight at a time. The controls replace each other; if the address has both, a request
@@ -421,8 +419,6 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
     );
   } else if (redOpen && !apiMode) {
     panel = <RedAgentPanel runId={runId} type={dataType} onPlace={setDataRow} onClose={() => setRedOpen(false)} />;
-  } else if (dataType && !trace) {
-    panel = <DataFlowPanel key={dataType.label} type={dataType} picked={dataRow} onPick={setDataRow} reveal={reveal} onClose={() => { setDataRow(null); update({ data: null }); }} />;
   } else if (explore) panel = requestsPanel;
   else if (apiMode) panel = apiPanel;
 
@@ -463,15 +459,15 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
             </div>}
             {dataType && !trace && (
               <div role="group" aria-label={t('Data view')} className="absolute top-3 right-3 z-10 flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
-                {(['tree', 'map'] as const).map(v => (
+                {(['table', 'map'] as const).map(v => (
                   <button key={v} type="button" aria-pressed={dataView === v} onClick={() => setDataView(v)}
                     className={cn('h-7 rounded-md px-2.5 font-medium', dataView === v ? 'bg-sunk text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-                    {t(v === 'tree' ? 'Data map' : 'Service map')}
+                    {t(v === 'table' ? 'Table' : 'Service map')}
                   </button>
                 ))}
               </div>
             )}
-            {showTree && !trace ? <DataTree type={dataType} picked={dataRow} onPick={setDataRow} onMore={kind => setReveal(r => ({ kind, n: (r?.n ?? 0) + 1 }))} />
+            {showTable && !trace ? <DataTable key={dataType.label} type={dataType} picked={dataRow} onPick={setDataRow} onMap={i => { setDataRow(i); setDataView('map'); }} />
               : view.nodes.length === 0 ? <Empty title="Nothing in These Layers" text="Turn on more layers to see nodes and connections." /> : <FlowCanvas
               view={view}
               lines={lines}
@@ -485,7 +481,6 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
               onSelectNode={selectNode}
               onSelectLine={l => select({ kind: 'edge', id: l.id })}
               onClear={clear}
-              sensitivity={sensitivity}
             />}
           </div>
           {panel && (

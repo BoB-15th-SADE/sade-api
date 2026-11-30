@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { http, HttpResponse } from 'msw/http';
-import { countShown, lineWidth } from '../../flow/appearance';
+import { countShown, EXTERNAL_COLOR, lineWidth } from '../../flow/appearance';
 import { drawnLines } from '../../flow/lines';
 import { buildView } from '../../flow/view';
 import { chooseFlowDataset, mockState } from '../../mocks/handlers';
@@ -79,8 +79,7 @@ describe('Flows page', () => {
     const graphArea = within(document.querySelector<HTMLElement>('.react-flow')!);
     for (const text of ['Gateway Bypass', 'Exposed', /APIs$/, /^\?\d/, /^(Yes|No)$/]) expect(graphArea.queryByText(text)).toBeNull();
     // The legend's line items: outside targets, width, a data type's flow. Nothing else.
-    // Lines carrying sensitive data come in its sensitivity colour, once the run's data types load.
-    await waitFor(() => expect([...document.querySelectorAll<HTMLElement>('[data-legend-line]')].map(e => e.dataset.legendLine)).toEqual(['external', 'width', 'high', 'attack', 'selection']));
+    expect([...document.querySelectorAll<HTMLElement>('[data-legend-line]')].map(e => e.dataset.legendLine)).toEqual(['external', 'width', 'attack', 'selection']);
   });
 
   it('draws one right-angled line per pair, arrows both ways for a loop, counts only on hover', async () => {
@@ -97,7 +96,7 @@ describe('Flows page', () => {
     // No count until the mouse is on a line, a data type's flow included.
     expect(document.querySelector('[data-count]')).toBeNull();
     await chooseData(/^Card number/);
-    await screen.findByRole('heading', { name: 'Card number' });
+    await screen.findByRole('table');
     fireEvent.click(screen.getByRole('button', { name: 'Service map' }));
     await waitFor(() => expect(document.querySelector(`[data-id="${loop.id}"]`)).toBeTruthy());
     expect(document.querySelector('[data-count]')).toBeNull();
@@ -162,49 +161,42 @@ describe('Flows page', () => {
     expect(nodeDimmed(CLIENTS)).toBe(false);
   });
 
-  it('lights one data type, lists where it goes, and lights one place at a time', async () => {
+  it('lists one data type as a table, one line per field or target, and lights one API on the map', async () => {
     renderApp('/flows');
     await screen.findByText('api-gateway');
     await chooseData(/^Card number/);
-    const flow = within(await screen.findByRole('complementary', { name: 'Details' }));
-    expect(await flow.findByRole('heading', { name: 'Card number' })).toBeInTheDocument();
-    for (const kind of ['Request', 'Between services', 'Stored', 'Shared']) expect(flow.getByRole('region', { name: kind })).toBeInTheDocument();
-    expect(flow.queryByRole('region', { name: 'Logged' })).toBeNull();
-    // The orders table is only inferred, and says so.
-    expect(within(flow.getByRole('region', { name: 'Stored' })).getByText('Inferred')).toBeInTheDocument();
-    // The type opens as its tree: places, then the APIs, tables and hosts.
-    const tree = within(await screen.findByRole('group', { name: 'Card number flow' }));
-    expect(tree.getByRole('button', { name: 'Request: order-service POST /api/orders' })).toBeInTheDocument();
-    expect(tree.getByRole('button', { name: 'Shared: pay.example-pg.com:443' })).toBeInTheDocument();
-    // A leaf picks its row in the list.
-    fireEvent.click(tree.getByRole('button', { name: 'Shared: pay.example-pg.com:443' }));
-    expect(within(flow.getByRole('region', { name: 'Shared' })).getByRole('button')).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(tree.getByRole('button', { name: 'Shared: pay.example-pg.com:443' }));
-    // The service map shows the same type lit.
-    fireEvent.click(screen.getByRole('button', { name: 'Service map' }));
+    const table = within(await screen.findByRole('table'));
+    expect(screen.getByRole('heading', { name: 'Card number' })).toBeInTheDocument();
+    for (const [tab, n] of [['All', 4], ['Request', 1], ['Between services', 1], ['Stored', 1], ['Shared', 1]] as const)
+      expect(screen.getByRole('tab', { name: `${tab} ${n}` })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^Logged/ })).toBeNull();
+    // The two APIs that receive cardNumber are one line, with what those APIs touch.
+    const field = table.getByRole('button', { name: 'cardNumber' });
+    const line = field.closest('tr')!;
+    expect(line).toHaveTextContent('2');
+    expect(line).toHaveTextContent('DB orders');
+    expect(line).toHaveTextContent('pay.example-pg.com:443');
+    fireEvent.click(field);
+    expect(table.getByRole('button', { name: /order-service\s*POST\s*\/api\/orders/ })).toBeInTheDocument();
+    // One API on the service map.
+    fireEvent.click(table.getAllByRole('button', { name: 'Show on service map' })[0]!);
     await waitFor(() => expect(nodeDimmed(CATALOG_DB)).toBe(true));
-    for (const id of [GATEWAY, ORDER, PAYMENT, PG, ORDERS_DB]) expect(nodeDimmed(id)).toBe(false);
-    // One place lit: the outside call only.
-    fireEvent.click(within(flow.getByRole('region', { name: 'Shared' })).getByRole('button'));
-    await waitFor(() => expect(nodeDimmed(ORDERS_DB)).toBe(true));
-    for (const id of [PAYMENT, PG]) expect(nodeDimmed(id)).toBe(false);
-    fireEvent.click(flow.getByRole('button', { name: 'Close' }));
+    for (const id of [GATEWAY, ORDER]) expect(nodeDimmed(id)).toBe(false);
+    expect(nodeDimmed(PG)).toBe(true);
+    await chooseData('Sensitive data: off');
     await waitFor(() => expect(nodeDimmed(CATALOG_DB)).toBe(false));
   });
 
-  it('lists five places a section, then twenty more at a time', async () => {
-    const many = Array.from({ length: 27 }, (_, i) => ({ kind: 'respond' as const, certain: true, service: 'order-service', method: 'GET', path: `/api/r${i}`,
-      api_ref: null, field: 'phone', direction: 'response' as const, target: null, file: null, line: null, node_ids: [ORDER], edge_ids: [] }));
-    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'phone', category: 'personal', sensitivity: 'high', rows: many }] })));
+  it('pages the table twenty lines at a time', async () => {
+    const many = Array.from({ length: 27 }, (_, i) => ({ kind: 'respond' as const, evidence: ['code'], service: 'order-service', method: 'GET', path: `/api/r${i}`,
+      api_ref: null, field: `phone${i}`, direction: 'response' as const, target: null, tables: [], outside: [], file: null, line: null, node_ids: [ORDER], edge_ids: [] }));
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'phone', category: 'personal', rows: many }] })));
     renderApp('/flows?data=phone');
-    const section = within(await screen.findByRole('region', { name: 'Response' }));
-    expect(section.getAllByRole('button', { pressed: false })).toHaveLength(5);
-    fireEvent.click(section.getByRole('button', { name: /Show 20 more/ }));
-    expect(section.getAllByRole('button', { pressed: false })).toHaveLength(25);
-    fireEvent.click(section.getByRole('button', { name: /Show 2 more/ }));
-    expect(section.queryByRole('button', { name: /more/ })).toBeNull();
-    // The tree draws three leaves and folds the rest into one.
-    expect(await screen.findByRole('button', { name: 'Response: 24 more' })).toBeInTheDocument();
+    const table = within(await screen.findByRole('table'));
+    expect(table.getAllByRole('button', { expanded: false })).toHaveLength(20);
+    expect(screen.getByText('1-20 / 27')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(table.getAllByRole('button', { expanded: false })).toHaveLength(7);
   });
 
   it('says so when the data type in the address is not in the run', async () => {
@@ -395,7 +387,7 @@ describe('Flows summary', () => {
     await waitFor(() => expect(nodeDimmed(CLIENTS)).toBe(true));
     for (const n of nodes) expect(nodeDimmed(n.id)).toBe(!bypass.has(n.id));
     await chooseData(/^Card number/);
-    await screen.findByRole('heading', { name: 'Card number' });
+    await screen.findByRole('table');
     expect(row('Gateway Bypass APIs')).toHaveAttribute('aria-pressed', 'false');
     // Picking a row turns the data flow off again.
     fireEvent.click(row('External Access APIs'));
@@ -759,9 +751,8 @@ describe('Flow usability', () => {
     await chooseData('Sensitive data: off');
     fireEvent.click(nodeEl(PAYMENT));
     fireEvent.click(panel().getByRole('button', { name: 'View Outgoing connection with pay.example-pg.com:443' }));
-    // The card number goes out on this line, so it keeps the data's sensitivity colour over the outside colour.
     const line = drawnLines(buildView(FLOW_GRAPH)).find(l => l.source === PAYMENT && l.target === PG)!;
-    expect(document.querySelector(`[data-id="${line.id}"] .react-flow__edge-path`)).toHaveStyle({ stroke: '#e9a23b' });
+    expect(document.querySelector(`[data-id="${line.id}"] .react-flow__edge-path`)).toHaveStyle({ stroke: EXTERNAL_COLOR });
   });
 
   it('shows service-call and original API-pair context only on the active line', async () => {

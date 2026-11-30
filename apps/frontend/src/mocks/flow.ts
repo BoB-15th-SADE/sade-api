@@ -142,25 +142,29 @@ export function flowLayers(nodes: FlowNode[], edges: FlowEdge[]): Record<SourceN
   };
 }
 
-// /flow/data-flows for FLOW_GRAPH: card numbers come in at order-service, go to payment-service and the PG;
-// the orders table is only inferred. Email is received by user-service and nothing else.
+// /flow/data-flows for FLOW_GRAPH: card numbers come in at order-service (which also writes the orders table), go to
+// payment-service and the PG, and code traces them into the payments table. Email is received by user-service only.
 const place = (row: Partial<DataFlowRow> & Pick<DataFlowRow, 'kind' | 'service' | 'node_ids' | 'edge_ids'>): DataFlowRow => ({
-  certain: true, method: null, path: null, api_ref: null, field: null, direction: null, target: null, file: null, line: null, ...row,
+  evidence: ['code'], method: null, path: null, api_ref: null, field: null, direction: null, target: null, tables: [], outside: [],
+  file: null, line: null, ...row,
 });
 const edgeId = (source: string, target: string, kind: FlowEdgeKind) => `${source}->${target}#${kind}`;
 export const DATA_FLOWS: DataFlowType[] = [
-  { label: 'email', category: 'personal', sensitivity: 'high', rows: [
-    place({ kind: 'collect', service: 'user-service', method: 'POST', path: '/admin/users/{id}/reset-password', field: 'email', direction: 'request', node_ids: [USER], edge_ids: [] }),
-  ] },
-  { label: 'card_number', category: 'financial', sensitivity: 'high', rows: [
+  { label: 'card_number', category: 'financial', rows: [
     place({ kind: 'collect', service: 'order-service', method: 'POST', path: '/api/orders', field: 'cardNumber', direction: 'request',
-      file: 'order/OrderController.java', line: 23, node_ids: [GATEWAY, ORDER], edge_ids: [edgeId(GATEWAY, ORDER, 'route')] }),
+      tables: [{ name: 'orders', operation: 'write' }], file: 'order/OrderController.java', line: 23,
+      node_ids: [GATEWAY, ORDER], edge_ids: [edgeId(GATEWAY, ORDER, 'route')] }),
+    place({ kind: 'collect', service: 'payment-service', method: 'POST', path: '/payments', field: 'cardNumber', direction: 'request',
+      outside: ['pay.example-pg.com:443'], node_ids: [PAYMENT], edge_ids: [] }),
     place({ kind: 'transfer', service: 'order-service', method: 'POST', path: '/api/orders', direction: 'request', target: 'payment-service POST /payments',
       node_ids: [ORDER, PAYMENT], edge_ids: [edgeId(ORDER, PAYMENT, 'http')] }),
-    place({ kind: 'store', certain: false, service: 'order-service', method: 'POST', path: '/api/orders', target: 'orders',
-      node_ids: [ORDER, ORDERS_DB], edge_ids: [edgeId(ORDER, ORDERS_DB, 'database')] }),
+    place({ kind: 'store', service: 'payment-service', method: 'POST', path: '/payments', field: 'cardNumber', target: 'payments',
+      file: 'payment/PaymentService.java', line: 44, node_ids: [PAYMENT, CACHE_DB], edge_ids: [edgeId(PAYMENT, CACHE_DB, 'database')] }),
     place({ kind: 'external', service: 'payment-service', method: 'POST', path: '/payments', direction: 'request', target: 'pay.example-pg.com:443',
       node_ids: [PAYMENT, PG], edge_ids: [edgeId(PAYMENT, PG, 'http')] }),
+  ] },
+  { label: 'email', category: 'personal', rows: [
+    place({ kind: 'collect', service: 'user-service', method: 'POST', path: '/admin/users/{id}/reset-password', field: 'email', direction: 'request', node_ids: [USER], edge_ids: [] }),
   ] },
 ];
 

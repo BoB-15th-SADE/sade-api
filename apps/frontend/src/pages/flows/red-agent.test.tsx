@@ -7,8 +7,9 @@ import 'elkjs/lib/elk.bundled.js';
 
 const MISSED = {
   checked: 40, truncated: false, provider: 'gemini', model: 'm',
-  items: [{ api_ref: 'r1', service: 'order-service', method: 'POST', path: '/api/orders', direction: 'request', field: 'refundAccountHolder',
-    name: 'refundAccountHolder', label: 'name', reason: '예금주 이름' }],
+  items: [{ label: 'name', field: 'refundAccountHolder', name: 'refundAccountHolder', reason: '예금주 이름',
+    apis: [{ api_ref: 'r1', service: 'order-service', method: 'POST', path: '/api/orders', direction: 'request' },
+      { api_ref: 'r2', service: 'payment-service', method: 'POST', path: '/payments', direction: 'request' }] }],
 };
 
 function fakeRedAgent() {
@@ -18,7 +19,7 @@ function fakeRedAgent() {
     http.post('/api/v1/red-agent/review', async ({ request }) => {
       sent.review = await request.json();
       return HttpResponse.json({ label: 'card_number', provider: 'gemini', model: 'm',
-        findings: [{ title: '카드번호가 외부로 나감', risk: 'PG로 원문 전달', fix: '토큰화', places: [3] }] });
+        findings: [{ title: '카드번호 원문 저장', risk: 'payments 테이블에 원문 저장', fix: '토큰화', places: [3] }] });
     }),
     http.put('/api/v1/rules/sensitive', async ({ request }) => {
       sent.rules = await request.json();
@@ -35,11 +36,11 @@ describe('Red Agent on the Flows screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }));
     const panel = within(await screen.findByRole('complementary', { name: 'Details' }));
     fireEvent.click(panel.getByRole('button', { name: 'Check fields' }));
-    expect(await panel.findByText('예금주 이름')).toBeInTheDocument();
-    expect(panel.getByText('1 of 40 unmarked fields look sensitive.')).toBeInTheDocument();
-    expect(panel.getAllByText('AI judgment').length).toBeGreaterThan(0);
-    await waitFor(() => expect(panel.getByRole('button', { name: 'Add to Data Types' })).toBeEnabled());
-    fireEvent.click(panel.getByRole('button', { name: 'Add to Data Types' }));
+    // One line per field path, grouped under its data type, with the APIs it appears in.
+    expect(await panel.findByText('2 APIs, 예금주 이름')).toBeInTheDocument();
+    expect(panel.getByText('1 of 40 fields')).toBeInTheDocument();
+    await waitFor(() => expect(panel.getByRole('button', { name: 'Add' })).toBeEnabled());
+    fireEvent.click(panel.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(sent.rules).toBeDefined());
     const body = sent.rules as { custom_rules: { type_id: string; mode: string; names: string[] }[]; enabled_types: string[] };
     expect(body.custom_rules.some(r => r.type_id === 'name' && r.mode === 'field' && r.names.includes('refundAccountHolder'))).toBe(true);
@@ -53,10 +54,10 @@ describe('Red Agent on the Flows screen', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }));
     const panel = within(await screen.findByRole('complementary', { name: 'Details' }));
     fireEvent.click(await panel.findByRole('button', { name: 'Review Card number flow' }));
-    expect(await panel.findByText('카드번호가 외부로 나감')).toBeInTheDocument();
+    expect(await panel.findByText('카드번호 원문 저장')).toBeInTheDocument();
     expect(sent.review).toEqual({ label: 'card_number' });
-    // The finding's place is the outside call; picking it marks that leaf in the tree.
+    // The finding's place is the payments store; picking it opens that line of the table and marks the API.
     fireEvent.click(panel.getByRole('button', { name: 'POST /payments' }));
-    expect(await screen.findByRole('button', { name: 'Shared: pay.example-pg.com:443', pressed: true })).toBeInTheDocument();
+    expect(await within(screen.getByRole('table')).findByRole('button', { pressed: true })).toHaveTextContent('/payments');
   }, 30_000);
 });

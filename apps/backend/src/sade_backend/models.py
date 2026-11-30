@@ -1196,12 +1196,19 @@ class TableReachResponse(Model):
 DataFlowKind = Literal["collect", "respond", "transfer", "store", "external", "log"]
 
 
+class DataFlowTable(Model):
+    name: str
+    operation: Literal["read", "write", "read_write"] | None
+
+
 class DataFlowRow(Model):
-    """One place a data type shows up. certain=false: inferred (a table the API writes, a label an outside call may
-    carry), not traced to that place. target: the called API, table or outside host; null for collect and respond."""
+    """One place a data type shows up, each from code, spec or logs (`evidence`). target: the called API, the table
+    the code traces the value into, the outside call or the log call; null for request and response rows.
+    tables and outside: what the API itself touches according to code (every table it reads or writes, every outside
+    host it calls). They are facts about the API, not a claim that this data goes there."""
 
     kind: DataFlowKind
-    certain: bool
+    evidence: list[Literal["code", "spec", "log"]]
     service: str
     method: str | None
     path: str | None
@@ -1209,6 +1216,8 @@ class DataFlowRow(Model):
     field: str | None
     direction: Literal["request", "response"] | None
     target: str | None
+    tables: list[DataFlowTable]
+    outside: list[str]
     file: str | None
     line: int | None
     node_ids: list[str]
@@ -1216,11 +1225,10 @@ class DataFlowRow(Model):
 
 
 class DataFlowType(Model):
-    """category and sensitivity come from the built-in data type (Data Types); null for a label it does not know."""
+    """category: from the built-in data type (Data Types); null for a label Data Types does not know."""
 
     label: str
     category: Literal["personal", "financial", "credential"] | None
-    sensitivity: Literal["high", "critical"] | None
     rows: list[DataFlowRow]
 
 

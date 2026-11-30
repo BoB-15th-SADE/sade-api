@@ -205,12 +205,7 @@ export const LEGEND = {
   focus: 'Explore Focus',
   api: 'API',
   table: 'DB Table',
-  critical: 'Critical data',
-  high: 'High data',
 } as const;
-
-// Lines carrying sensitive data, by the highest data type sensitivity on them (Data Types).
-const SENSITIVE_LINE = { critical: '#e5675b', high: '#e9a23b' } as const;
 
 const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
 
@@ -222,7 +217,7 @@ function kickerText(k: NodeKicker | undefined, t: ReturnType<typeof useT>): stri
   return [t('DB table'), ops, k.store].filter(Boolean).join(', ');
 }
 
-function Legend({ sameServer, focus, apiGraph, levels }: { sameServer: boolean; focus: boolean; apiGraph: boolean; levels: ReadonlySet<keyof typeof SENSITIVE_LINE> }) {
+function Legend({ sameServer, focus, apiGraph }: { sameServer: boolean; focus: boolean; apiGraph: boolean }) {
   const t = useT();
   const item = 'flex items-center gap-1.5';
   return (
@@ -245,12 +240,6 @@ function Legend({ sameServer, focus, apiGraph, levels }: { sameServer: boolean; 
         </svg>
         {LEGEND.width}
       </span>
-      {(['critical', 'high'] as const).filter(l => levels.has(l)).map(l => (
-        <span key={l} className={item} data-legend-line={l}>
-          <svg width="30" height="8" aria-hidden="true"><line x1="1" y1="4" x2="29" y2="4" stroke={SENSITIVE_LINE[l]} strokeWidth="2" /></svg>
-          {LEGEND[l]}
-        </span>
-      ))}
       <span className={item} data-legend-line="attack">
         <svg width="30" height="8" aria-hidden="true">
           <line x1="1" y1="4" x2="29" y2="4" stroke={ATTACK} strokeWidth="2" />
@@ -328,11 +317,9 @@ export interface CanvasProps {
   onSelectNode: (node: ViewNode) => void;
   onSelectLine: (line: DrawnLine) => void;
   onClear: () => void;
-  // Line id -> the highest sensitivity of the data it carries; such lines are drawn in that colour.
-  sensitivity?: ReadonlyMap<string, keyof typeof SENSITIVE_LINE>;
 }
 
-function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear, sensitivity }: CanvasProps) {
+function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear }: CanvasProps) {
   const t = useT();
   // The node under the mouse, else the chosen node (while its panel is open), lights itself, its
   // neighbours and the lines between, over any other highlight. Every highlight (request, server,
@@ -487,8 +474,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
       if (!points) return [];
       const look = edgeLook(l);
       const lit = lineLit(l, highlight?.edges);
-      const level = sensitivity?.get(l.id);
-      const color = lit && tone === 'attack' ? ATTACK : lit && !l.external ? 'var(--primary)' : level ? SENSITIVE_LINE[level] : look.color;
+      const color = lit && tone === 'attack' ? ATTACK : lit && !l.external ? 'var(--primary)' : look.color;
       const marker = { type: MarkerType.ArrowClosed, color, width: 12, height: 12, markerUnits: 'userSpaceOnUse' };
       return [{
         id: l.id,
@@ -502,7 +488,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
         ...(l.both ? { markerStart: marker } : {}),
       }];
     });
-  }, [layout, lines, highlight, tone, hovered, selected, decor, sensitivity]);
+  }, [layout, lines, highlight, tone, hovered, selected, decor]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => setNodes(ns => applyNodeChanges(changes, ns) as Node<NodeData>[]), []);
 
@@ -552,7 +538,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
           </Panel>
         </ReactFlow>
       </div>
-      <Legend sameServer={(sameServer?.size ?? 0) > 0} focus={focus !== null} apiGraph={view.nodes.some(n => kickerOf(n.node))} levels={new Set(sensitivity?.values())} />
+      <Legend sameServer={(sameServer?.size ?? 0) > 0} focus={focus !== null} apiGraph={view.nodes.some(n => kickerOf(n.node))} />
     </div>
   );
 }

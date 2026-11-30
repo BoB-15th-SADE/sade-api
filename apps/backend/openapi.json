@@ -3744,7 +3744,7 @@
         "type": "object"
       },
       "DataFlowRow": {
-        "description": "One place a data type shows up. certain=false: inferred (a table the API writes, a label an outside call may\ncarry), not traced to that place. target: the called API, table or outside host; null for collect and respond.",
+        "description": "One place a data type shows up, each from code, spec or logs (`evidence`). target: the called API, the table\nthe code traces the value into, the outside call or the log call; null for request and response rows.\ntables and outside: what the API itself touches according to code (every table it reads or writes, every outside\nhost it calls). They are facts about the API, not a claim that this data goes there.",
         "properties": {
           "api_ref": {
             "anyOf": [
@@ -3756,10 +3756,6 @@
               }
             ],
             "title": "Api Ref"
-          },
-          "certain": {
-            "title": "Certain",
-            "type": "boolean"
           },
           "direction": {
             "anyOf": [
@@ -3781,6 +3777,18 @@
               "type": "string"
             },
             "title": "Edge Ids",
+            "type": "array"
+          },
+          "evidence": {
+            "items": {
+              "enum": [
+                "code",
+                "spec",
+                "log"
+              ],
+              "type": "string"
+            },
+            "title": "Evidence",
             "type": "array"
           },
           "field": {
@@ -3846,6 +3854,13 @@
             "title": "Node Ids",
             "type": "array"
           },
+          "outside": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Outside",
+            "type": "array"
+          },
           "path": {
             "anyOf": [
               {
@@ -3861,6 +3876,13 @@
             "title": "Service",
             "type": "string"
           },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/DataFlowTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
           "target": {
             "anyOf": [
               {
@@ -3875,7 +3897,7 @@
         },
         "required": [
           "kind",
-          "certain",
+          "evidence",
           "service",
           "method",
           "path",
@@ -3883,6 +3905,8 @@
           "field",
           "direction",
           "target",
+          "tables",
+          "outside",
           "file",
           "line",
           "node_ids",
@@ -3891,8 +3915,38 @@
         "title": "DataFlowRow",
         "type": "object"
       },
+      "DataFlowTable": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "enum": [
+                  "read",
+                  "write",
+                  "read_write"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          }
+        },
+        "required": [
+          "name",
+          "operation"
+        ],
+        "title": "DataFlowTable",
+        "type": "object"
+      },
       "DataFlowType": {
-        "description": "category and sensitivity come from the built-in data type (Data Types); null for a label it does not know.",
+        "description": "category: from the built-in data type (Data Types); null for a label Data Types does not know.",
         "properties": {
           "category": {
             "anyOf": [
@@ -3920,27 +3974,11 @@
             },
             "title": "Rows",
             "type": "array"
-          },
-          "sensitivity": {
-            "anyOf": [
-              {
-                "enum": [
-                  "high",
-                  "critical"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sensitivity"
           }
         },
         "required": [
           "label",
           "category",
-          "sensitivity",
           "rows"
         ],
         "title": "DataFlowType",
@@ -6736,7 +6774,7 @@
         "title": "Mismatch",
         "type": "object"
       },
-      "MissedField": {
+      "MissedApi": {
         "properties": {
           "api_ref": {
             "title": "Api Ref",
@@ -6750,28 +6788,12 @@
             "title": "Direction",
             "type": "string"
           },
-          "field": {
-            "title": "Field",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
           "method": {
             "title": "Method",
             "type": "string"
           },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
           "path": {
             "title": "Path",
-            "type": "string"
-          },
-          "reason": {
-            "title": "Reason",
             "type": "string"
           },
           "service": {
@@ -6784,11 +6806,44 @@
           "service",
           "method",
           "path",
-          "direction",
+          "direction"
+        ],
+        "title": "MissedApi",
+        "type": "object"
+      },
+      "MissedField": {
+        "description": "One field path the rules did not mark, with every API it appears in.",
+        "properties": {
+          "apis": {
+            "items": {
+              "$ref": "#/components/schemas/MissedApi"
+            },
+            "title": "Apis",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
           "field",
           "name",
-          "label",
-          "reason"
+          "reason",
+          "apis"
         ],
         "title": "MissedField",
         "type": "object"

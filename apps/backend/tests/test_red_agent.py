@@ -33,10 +33,15 @@ def model(monkeypatch):
     return use
 
 
-def test_missed_fields_sends_only_unmarked_field_names_and_keeps_real_picks(model):
+def test_missed_fields_sends_each_unmarked_field_path_once_and_keeps_real_picks(model, monkeypatch):
     apis = _apis()
+    monkeypatch.setattr(red_agent, "BATCH", 5)  # several calls: every field is still checked
+    calls = []
 
     def answer(payload):
+        calls.append(payload["fields"])
+        if len(calls) > 1:
+            return {"picks": []}
         first = payload["fields"][0]["id"]
         return {"picks": [
             {"id": first, "label": "name", "reason": "이름 필드"},
@@ -44,17 +49,21 @@ def test_missed_fields_sends_only_unmarked_field_names_and_keeps_real_picks(mode
             {"id": 99999, "label": "email", "reason": "x"},
         ]}
 
-    sent = model(answer)
+    model(answer)
     result = red_agent.missed_fields(None, apis)
 
-    fields = sent["payload"]["fields"]
-    marked = {(a.service, ".".join(f.field_path) or f.name) for a in apis for f in a.fields if f.sensitive.labels}
-    assert fields and not any((f["service"], f["field"]) in marked for f in fields)
-    assert all(set(f) == {"id", "service", "api", "direction", "part", "field", "type", "same_api"} for f in fields)
-    # Only the pick on a real field with a known type survives.
-    assert [(m.field, m.label, m.reason) for m in result.items] == [(fields[0]["field"], "name", "이름 필드")]
-    assert result.items[0].name == result.items[0].field.split(".")[-1]
-    assert result.checked == len(fields) and result.truncated is False
+    sent = [f for batch in calls for f in batch]
+    unmarked = {".".join(f.field_path) or f.name for a in apis for f in a.fields if not f.sensitive.labels}
+    assert sorted(f["field"] for f in sent) == sorted(unmarked)  # each path once, all of them
+    assert len(calls) == -(-len(unmarked) // 5)
+    assert all(set(f) == {"id", "field", "type", "apis", "same_api"} for f in sent)
+    # Only the pick on a real field with a known type survives, with every API the path appears in.
+    picked = calls[0][0]["field"]
+    assert [(m.field, m.label, m.reason) for m in result.items] == [(picked, "name", "이름 필드")]
+    in_apis = sorted((a.service, a.path_template) for a in apis for f in a.fields
+                     if (".".join(f.field_path) or f.name) == picked and not f.sensitive.labels)
+    assert sorted((a.service, a.path) for a in result.items[0].apis) == in_apis
+    assert result.checked == len(unmarked) and result.truncated is False
 
 
 def test_review_keeps_findings_that_point_at_the_type_rows(model):
@@ -69,7 +78,8 @@ def test_review_keeps_findings_that_point_at_the_type_rows(model):
     result = red_agent.review(None, flows.Graph.from_payload(fake_flow()), _apis(), "card_number")
 
     assert sent["payload"]["data_type"] == "card_number"
-    assert {"index", "kind", "certain", "service", "api", "field", "direction", "target", "code"} == set(sent["payload"]["places"][0])
+    assert {"index", "kind", "evidence", "service", "api", "field", "direction", "target", "api_tables", "api_outside",
+            "code"} == set(sent["payload"]["places"][0])
     assert [(f.title, f.places) for f in result.findings] == [("카드번호 원문 전달", [0])]
 
 

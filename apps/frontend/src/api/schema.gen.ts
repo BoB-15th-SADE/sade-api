@@ -1777,18 +1777,20 @@ export interface components {
     };
     /**
      * DataFlowRow
-     * @description One place a data type shows up. certain=false: inferred (a table the API writes, a label an outside call may
-     * carry), not traced to that place. target: the called API, table or outside host; null for collect and respond.
+     * @description One place a data type shows up, each from code, spec or logs (`evidence`). target: the called API, the table
+     * the code traces the value into, the outside call or the log call; null for request and response rows.
+     * tables and outside: what the API itself touches according to code (every table it reads or writes, every outside
+     * host it calls). They are facts about the API, not a claim that this data goes there.
      */
     DataFlowRow: {
       /** Api Ref */
       api_ref: string | null;
-      /** Certain */
-      certain: boolean;
       /** Direction */
       direction: ("request" | "response") | null;
       /** Edge Ids */
       edge_ids: string[];
+      /** Evidence */
+      evidence: ("code" | "spec" | "log")[];
       /** Field */
       field: string | null;
       /** File */
@@ -1804,16 +1806,27 @@ export interface components {
       method: string | null;
       /** Node Ids */
       node_ids: string[];
+      /** Outside */
+      outside: string[];
       /** Path */
       path: string | null;
       /** Service */
       service: string;
+      /** Tables */
+      tables: components["schemas"]["DataFlowTable"][];
       /** Target */
       target: string | null;
     };
+    /** DataFlowTable */
+    DataFlowTable: {
+      /** Name */
+      name: string;
+      /** Operation */
+      operation: ("read" | "write" | "read_write") | null;
+    };
     /**
      * DataFlowType
-     * @description category and sensitivity come from the built-in data type (Data Types); null for a label it does not know.
+     * @description category: from the built-in data type (Data Types); null for a label Data Types does not know.
      */
     DataFlowType: {
       /** Category */
@@ -1822,8 +1835,6 @@ export interface components {
       label: string;
       /** Rows */
       rows: components["schemas"]["DataFlowRow"][];
-      /** Sensitivity */
-      sensitivity: ("high" | "critical") | null;
     };
     /** DataFlows */
     DataFlows: {
@@ -2738,8 +2749,8 @@ export interface components {
       /** Status Code */
       status_code: string | null;
     };
-    /** MissedField */
-    MissedField: {
+    /** MissedApi */
+    MissedApi: {
       /** Api Ref */
       api_ref: string;
       /**
@@ -2747,20 +2758,28 @@ export interface components {
        * @enum {string}
        */
       direction: "request" | "response";
+      /** Method */
+      method: string;
+      /** Path */
+      path: string;
+      /** Service */
+      service: string;
+    };
+    /**
+     * MissedField
+     * @description One field path the rules did not mark, with every API it appears in.
+     */
+    MissedField: {
+      /** Apis */
+      apis: components["schemas"]["MissedApi"][];
       /** Field */
       field: string;
       /** Label */
       label: string;
-      /** Method */
-      method: string;
       /** Name */
       name: string;
-      /** Path */
-      path: string;
       /** Reason */
       reason: string;
-      /** Service */
-      service: string;
     };
     /** MissedFields */
     MissedFields: {
