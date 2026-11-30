@@ -12,6 +12,7 @@ import pytest
 from sade_analysis_worker.mapping import build_results
 from sade_analysis_worker.mapping.ip_spool import OriginAddressSpool
 from sade_analysis_worker.mapping.model import OriginAddress
+from sade_analysis_worker.mapping.priority import RULE_VERSION
 from .test_client_origins import PARTNER, client, counts, inputs, origins
 
 
@@ -176,7 +177,7 @@ def test_folder_entry_publish_uses_same_run_local_spool(monkeypatch):
     flushed = []
 
     def run(conn, run_id, used, version, window, build, *, origin_address_rows, priority_rule_version, before_save):
-        assert priority_rule_version == "api-priority-v1"
+        assert priority_rule_version == RULE_VERSION
         build()
         flushed.extend(origin_address_rows)
         return True

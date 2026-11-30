@@ -1635,6 +1635,20 @@
         "additionalProperties": false,
         "description": "Stored run-pinned management priority, not a vulnerability severity or a backend calculation.",
         "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriorityAssessmentV5"
+              },
+              {
+                "$ref": "#/components/schemas/PriorityAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
           "context": {
             "$ref": "#/components/schemas/PriorityContext"
           },
@@ -1648,7 +1662,10 @@
           "evidence_version": {
             "anyOf": [
               {
-                "const": "priority-evidence-v1",
+                "enum": [
+                  "priority-evidence-v1",
+                  "priority-evidence-v2"
+                ],
                 "type": "string"
               },
               {
@@ -1664,7 +1681,8 @@
                   "P1",
                   "P2",
                   "P3",
-                  "P4"
+                  "P4",
+                  "P5"
                 ],
                 "type": "string"
               },
@@ -1676,20 +1694,59 @@
           },
           "matched_rules": {
             "items": {
-              "enum": [
-                "P1_EXTERNAL_HTTP_SENSITIVE",
-                "P1_URL_LONG_CREDENTIAL",
-                "P2_SENSITIVE_EXTERNAL",
-                "P2_URL_CREDENTIAL",
-                "P2_PUBLIC_ANON_WRITE",
-                "P2_AUTH_CONFLICT",
-                "P3_SENSITIVE",
-                "P3_EXTERNAL",
-                "P3_AUTH_CONFLICT",
-                "P3_MAINTENANCE",
-                "P4_EVALUATED_NEGATIVE"
-              ],
-              "type": "string"
+              "anyOf": [
+                {
+                  "enum": [
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_SENSITIVE_EXTERNAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_PUBLIC_ANON_WRITE",
+                    "P2_AUTH_CONFLICT",
+                    "P3_SENSITIVE",
+                    "P3_EXTERNAL",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P4_EVALUATED_NEGATIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "V4_MATRIX",
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_HIGH_IMPACT",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_EXTERNAL_MEDIUM_IMPACT",
+                    "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P3_EXTERNAL_HTTP",
+                    "P4_CHECK_AUTH",
+                    "P4_CHECK_WRITE",
+                    "P4_CHECK_DATA",
+                    "P4_CHECK_REACHABILITY",
+                    "P4_CHECK_AUTH_COMPARISON",
+                    "P4_CHECK_FIELD_COMPARISON",
+                    "P4_CHECK_METHOD_REACH",
+                    "P5_CHECKS_COMPLETE"
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "title": "Matched Rules",
             "type": "array",
@@ -1724,7 +1781,11 @@
           "rule_version": {
             "anyOf": [
               {
-                "const": "api-priority-v1",
+                "enum": [
+                  "api-priority-v1",
+                  "api-priority-v4",
+                  "api-priority-v5"
+                ],
                 "type": "string"
               },
               {
@@ -7704,6 +7765,399 @@
         "title": "PolicyValidateOut",
         "type": "object"
       },
+      "PriorityAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_rules": {
+            "items": {
+              "enum": [
+                "V4_MATRIX",
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE"
+              ],
+              "type": "string"
+            },
+            "title": "Applied Rules",
+            "type": "array"
+          },
+          "auth_conflict_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_stricter",
+                  "code_weaker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Conflict Direction"
+          },
+          "code_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Anonymous"
+          },
+          "deployment_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Version"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "evidence": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ],
+            "title": "Impact",
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/PriorityManagement"
+          },
+          "matrix_rank": {
+            "anyOf": [
+              {
+                "enum": [
+                  "P2",
+                  "P3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matrix Rank"
+          },
+          "reachability": {
+            "enum": [
+              "public",
+              "partner",
+              "unknown"
+            ],
+            "title": "Reachability",
+            "type": "string"
+          },
+          "sensitive_response": {
+            "items": {
+              "enum": [
+                "declared",
+                "observed"
+              ],
+              "type": "string"
+            },
+            "title": "Sensitive Response",
+            "type": "array"
+          },
+          "sort": {
+            "$ref": "#/components/schemas/PrioritySortFacts"
+          },
+          "spec_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Anonymous"
+          },
+          "unknowns": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "impact",
+          "reachability",
+          "matrix_rank",
+          "applied_rules",
+          "unknowns",
+          "evidence",
+          "auth_conflict_direction",
+          "code_anonymous",
+          "spec_anonymous",
+          "sensitive_response",
+          "management",
+          "sort",
+          "environment",
+          "deployment_version"
+        ],
+        "title": "PriorityAssessment",
+        "type": "object"
+      },
+      "PriorityAssessmentV5": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_rules": {
+            "items": {
+              "enum": [
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_HIGH_IMPACT",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_EXTERNAL_MEDIUM_IMPACT",
+                "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE",
+                "P3_EXTERNAL_HTTP",
+                "P4_CHECK_AUTH",
+                "P4_CHECK_WRITE",
+                "P4_CHECK_DATA",
+                "P4_CHECK_REACHABILITY",
+                "P4_CHECK_AUTH_COMPARISON",
+                "P4_CHECK_FIELD_COMPARISON",
+                "P4_CHECK_METHOD_REACH",
+                "P5_CHECKS_COMPLETE"
+              ],
+              "type": "string"
+            },
+            "title": "Applied Rules",
+            "type": "array"
+          },
+          "auth_conflict_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_stricter",
+                  "code_weaker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Conflict Direction"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PriorityCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "code_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Anonymous"
+          },
+          "data_level": {
+            "enum": [
+              "high",
+              "medium",
+              "none",
+              "unknown"
+            ],
+            "title": "Data Level",
+            "type": "string"
+          },
+          "deployment_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Version"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "evidence": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ],
+            "title": "Impact",
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/PriorityManagement"
+          },
+          "matrix_rank": {
+            "title": "Matrix Rank",
+            "type": "null"
+          },
+          "reachability": {
+            "enum": [
+              "public",
+              "partner",
+              "unknown"
+            ],
+            "title": "Reachability",
+            "type": "string"
+          },
+          "sensitive_response": {
+            "items": {
+              "enum": [
+                "declared",
+                "observed"
+              ],
+              "type": "string"
+            },
+            "title": "Sensitive Response",
+            "type": "array"
+          },
+          "sensitive_write": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitive Write"
+          },
+          "sort": {
+            "$ref": "#/components/schemas/PrioritySortV5"
+          },
+          "spec_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Anonymous"
+          },
+          "unknowns": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "impact",
+          "reachability",
+          "matrix_rank",
+          "applied_rules",
+          "unknowns",
+          "evidence",
+          "auth_conflict_direction",
+          "code_anonymous",
+          "spec_anonymous",
+          "sensitive_response",
+          "management",
+          "sort",
+          "environment",
+          "deployment_version",
+          "data_level",
+          "sensitive_write",
+          "checks"
+        ],
+        "title": "PriorityAssessmentV5",
+        "type": "object"
+      },
+      "PriorityCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "confirmed",
+              "not_applicable",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "reason"
+        ],
+        "title": "PriorityCheck",
+        "type": "object"
+      },
       "PriorityContext": {
         "additionalProperties": false,
         "properties": {
@@ -7994,6 +8448,11 @@
             "title": "P4",
             "type": "integer"
           },
+          "P5": {
+            "default": 0,
+            "title": "P5",
+            "type": "integer"
+          },
           "unassessed": {
             "title": "Unassessed",
             "type": "integer"
@@ -8007,6 +8466,39 @@
           "unassessed"
         ],
         "title": "PriorityGradeCounts",
+        "type": "object"
+      },
+      "PriorityManagement": {
+        "additionalProperties": false,
+        "properties": {
+          "field_mismatch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Mismatch"
+          },
+          "registration_gap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Gap"
+          }
+        },
+        "required": [
+          "registration_gap",
+          "field_mismatch"
+        ],
+        "title": "PriorityManagement",
         "type": "object"
       },
       "PriorityPoint": {
@@ -8379,6 +8871,167 @@
           "D"
         ],
         "title": "PrioritySignals",
+        "type": "object"
+      },
+      "PrioritySortFacts": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "db_write": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Write"
+          },
+          "dependency_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Count"
+          },
+          "last_called_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Called At"
+          }
+        },
+        "required": [
+          "db_write",
+          "calls",
+          "dependency_count",
+          "last_called_at"
+        ],
+        "title": "PrioritySortFacts",
+        "type": "object"
+      },
+      "PrioritySortV5": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "db_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Write"
+          },
+          "dependency_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Count"
+          },
+          "evidence_basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "observation",
+                  "declaration",
+                  "inference"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Basis"
+          },
+          "last_called_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Called At"
+          },
+          "o_event_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "O Event Count"
+          },
+          "o_last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "O Last Seen At"
+          }
+        },
+        "required": [
+          "db_write",
+          "calls",
+          "dependency_count",
+          "last_called_at",
+          "o_event_count",
+          "o_last_seen_at",
+          "evidence_basis"
+        ],
+        "title": "PrioritySortV5",
         "type": "object"
       },
       "PrioritySources": {
@@ -14421,7 +15074,7 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^P[1-4](,P[1-4])*$",
+                  "pattern": "^P[1-5](,P[1-5])*$",
                   "type": "string"
                 },
                 {
@@ -14988,7 +15641,7 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^P[1-4](,P[1-4])*$",
+                  "pattern": "^P[1-5](,P[1-5])*$",
                   "type": "string"
                 },
                 {

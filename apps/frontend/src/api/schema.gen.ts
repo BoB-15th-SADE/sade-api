@@ -1100,15 +1100,17 @@ export interface components {
      * @description Stored run-pinned management priority, not a vulnerability severity or a backend calculation.
      */
     ApiPriority: {
+      /** Assessment */
+      assessment?: components["schemas"]["PriorityAssessmentV5"] | components["schemas"]["PriorityAssessment"] | null;
       context: components["schemas"]["PriorityContext"];
       /** Evidence */
       evidence: components["schemas"]["PriorityEvidence"][];
       /** Evidence Version */
-      evidence_version: "priority-evidence-v1" | null;
+      evidence_version: ("priority-evidence-v1" | "priority-evidence-v2") | null;
       /** Grade */
-      grade: ("P1" | "P2" | "P3" | "P4") | null;
+      grade: ("P1" | "P2" | "P3" | "P4" | "P5") | null;
       /** Matched Rules */
-      matched_rules: ("P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_SENSITIVE_EXTERNAL" | "P2_URL_CREDENTIAL" | "P2_PUBLIC_ANON_WRITE" | "P2_AUTH_CONFLICT" | "P3_SENSITIVE" | "P3_EXTERNAL" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE" | "P4_EVALUATED_NEGATIVE")[];
+      matched_rules: (("P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_SENSITIVE_EXTERNAL" | "P2_URL_CREDENTIAL" | "P2_PUBLIC_ANON_WRITE" | "P2_AUTH_CONFLICT" | "P3_SENSITIVE" | "P3_EXTERNAL" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE" | "P4_EVALUATED_NEGATIVE") | ("V4_MATRIX" | "P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_URL_CREDENTIAL" | "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE") | ("P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_URL_CREDENTIAL" | "P2_EXTERNAL_HIGH_IMPACT" | "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE" | "P3_EXTERNAL_MEDIUM_IMPACT" | "P3_HIGH_IMPACT_UNKNOWN_REACH" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE" | "P3_EXTERNAL_HTTP" | "P4_CHECK_AUTH" | "P4_CHECK_WRITE" | "P4_CHECK_DATA" | "P4_CHECK_REACHABILITY" | "P4_CHECK_AUTH_COMPARISON" | "P4_CHECK_FIELD_COMPARISON" | "P4_CHECK_METHOD_REACH" | "P5_CHECKS_COMPLETE"))[];
       /** Missing Inputs */
       missing_inputs: string[];
       /** Provisional */
@@ -1118,7 +1120,7 @@ export interface components {
       reasons: components["schemas"]["PriorityReason"][];
       reference: components["schemas"]["PriorityReference"];
       /** Rule Version */
-      rule_version: "api-priority-v1" | null;
+      rule_version: ("api-priority-v1" | "api-priority-v4" | "api-priority-v5") | null;
       signals: components["schemas"]["PrioritySignals"];
       /**
        * Status
@@ -3075,6 +3077,97 @@ export interface components {
       /** Valid */
       valid: boolean;
     };
+    /** PriorityAssessment */
+    PriorityAssessment: {
+      /** Applied Rules */
+      applied_rules: ("V4_MATRIX" | "P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_URL_CREDENTIAL" | "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE")[];
+      /** Auth Conflict Direction */
+      auth_conflict_direction: ("code_stricter" | "code_weaker") | null;
+      /** Code Anonymous */
+      code_anonymous: boolean | null;
+      /** Deployment Version */
+      deployment_version: string | null;
+      /** Environment */
+      environment: string | null;
+      /** Evidence */
+      evidence: string[];
+      /**
+       * Impact
+       * @enum {string}
+       */
+      impact: "high" | "medium" | "low" | "unknown";
+      management: components["schemas"]["PriorityManagement"];
+      /** Matrix Rank */
+      matrix_rank: ("P2" | "P3") | null;
+      /**
+       * Reachability
+       * @enum {string}
+       */
+      reachability: "public" | "partner" | "unknown";
+      /** Sensitive Response */
+      sensitive_response: ("declared" | "observed")[];
+      sort: components["schemas"]["PrioritySortFacts"];
+      /** Spec Anonymous */
+      spec_anonymous: boolean | null;
+      /** Unknowns */
+      unknowns: string[];
+    };
+    /** PriorityAssessmentV5 */
+    PriorityAssessmentV5: {
+      /** Applied Rules */
+      applied_rules: ("P1_EXTERNAL_HTTP_SENSITIVE" | "P1_URL_LONG_CREDENTIAL" | "P2_URL_CREDENTIAL" | "P2_EXTERNAL_HIGH_IMPACT" | "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE" | "P3_EXTERNAL_MEDIUM_IMPACT" | "P3_HIGH_IMPACT_UNKNOWN_REACH" | "P3_AUTH_CONFLICT" | "P3_MAINTENANCE" | "P3_EXTERNAL_HTTP" | "P4_CHECK_AUTH" | "P4_CHECK_WRITE" | "P4_CHECK_DATA" | "P4_CHECK_REACHABILITY" | "P4_CHECK_AUTH_COMPARISON" | "P4_CHECK_FIELD_COMPARISON" | "P4_CHECK_METHOD_REACH" | "P5_CHECKS_COMPLETE")[];
+      /** Auth Conflict Direction */
+      auth_conflict_direction: ("code_stricter" | "code_weaker") | null;
+      /** Checks */
+      checks: components["schemas"]["PriorityCheck"][];
+      /** Code Anonymous */
+      code_anonymous: boolean | null;
+      /**
+       * Data Level
+       * @enum {string}
+       */
+      data_level: "high" | "medium" | "none" | "unknown";
+      /** Deployment Version */
+      deployment_version: string | null;
+      /** Environment */
+      environment: string | null;
+      /** Evidence */
+      evidence: string[];
+      /**
+       * Impact
+       * @enum {string}
+       */
+      impact: "high" | "medium" | "low" | "unknown";
+      management: components["schemas"]["PriorityManagement"];
+      /** Matrix Rank */
+      matrix_rank: null;
+      /**
+       * Reachability
+       * @enum {string}
+       */
+      reachability: "public" | "partner" | "unknown";
+      /** Sensitive Response */
+      sensitive_response: ("declared" | "observed")[];
+      /** Sensitive Write */
+      sensitive_write: true | null;
+      sort: components["schemas"]["PrioritySortV5"];
+      /** Spec Anonymous */
+      spec_anonymous: boolean | null;
+      /** Unknowns */
+      unknowns: string[];
+    };
+    /** PriorityCheck */
+    PriorityCheck: {
+      /** Code */
+      code: string;
+      /** Reason */
+      reason: string;
+      /**
+       * Status
+       * @enum {string}
+       */
+      status: "confirmed" | "not_applicable" | "unknown";
+    };
     /** PriorityContext */
     PriorityContext: {
       /** F */
@@ -3141,8 +3234,20 @@ export interface components {
       P3: number;
       /** P4 */
       P4: number;
+      /**
+       * P5
+       * @default 0
+       */
+      P5?: number;
       /** Unassessed */
       unassessed: number;
+    };
+    /** PriorityManagement */
+    PriorityManagement: {
+      /** Field Mismatch */
+      field_mismatch: boolean | null;
+      /** Registration Gap */
+      registration_gap: boolean | null;
     };
     /** PriorityPoint */
     PriorityPoint: {
@@ -3235,6 +3340,34 @@ export interface components {
       S: boolean | null;
       /** U */
       U: boolean | null;
+    };
+    /** PrioritySortFacts */
+    PrioritySortFacts: {
+      /** Calls */
+      calls: number | null;
+      /** Db Write */
+      db_write: true | null;
+      /** Dependency Count */
+      dependency_count: number | null;
+      /** Last Called At */
+      last_called_at: string | null;
+    };
+    /** PrioritySortV5 */
+    PrioritySortV5: {
+      /** Calls */
+      calls: number | null;
+      /** Db Write */
+      db_write: boolean | null;
+      /** Dependency Count */
+      dependency_count: number | null;
+      /** Evidence Basis */
+      evidence_basis: ("observation" | "declaration" | "inference") | null;
+      /** Last Called At */
+      last_called_at: string | null;
+      /** O Event Count */
+      o_event_count: number | null;
+      /** O Last Seen At */
+      o_last_seen_at: string | null;
     };
     /** PrioritySources */
     PrioritySources: {

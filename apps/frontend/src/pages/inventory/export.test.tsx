@@ -133,9 +133,9 @@ describe('Inventory export (#119)', () => {
     const rows = await sheetRows(book, 'xl/worksheets/sheet2.xml');
     expect(rows.slice(1).map(r => [r[0], r[1]])).toEqual([['P1', `${c!.method} ${c!.path_template}`], ['P3', `${a!.method} ${a!.path_template}`],
       ['미평가', `${b!.method} ${b!.path_template}`]]);
-    expect(rows[1]!.slice(3, 6)).toEqual(['외부 HTTP 구간으로 민감정보가 전달됨 (로그로 확인)', '—', '—']);
+    expect(rows[1]!.slice(3, 6)).toEqual(['외부 HTTP, 민감정보', '—', '—']);
     // Only what could lift P3 to P2 is named.
-    expect(rows[2]!.slice(3, 6)).toEqual(['민감정보를 다룸', 'P2', 'OpenAPI 명세, 인증 선언']);
+    expect(rows[2]!.slice(3, 6)).toEqual(['민감 분류', 'P2', 'OpenAPI 명세, 인증 선언']);
     expect(rows[1]![10]).toBe(String(c!.usage.calls ?? 0));
     const summary = await sheetRows(book, 'xl/worksheets/sheet3.xml');
     expect(summary[10]).toEqual(['빠진 자료', '채우는 방법', 'API 수']);

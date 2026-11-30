@@ -229,6 +229,36 @@ def test_priority_metadata_final_counts_coverage_full_ips_and_no_cross_request_j
                 "sensitive": [{"type_id": "email", "location": "body", "detection": "value", "value_present": True,
                                "credential_kind": "not_credential", "context_confirmed": None}] if sensitive else []}]})
 
+    # One API and window, with distinct physical events. Unknown or conflicting contexts
+    # cannot borrow the environment of either positive event.
+    service = "env-app"
+    app = json.dumps({"environment": "prod", "service": service, "role": "app", "route_matched": True})
+    wrong_service = json.dumps({"environment": "prod", "service": "other", "role": "app"})
+    gateway = json.dumps({"environment": "prod", "service": service, "role": "gateway"})
+    pod = service + "-7d9f8b6c4-x2kqp"
+    pod_context = json.dumps({"environment": "prod", "service": pod, "role": "app"})
+    contexts = [(service, "", app, "prod"), (service, "dev", "", "dev"), (service, "", "", None),
+                (service, "dev", app, None), (service, "", wrong_service, None),
+                (service, "prod", gateway, None), (service, "invalid / env", "", None),
+                (pod, "dev", "", "dev"), (pod, "", app, "prod"), (pod, "", pod_context, "prod"),
+                (pod, "prod", wrong_service, None)]
+    env_rows, expected = [], {}
+    for i, (writer, label, access, wanted) in enumerate(contexts):
+        event_id = f"00000000-0000-0000-0000-{i+1:012d}"
+        env_rows.append(_row(**{"service.name": writer, "http.request.method": "POST", "url.path": "/e",
+            "event_id": event_id, "content_hash": f"env-{i}", "sade.priority_evidence": meta(True, "https"),
+            "deployment.environment.name": label, "sade.access_event": access}))
+        expected[event_id] = wanted
+    clickhouse.execute("INSERT INTO logs FORMAT JSONEachRow\n" + "\n".join(map(json.dumps, env_rows)))
+    rows = [row for row in clickhouse.query(run.inventory_sql(include_priority=True, routes=True, access=True))
+            if row["service"] == service]
+    window = {"from": aggregate.iso_seconds(rows[0]["first_seen"]), "to": aggregate.iso_seconds(rows[0]["last_seen"])}
+    inventory = aggregate.inventory("j-env", window, rows)
+    pe.attach(inventory, rows, {}, set(), {})
+    examples = inventory["sade.apis"][0]["sade.priority_evidence"]["examples"]
+    assert {e["event_id"]: e.get("environment") for e in examples} == expected
+    assert all("environment" not in e for e in examples if expected[e["event_id"]] is None)
+
     rows = [_row(**{"service.name": "prio-full", "http.request.method": "POST", "url.path": "/a",
                     "client.ip": f"198.18.{i//256}.{i%256}", "sade.priority_evidence": meta(True, "http"),
                     "content_hash": f"prio-{i}"}) for i in range(501)]
@@ -255,6 +285,8 @@ def test_priority_metadata_final_counts_coverage_full_ips_and_no_cross_request_j
     assert full["sade.calls"] == 501
     assert full["sade.priority_evidence"]["event_count"] == 501
     assert full["sade.priority_evidence"]["facts"]["external_http_sensitive"]["true_count"] == 501
+    assert full["sade.priority_evidence"]["facts"]["external_http"]["true_count"] == 501
+    assert full["sade.priority_evidence"]["o_events"] == {"count": 501, "last_seen_at": aggregate.iso_utc(NOW)}
     assert len(full["sade.client_ips"]["ips"]) == 100 and len(full["sade.client_ips"]["all_ips"]) == 501
     assert full["sade.client_ips"]["all_ips_complete"] is True
     unjoined = apis["prio-unjoined"]["sade.priority_evidence"]

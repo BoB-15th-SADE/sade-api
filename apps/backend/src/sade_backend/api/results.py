@@ -69,7 +69,7 @@ _AUTH_PATTERN = r"^(required|none|mismatch|unknown)(,(required|none|mismatch|unk
 # `*` = any method (mapping_rules.md 3장: a code route without a method keeps `*`)
 _USAGE_PATTERN = r"^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$"
 _METHOD_PATTERN = r"^([A-Za-z]+|\*)(,([A-Za-z]+|\*))*$"
-_PRIORITY_GRADE_PATTERN = r"^P[1-4](,P[1-4])*$"
+_PRIORITY_GRADE_PATTERN = r"^P[1-5](,P[1-5])*$"
 _PRIORITY_STATUS_PATTERN = r"^(evaluated|provisional|unassessed)(,(evaluated|provisional|unassessed))*$"
 _KIND_PATTERN = r"^(api|gateway_probe|external_target)(,(api|gateway_probe|external_target))*$"
 
@@ -355,7 +355,8 @@ def _list(
     try:
         if parsed:
             cursors.check(parsed, run_id=run.run_id, filters=filters.as_dict(), sort=sort)
-        rows, last = results.list_apis(conn, run.run_id, filters, sort, limit, parsed.last if parsed else None, offset)
+        rows, last = results.list_apis(conn, run.run_id, filters, sort, limit, parsed.last if parsed else None, offset,
+                                       priority_version=run.priority_rule_version)
         total = results.count_apis(conn, run.run_id, filters)
     except cursors.InvalidCursor as e:
         raise _bad_cursor(e, run) from None
@@ -410,7 +411,7 @@ def export_apis(
     in `sort` order, one row each with a check per source. The same filters make the same rows as the list."""
     with db.connection() as conn:
         run = _run_or_404(conn, run_id)
-        payloads = [results.with_priority(row["payload"]) for row in results.all_apis(conn, run.run_id, filters, sort)] if run else []
+        payloads = [results.with_priority(row["payload"]) for row in results.all_apis(conn, run.run_id, filters, sort, run.priority_rule_version)] if run else []
         for payload in payloads:
             payload["sade.sources"] = read_sources(payload.get("sade.sources")).model_dump()
     name = (f"sade-inventory-{run.run_id}" if run else "sade-inventory") + f".{file_format}"
@@ -418,7 +419,8 @@ def export_apis(
     if run:
         headers[RUN_HEADER] = run.run_id
     if file_format == "xlsx":
-        return Response(inventory_xlsx.render(payloads, lang, utc_offset), media_type=inventory_xlsx.MEDIA_TYPE, headers=headers)
+        workbook = inventory_xlsx.render(payloads, lang, utc_offset, priority_version=run.priority_rule_version if run else None)
+        return Response(workbook, media_type=inventory_xlsx.MEDIA_TYPE, headers=headers)
     body = inventory_csv.render(payloads, lang=lang, utc_offset=utc_offset)
     return Response(body, media_type="text/csv; charset=utf-8", headers=headers)
 

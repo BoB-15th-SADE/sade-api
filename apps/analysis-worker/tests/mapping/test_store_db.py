@@ -24,6 +24,7 @@ from sade_analysis_worker.mapping.files import FileCounts, read_folder
 from sade_analysis_worker.mapping.staging_logs import LogInputError
 from sade_analysis_worker.mapping.store import DEFAULT_SETTINGS, read_settings, save_results, start_run
 from sade_analysis_worker.mapping.priority import RULE_VERSION
+from sade_analysis_worker.mapping.priority_v4 import comparable_sort_usage
 from .conftest import without_priority
 from sade_common import db
 
@@ -142,6 +143,29 @@ def map_folder(conn, folder, *, logs="folder", count_calls=None):
 
 def runs(conn):
     return conn.execute("SELECT run_id, status, is_latest FROM result.run ORDER BY started_at").fetchall()
+
+
+def test_stricter_code_auth_publishes_auditable_management_gap(clean):
+    from sade_analysis_worker.mapping import MappingInputs, SpecUpload
+    from .test_priority import declaration, declared_api
+    from .test_rules import inventory, spec
+
+    run_id = "run-stricter-code"
+    api = declared_api("GET", [declaration("PreAuthorize", ["isAuthenticated()"])])
+    official = spec({"/items": {"get": {"security": [], "responses": {}}}})
+    result, flow = build_results(MappingInputs(run_id, settings_version=2, code_inventory=inventory(api),
+                                               spec_uploads=[SpecUpload("shop", official)]))
+    start_run(clean, run_id, {}, 2, None, priority_rule_version=RULE_VERSION)
+    save_results(clean, run_id, result, flow)
+    payload, = clean.execute("SELECT payload FROM result.inventory WHERE run_id = %s", (run_id,)).fetchone()
+    priority = payload["sade.priority"]
+    assert priority["grade"] == "P3" and priority["matched_rules"] == ["P3_MAINTENANCE"]
+    assert priority["signals"]["D"] is True and priority["signals"]["H"] is False
+    refs = next(r["evidence_ids"] for r in priority["reasons"] if r["code"] == "P3_MAINTENANCE")
+    linked = [e for e in priority["evidence"] if e["id"] in refs]
+    assert any(e["signal"] == "D" and e["value"] is True for e in linked)
+    assert {(e["source"], e["value"]) for e in linked if e["signal"] == "anonymous_allowed"} == {
+        ("spec", True), ("code", False)}
 
 
 def count(conn, table, run_id):
@@ -268,7 +292,11 @@ def _save_run(conn, run_id, edit):
     inventory, flow = build_results(replace(loaded.inputs, settings_version=2), loaded.count_calls_by_path)
     edit(inventory)
     for api in inventory["sade.apis"]:
-        api["sade.priority"]["reference"].update(calls=api["sade.usage"]["calls"], last_called_at=api["sade.usage"]["last_seen"])
+        priority, usage = api["sade.priority"], api["sade.usage"]
+        priority["reference"].update(calls=usage["calls"], last_called_at=usage["last_seen"])
+        sort = priority["assessment"]["sort"]
+        if sort["calls"] is not None or sort["last_called_at"] is not None:
+            sort["calls"], sort["last_called_at"] = comparable_sort_usage(loaded.log_window, usage["calls"], usage["last_seen"])
     start_run(conn, run_id, loaded.used, 2, loaded.log_window, priority_rule_version=RULE_VERSION)
     save_results(conn, run_id, inventory, flow)
     return inventory
@@ -322,7 +350,11 @@ def test_history_call_times_only_widen(clean):
                 api["sade.usage"] = {**api["sade.usage"], "first_seen": "2020-01-01T00:00:00Z",
                                      "last_seen": "2020-01-02T00:00:00Z"}
 
-    _save_run(conn, "run-older-calls", older_calls)
+    inventory = _save_run(conn, "run-older-calls", older_calls)
+    priority = next(api["sade.priority"] for api in inventory["sade.apis"] if api["sade.api_key"] == key)
+    assert priority["reference"]["last_called_at"] == "2020-01-02T00:00:00Z"
+    assert priority["assessment"]["sort"]["last_called_at"] is None
+    assert priority["assessment"]["sort"]["calls"] is None
     after = _history(conn)[key]
     assert after[2].year == 2020 and after[3] == before[3]  # an earlier first call is taken, an earlier last is not
 

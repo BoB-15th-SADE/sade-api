@@ -167,6 +167,15 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
     usage = payload.get("sade.usage") or {}
     code = payload.get("sade.code") or {}
     priority = read_priority(payload.get("sade.priority"))
+    assessment = priority.assessment
+    if assessment:
+        reasons = [
+            (f"V4_MATRIX ({assessment.impact} × {assessment.reachability} → {assessment.matrix_rank})"
+             if rule == "V4_MATRIX" else rule)
+            for rule in assessment.applied_rules
+        ]
+    else:
+        reasons = [reason.code for reason in priority.reasons]
     cells = [
         payload.get("http.request.method"),
         payload.get("sade.path_template"),
@@ -188,9 +197,9 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         JOIN.join(payload.get("sade.hosts") or []),
         code.get("handler"),
         _code_location(code),
-        priority.grade,
+        priority.grade or (DASH if priority.assessment else None),
         priority.status,
-        JOIN.join(reason.code for reason in priority.reasons),
+        JOIN.join(reasons),
         priority.rule_version,
     ]
     return cells

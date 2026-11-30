@@ -27,7 +27,7 @@ def test_inventory_merges_paths_and_statuses_into_one_api():
         "sade.api_key": "cart:GET:/cart/items/{}", "sade.service": "cart", "http.request.method": "GET",
         "sade.path_template": "/cart/items/{id}", "sade.kind": "http", "sade.calls": 4,
         "sade.status_counts": {"200": 3, "502": 1},
-        "sade.first_seen": "2026-10-30T01:35:09Z", "sade.last_seen": "2026-10-30T04:20:43Z",
+        "sade.first_seen": "2026-10-30T01:35:09Z", "sade.last_seen": "2026-10-30T04:20:43.500000Z",
         "sade.sensitive_labels": {}}]
 
 

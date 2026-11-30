@@ -145,8 +145,12 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         if service["sade.service"] in merged:
             service["sade.auto_aliases"] = merged[service["sade.service"]]
     from .priority import normalize_priority
+    from .priority_v4 import index_api_edges
+    api_edges = index_api_edges(inputs, names)
+    official_paths = {(e.group, e.path_key) for e in builder.entries.values() if e.spec}
     for api in inventory["sade.apis"]:
         entry = builder.entries[api["sade.api_key"]]
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
-        api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices)
+        api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
+            api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)
     return inventory, flow.build(inventory, ApiIndex(builder.entries.values(), inventory["sade.apis"]))
