@@ -3691,6 +3691,21 @@ export interface components {
        */
       module?: string;
     };
+    /**
+     * ScanConfigInput
+     * @description An external configuration repository (Spring Cloud Config git backend) read with the application.
+     */
+    ScanConfigInput: {
+      /** Path */
+      path?: string | null;
+      /**
+       * Ref
+       * @default main
+       */
+      ref?: string;
+      /** Repo */
+      repo: string;
+    };
     /** ScanDetailView */
     ScanDetailView: {
       /** Artifacts */
@@ -3714,6 +3729,7 @@ export interface components {
       build?: components["schemas"]["ScanBuildInput"] | null;
       /** Commit */
       commit?: string | null;
+      config?: components["schemas"]["ScanConfigInput"] | null;
       /** Profiles */
       profiles?: {
         [key: string]: string[];
