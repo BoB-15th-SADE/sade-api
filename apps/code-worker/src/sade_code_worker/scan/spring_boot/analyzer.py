@@ -17,7 +17,7 @@ from sade_code_worker.scan.spring_boot.application_context import (
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
 from sade_code_worker.scan.spring_boot.call_resolution import (
-    CompilerCall, overload_candidates, plugin_calls, spring_field_candidate,
+    CompilerCall, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
 from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
@@ -1314,8 +1314,13 @@ def _implementation(target: JavaClass, owner: JavaClass, current: JavaMethod, re
                     ) -> tuple[JavaClass | None, list[dict], str | None]:
     """The bean behind an interface-typed call: the injected field's @Qualifier / @Primary candidate, else the one
     unconditional implementation. Returns (class, evidence, issue code when not decided)."""
+    if target.dependency is not None:
+        reachable = {target.module}
+        application = None  # dependency classes are outside the source repository's module graph
     implementations = [candidate for candidate in classes.values()
                        if candidate.module in reachable
+                       and (target.dependency is None or any(
+                           name in {"Component", "Service", "Repository"} for name, _, _ in candidate.annotations))
                        and (application is None or application.scans(candidate) is not False)
                        and any(_resolve_class(classes, candidate, interface) is target for interface in candidate.interfaces)]
     chosen, evidence, requires_qualifier = None, [], False
@@ -1348,6 +1353,11 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
         target = _resolve_class(classes, owner, target_name) if target_name else None
     if target is None or target_method not in target.methods:
         return []
+    if target.dependency is not None and owner.dependency != target.dependency:
+        if binding is None or binding.owner is not target:
+            return []
+    if owner.dependency is not None and target.dependency != owner.dependency:
+        return []
     if target.kind == "interface_declaration":
         target, _, _ = _implementation(target, owner, current, receiver, classes, reachable, None)
         if target is None:
@@ -1356,7 +1366,8 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
             call, owner, current, target, target_method, classes)
     else:
         matches = [binding.method] if binding else overload_candidates(call, owner, current, target, target_method, classes)
-    return [(target, matches[0])] if len(matches) == 1 and matches[0].node.child_by_field_name("body") else []
+    return [(target, matches[0])] if (len(matches) == 1 and binary_method_available(target, matches[0], classes)
+                                      and matches[0].node.child_by_field_name("body")) else []
 
 
 def _sinks(edges: list[dict], nodes: dict[str, dict]) -> dict[tuple[str, int], dict]:
@@ -1395,13 +1406,16 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     extra = [(path, text, module, True) for path, text, module in generated]
     classes, parse_issues = _parse_classes(
         snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
+    project_classes = classes
+    applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
+    json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
+    from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
+    classes = {**project_classes, **pinned_library_classes(snapshot, build, ci_input, ci_attachments)}
     # call targets the javac plugin recorded in the customer's own compile (deploy/integrations/spring/compiler)
     compiler_calls, compiler_issues = plugin_calls(snapshot, classes, build, ci_input, ci_attachments or {})
     parse_issues = [*parse_issues, *generated_issues]
     if on_progress:
         on_progress(0.25)
-    applications, gradle_reachable = discover_applications(classes, snapshot.files)
-    json_modules = mvc_json_modules(snapshot.files, classes, gradle_reachable) if applications else set()
     constants = JavaSymbols(classes)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
@@ -1422,8 +1436,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     api_conditions: list[dict] = []
     covered_sites: set[tuple[str, int]] = set()
     controller_contexts: list[tuple[str, JavaClass, ApplicationContext | None, list[tuple] | None]] = []
-    prefix_rules = path_prefix_rules(classes, constants)
-    routes, route_problems = functional_routes(classes, constants)
+    prefix_rules = path_prefix_rules(project_classes, constants)
+    routes, route_problems = functional_routes(project_classes, constants)
     route_mappings: dict[tuple[str, str], list[tuple]] = {}
     route_sources: dict[int, dict] = {}
     for route in routes:
@@ -1438,7 +1452,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     graph = CallGraph()
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
-    library = LibraryEndpoints(snapshot.files, classes, config, lambda module: _service_name(module, config, compose))
+    library = LibraryEndpoints(snapshot.files, project_classes, config,
+                               lambda module: _service_name(module, config, compose))
     # every application's active profiles before anything reads its settings: a library controller's
     # @ConditionalOnProperty and spring.autoconfigure.exclude are judged with the same profiles as its APIs
     profile_cache: dict[str, ProfileContext] = {}
@@ -1450,6 +1465,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     library.profile_contexts = profile_cache
     activated: dict[tuple[str, str, str], dict] = {}
     for clazz in classes.values():
+        if clazz.dependency is not None:
+            continue
         fixed = route_mappings.get((clazz.file, clazz.qualified_name))
         if not fixed and not _controller_kinds(clazz, composed):
             continue
@@ -1605,6 +1622,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
+            if method_owner.language == "kotlin":
+                api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
                 api["code"]["registration"] = {"kind": "library-controller", **why}
             if api_owner.generated:
@@ -1780,10 +1799,19 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     target = binding.owner if binding else (
                         owner if receiver is None or receiver.type == "this"
                         else _resolve_class(classes, owner, target_name))
+                    if target is not None and target.dependency is not None and owner.dependency != target.dependency:
+                        if binding is None or binding.owner is not target:
+                            continue
+                    if owner.dependency is not None and target is not None and target.dependency != owner.dependency:
+                        continue
                     call_ref = owner.source_ref(call.start_point.row + 1,
                                                 binding.signature if binding else f"{target_name}.{target_method}")
                     matches = [binding.method] if binding else (
                         overload_candidates(call, owner, current, target, target_method, classes) if target else [])
+                    if target is not None and target.dependency is not None:
+                        matches = [method for method in matches if binary_method_available(target, method, classes)]
+                        if not matches:
+                            continue
                     mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
                     if mybatis_mapper:
                         covered_sites.add((owner.file, call.start_byte))
@@ -1847,7 +1875,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             target = chosen
                             matches = binding.overrides(target, classes) if binding else overload_candidates(
                                 call, owner, current, target, target_method, classes)
-                        if len(matches) == 1:
+                        if len(matches) == 1 and binary_method_available(target, matches[0], classes):
                             for item in _access(target, matches[0], composed):
                                 if item not in api["code"]["access"]:
                                     api["code"]["access"].append(item)
@@ -1880,9 +1908,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     # declaration as an outbound call, but leave entry_api absent and explain it.
     if on_progress:
         on_progress(0.8)
-    for class_index, clazz in enumerate(classes.values()):
+    for class_index, clazz in enumerate(project_classes.values()):
         if on_progress:
-            on_progress(0.8 + 0.15 * class_index / len(classes))
+            on_progress(0.8 + 0.15 * class_index / len(project_classes))
         for methods in clazz.methods.values():
             for method in methods:
                 body = method.node.child_by_field_name("body")

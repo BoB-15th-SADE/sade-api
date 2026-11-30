@@ -1003,9 +1003,10 @@
               "minLength": 1
             },
             "language": {
-              "description": "Source language of the handler. Absent on Java / Spring APIs (the original scanner); set by the Node.js scanner.",
+              "description": "Source language of the handler. Absent on Java / Spring APIs (the original scanner).",
               "enum": [
                 "java",
+                "kotlin",
                 "javascript",
                 "typescript"
               ]

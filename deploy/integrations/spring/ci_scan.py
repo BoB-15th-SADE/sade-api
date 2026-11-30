@@ -1,4 +1,4 @@
-"""Prepare javac's allowlist or write a pinned SADE scan request from approved CI inputs."""
+"""Prepare compiler allowlists or write a pinned SADE scan request from approved CI inputs."""
 
 import argparse
 from base64 import b64encode
@@ -55,7 +55,7 @@ def load_inputs(path):
     sources = conf["approved_sources"]
     require(isinstance(sources, dict) and sources, "Provide an explicit nonempty source allowlist")
     for file, provenance in sources.items():
-        require(repository_path(file) and source_path(file), "Invalid module-relative Java path")
+        require(repository_path(file) and source_path(file), "Invalid module-relative Java or Kotlin path")
         require(set(provenance) == {"source_sha256", "source_blob_hash"}
                 and digest(provenance["source_sha256"]) and digest(provenance["source_blob_hash"], (40, 64)),
                 "Each approved source needs a SHA-256 and Git blob hash")
@@ -94,7 +94,7 @@ def policy(conf, report):
     return "\n".join(rows) + "\n"
 
 
-def scan_request(conf, build, report, resolved_path):
+def scan_request(conf, build, report, resolved_path, kotlin_report=None):
     resolved = json.loads(resolved_path.read_text(encoding="utf-8"))
     require(isinstance(resolved, list) and all(gav(item) for item in resolved), "Expected a JSON array of resolved GAVs")
     resolved = set(resolved)
@@ -106,11 +106,17 @@ def scan_request(conf, build, report, resolved_path):
 
     prefix = "" if build["module"] == "." else build["module"] + "/"
     sources = {prefix + file: data for file, data in conf["approved_sources"].items()}
-    raw = None
-    if report.exists():
-        lines = read_bounded(report).decode("utf-8").splitlines()
-        require(lines and lines[0] == "sade-javac-symbols-v1", "Unsupported javac report")
-        # javac captures module-relative files. CodeScan anchors repository-relative files.
+    reports = []
+    for path, header, required in ((report, "sade-javac-symbols-v1", False),
+                                   (kotlin_report, "sade-kotlin-symbols-v1", True)):
+        if path is None:
+            continue
+        if not path.exists():
+            require(not required, "Requested Kotlin compiler report is missing")
+            continue
+        lines = read_bounded(path).decode("utf-8").splitlines()
+        require(lines and lines[0] == header, "Unsupported compiler report")
+        # Compiler reports use module-relative files; CodeScan uses repository-relative files.
         for i, line in enumerate(lines[1:], 1):
             fields = line.split("\t")
             if len(fields) > 1 and fields[0] in {"C", "F", "U"}:
@@ -118,6 +124,7 @@ def scan_request(conf, build, report, resolved_path):
                 lines[i] = "\t".join(fields)
         raw = ("\n".join(lines) + "\n").encode("utf-8")
         require(len(raw) <= MAX_ATTACHMENT_BYTES, "Scoped compiler report exceeds the per-file 4 MiB limit")
+        reports.append(raw)
 
     approved, dependencies, encoded_size = {}, [], 0
     for coord, entry in sorted(conf.get("approved_dependencies", {}).items()):
@@ -136,16 +143,29 @@ def scan_request(conf, build, report, resolved_path):
             dependency.update({f"{kind}_ref": ref, f"{kind}_sha256": actual})
         dependencies.append(dependency)
 
-    manifest, symbols = package_compiler_capture(
+    manifest, _ = package_compiler_capture(
         build=build, toolchain=toolchain, source_manifest_sha256=conf["source_manifest_sha256"],
-        approved_sources=sources, raw_report=raw, resolved_gavs=resolved, approved_dependencies=dependencies,
-        approved_attachments=approved, symbol_ref="ci-artifact:compiler-symbols:pending",
-    )
-    if symbols is not None:
-        attachment = next(item for item in manifest["payload"]["attachments"] if item["kind"] == "compiler_symbols")
+        approved_sources=sources, raw_report=None, resolved_gavs=resolved, approved_dependencies=dependencies,
+        approved_attachments=approved, symbol_ref="ci-artifact:compiler-symbols:pending")
+    coverages, captured_languages = [], set()
+    for raw in reports:
+        captured, symbols = package_compiler_capture(
+            build=build, toolchain=toolchain, source_manifest_sha256=conf["source_manifest_sha256"],
+            approved_sources=sources, raw_report=raw, resolved_gavs=resolved, approved_dependencies=dependencies,
+            approved_attachments=approved, symbol_ref="ci-artifact:compiler-symbols:pending")
+        if symbols is None:
+            continue
+        attachment = next(item for item in captured["payload"]["attachments"] if item["kind"] == "compiler_symbols")
         ref = "ci-artifact:compiler-symbols:" + attachment["sha256"]
         attachment["ref"] = ref
+        manifest["payload"]["attachments"].append(attachment)
         approved[ref] = symbols
+        coverages.append(captured["payload"]["coverage"])
+        captured_languages.add(attachment["language"])
+    if coverages:
+        expected_languages = {"kotlin" if file.endswith(".kt") else "java" for file in sources}
+        manifest["payload"]["coverage"] = ("complete" if all(c == "complete" for c in coverages)
+                                                    and expected_languages <= captured_languages else "partial")
     attachments = {}
     for item in manifest["payload"]["attachments"]:
         data = approved[item["ref"]]
@@ -165,6 +185,7 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--resolved-gavs", type=Path)
+    parser.add_argument("--kotlin-report", type=Path)
     args = parser.parse_args()
     try:
         conf, build = load_inputs(args.approval)
@@ -172,7 +193,7 @@ def main():
             value = policy(conf, args.report)
         else:
             require(args.resolved_gavs is not None, "--resolved-gavs is required for package")
-            body = scan_request(conf, build, args.report, args.resolved_gavs)
+            body = scan_request(conf, build, args.report, args.resolved_gavs, args.kotlin_report)
             value = json.dumps(body, ensure_ascii=True, separators=(",", ":")) + "\n"
         # Never overwrite an earlier policy, report, or request, or print its contents.
         with args.output.open("x", encoding="utf-8", newline="\n") as stream:
