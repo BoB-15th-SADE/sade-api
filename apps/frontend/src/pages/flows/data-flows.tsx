@@ -57,8 +57,11 @@ export function DataRail({ types, failed, value, onChange }: {
   const list = useMemo(() => (types ?? []).map(type => ({ type, count: linesOf(type).length }))
     .sort((a, b) => b.count - a.count || dataTypeName(a.type.label).localeCompare(dataTypeName(b.type.label))), [types]);
   return (
-    <nav aria-label={t('Sensitive data')} className="flex w-52 flex-none flex-col gap-0.5 overflow-y-auto border-r border-line bg-card p-2">
-      <span className="px-2.5 pt-1 pb-1.5 text-[12.5px] font-medium text-muted-foreground">{t('Sensitive data')}</span>
+    <nav aria-label={t('Sensitive data')} className="flex w-52 flex-none flex-col border-r border-line bg-card">
+      <h2 className="m-0 flex h-[49px] flex-none items-center gap-2 border-b border-line px-4 text-[14px] font-semibold text-foreground">
+        <Icon name="shield" className="size-4 text-muted-foreground" />{t('Sensitive data')}
+      </h2>
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
       {failed ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('Could not load')}</span>
         : !types ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('Loading…')}</span>
           : !list.length ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('No sensitive data detected')}</span>
@@ -70,6 +73,7 @@ export function DataRail({ types, failed, value, onChange }: {
                 <span className="tabular-nums">{count}</span>
               </button>
             ))}
+      </div>
     </nav>
   );
 }

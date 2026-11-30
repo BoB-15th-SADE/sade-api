@@ -167,8 +167,7 @@ describe('Flows page', () => {
     expect(flow).toBeInTheDocument();
     const canvas = (await waitFor(() => document.querySelector<HTMLElement>('[data-api-flow]')!))!;
     await waitFor(() => expect(within(canvas).getByText('/api/orders')).toBeInTheDocument());
-    expect(within(canvas).getAllByText('Clients')).toHaveLength(2);
-    for (const text of ['APIs', 'Destinations', '/payments', 'payments', 'pay.example-pg.com:443']) expect(within(canvas).getByText(text)).toBeInTheDocument();
+    for (const text of ['Clients', '/payments', 'payments', 'pay.example-pg.com:443']) expect(within(canvas).getByText(text)).toBeInTheDocument();
     fireEvent.click(within(canvas).getByText('/api/orders'));
     const detail = within(await screen.findByRole('complementary', { name: 'Details' }));
     expect(detail.getByText('Request body')).toBeInTheDocument();

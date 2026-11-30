@@ -16,13 +16,12 @@ import { askSadeAi } from '../assessments/ask';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-type Kind = 'clients' | 'api' | 'table' | 'external' | 'log' | 'more' | 'band';
+type Kind = 'clients' | 'api' | 'table' | 'external' | 'log' | 'more';
 interface FlowNodeData extends Record<string, unknown> {
   kind: Kind;
   title: string;
   method?: string;
   sub?: string;
-  width?: number;
   dim: boolean;
   picked: boolean;
 }
@@ -113,9 +112,17 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
   const shownKeys = new Set(shown.map(a => a.key));
   const shownCalls = calls.filter(c => shownKeys.has(c.caller) && shownKeys.has(c.callee) && c.caller !== c.callee);
 
-  // An API called by another sits one column right of its caller (two at most, so a cycle cannot grow it).
+  // An API called by another sits one column right of its caller, as many columns as the calls go. A cycle stops
+  // growing once the depth passes the number of APIs.
   const depth = new Map(shown.map(a => [a.key, 0]));
-  for (let i = 0; i < 2; i++) for (const c of shownCalls) depth.set(c.callee, Math.min(2, Math.max(depth.get(c.callee)!, depth.get(c.caller)! + 1)));
+  for (let i = 0; i < shown.length; i++) {
+    let moved = false;
+    for (const c of shownCalls) {
+      const next = Math.min(shown.length - 1, depth.get(c.caller)! + 1);
+      if (next > depth.get(c.callee)!) { depth.set(c.callee, next); moved = true; }
+    }
+    if (!moved) break;
+  }
   const apiCols = Math.max(0, ...depth.values()) + 1;
   const destCol = 1 + apiCols;
 
@@ -166,14 +173,6 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
     order.forEach((n, i) => { row.set(n.id, i); n.position = { x: n.position.x, y: i * ROW }; });
   }
 
-  const band = (id: string, title: string, from: number, to: number) => nodes.push({
-    id, type: 'flow', position: { x: from * COL - 16, y: -64 }, width: (to - from) * COL + NODE_W + 32, height: 28, selectable: false, focusable: false,
-    data: { kind: 'band', title, width: (to - from) * COL + NODE_W + 32, dim: false, picked: false },
-  });
-  band('band:clients', 'Clients', 0, 0);
-  band('band:apis', 'APIs', 1, apiCols);
-  if (ends.size) band('band:ends', 'Destinations', destCol, destCol);
-
   const edges: Edge[] = [...lines.entries()].map(([id, l]) => {
     const tone = l.evidence.size ? `var(--sade-flow-${strongest(l.evidence)})` : 'var(--color-line)';
     const arrow = { type: MarkerType.ArrowClosed, width: 14, height: 14, color: tone };
@@ -183,12 +182,9 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
   return { nodes, edges };
 }
 
-const ICON: Record<Exclude<Kind, 'api' | 'more' | 'band'>, IconName> = { clients: 'user', table: 'database', external: 'globe', log: 'flag' };
+const ICON: Record<Exclude<Kind, 'api' | 'more'>, IconName> = { clients: 'user', table: 'database', external: 'globe', log: 'flag' };
 
 function FlowNodeView({ data }: NodeProps<FlowNode>) {
-  if (data.kind === 'band') {
-    return <div className="flex h-7 items-center justify-center rounded-md bg-sunk text-[12.5px] font-medium text-muted-foreground" style={{ width: data.width }}>{data.title}</div>;
-  }
   return (
     <div className={cn('flex flex-col items-center text-center transition-opacity', data.dim && 'opacity-25')} style={{ width: NODE_W }}>
       <div className={cn('relative flex h-10 min-w-10 items-center justify-center rounded-lg border bg-card px-2', data.kind === 'more' && 'border-dashed',
@@ -332,7 +328,7 @@ function Canvas({ type, runId }: { type: DataFlowType; runId: string }) {
       void flow.fitView({ nodes: [...lit].map(id => ({ id })), padding: 0.15, minZoom: READABLE, maxZoom: 1, duration: 250 })));
     return () => cancelAnimationFrame(frame);
   }, [lit, flow]);
-  const nodes = useMemo(() => laid.nodes.map(n => (n.data.kind === 'band' ? n : { ...n, data: { ...n.data, dim: !!lit && !lit.has(n.id), picked: n.id === picked } })), [laid, lit, picked]);
+  const nodes = useMemo(() => laid.nodes.map(n => ({ ...n, data: { ...n.data, dim: !!lit && !lit.has(n.id), picked: n.id === picked } })), [laid, lit, picked]);
   const edges = useMemo(() => laid.edges.map(e => {
     const on = lit && lit.has(e.source) && lit.has(e.target);
     return { ...e, style: { ...e.style, opacity: lit && !on ? 0.12 : 1, strokeWidth: on ? 2 : 1.4 } };
@@ -342,7 +338,7 @@ function Canvas({ type, runId }: { type: DataFlowType; runId: string }) {
     <div className="flex h-full min-h-0">
       <div ref={box} className="relative min-w-0 flex-1" data-api-flow={type.label}>
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} nodesDraggable={false} nodesConnectable={false} proOptions={{ hideAttribution: true }}
-          onNodeClick={(_, n) => { if (n.data.kind === 'band') return; if (n.id === 'more') setShowAll(true); else setPicked(p => (p === n.id ? null : n.id)); }}
+          onNodeClick={(_, n) => { if (n.id === 'more') setShowAll(true); else setPicked(p => (p === n.id ? null : n.id)); }}
           onPaneClick={() => setPicked(null)} minZoom={0.2} maxZoom={2}>
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} color="var(--color-canvas-dot)" />
         </ReactFlow>
