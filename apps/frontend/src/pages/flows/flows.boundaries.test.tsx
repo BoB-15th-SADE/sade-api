@@ -3,8 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw/http';
 import { encodeApiRef } from '../../api/client';
-import { FLOW_GRAPH, ORDER } from '../../mocks/flow';
-import { mockState } from '../../mocks/handlers';
+import { FLOW_GRAPH } from '../../mocks/flow';
 import { Providers, renderApp, testQueryClient } from '../../test/render';
 import { server } from '../../test/setup';
 import { EdgePanel } from './panel';
@@ -27,17 +26,6 @@ describe('Flow selection and metadata boundaries', () => {
       expect(cards.length).toBeGreaterThan(0);
       expect(cards.every(el => !el.classList.contains('opacity-25'))).toBe(true);
     });
-  });
-
-  it('keeps graph context when whole-run bypass APIs have no matching service in view', async () => {
-    mockState.flow = { ...FLOW_GRAPH, nodes: FLOW_GRAPH.nodes.map(n => ({ ...n, bypass: false })) };
-    renderApp('/flows');
-    const bypass = await screen.findByRole('button', { name: /^Gateway Bypass APIs/ });
-    await waitFor(() => expect(bypass.querySelector('[data-count-of]')!.textContent).not.toBe('—'));
-    expect(bypass).toBeDisabled();
-    fireEvent.click(bypass);
-    await waitFor(() => expect(document.querySelector(`[data-node="${ORDER}"]`)).toBeTruthy());
-    expect([...document.querySelectorAll('[data-node]')].every(el => !el.classList.contains('opacity-25'))).toBe(true);
   });
 
   it('renders hostile service, field and API text as text and keeps API navigation internal', () => {

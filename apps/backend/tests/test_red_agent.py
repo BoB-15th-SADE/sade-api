@@ -3,10 +3,10 @@
 import pytest
 
 from sade_backend import api_ref
-from sade_backend.dev.fake_results import fake_apis, fake_flow
+from sade_backend.dev.fake_results import fake_apis
 from sade_backend.models import ApiDetail
 from sade_backend.problems import ProblemException
-from sade_backend.services import ai_providers, flow as flows, red_agent
+from sade_backend.services import ai_providers, red_agent
 
 HISTORY = {"first_found_at": None, "last_found_at": None, "first_called_at": None, "last_called_at": None,
            "last_call": "not_called"}
@@ -73,30 +73,6 @@ def test_the_resource_of_an_api_drops_parameters_and_common_prefixes():
     assert red_agent._resource("/api/admin/tenants/{uid}/admins") == "tenants/admins"
     assert red_agent._resource("/api/v2/inquiries") == "inquiries"
     assert red_agent._resource("/uploads/news/{name}") == "uploads/news"
-
-
-def test_review_keeps_findings_that_point_at_the_type_rows(model):
-    def answer(payload):
-        n = len(payload["places"])
-        return {"findings": [
-            {"headline": "카드번호 원문 전달", "risk": "결제 서비스로 원문이 넘어감", "fix": "토큰화", "places": [0, n + 5]},
-            {"headline": "없는 곳", "risk": "x", "fix": "x", "places": [n + 1]},
-        ]}
-
-    sent = model(answer)
-    result = red_agent.review(None, flows.Graph.from_payload(fake_flow()), _apis(), "card_number")
-
-    assert sent["payload"]["data_type"] == "card_number"
-    assert {"index", "kind", "evidence", "service", "api", "field", "direction", "target", "api_tables", "api_outside",
-            "code"} == set(sent["payload"]["places"][0])
-    assert [(f.title, f.places) for f in result.findings] == [("카드번호 원문 전달", [0])]
-
-
-def test_review_of_a_type_not_in_the_run_is_404(model):
-    model(lambda payload: {"findings": []})
-    with pytest.raises(ProblemException) as err:
-        red_agent.review(None, flows.Graph.from_payload(fake_flow()), _apis(), "passport")
-    assert err.value.status_code == 404
 
 
 def test_a_provider_error_becomes_a_problem(monkeypatch):

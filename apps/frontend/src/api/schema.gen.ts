@@ -128,6 +128,13 @@ export interface paths {
     /** Provider Delete */
     delete: operations["provider_delete_api_v1_ai_providers__provider__delete"];
   };
+  "/api/v1/ai/providers/{provider}/models": {
+    /**
+     * Provider Models
+     * @description Models the credential can use, from the provider. Typed credentials are used for this call only, not saved.
+     */
+    post: operations["provider_models_api_v1_ai_providers__provider__models_post"];
+  };
   "/api/v1/ai/providers/{provider}/test": {
     /** Provider Test */
     post: operations["provider_test_api_v1_ai_providers__provider__test_post"];
@@ -374,13 +381,6 @@ export interface paths {
      * @description Fields no Data Types rule marked that the model reads as a sensitive type. Nothing is saved.
      */
     post: operations["missed_fields_api_v1_red_agent_missed_fields_post"];
-  };
-  "/api/v1/red-agent/review": {
-    /**
-     * Review
-     * @description Risks and fixes for one data type's flow, read from the places the rules found. Nothing is saved.
-     */
-    post: operations["review_api_v1_red_agent_review_post"];
   };
   "/api/v1/rules/sensitive": {
     /**
@@ -1808,6 +1808,8 @@ export interface components {
       node_ids: string[];
       /** Outside */
       outside: string[];
+      /** Part */
+      part: ("path" | "query" | "header" | "cookie" | "body") | null;
       /** Path */
       path: string | null;
       /** Service */
@@ -1817,12 +1819,18 @@ export interface components {
       /** Target */
       target: string | null;
     };
-    /** DataFlowTable */
+    /**
+     * DataFlowTable
+     * @description A table an API touches. operations: the calls the code makes on it, by common name (select, insert, update,
+     * upsert, delete); a call whose name says neither keeps the code's read or write. calls: the names as written.
+     */
     DataFlowTable: {
+      /** Calls */
+      calls: string[];
       /** Name */
       name: string;
-      /** Operation */
-      operation: ("read" | "write" | "read_write") | null;
+      /** Operations */
+      operations: ("select" | "insert" | "update" | "upsert" | "delete" | "read" | "write")[];
     };
     /**
      * DataFlowType
@@ -2799,6 +2807,33 @@ export interface components {
       /** Truncated */
       truncated: boolean;
     };
+    /** ModelOption */
+    ModelOption: {
+      /** Allowed */
+      allowed: boolean;
+      /** Id */
+      id: string;
+    };
+    /**
+     * ModelsInput
+     * @description Credentials to list models with before saving them; empty fields use the saved connection.
+     */
+    ModelsInput: {
+      /** Access Key Id */
+      access_key_id?: string | null;
+      /** Api Key */
+      api_key?: string | null;
+      /** Auth Method */
+      auth_method?: ("aws_keys" | "api_key") | null;
+      /** Base Url */
+      base_url?: string | null;
+      /** Region */
+      region?: string | null;
+      /** Secret Access Key */
+      secret_access_key?: string | null;
+      /** Session Token */
+      session_token?: string | null;
+    };
     /**
      * OpenApiDocumentView
      * @description Unmodified standard OpenAPI document, including customer extensions.
@@ -3329,6 +3364,13 @@ export interface components {
       /** Session Token */
       session_token?: string | null;
     };
+    /** ProviderModels */
+    ProviderModels: {
+      /** Free Only */
+      free_only: boolean;
+      /** Models */
+      models: components["schemas"]["ModelOption"][];
+    };
     /** ReachApi */
     ReachApi: {
       /** Api Ref */
@@ -3457,33 +3499,6 @@ export interface components {
       state: "exact" | "neutral" | "unresolved";
       /** Value */
       value?: string | null;
-    };
-    /** Review */
-    Review: {
-      /** Findings */
-      findings: components["schemas"]["ReviewFinding"][];
-      /** Label */
-      label: string;
-      /** Model */
-      model: string;
-      /** Provider */
-      provider: string;
-    };
-    /** ReviewFinding */
-    ReviewFinding: {
-      /** Fix */
-      fix: string;
-      /** Places */
-      places: number[];
-      /** Risk */
-      risk: string;
-      /** Title */
-      title: string;
-    };
-    /** ReviewInput */
-    ReviewInput: {
-      /** Label */
-      label: string;
     };
     /** ReviewView */
     ReviewView: {
@@ -5106,6 +5121,65 @@ export interface operations {
       };
     };
   };
+  /**
+   * Provider Models
+   * @description Models the credential can use, from the provider. Typed credentials are used for this call only, not saved.
+   */
+  provider_models_api_v1_ai_providers__provider__models_post: {
+    parameters: {
+      path: {
+        provider: "gemini" | "openai" | "bedrock" | "openai_compatible";
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ModelsInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ProviderModels"];
+        };
+      };
+      /** @description Bad Request */
+      400: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Unprocessable Content */
+      422: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Too Many Requests */
+      429: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
   /** Provider Test */
   provider_test_api_v1_ai_providers__provider__test_post: {
     parameters: {
@@ -6431,66 +6505,6 @@ export interface operations {
       200: {
         content: {
           "application/json": components["schemas"]["MissedFields"];
-        };
-      };
-      /** @description Not Found */
-      404: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Conflict */
-      409: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Unprocessable Content */
-      422: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Too Many Requests */
-      429: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-      /** @description Service Unavailable */
-      503: {
-        content: {
-          "application/json": components["schemas"]["Problem"];
-          "application/problem+json": unknown;
-        };
-      };
-    };
-  };
-  /**
-   * Review
-   * @description Risks and fixes for one data type's flow, read from the places the rules found. Nothing is saved.
-   */
-  review_api_v1_red_agent_review_post: {
-    parameters: {
-      query?: {
-        /** @description Result run to read. Default: latest completed run */
-        run_id?: string | null;
-      };
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["ReviewInput"];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      200: {
-        content: {
-          "application/json": components["schemas"]["Review"];
         };
       };
       /** @description Not Found */

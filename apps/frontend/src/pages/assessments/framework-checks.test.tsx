@@ -344,6 +344,25 @@ it('saves other model IDs of a provider from AI settings', async () => {
   await waitFor(() => expect(saved).toMatchObject({ model: 'gemini-3.5-flash-lite', extra_models: ['gemini-3.5-pro', 'gemini-3.5-flash'] }));
 }, 20_000);
 
+it('lists the models the saved key can use, so a model is picked instead of typed', async () => {
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.post('/api/v1/ai/providers/gemini/models', () => HttpResponse.json({ free_only: true, models: [
+      { id: 'gemini-3.5-flash-lite', allowed: true }, { id: 'gemini-3.8-flash', allowed: false }, { id: 'gemma-4', allowed: true }] })),
+    http.put('/api/v1/ai/providers/gemini', async ({ request }) => {
+      saved = await request.json() as Record<string, unknown>;
+      return HttpResponse.json({ ...MOCK_AI_CONFIG.providers[0], extra_models: saved.extra_models });
+    }),
+  );
+  renderApp('/ai-configuration', { lang: 'en' });
+  const model = await screen.findByRole('combobox', { name: 'Model' }, { timeout: 10_000 });
+  // A model free-only mode would block is listed but cannot be picked.
+  expect(within(model).getByRole('option', { name: 'gemini-3.8-flash (free-only mode)' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'gemma-4' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save provider' }));
+  await waitFor(() => expect(saved).toMatchObject({ model: 'gemini-3.5-flash-lite', extra_models: ['gemma-4'] }));
+}, 20_000);
+
 it('opens the chat as it was after a page reload: open, and the last conversation of this run', async () => {
   const store = new Map<string, string>([['sade-chat-state', JSON.stringify({ open: true, collapsed: false, chatId: 'chat-' + '7'.padStart(32, '0'), runId: 'run-20261106-0900' })]]);
   vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });

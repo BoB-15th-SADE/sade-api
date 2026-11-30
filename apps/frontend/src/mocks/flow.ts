@@ -145,14 +145,14 @@ export function flowLayers(nodes: FlowNode[], edges: FlowEdge[]): Record<SourceN
 // /flow/data-flows for FLOW_GRAPH: card numbers come in at order-service (which also writes the orders table), go to
 // payment-service and the PG, and code traces them into the payments table. Email is received by user-service only.
 const place = (row: Partial<DataFlowRow> & Pick<DataFlowRow, 'kind' | 'service' | 'node_ids' | 'edge_ids'>): DataFlowRow => ({
-  evidence: ['code'], method: null, path: null, api_ref: null, field: null, direction: null, target: null, tables: [], outside: [],
+  evidence: ['code'], method: null, path: null, api_ref: null, field: null, part: null, direction: null, target: null, tables: [], outside: [],
   file: null, line: null, ...row,
 });
 const edgeId = (source: string, target: string, kind: FlowEdgeKind) => `${source}->${target}#${kind}`;
 export const DATA_FLOWS: DataFlowType[] = [
   { label: 'card_number', category: 'financial', rows: [
-    place({ kind: 'collect', service: 'order-service', method: 'POST', path: '/api/orders', field: 'cardNumber', direction: 'request',
-      tables: [{ name: 'orders', operation: 'write' }], file: 'order/OrderController.java', line: 23,
+    place({ kind: 'collect', service: 'order-service', method: 'POST', path: '/api/orders', field: 'cardNumber', part: 'body', direction: 'request', api_ref: 'ref-orders',
+      tables: [{ name: 'orders', operations: ['insert'], calls: ['insert'] }], file: 'order/OrderController.java', line: 23,
       node_ids: [GATEWAY, ORDER], edge_ids: [edgeId(GATEWAY, ORDER, 'route')] }),
     place({ kind: 'collect', service: 'payment-service', method: 'POST', path: '/payments', field: 'cardNumber', direction: 'request',
       outside: ['pay.example-pg.com:443'], node_ids: [PAYMENT], edge_ids: [] }),

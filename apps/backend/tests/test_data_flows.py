@@ -71,8 +71,8 @@ def test_a_table_is_a_store_only_when_code_traces_the_value_into_it():
     # The password is received too, but no trace reaches a table: no store row, only the API's own tables.
     assert _rows(result, "password", "store") == []
     received = [r for r in _rows(result, "password", "collect") if r.path == "/api/users"]
-    assert [[(t.name, t.operation) for t in r.tables] for r in received] == [
-        [("audit_log", "write"), ("session", "read"), ("users", "write")]]
+    assert [[(t.name, t.operations) for t in r.tables] for r in received] == [
+        [("audit_log", ["write"]), ("session", ["read"]), ("users", ["write"])]]
     logged = _rows(result, "email", "log")
     assert [(r.field, r.target, r.file) for r in logged] == [("email", "log.info", "UserService.java")]
 
@@ -92,6 +92,19 @@ def test_a_traced_call_to_no_known_service_is_shared_outside():
 
     # The call to order-service is a known service, not outside.
     assert [(r.target, r.line, r.evidence) for r in outside] == [("POST /v1/refunds", 61, ["code"])]
+
+
+def test_database_calls_read_as_common_operations():
+    cases = {
+        ("select", "read"): "select", ("selectDistinct", "read"): "select", ("findById", "read"): "select",
+        ("existsByEmail", "read"): "select", ("get", "read"): "select", ("ttl", "read"): "select",
+        ("insert", "write"): "insert", ("create", "write"): "insert",
+        ("update", "write"): "update", ("incrby", "write"): "update", ("expire", "write"): "update", ("set", "write"): "update",
+        ("save", "write"): "upsert", ("saveAll", "write"): "upsert", ("findOneAndUpdate", "write"): "upsert",
+        ("delete", "write"): "delete", ("deleteById", "write"): "delete", ("del", "write"): "delete",
+        ("execute", "read"): "read", ("then", "write"): "write", (None, "read_write"): "write", (None, None): None,
+    }
+    assert {k: data_flows.operation(*k) for k in cases} == cases
 
 
 def test_an_empty_run_has_no_types():

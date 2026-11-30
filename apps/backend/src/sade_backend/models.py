@@ -1196,9 +1196,16 @@ class TableReachResponse(Model):
 DataFlowKind = Literal["collect", "respond", "transfer", "store", "external", "log"]
 
 
+DbOperation = Literal["select", "insert", "update", "upsert", "delete", "read", "write"]
+
+
 class DataFlowTable(Model):
+    """A table an API touches. operations: the calls the code makes on it, by common name (select, insert, update,
+    upsert, delete); a call whose name says neither keeps the code's read or write. calls: the names as written."""
+
     name: str
-    operation: Literal["read", "write", "read_write"] | None
+    operations: list[DbOperation]
+    calls: list[str]
 
 
 class DataFlowRow(Model):
@@ -1214,6 +1221,7 @@ class DataFlowRow(Model):
     path: str | None
     api_ref: str | None
     field: str | None
+    part: Literal["body", "header", "query", "path", "cookie"] | None  # where the field sits, for request and response rows
     direction: Literal["request", "response"] | None
     target: str | None
     tables: list[DataFlowTable]

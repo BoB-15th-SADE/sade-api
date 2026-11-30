@@ -109,6 +109,29 @@ def delete_provider(conn, provider: str) -> dict:
 class Ping(m.StrictModel):
     ok: bool
 
+def list_provider_models(conn, provider: str, body: m.ModelsInput) -> dict:
+    """The provider's own model list for the typed credential, or the saved one when nothing is typed."""
+    saved = provider_row(conn, provider)
+    typed = {k: v.get_secret_value() for k, v in body if isinstance(v, m.SecretStr) and v.get_secret_value().strip()}
+    secret = typed or credentials(saved)
+    region = body.region or saved['region']
+    base_url = body.base_url if body.base_url is not None else saved['base_url']
+    auth_method = body.auth_method or saved['auth_method']
+    try:
+        ids = providers.list_models(provider, secret, region, base_url, auth_method)
+    except providers.ProviderError as exc:
+        status = {'quota_exceeded': 429, 'authentication_failed': 400, 'missing_credentials': 409,
+                  'invalid_request': 422}.get(exc.code, 503)
+        raise ProblemException(status, providers.ERRORS[exc.code]) from None
+    free = providers.free_only()
+    def allowed(model: str) -> bool:
+        try:
+            providers.enforce_cost(provider, model, base_url)
+            return True
+        except providers.ProviderError:
+            return False
+    return {'models': [{'id': x, 'allowed': allowed(x)} for x in ids], 'free_only': free}
+
 def test_provider(provider: str) -> dict:
     with db.connection() as conn: row=provider_row(conn,provider)
     secret=credentials(row)

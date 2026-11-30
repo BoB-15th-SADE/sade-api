@@ -45,7 +45,7 @@ export type DataFlowType = Schemas['DataFlowType'];
 export type DataFlowRow = Schemas['DataFlowRow'];
 export type MissedFields = Schemas['MissedFields'];
 export type MissedField = Schemas['MissedField'];
-export type RedAgentReview = Schemas['Review'];
+export type DataFlowTable = Schemas['DataFlowTable'];
 export type Problem = Schemas['Problem'];
 
 // ---------- parts ----------

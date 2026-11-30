@@ -130,18 +130,66 @@ def generate(provider: str, model: str, credential: dict, region: str, system: s
     except ProviderError:
         raise
     except Exception as exc:
-        from pydantic import ValidationError
-        status = getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
-        if isinstance(exc, (ValidationError,json.JSONDecodeError)):
-            code='invalid_output'
-        elif status==429 or 'throttl' in type(exc).__name__.lower():
-            code='quota_exceeded'
-        elif status in (401,403):
-            code='authentication_failed'
-        elif status in (400,404):
-            code='invalid_request'
-        elif status in (500,502,503,504):
-            code='provider_busy'
+        raise ProviderError(_error_code(exc)) from None
+
+
+def _error_code(exc: Exception) -> str:
+    from pydantic import ValidationError
+    status = getattr(exc, 'status_code', None) or getattr(exc, 'code', None)
+    if isinstance(exc, (ValidationError,json.JSONDecodeError)):
+        code='invalid_output'
+    elif status==429 or 'throttl' in type(exc).__name__.lower():
+        code='quota_exceeded'
+    elif status in (401,403):
+        code='authentication_failed'
+    elif status in (400,404):
+        code='invalid_request'
+    elif status in (500,502,503,504):
+        code='provider_busy'
+    else:
+        code='provider_unavailable'
+    return code
+
+
+MAX_MODELS = 300
+
+
+def list_models(provider: str, credential: dict, region: str = 'us-east-1', base_url: str = '',
+                auth_method: str = 'aws_keys') -> list[str]:
+    """Model IDs the credential can use for text generation, from the provider's own model list."""
+    if not credential and provider != 'openai_compatible':
+        raise ProviderError('missing_credentials')
+    try:
+        if provider == 'gemini':
+            from google import genai
+            with genai.Client(api_key=credential['api_key'], http_options={'timeout': 30000}) as client:
+                ids = [m.name.removeprefix('models/') for m in client.models.list()
+                       if m.name and 'generateContent' in (m.supported_actions or [])]
+        elif provider in ('openai', 'openai_compatible'):
+            from openai import OpenAI
+            if provider == 'openai_compatible' and not base_url:
+                raise ProviderError('invalid_request')
+            with OpenAI(api_key=credential.get('api_key') or 'not-needed', timeout=30, max_retries=0,
+                        base_url=base_url if provider == 'openai_compatible' else 'https://api.openai.com/v1') as client:
+                ids = [m.id for m in client.models.list()]
+        elif provider == 'bedrock':
+            import boto3
+            from botocore.config import Config
+            if auth_method != 'aws_keys':
+                raise ProviderError('invalid_request')  # listing needs the control-plane API: access keys only
+            client = boto3.client('bedrock', region_name=region, aws_access_key_id=credential['access_key_id'],
+                                  aws_secret_access_key=credential['secret_access_key'],
+                                  aws_session_token=credential.get('session_token'),
+                                  config=Config(connect_timeout=10, read_timeout=30, retries={'max_attempts': 0}))
+            try:
+                summaries = client.list_foundation_models(byOutputModality='TEXT')['modelSummaries']
+            finally:
+                client.close()
+            ids = [x['modelId'] for x in summaries if 'ON_DEMAND' in (x.get('inferenceTypesSupported') or [])]
         else:
-            code='provider_unavailable'
-        raise ProviderError(code) from None
+            raise ProviderError('invalid_request')
+    except ProviderError:
+        raise
+    except Exception as exc:
+        raise ProviderError(_error_code(exc)) from None
+    return sorted(dict.fromkeys(ids))[:MAX_MODELS]

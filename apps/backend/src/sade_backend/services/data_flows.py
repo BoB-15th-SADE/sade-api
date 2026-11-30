@@ -25,6 +25,28 @@ TYPE_ORDER = list(dict.fromkeys(OLD_NAMES.get(k, k) for k in LABELS))
 CATEGORY = {type_id: category for type_id, _, category, _, _ in TYPE_DEFS}
 
 
+# Call names of SQL builders, ORMs, document and key-value stores, by the common operation they perform. A name is
+# matched by its leading verb (findById -> find, deleteAll -> delete); one no verb matches keeps the code's read/write.
+OPERATION_VERBS = {
+    "select": ("select", "find", "get", "query", "scan", "count", "exists", "aggregate", "search", "fetch", "load",
+               "read", "list", "ttl", "hget", "hgetall", "mget", "smembers", "zrange", "lrange"),
+    "insert": ("insert", "create", "add", "put", "persist", "push", "lpush", "rpush", "sadd", "zadd", "append"),
+    "update": ("update", "set", "patch", "modify", "incr", "decr", "increment", "decrement", "expire", "hset", "hincrby"),
+    "upsert": ("save", "merge", "upsert", "replace", "findoneandupdate", "findandmodify"),
+    "delete": ("delete", "del", "remove", "destroy", "truncate", "unset", "drop", "hdel", "srem", "zrem", "pop"),
+}
+_VERB_ORDER = sorted(((verb, op) for op, verbs in OPERATION_VERBS.items() for verb in verbs), key=lambda x: -len(x[0]))
+
+
+def operation(call: str | None, fallback: str | None) -> str | None:
+    """The common operation of one database call; `fallback` is the code's read, write or read_write."""
+    name = (call or "").lower()
+    for verb, op in _VERB_ORDER:
+        if name.startswith(verb):
+            return op
+    return {"read": "read", "write": "write", "read_write": "write"}.get(fallback or "")
+
+
 def _label(name: str) -> str:
     name = str(name).lower()
     return OLD_NAMES.get(name, name)
@@ -74,29 +96,34 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
     for api in apis:
         code = api.code
         ops: dict[str, set[str]] = defaultdict(set)
+        calls: dict[str, set[str]] = defaultdict(set)
         for d in (code.db_access if code else []):
+            call = d.repository_call.method_name if d.repository_call else None
+            op = operation(call, d.operation)
             for t in d.tables or []:
-                if t.name and d.operation:
-                    ops[t.name].update(("read", "write") if d.operation == "read_write" else (d.operation,))
-        tables = [DataFlowTable(name=name, operation="read_write" if len(o) == 2 else next(iter(o)))
-                  for name, o in sorted(ops.items())]
+                if t.name:
+                    ops[t.name].update([op] if op else [])
+                    calls[t.name].update([call] if call else [])
+        order = list(OPERATION_VERBS) + ["read", "write"]
+        tables = [DataFlowTable(name=name, operations=sorted(ops[name], key=order.index), calls=sorted(calls[name]))
+                  for name in sorted(ops)]
         node_ids, edge_ids = api_lights(api)
         base = {"service": api.service, "method": api.method, "path": api.path_template, "api_ref": api.api_ref,
                 "file": code.file if code else None, "line": code.line if code else None,
-                "node_ids": node_ids, "edge_ids": edge_ids, "target": None, "tables": [], "outside": []}
+                "node_ids": node_ids, "edge_ids": edge_ids, "target": None, "part": None, "tables": [], "outside": []}
         for f in api.fields:
             evidence = [name for name in ("code", "spec", "log") if getattr(f.sensitive_from, name)]
             for lb in f.sensitive.labels:
                 add(lb, kind="collect" if f.direction == "request" else "respond", evidence=evidence or ["code"],
                     field=".".join(f.field_path) or f.name, direction=f.direction,
-                    **{**base, "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
+                    **{**base, "part": f.part, "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
         for trace in (code.privacy_taint.findings if code and code.privacy_taint else []):
             sink = trace.sink
             for lb in map(_label, trace.source.types):
                 traced = {**base, "evidence": ["code"], "field": trace.source.field, "direction": None,
                           "file": sink.file, "line": sink.line}
                 if sink.kind == "database":
-                    stored_in = {sink.table} if sink.table else {t.name for t in tables if t.operation != "read"}
+                    stored_in = {sink.table} if sink.table else {t.name for t in tables if set(t.operations) - {"select", "read"}}
                     lit_nodes, lit_edges = db_lights(api, stored_in)
                     add(lb, kind="store", **{**traced, "target": ", ".join(sorted(stored_in)) or None,
                                              "node_ids": lit_nodes, "edge_ids": lit_edges})
@@ -119,7 +146,7 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
             caller = by_key.get(call.get("from_api") or "")
             method, path = _split(call.get("from_api"))
             base = {"service": service_name(e["source"]), "method": method, "path": path,
-                    "api_ref": caller.api_ref if caller else None, "field": None, "tables": [], "outside": [],
+                    "api_ref": caller.api_ref if caller else None, "field": None, "part": None, "tables": [], "outside": [],
                     "file": caller.code.file if caller and caller.code else None,
                     "line": caller.code.line if caller and caller.code else None,
                     "node_ids": [e["source"], e["target"]], "edge_ids": [e["id"]], "evidence": evidence or ["code"]}

@@ -3861,6 +3861,24 @@
             "title": "Outside",
             "type": "array"
           },
+          "part": {
+            "anyOf": [
+              {
+                "enum": [
+                  "path",
+                  "query",
+                  "header",
+                  "cookie",
+                  "body"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          },
           "path": {
             "anyOf": [
               {
@@ -3903,6 +3921,7 @@
           "path",
           "api_ref",
           "field",
+          "part",
           "direction",
           "target",
           "tables",
@@ -3916,31 +3935,40 @@
         "type": "object"
       },
       "DataFlowTable": {
+        "description": "A table an API touches. operations: the calls the code makes on it, by common name (select, insert, update,\nupsert, delete); a call whose name says neither keeps the code's read or write. calls: the names as written.",
         "properties": {
+          "calls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
-          "operation": {
-            "anyOf": [
-              {
-                "enum": [
-                  "read",
-                  "write",
-                  "read_write"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Operation"
+          "operations": {
+            "items": {
+              "enum": [
+                "select",
+                "insert",
+                "update",
+                "upsert",
+                "delete",
+                "read",
+                "write"
+              ],
+              "type": "string"
+            },
+            "title": "Operations",
+            "type": "array"
           }
         },
         "required": [
           "name",
-          "operation"
+          "operations",
+          "calls"
         ],
         "title": "DataFlowTable",
         "type": "object"
@@ -6894,6 +6922,123 @@
         "title": "MissedFields",
         "type": "object"
       },
+      "ModelOption": {
+        "properties": {
+          "allowed": {
+            "title": "Allowed",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "allowed"
+        ],
+        "title": "ModelOption",
+        "type": "object"
+      },
+      "ModelsInput": {
+        "additionalProperties": false,
+        "description": "Credentials to list models with before saving them; empty fields use the saved connection.",
+        "properties": {
+          "access_key_id": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Key Id"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "enum": [
+                  "aws_keys",
+                  "api_key"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z]{2}(?:-gov)?-[a-z]+-[0-9]$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          },
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
+          },
+          "session_token": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
+          }
+        },
+        "title": "ModelsInput",
+        "type": "object"
+      },
       "OpenApiDocumentView": {
         "additionalProperties": true,
         "description": "Unmodified standard OpenAPI document, including customer extensions.",
@@ -8709,6 +8854,27 @@
         "title": "ProviderInput",
         "type": "object"
       },
+      "ProviderModels": {
+        "properties": {
+          "free_only": {
+            "title": "Free Only",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "free_only"
+        ],
+        "title": "ProviderModels",
+        "type": "object"
+      },
       "ReachApi": {
         "properties": {
           "api_ref": {
@@ -9128,83 +9294,6 @@
           "handler"
         ],
         "title": "RequestVersion",
-        "type": "object"
-      },
-      "Review": {
-        "properties": {
-          "findings": {
-            "items": {
-              "$ref": "#/components/schemas/ReviewFinding"
-            },
-            "title": "Findings",
-            "type": "array"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "model": {
-            "title": "Model",
-            "type": "string"
-          },
-          "provider": {
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label",
-          "findings",
-          "provider",
-          "model"
-        ],
-        "title": "Review",
-        "type": "object"
-      },
-      "ReviewFinding": {
-        "properties": {
-          "fix": {
-            "title": "Fix",
-            "type": "string"
-          },
-          "places": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Places",
-            "type": "array"
-          },
-          "risk": {
-            "title": "Risk",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "risk",
-          "fix",
-          "places"
-        ],
-        "title": "ReviewFinding",
-        "type": "object"
-      },
-      "ReviewInput": {
-        "properties": {
-          "label": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label"
-        ],
-        "title": "ReviewInput",
         "type": "object"
       },
       "ReviewView": {
@@ -13630,6 +13719,110 @@
         ]
       }
     },
+    "/api/v1/ai/providers/{provider}/models": {
+      "post": {
+        "description": "Models the credential can use, from the provider. Typed credentials are used for this call only, not saved.",
+        "operationId": "provider_models_api_v1_ai_providers__provider__models_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "enum": [
+                "gemini",
+                "openai",
+                "bedrock",
+                "openai_compatible"
+              ],
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderModels"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Bad Request"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Provider Models",
+        "tags": [
+          "ai-assessments"
+        ]
+      }
+    },
     "/api/v1/ai/providers/{provider}/test": {
       "post": {
         "operationId": "provider_test_api_v1_ai_providers__provider__test_post",
@@ -17385,115 +17578,6 @@
           }
         },
         "summary": "Missed Fields",
-        "tags": [
-          "red-agent"
-        ]
-      }
-    },
-    "/api/v1/red-agent/review": {
-      "post": {
-        "description": "Risks and fixes for one data type's flow, read from the places the rules found. Nothing is saved.",
-        "operationId": "review_api_v1_red_agent_review_post",
-        "parameters": [
-          {
-            "description": "Result run to read. Default: latest completed run",
-            "in": "query",
-            "name": "run_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Result run to read. Default: latest completed run",
-              "title": "Run Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReviewInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Review"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Not Found"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Conflict"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Unprocessable Content"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Too Many Requests"
-          },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Review",
         "tags": [
           "red-agent"
         ]

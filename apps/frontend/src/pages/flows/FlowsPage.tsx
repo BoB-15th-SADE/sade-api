@@ -42,8 +42,8 @@ import { ImpactSummary } from './impact-panel';
 import { ApiAnswers } from './api-answers';
 import { ApiFlowList, useApiFlowRows } from './api-list';
 import { UnresolvedDatabasePanel } from './unresolved-database';
-import { DataPicker, DataTable, dataLights } from './data-flows';
-import { RED, RedAgentPanel, RedSnake } from './red-agent';
+import { DataPicker, DataTable, dataLights, dataTypeName } from './data-flows';
+import { ApiFlow } from './api-flow';
 
 const DIRECTION_LABEL = { upstream: 'Upstream', downstream: 'Downstream', both: 'Both Ways' } as const;
 const SOURCE_DOT: Record<SourceName, string> = { code: '#9cc8f0', spec: '#bfb2f0', log: '#f5a58c' };
@@ -103,13 +103,13 @@ function Segmented<T extends string>({ label, value, options, onChange, isOn }: 
 // The page's top row, where the map controls join the finder so the map starts one row higher.
 const ToolbarSlot = createContext<HTMLElement | null>(null);
 
-function Toolbar(props: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[]; redAgent?: { open: boolean; toggle: () => void } }) {
+function Toolbar(props: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
   const slot = useContext(ToolbarSlot);
   const controls = <ToolbarControls {...props} />;
   return slot ? createPortal(controls, slot) : <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-5 py-2">{controls}</div>;
 }
 
-function ToolbarControls({ params, update, explore, external, dataTypes, redAgent, apiMode = false }: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[]; redAgent?: { open: boolean; toggle: () => void } }) {
+function ToolbarControls({ params, update, explore, external, dataTypes, apiMode = false }: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
   const t = useT();
   const layersOn = new Set(params.layers ?? SOURCES);
   return (
@@ -150,11 +150,6 @@ function ToolbarControls({ params, update, explore, external, dataTypes, redAgen
         </div>
       )}
       <DataPicker types={dataTypes} value={params.data} disabled={apiMode} onChange={label => update({ data: label, trace: null })} />
-      {redAgent && (
-        <Button variant="outline" aria-pressed={redAgent.open} onClick={redAgent.toggle} style={redAgent.open ? { borderColor: RED, color: RED } : undefined}>
-          <RedSnake />Red Agent
-        </Button>
-      )}
       <Segmented<SourceName>
         label="Layers"
         isOn={s => layersOn.has(s)}
@@ -270,15 +265,11 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const trace = params.trace ? traces.find(x => traceKey(x) === params.trace) : undefined;
   const dataFlows = useDataFlows(runId, !apiMode);
   const dataType = !apiMode && params.data ? dataFlows.data?.types.find(x => x.label === params.data) ?? null : null;
-  // The picked row belongs to one data type; choosing another type starts with the whole type lit.
-  const [dataPick, setDataPick] = useState<{ label: string; row: number } | null>(null);
-  const dataRow = dataType && dataPick?.label === dataType.label ? dataPick.row : null;
-  const setDataRow = (row: number | null) => setDataPick(row === null || !dataType ? null : { label: dataType.label, row });
-  // A chosen data type opens as its table; the service map shows the same type lit.
-  const [dataView, setDataView] = useState<'table' | 'map'>('table');
-  const showTable = !!dataType && dataView === 'table';
-  const [redOpen, setRedOpen] = useState(false);
-  const dataPaths = useMemo(() => (dataType ? dataLights(dataType, dataRow) : null), [dataType, dataRow]);
+  // A chosen data type opens as its API flow; Service flow lights it on the service map; Table lists it.
+  const [dataView, setDataView] = useState<'api' | 'service' | 'table'>('api');
+  // While exploring one service the type stays on its map; the views are for the whole map.
+  const onService = !dataType || dataView === 'service' || !!explore;
+  const dataPaths = useMemo(() => (dataType ? dataLights(dataType, null) : null), [dataType]);
   const picked = !trace && !dataPaths && summaryRow ? summary?.find(s => s.row === summaryRow && s.count !== null && s.count > 0) : undefined;
   // One highlight at a time. The controls replace each other; if the address has both, a request
   // wins over the data flow, and either wins over a summary row.
@@ -417,15 +408,13 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       />
       </>
     );
-  } else if (redOpen && !apiMode) {
-    panel = <RedAgentPanel runId={runId} type={dataType} onPlace={setDataRow} onClose={() => setRedOpen(false)} />;
   } else if (explore) panel = requestsPanel;
   else if (apiMode) panel = apiPanel;
 
   return (
     <>
       {/* The impact graph comes from the server whole: layers, exposure paths and external folding do not change it. */}
-      {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} redAgent={apiMode ? undefined : { open: redOpen, toggle: () => { setSelection(null); setRedOpen(o => !o); } }} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
+      {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
         setSelection(null);
         update({ externals: expanded ? null : 'expanded' });
       } } : undefined} />}
@@ -440,6 +429,19 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
           {t('Part of this request path is outside the graph: {nodes}', { nodes: highlight.missing.map(labelOf).join(', ') })}
         </Band>
       )}
+      {dataType && !trace && !apiMode && !explore && (
+        <div className="flex items-center gap-3 border-b border-line px-5 py-2">
+          <strong className="text-[15px]">{t(dataTypeName(dataType.label))}</strong>
+          <div role="tablist" aria-label={t('Data view')} className="flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
+            {([['api', 'API flow'], ['service', 'Service flow'], ['table', 'Table']] as const).map(([v, name]) => (
+              <button key={v} role="tab" type="button" aria-selected={dataView === v} onClick={() => { setSelection(null); setDataView(v); }}
+                className={cn('h-7 rounded-md px-2.5 font-medium', dataView === v ? 'bg-sunk text-foreground' : 'text-muted-foreground hover:text-foreground')}>
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {view.nodes.length === 0 && !apiMode ? (
         <Empty
           title={params.layers ? 'Nothing in These Layers' : 'No Flow in This Run'}
@@ -449,7 +451,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
         <div
           className={cn(
             'grid min-h-[440px]', apiMode && !panel ? 'h-[52dvh]' : 'h-[calc(100dvh-236px)]',
-            panel ? 'grid-cols-[minmax(0,1fr)_min(var(--panel-w),62%)] max-[1000px]:grid-cols-1' : 'grid-cols-1',
+            panel && onService ? 'grid-cols-[minmax(0,1fr)_min(var(--panel-w),62%)] max-[1000px]:grid-cols-1' : 'grid-cols-1',
           )}
           style={{ '--panel-w': `${panelWidth}px` } as CSSProperties}
         >
@@ -457,17 +459,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
             {(explore || apiMode) && <div className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2 rounded-sm bg-primary px-3.5 py-1 text-[13.5px] font-medium text-primary-foreground shadow-sm" data-view-mode="">
               {explore ? t('Around {name}', { name: explore.focus ? nodeLabel(explore.focus, t) : explore.focusId }) : t(params.impact ? 'Impact' : 'API direct relations')}
             </div>}
-            {dataType && !trace && (
-              <div role="group" aria-label={t('Data view')} className="absolute top-3 right-3 z-10 flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
-                {(['table', 'map'] as const).map(v => (
-                  <button key={v} type="button" aria-pressed={dataView === v} onClick={() => setDataView(v)}
-                    className={cn('h-7 rounded-md px-2.5 font-medium', dataView === v ? 'bg-sunk text-foreground' : 'text-muted-foreground hover:text-foreground')}>
-                    {t(v === 'table' ? 'Table' : 'Service map')}
-                  </button>
-                ))}
-              </div>
-            )}
-            {showTable && !trace ? <DataTable key={dataType.label} type={dataType} picked={dataRow} onPick={setDataRow} />
+            {!onService && !trace ? (dataView === 'api' ? <ApiFlow type={dataType!} runId={runId} /> : <DataTable key={dataType!.label} type={dataType!} />)
               : view.nodes.length === 0 ? <Empty title="Nothing in These Layers" text="Turn on more layers to see nodes and connections." /> : <FlowCanvas
               view={view}
               lines={lines}
@@ -483,7 +475,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
               onClear={clear}
             />}
           </div>
-          {panel && (
+          {panel && onService && (
             <div className="relative min-h-0 border-l bg-card shadow-[-16px_0_32px_-24px_rgb(15_23_42/.28)] max-[1000px]:border-t max-[1000px]:border-l-0">
               <PanelResizer width={panelWidth} onWidth={setPanelWidth} />
               <aside className="h-full overflow-y-auto text-[14px]" aria-label={t('Details')}>
