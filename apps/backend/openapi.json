@@ -3874,6 +3874,11 @@
             ],
             "title": "File"
           },
+          "fragment": {
+            "default": false,
+            "title": "Fragment",
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "collect",
@@ -9321,6 +9326,17 @@
       },
       "PrivacyTrace": {
         "properties": {
+          "fragment": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fragment"
+          },
           "sink": {
             "$ref": "#/components/schemas/PrivacySink"
           },

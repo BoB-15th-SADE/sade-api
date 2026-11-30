@@ -291,6 +291,9 @@ class PrivacyTrace(Model):
     source: PrivacySource
     sink: PrivacySink
     via: list[Evidence]
+    # Only a part of the value reaches the sink (substring, slice, replace ...). The code worker writes it only when
+    # true and drops it once the whole value reaches the same sink, so absent stays None and reads back as written.
+    fragment: bool | None = None
 
 
 class PrivacyTaint(Model):
@@ -1333,6 +1336,8 @@ class DataFlowRow(Model):
     line: int | None
     node_ids: list[str]
     edge_ids: list[str]
+    # store, external and log rows: only a part of the value goes there (code traces a substring, slice ...).
+    fragment: bool = False
 
 
 class DataFlowType(Model):

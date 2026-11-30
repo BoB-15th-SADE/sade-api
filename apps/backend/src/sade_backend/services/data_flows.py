@@ -7,8 +7,9 @@ Per data type, six kinds of place, each one a fact from code, spec or logs:
   a row up and is no store. A call taken for a database call by its name (`guessed`) has no table and no evidence.
 - external: code traces the field into a call to a host it resolved that is no service of ours (privacy taint `http`
   sink), or the mapper saw the type on an outside call by its own field definitions (not `estimated`).
-Evidence is what confirms a row; an empty list is a guess (a candidate call neither resolved in code nor seen in logs).
 - log: code traces the field into a log call (privacy taint `log` sink).
+Evidence is what confirms a row; an empty list is a guess (a candidate call neither resolved in code nor seen in logs).
+A store, external or log row is a `fragment` when only a part of the value reaches it (a substring, a masked copy).
 Request and response rows also list what their API touches according to code: the tables it reads or writes and the
 outside hosts it calls. Those are facts about the API; this module never claims the type goes there.
 """
@@ -139,7 +140,7 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
             sink = trace.sink
             for lb in map(_label, trace.source.types):
                 traced = {**base, "evidence": ["code"], "field": trace.source.field, "direction": None,
-                          "file": sink.file, "line": sink.line}
+                          "file": sink.file, "line": sink.line, "fragment": bool(trace.fragment)}
                 if sink.kind == "database":
                     if sink.operation == "read":
                         continue  # the value only looks a row up: nothing is stored

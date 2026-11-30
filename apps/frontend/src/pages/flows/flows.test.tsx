@@ -226,6 +226,23 @@ describe('Flows page', () => {
     for (const text of ['users', 'Unknown table', 'Guessed']) expect(post).toHaveTextContent(text);
   });
 
+  it('marks a place only a part of the value reaches, and leaves a place the whole value reaches as it is', async () => {
+    const base = { evidence: ['code'], service: 'user-service', method: 'POST', path: '/api/users', api_ref: null, field: 'email', part: 'body',
+      tables: [], outside: [], file: null, node_ids: [ORDER], edge_ids: [] };
+    const rows = [
+      { ...base, kind: 'collect', direction: 'request', target: null, line: null },
+      { ...base, kind: 'log', direction: null, target: 'log.info', file: 'UserService.java', line: 9, fragment: true },
+      { ...base, kind: 'store', direction: null, target: 'users', line: 52, fragment: false },
+    ];
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'email', category: 'personal', rows }] })));
+    renderApp('/flows?data=email');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
+    const row = within((await within(await screen.findByRole('table')).findByText('/api/users')).closest('tr')!);
+    // Each tag is the span around its name; a log is named by its code line.
+    expect(row.getByText('UserService.java:9').parentElement).toHaveTextContent('Part of the value');
+    expect(row.getByText('users').parentElement).not.toHaveTextContent('Part of the value');
+  });
+
   it('lists a data type as a table, one API a row, with only the places code takes the value', async () => {
     renderApp('/flows?data=card_number');
     fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
