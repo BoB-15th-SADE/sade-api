@@ -8,6 +8,7 @@ from typing import Any
 
 import yaml
 
+from sade_code_worker.github_source_reader import EXTERNAL_CONFIG_PREFIX
 from sade_code_worker.scan._yaml import documents
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 
@@ -131,6 +132,58 @@ def _gradle_expanded(path: str, content: str, module: str, files: dict[str, str]
     return re.sub(r"\\\$|\$\{\s*([\w.]+)\s*\}|\$([A-Za-z_]\w*)", replace, content)
 
 
+# a value the configuration server or a secret store fills in at runtime: kept as an unresolved placeholder
+_RUNTIME_SECRET = re.compile(r"^\s*\{cipher\}|\$\{\s*vault[:.]", re.I)
+# a key whose plain value is a secret (spring.datasource.password, api-key, ...): never substituted into a path or URI
+_SECRET_KEY = re.compile(r"(?:password|secret|token|credentials?|key)$", re.I)
+
+
+def _external_config_files(files: dict[str, str], index: ConfigIndex) -> None:
+    """Spring Cloud Config (git backend) files read for each service: application[-profile] for every service and
+    {spring.application.name}[-profile] for that service, at the root of the configuration path. Remote values come
+    before the service's own application.yml (Spring's order), the service's file before application, so for one
+    key and profile only the strongest is kept. {cipher} and ${vault...} values, and the plain values of secret keys
+    (a name ending in password, secret, token, credential or key), are not read: unresolved."""
+    remote = {path: path[len(EXTERNAL_CONFIG_PREFIX):] for path in files if path.startswith(EXTERNAL_CONFIG_PREFIX)}
+    if not remote:
+        return
+    names: dict[str, str] = {}
+    for module in {fact.module for fact in index.facts}:
+        values = {str(fact.value) for fact in index.values(module, "spring.application.name")
+                  if fact.profile is None and fact.value and "${" not in str(fact.value)}
+        if len(values) == 1:
+            names[module] = next(iter(values))
+    for module, name in names.items():
+        found: dict[tuple[str, str | None], ConfigFact] = {}
+        for path, relative in sorted(remote.items()):
+            match = re.fullmatch(r"(application|" + re.escape(name) + r")(?:-(.+))?\.(?:yml|yaml|properties)", relative)
+            if not match:
+                continue
+            strength = 1 if match.group(1) == name else 0
+            try:
+                docs = _read_docs(path, files[path])
+            except (ValueError, yaml.YAMLError) as error:
+                index.issues.append({"code": "CONFIG_PARSE", "at": "/repo",
+                                     "detail": f"Cannot parse {path}: {type(error).__name__}"})
+                continue
+            for data, lines in docs:
+                flat = list(_flatten(data))
+                profile = _document_profile(dict(flat)) or match.group(2)
+                for key, value in flat:
+                    if isinstance(value, str) and _RUNTIME_SECRET.search(value) or _SECRET_KEY.search(key):
+                        value = "${" + key + "}"             # filled in at runtime or a secret: not known here
+                    fact = ConfigFact(module, key, value, path, lines.get(key, 1), profile)
+                    current = found.get((key, profile))
+                    if current is None or strength >= current[0]:
+                        found[(key, profile)] = (strength, fact)
+        if not found:
+            continue
+        overridden = {(key, profile) for key, profile in found}
+        index.facts[:] = [fact for fact in index.facts
+                          if not (fact.module == module and (fact.key, fact.profile) in overridden)]
+        index.facts.extend(fact for _, fact in found.values())
+
+
 def _native_config_files(files: dict[str, str], index: ConfigIndex) -> None:
     """Apply explicit classpath search locations from a native Config Server."""
     names: dict[str, str] = {}
@@ -166,9 +219,80 @@ def _native_config_files(files: dict[str, str], index: ConfigIndex) -> None:
                         continue
                     for data, lines in docs:
                         flat = list(_flatten(data))
-                        profile = str(dict(flat).get("spring.config.activate.on-profile") or "") or None
+                        profile = _document_profile(dict(flat))
                         index.facts.extend(ConfigFact(module, key, value, path, lines.get(key, 1), profile)
                                            for key, value in flat)
+
+
+def profile_names(expression) -> tuple[set[str], set[str]]:
+    """(named profiles, negated profiles) of a document's profile expression."""
+    named, negated = set(), set()
+    for negation, name in re.findall(r"(!?)\s*([^\s()!&|,]+)", str(expression or "")):
+        (negated if negation else named).add(name)
+    return named, negated
+
+
+def profile_matches(expression, active) -> bool:
+    """Whether a document written for `expression` (spring.config.activate.on-profile / spring.profiles) applies when
+    `active` profiles are on: a list (prod,staging) is any of them, and prod & eu, prod | staging, !dev and
+    parentheses are Spring's profile expressions. None (no profile) applies always."""
+    if expression is None:
+        return True
+    active = set(active)
+    return any(_profile_expression(part, active) for part in str(expression).split(",") if part.strip())
+
+
+def _profile_expression(text: str, active: set[str]) -> bool:
+    tokens, position = re.findall(r"[()!&|]|[^\s()!&|]+", text), 0
+
+    def peek():
+        return tokens[position] if position < len(tokens) else None
+
+    def take():
+        nonlocal position
+        position += 1
+        return tokens[position - 1]
+
+    def unary():
+        token = take() if peek() is not None else ""
+        if token == "!":
+            return not unary()
+        if token == "(":
+            value = either()
+            if peek() == ")":
+                take()
+            return value
+        return token in active
+
+    def both():
+        value = unary()
+        while peek() == "&":
+            take()
+            value = unary() and value
+        return value
+
+    def either():
+        value = both()
+        while peek() == "|":
+            take()
+            value = both() or value
+        return value
+
+    return either()
+
+
+def profile_rank(expression, rank: dict[str, int]) -> int:
+    """The position of the latest active profile the expression names (Spring: a later profile wins), -1 for none."""
+    return max((rank.get(name, -1) for name in profile_names(expression)[0]), default=-1)
+
+
+def _document_profile(flat: dict) -> str | None:
+    """The profile expression a configuration document is written for (Boot 2.4+ on-profile, or the older
+    spring.profiles document key); a YAML list is a list of profiles."""
+    value = flat.get("spring.config.activate.on-profile") or flat.get("spring.profiles")
+    if isinstance(value, (list, tuple)):
+        value = ",".join(str(item) for item in value)
+    return str(value or "") or None
 
 
 def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
@@ -196,7 +320,7 @@ def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
         for data, lines in docs:
             flat = list(_flatten(data))
             flat_map = dict(flat)
-            profile = str(flat_map.get("spring.config.activate.on-profile") or file_profile or "") or None
+            profile = _document_profile(flat_map) or file_profile
             for key, value in flat:
                 index.facts.append(ConfigFact(module, key, value, path, lines.get(key, 1), profile))
             imported = flat_map.get("spring.config.import")
@@ -216,6 +340,7 @@ def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
                     elif candidate not in files:
                         index.issues.append({"code": "CONFIG_IMPORT_MISSING", "at": "/repo", "detail": f"Missing config import from {path}"})
     _native_config_files(files, index)
+    _external_config_files(files, index)
     return index
 
 
@@ -250,7 +375,7 @@ def resolve_config_expression(value: str, config: ConfigIndex, compose: ComposeI
     """Resolve a route target only when every applicable Compose context agrees."""
     services = [service for service in compose.services.values()
                 if _compose_matches_module(service, module)
-                and (profile is None or not service.profiles or profile in service.profiles)]
+                and (profile is None or not service.profiles or profile_matches(profile, service.profiles))]
     contexts: list[ComposeService | None] = services or [None]
 
     def source(file: str, line: int) -> dict:
@@ -375,7 +500,7 @@ def resolve_config_expression(value: str, config: ConfigIndex, compose: ComposeI
             add(origins, profile_sources)
             if profiles is None:
                 return None, origins, True
-            applicable = [fact for fact in facts if fact.profile is None or fact.profile in profiles]
+            applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
             selected = [fact for fact in applicable if fact.profile is not None] or applicable
             if not selected:
                 return None, profile_sources.copy(), False

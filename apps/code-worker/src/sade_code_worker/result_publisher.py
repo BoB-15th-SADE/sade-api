@@ -12,6 +12,9 @@ def publish(conn: psycopg.Connection, job: dict, artifacts: dict[str, dict]) -> 
                   "branch": job["payload"]["branch"], "commit": commit}
     if job["payload"].get("scan_root"):
         source_ref["scan_root"] = job["payload"]["scan_root"]
+    config = inventory["repo"].get("config_source")
+    if config:          # the configuration revision this result was read with (A8): another one is another result
+        source_ref["config"] = {k: config[k] for k in ("repo", "ref", "commit", "path") if config.get(k) is not None}
     args = (str(job["id"]), Jsonb(source_ref), scan_id, commit)
     inv_id = conn.execute("""INSERT INTO staging.code_inventory
         (job_id,source_ref,status,scan_id,commit,scan_status,payload)

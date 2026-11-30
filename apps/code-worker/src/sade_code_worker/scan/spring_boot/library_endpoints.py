@@ -12,7 +12,7 @@ from typing import Any
 
 from sade_code_worker.scan.spring_boot.application_context import ApplicationContext
 from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, _annotation_attribute, _literal_strings, _resolve_class
-from sade_code_worker.scan.spring_boot.spring_config import ConfigIndex
+from sade_code_worker.scan.spring_boot.spring_config import ConfigIndex, profile_matches
 
 # Actuator endpoint id -> (method, sub-path) of its web operations (Spring Boot 2.x / 3.x).
 ACTUATOR = {
@@ -203,7 +203,7 @@ class LibraryEndpoints:
                                    key=lambda fact: (fact.profile is not None, fact.key))
                     if items:
                         if pctx and not pctx.unknown:
-                            items = [f for f in items if f.profile is None or f.profile in pctx.profiles] or items
+                            items = [f for f in items if profile_matches(f.profile, pctx.profiles)] or items
                             conditional = [f for f in items if f.profile is not None]
                             items = conditional or items
                         values = [str(fact.value) for fact in items if fact.profile == items[0].profile]
@@ -434,6 +434,15 @@ class LibraryEndpoints:
                 continue
             if (eid == "shutdown" or not by_default) and enabled is None and access is None:
                 continue
+            # the same rule for include "*" and a named endpoint: one that needs another library is registered only
+            # when that library is in the build. Named in the settings without it: a declaration, not an API
+            needed = NEEDS.get(eid) if eid not in custom else None
+            requires = self.dep(application, needed) if needed else None
+            if needed and requires is None:
+                self.issues.append({"code": "ACTUATOR_ENDPOINT_NOT_REGISTERED", "at": "/apis",
+                                    "detail": f"management.endpoints.web.exposure.include names {eid} in {application.module}, but "
+                                              f"{needed} is not in the build: Spring does not register the endpoint; not listed"})
+                continue
             routes = ACTUATOR.get(eid) or custom.get(eid)
             if not routes:
                 self.issues.append({"code": "ACTUATOR_ENDPOINT_UNKNOWN", "at": "/apis",
@@ -445,7 +454,9 @@ class LibraryEndpoints:
                 if str(access).lower() == "read-only" and method != "GET":
                     continue
                 extra = {"endpoint_id": eid, **({"sensitive": SENSITIVE[eid]} if eid in SENSITIVE else {}),
-                         **({"management_port": port} if separate else {}), **({"custom_endpoint": True} if source else {})}
+                         **({"management_port": port} if separate else {}), **({"custom_endpoint": True} if source else {}),
+                         # registered at runtime only because this library is in the build (the build line)
+                         **({"requires": {k: requires[k] for k in ("file", "line", "artifact")}} if requires else {})}
                 out.append(self.api(application, "spring-boot-actuator", method, join_path(management_base, base, mapped, sub),
                                     "actuator-" + eid, source or dep, dep, used, **extra))
         # the discovery page lists the exposed endpoints (off when the base path is "/")

@@ -422,7 +422,7 @@ class ExpressBuilder:
         if body is not None: self.ha.walk(body, frame, facts)
         bodies = [r for r in facts.responses if r.get('schema') is not None and not r.get('error')]
         return {'name': fv.name or 'errorHandler', 'responses': facts.responses, 'body': bodies[0] if bodies else None,
-                'evidence': fv.file.evidence(fv.node, 'express-error-middleware')}
+                'evidence': fv.file.evidence(fv.node, 'express-error-middleware'), 'func': fv}
 
     # ---------- middleware description ----------
     def describe(self, node, v, ctx):
@@ -454,6 +454,7 @@ class ExpressBuilder:
             if isinstance(v.callee, ExtV): root = v.callee
             mod = root.module if isinstance(root, ExtV) else ''
             first = root.path[0] if isinstance(root, ExtV) and root.path else ''
+            if mod: d['module'] = mod
             args = self.ev.args_of(v.node) if v.node.type in ('call_expression', 'new_expression') else []
             strs = [x for x in (string_value(a, v.file.src) for a in args) if x]
             if mod in ('express',) and first == 'static' or mod == 'serve-static':
@@ -581,6 +582,7 @@ class ExpressBuilder:
                 return d
             d['kind'] = self.classify(name)
             d['basis'] = 'name'
+            if isinstance(v, ExtV): d['module'] = v.module
             if isinstance(v, ExtV) and v.module in ('express-validator',):
                 d['kind'] = 'validation'
             if OPTIONAL_AUTH.search(name) and d['kind'] == 'authentication': d['optional'] = True
@@ -889,6 +891,7 @@ class ExpressBuilder:
         self.documentation(op, fv, e, hnode)
         self.tags(op, fv, e, router)
         self.access(op, mws, service)
+        self.a.middleware_descs[op['id']] = (list(mws), list(errs))   # code-worker: privacy follows them too
 
     # ---------- middleware effects ----------
     def apply_middleware(self, d, facts, op):

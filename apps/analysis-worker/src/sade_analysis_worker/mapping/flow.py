@@ -3,7 +3,7 @@
 import base64
 import ipaddress
 
-from .exposure import DEFAULT_INTERNAL
+from .exposure import DEFAULT_INTERNAL, code_way_in
 from .links import ApiIndex
 from .hosts import ENTRY_KEY
 from .model import Json, MappingInputs, OriginAddress, OriginAddressSink
@@ -509,6 +509,9 @@ class FlowBuilder:
                 public_groups.add(group)
             if api["sade.gateway_bypass"] is True:
                 bypass_groups.add(group)
+        # one more basis beside the access scope: the code scan's multi-hop way in (edge gateway -> gateway -> service)
+        public_groups |= {self.names.group(api["service"]["name"]) for code in self.inputs.codes()
+                          for api in (code.code_inventory or {}).get("apis") or [] if code_way_in(api)}
         nodes = []
         for node_id in sorted(self.nodes):
             node = self.nodes[node_id]

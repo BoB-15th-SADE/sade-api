@@ -33,7 +33,7 @@
 | cart | GET /cart/items/{id} | 1 | 호출한 쪽 | gateway 로그에 그 요청이 없다 |
 | review | GET /reviews/{id} | 1 | gateway | review는 자기 로그가 없다 (9월 2건은 저장 안 함) |
 | payment | POST /payments | 1 | 호출한 쪽 | payment는 로그가 없다 |
-| api.tosspayments.com | POST /v1/payments/confirm | 1 | 호출한 쪽 | 외부 API |
+| api.payments.example.com | POST /v1/payments/confirm | 1 | 호출한 쪽 | 외부 API |
 
 - `orders-db:5432`로 나가는 줄은 API가 아니다 (DB 호출, Flow에는 database로 나온다).
 - Flow(`log_flow`)는 예전 규칙 그대로다 (이 브랜치에서 바꾸지 않음).

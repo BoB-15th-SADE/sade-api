@@ -475,3 +475,32 @@ def test_a_condition_the_repository_does_not_set_keeps_the_controller_with_an_is
     apis, issues = scan_modules("@org.springframework.boot.autoconfigure.SpringBootApplication", unset)
     assert set(apis) == {("POST", "/admin/cache/clear")}
     assert "LIBRARY_CONTROLLER_CONDITION_UNKNOWN" in issues and "LIBRARY_CONTROLLER_CONDITION_OFF" not in issues
+
+
+def test_a_named_and_a_star_exposure_need_the_same_library_for_prometheus():
+    named = 'management.endpoints.web.exposure.include: "health,prometheus"\n'
+    star = 'management.endpoints.web.exposure.include: "*"\n'
+    for config in (named, star):
+        without = scan("spring-boot-starter-actuator", config=config)
+        assert ("GET", "/actuator/prometheus") not in library(without), config
+        withit = library(scan("spring-boot-starter-actuator", "micrometer-registry-prometheus", config=config))
+        requires = withit[("GET", "/actuator/prometheus")]["code"]["registration"]["requires"]
+        assert (requires["file"], requires["artifact"]) == ("pom.xml", "micrometer-registry-prometheus"), config
+    # named in the settings without the library: a declaration Spring does not register, said so
+    assert "ACTUATOR_ENDPOINT_NOT_REGISTERED" in codes(scan("spring-boot-starter-actuator", config=named))
+    assert "ACTUATOR_ENDPOINT_NOT_REGISTERED" not in codes(scan("spring-boot-starter-actuator", config=star))
+
+
+def test_a_document_for_several_profiles_applies_when_any_of_them_is_active():
+    config = """
+        spring.profiles.active: prod
+        ---
+        spring.config.activate.on-profile: "!prod"
+        management.endpoints.web.exposure.include: "health,env"
+        ---
+        spring.config.activate.on-profile: prod,staging
+        management.endpoints.web.exposure.include: "health,info"
+        """
+    apis = library(scan("spring-boot-starter-actuator", config=config))
+    assert ("GET", "/actuator/info") in apis              # prod,staging: prod is on
+    assert ("GET", "/actuator/env") not in apis           # !prod: off while prod is on

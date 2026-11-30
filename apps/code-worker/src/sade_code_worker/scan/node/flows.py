@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
+from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.node.engine.node_eval import (
     ArrV, BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, Unknown, activate,
 )
@@ -598,7 +599,9 @@ class FlowTracer:
                                   self._ctx(indicator), (fv.file.rel, call.start_byte, signature[:2]), conditional))
                 site = (fv.file.rel, call.start_byte)
                 sink = self.sink(call, value, ctx)
+                where, said = (fv.file.rel, line_of(call)), text(fn, fv.file.src)[:120]
                 if sink is not None:
+                    call_probe.note("node", "sink", *where, said)
                     self.result.sites.add(site)
                     sink.conditional = conditional
                     creator = getattr(sink, "connection_creator", None)
@@ -614,38 +617,73 @@ class FlowTracer:
                 target = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
                 if isinstance(target, FuncV) and target.node is not None and target.node.type in FUNCTION_TYPES:
                     if target.file.rel.startswith("node_modules/"):
+                        call_probe.note("node", "library", *where, said)
                         continue
+                    call_probe.note("node", "followed", *where, said)
                     self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
                                                  line_of(call)))
                     queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
                                   *self._invocation(target, call, ctx), conditional))
                 elif isinstance(target, ClassV) or call.type == "new_expression" and isinstance(target, (ClassV, FuncV)):
+                    call_probe.note("node", "followed", *where, said)
                     continue                       # a constructor of a class in source (an error type, a value object)
                 elif self.library_root(value) is not None:
+                    call_probe.note("node", "library", *where, said)
                     continue                       # a library object (ConfigService, JwtService …) that is not a sink
                 elif (providers := self.providers.implementations(value, fv)) is not None:
                     implementations, selected_by_condition = providers
+                    call_probe.note("node", "several" if len(implementations) > 1 else "followed" if implementations
+                                    else "unresolved", *where, said)
+                    several = len(implementations) > 1
+                    for target in implementations:          # several providers: each may be the one, all followed
+                        self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
+                                                     line_of(call)))
+                        # several providers or one chosen by a condition: what each reaches is a candidate
+                        queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
+                                      *self._invocation(target, call, ctx), conditional or several or selected_by_condition))
                     if len(implementations) != 1:
                         self.result.issues.append({
-                            "code": "CALL_TARGET_AMBIGUOUS" if implementations else "CALL_TARGET_UNRESOLVED", "at": "/edges",
-                            "detail": f"{'Several providers implement' if implementations else 'No provider implements'} "
-                                      f"{text(fn, fv.file.src)[:80]} at {fv.file.rel}:{line_of(call)}"})
-                    if len(implementations) == 1 or selected_by_condition:
-                        for target in implementations:
-                            self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
-                                                         line_of(call)))
-                            queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
-                                          *self._invocation(target, call, ctx), conditional or selected_by_condition))
+                            "code": "CALL_TARGET_SEVERAL" if implementations else "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                            "detail": (f"{len(implementations)} providers implement {text(fn, fv.file.src)[:80]} at "
+                                       f"{fv.file.rel}:{line_of(call)}; every one is followed") if implementations else
+                                      f"No provider implements {text(fn, fv.file.src)[:80]} at {fv.file.rel}:{line_of(call)}"})
                 elif methods := self.injected.candidates(fn, ctx):
+                    call_probe.note("node", "followed", *where, said)
                     for target, allocation in methods:
                         self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
                                                      line_of(call)))
                         queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}, allocation],
                                       *self._invocation(target, call, ctx), True))
                 elif self._own_call(fn, fv):
+                    call_probe.note("node", "unresolved", *where, said)
                     self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                                "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
                                                          f"({text(fn, fv.file.src)[:80]})"})
+                else:
+                    call_probe.note("node", "type_unknown", *where, said)   # a built-in or a value the evaluator does not know
+
+        for site, evidence, via in clients.deferred_calls():
+            self.result.sites.add(site)
+            sink = Sink("http", "contentful", method="GET", conditional=True, unresolved="SDK client selected at request time")
+            self.result.edges.append((entry, sink, evidence, via, service))
+
+    def _absent_param_guard(self, node, handler, absent):
+        while node is not None and node.type == "parenthesized_expression":
+            node = node.named_children[0]
+        if node is None or node.type != "member_expression":
+            return None
+        params = node.child_by_field_name("object")
+        prop = node.child_by_field_name("property")
+        if params is None or params.type != "member_expression" or text(prop, handler.file.src) not in absent:
+            return None
+        receiver = params.child_by_field_name("object")
+        if receiver.type != "identifier" or text(params.child_by_field_name("property"), handler.file.src) != "params":
+            return None
+        first = next(iter(param_patterns(handler.node)), None)
+        if first is None or first[1] is None or first[1].text != receiver.text:
+            return None
+        binding = self.ix.lookup(handler.file, receiver, text(receiver, handler.file.src))
+        return False if binding and binding.kind == "param" and binding.node == handler.node else None
 
         for site, evidence, via in clients.deferred_calls():
             self.result.sites.add(site)

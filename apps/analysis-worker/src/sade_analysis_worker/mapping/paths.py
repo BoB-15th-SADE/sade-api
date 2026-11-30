@@ -304,9 +304,31 @@ class GatewayRoute:
             return True
         return None if any(r is None for r in results) else False
 
+    def gateway_keys(self, method: str, path_key: str) -> list[str] | None:
+        """Path keys at the gateway that this route forwards to `path_key` ([] = none). None = not known
+        (a set_path route that takes a prefix: no single gateway path to follow further back)."""
+        if self.reaches(method, path_key) is not True:
+            return []
+        route = self.edge.get("route") or {}
+        match = route.get("match") or {}
+        found = []
+        for path in _gateway_paths(path_key, route.get("rewrite")) or []:
+            if path == "*":
+                if match.get("kind") not in ("exact", "template") or not isinstance(match.get("path"), str):
+                    return None
+                path = make_path_key(match["path"], "declared")
+            if _key_matches_route(path, match) is True and path not in found:
+                found.append(path)
+        return found
+
     @property
     def host(self) -> str | None:
         return ((self.edge.get("route") or {}).get("match") or {}).get("host")
+
+    @property
+    def conditions(self) -> list[str]:
+        """Conditions the code scan read but did not model (header, remoteaddr, ...): who the route takes."""
+        return list((self.edge.get("route") or {}).get("conditions") or [])
 
     def outside_paths(self, method: str, path_key: str, path_template: str) -> list[str]:
         """Gateway-side paths of an API this route reaches, written like the API's own template

@@ -12,13 +12,19 @@ sinks        console / winston / pino / bunyan / log4js / Nest Logger calls, res
 Anything not followed makes the API `partial` with the reason in `unresolved`, never `complete`:
 dynamic property access with a computed key (obj[key]), eval / new Function, calls whose target is not known
 (an own function the evaluator cannot name, a library function that is neither a known sink nor a known pure
-helper), and the analysis limits.
+helper), and the analysis limits. A call is never judged by its name: what a package returns (bcrypt.hash,
+jwt.sign) is not known, only Node's own crypto is modelled.
+request path Express middleware and error handlers and Fastify route hooks in source are followed like the
+             handler; request loggers, other packages, other hooks, Nest interceptors / filters / middleware keep
+             the result partial (request_path, service_paths).
 """
 
+from types import SimpleNamespace
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
-from sade_code_worker.scan.node.engine.node_eval import FuncV
+from sade_code_worker.scan.node.engine.node_eval import ClassV, FuncV
+from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
 from sade_code_worker.scan.node.flows import BudgetExceeded
 
@@ -40,14 +46,53 @@ RESPONSE_METHODS = {"json", "send", "jsonp", "end", "write", "render"}
 PURE = {"JSON.stringify", "JSON.parse", "String", "Number", "Boolean", "Object.assign", "Object.values",
         "Object.entries", "Object.fromEntries", "Array.from", "Array.of", "Promise.resolve", "Promise.all",
         "structuredClone", "encodeURIComponent", "decodeURIComponent", "Buffer.from", "lodash.pick", "_.pick",
-        "lodash.omit", "_.omit", "_.cloneDeep", "lodash.cloneDeep"}
-SANITIZERS = re.compile(r"(?:^|\.)(?:hash|hashSync|compare|compareSync|createHash|createHmac|digest|sign|verify|"
-                        r"encrypt|mask|redact|anonymi[sz]e|pseudonymi[sz]e)$")
+        "lodash.omit", "_.omit", "_.cloneDeep", "lodash.cloneDeep", "btoa", "atob"}
+# Node's own crypto module (the runtime, not a package): what its functions give back is fixed. A hash, HMAC,
+# signature, derived key, ciphertext or comparison result is not the personal value it was made from; a decipher /
+# decrypt gives the value back. Packages (bcrypt, jsonwebtoken, crypto-js ...) are not read: whatever they are
+# called, a personal value handed to one makes the result partial (call_target_unresolved). jwt.sign(payload)
+# returns a token anyone can decode.
+CRYPTO_MODULES = {"crypto", "node:crypto"}
+CRYPTO_ONE_WAY = {"createHash", "createHmac", "createCipheriv", "createCipher", "createSign", "createVerify", "sign",
+                  "verify", "publicEncrypt", "privateEncrypt", "timingSafeEqual", "pbkdf2", "pbkdf2Sync", "scrypt",
+                  "scryptSync", "hkdf", "hkdfSync", "hash"}
+CRYPTO_GIVES_BACK = {"createDecipheriv", "createDecipher", "privateDecrypt", "publicDecrypt"}
+# Code on the request path besides the handler (Express middleware and error handlers, Fastify route hooks) is
+# followed like the handler when it is in source. Packages whose behaviour is fixed and that do not log or copy
+# request values are passed over; request loggers and any other package or code the scan cannot read leave the
+# result partial (it may log or send a personal value the trace never saw).
+QUIET_MIDDLEWARE = {"cors", "helmet", "compression", "cookie-parser", "body-parser", "express", "express-session",
+                    "csurf", "csrf-csrf", "lusca", "hpp", "express-mongo-sanitize", "xss-clean", "response-time",
+                    "express-rate-limit", "express-slow-down", "rate-limiter-flexible", "express-brute", "multer",
+                    "express-validator", "express-validator/check", "celebrate", "passport", "express-jwt",
+                    "express-oauth2-jwt-bearer", "jwks-rsa", "express-openid-connect", "swagger-ui-express",
+                    "serve-static", "method-override", "connect-timeout", "express-fileupload"}
+REQUEST_LOGGERS = {"morgan", "pino-http", "express-winston", "express-pino-logger", "express-requests-logger",
+                   "express-bunyan-logger"}
+REQUEST_HOOKS = r"onRequest|preParsing|preValidation|preHandler|preSerialization|onSend|onResponse|onError|onTimeout|onRequestAbort"
 ARRAY_CALLBACKS = {"map", "forEach", "filter", "find", "some", "every", "flatMap", "reduce", "then", "finally"}
 STRING_METHODS = {"trim", "toLowerCase", "toUpperCase", "slice", "substring", "substr", "replace", "replaceAll",
-                  "split", "concat", "padStart", "padEnd", "normalize", "toString", "valueOf", "join", "at", "charAt"}
-IGNORED_CALLS = {"Math", "Date", "parseInt", "parseFloat", "isNaN", "setTimeout", "require", "Error", "Number.isNaN",
-                 "Array.isArray", "Object.keys", "Symbol"}
+                  "split", "concat", "padStart", "padEnd", "normalize", "toString", "valueOf", "join", "at", "charAt",
+                  "match", "matchAll", "trimStart", "trimEnd", "toLocaleLowerCase", "toLocaleUpperCase", "repeat"}
+# split / replace / match can leave the whole value (a separator or pattern not in it): kept, not a fragment
+STRING_FRAGMENT = {"slice", "substring", "substr", "charAt", "at"}
+# String methods that answer a question about the value (a boolean, a position, a code), not a part of it
+VALUE_TESTS = {"includes", "startsWith", "endsWith", "indexOf", "lastIndexOf", "search", "localeCompare", "codePointAt",
+               "charCodeAt", "isWellFormed"}
+# Built-in collections a handler creates (new Map() / new Set() / [] / Array.from(...)): what goes in comes out.
+COLLECTION_ADD = {"map": {"set"}, "set": {"add"}, "array": {"push", "unshift", "fill"}}
+COLLECTION_READ = {"map": {"get", "keys", "values", "entries"}, "set": {"values", "keys", "entries"},
+                   "array": {"pop", "shift", "values", "entries", "flat", "toReversed", "toSorted", "with"}}
+COLLECTION_TEST = {"map": {"has", "delete", "clear"}, "set": {"has", "delete", "clear"}, "array": set()}
+COLLECTION_TYPES = {"Map": "map", "WeakMap": "map", "Set": "set", "WeakSet": "set", "Array": "array"}
+# Built-ins whose result still holds the value they were given (a number, a date, an error's message) and those
+# that only answer a question about it. Neither drops a personal value without saying so.
+VALUE_KEEPING = {"Math", "Date", "parseInt", "parseFloat", "Error", "TypeError", "RangeError", "SyntaxError",
+                 "ReferenceError", "EvalError", "URIError", "AggregateError", "Symbol"}
+VALUE_ASKING = {"isNaN", "isFinite", "Number.isNaN", "Number.isFinite", "Number.isInteger", "Array.isArray", "require"}
+FUNCTION_LITERALS = ("arrow_function", "function_expression", "function")
+# run the callback later with the extra arguments: setTimeout(fn, ms, a, b) calls fn(a, b)
+CALLBACK_RUNNERS = {"setTimeout", "setInterval", "setImmediate", "queueMicrotask", "process.nextTick"}
 
 
 def name_key(name) -> str:
@@ -69,6 +114,7 @@ class Trace:
     line: int
     path: tuple = ()             # the personal value is this member path inside the traced object
     via: tuple = ()
+    fragment: bool = False       # only a part of the value is left (slice, charAt, replace ...)
 
 
 @dataclass(frozen=True)
@@ -92,6 +138,7 @@ class _Review:
         self.stack: set = set()
         self.sourced = False                   # a personal request value was read
         self.touched = False                   # request data was read at all (a request part, its members)
+        self.thrown = frozenset()              # personal values thrown (or given to next(err)) and not caught here
 
     # ---------- values ----------
     def tick(self):
@@ -114,7 +161,7 @@ class _Review:
                 elif item.fields is None or any(field.startswith(dotted + ".") for field in item.fields):
                     out.add(Bag(item.location, file, line_of(node), prefix, item.fields, item.owner))
             elif item.path and item.path[0] == name:
-                out.add(Trace(item.field, item.types, item.file, item.line, item.path[1:], item.via))
+                out.add(replace(item, path=item.path[1:]))
             elif not item.path:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
@@ -134,7 +181,7 @@ class _Review:
                         out.add(Trace(field, self.e.types_of(field.rsplit(".", 1)[-1], item.owner) or
                                       frozenset({"personal"}), item.file, item.line))
             else:
-                out.add(Trace(item.field, item.types, item.file, item.line, (), item.via))
+                out.add(replace(item, path=()))
         return frozenset(out)
 
     def value(self, node, frame) -> frozenset:
@@ -263,31 +310,131 @@ class _Review:
         if self.is_response(fn, frame):
             self.record(self.flatten(carried, node, frame.file.rel), {"kind": "response"}, frame, node)
             return frozenset()
+        if fn is not None and fn.type == "identifier" and callee in frame.nexts:
+            self.thrown |= self.flatten(carried, node, frame.file.rel)   # next(err): on to the error handlers
+            return frozenset()
+        kind = frame.kinds.get(text(receiver_node, src)) if receiver_node is not None and receiver_node.type == "identifier" else None
+        if kind is not None:
+            local = text(receiver_node, src)
+            if method in COLLECTION_ADD[kind] or kind == "array" and method == "splice":
+                added = frozenset().union(*(values[2:] if method == "splice" else values)) if values else frozenset()
+                frame.vars[local] = frame.vars.get(local, frozenset()) | added
+                return frame.vars[local] if method in ("set", "add", "splice") else frozenset()
+            if method in COLLECTION_READ[kind]:
+                return receiver
+            if method in COLLECTION_TEST[kind]:
+                return frozenset()
+            if method == "forEach" and kind in ("map", "set") and args and args[0].type in (
+                    "arrow_function", "function_expression", "function"):
+                return self.callback(args[0], receiver, frame)
         if method in ARRAY_CALLBACKS and args and args[0].type in ("arrow_function", "function_expression", "function"):
             return self.callback(args[0], receiver, frame) | (receiver if method in ("filter", "find") else frozenset())
+        if method in ARRAY_CALLBACKS and args and receiver:
+            # items.map(normalize): a function given by name runs on the elements like an inline one
+            if text(args[0], src) in ("String", "Number", "Boolean"):
+                return receiver if method in ("filter", "find", "some", "every") else self.flatten(receiver, node, frame.file.rel)
+            given = self.e.resolve(args[0], frame)
+            if isinstance(given, FuncV) and given.node is not None and given.node.type in FUNCTION_TYPES:
+                result = self.enter(given, [receiver], frame, node)
+                return result | (receiver if method in ("filter", "find") else frozenset())
         if method in STRING_METHODS and receiver:
-            return self.flatten(receiver, node, frame.file.rel) | carried
+            flat = self.flatten(receiver, node, frame.file.rel)
+            if method in STRING_FRAGMENT:               # a part of the value is left: kept, marked fragment
+                flat = frozenset(replace(item, fragment=True) if isinstance(item, Trace) else item for item in flat)
+            return flat | carried
+        # a function written in the call's arguments may run: read it with the variables around it
+        from_callbacks = frozenset()
+        runner = re.sub(r"\s+", "", callee) in CALLBACK_RUNNERS
+        functions = [arg for arg in args if arg.type in FUNCTION_LITERALS]
+        if functions:
+            passed = frozenset().union(*(v for a, v in zip(args, values) if a.type not in FUNCTION_LITERALS)) \
+                if runner else frozenset()
+            for arg in functions:
+                from_callbacks |= self.callback(arg, passed, frame)
+        if runner:
+            return frozenset()                         # a timer handle, not a value
+        if fn is not None and fn.type == "identifier" and callee in frame.given:
+            function, written = frame.given[callee]      # cb(x) where cb is a function the caller wrote in the call
+            return self.callback(function, frozenset(), written, values)
         target = self.e.resolve(fn, frame)
         if isinstance(target, FuncV) and target.node is not None and target.node.type in FUNCTION_TYPES:
             return self.enter(target, values, frame, node)
+        implementations = self.e.implementations(fn, frame)
+        if implementations:                            # Nest providers behind an abstract class: every one is read
+            return frozenset().union(*(self.enter(item, values, frame, node) for item in implementations))
+        if implementations == [] and carried:
+            self.unresolved.add("call_target_unresolved")
+            return frozenset()
+        if receiver and not carried:
+            # a method of a personal value the scan does not model: what it returns is not known, never dropped quietly
+            if method in VALUE_TESTS:
+                return frozenset()                     # email.includes('@'): a boolean / position, not the value
+            if method == "catch":
+                return receiver                        # promise.catch(handler): the value it settles with passes on
+            self.unresolved.add("call_target_unresolved")
+            return frozenset()
         if not carried:
+            if from_callbacks:
+                self.unresolved.add("call_target_unresolved")   # a callback hands a personal value to code not read
             return frozenset()
         root = re.sub(r"\s+", "", callee)
+        if node.type == "new_expression" and self.collection_kind(node, frame):
+            return carried                             # new Map([['email', email]]) / new Set(emails)
         if root in PURE or root.split(".", 1)[0] in ("JSON", "Object", "Array", "Promise"):
             return self.flatten(carried, node, frame.file.rel) if root.startswith(("JSON.stringify", "String")) else carried
-        if SANITIZERS.search(root):
+        crypto = self.crypto(fn, frame)
+        if crypto == "one_way":
             return frozenset()
-        if root in IGNORED_CALLS or root.split(".", 1)[0] in IGNORED_CALLS:
+        if crypto == "gives_back":
+            return self.flatten(carried, node, frame.file.rel)
+        if root in VALUE_ASKING:
             return frozenset()
+        library = self.e.library(fn, frame)
+        if library is not None and library[0] == "@nestjs/common" and library[1][-1:] and library[1][-1].endswith("Exception"):
+            return self.flatten(carried, node, frame.file.rel)  # new BadRequestException(email): its message is the value
+        if root in VALUE_KEEPING or root.split(".", 1)[0] in VALUE_KEEPING:
+            return self.flatten(carried, node, frame.file.rel)  # parseInt(phone), new Date(birthday), new Error(email)
         self.unresolved.add("call_target_unresolved")
         return frozenset()
 
-    def callback(self, function, receiver: frozenset, frame) -> frozenset:
-        params = [pattern for _, pattern, *_ in param_patterns(function) if pattern is not None]
+    def collection_kind(self, node, frame) -> str | None:
+        """new Map() / new Set() / [] / Array.from(..): a built-in collection whose methods are modelled."""
+        if node is None:
+            return None
+        src = frame.file.src
+        if node.type == "array":
+            return "array"
+        if node.type == "new_expression":
+            constructor = node.child_by_field_name("constructor")
+            name = text(constructor, src) if constructor is not None else ""
+            if name in COLLECTION_TYPES and not isinstance(self.e.resolve(constructor, frame), (ClassV, FuncV)):
+                return COLLECTION_TYPES[name]
+        if node.type == "call_expression" and re.fullmatch(r"Array\.(?:from|of)|Object\.(?:keys|values|entries)",
+                                                            text(node.child_by_field_name("function"), src) or ""):
+            return "array"
+        return None
+
+    def crypto(self, fn, frame) -> str | None:
+        """'one_way' / 'gives_back' for a call into Node's crypto module (crypto.createHash(...).update(v)), else None."""
+        root = self.e.library(fn, frame)
+        if root is None or root[0] not in CRYPTO_MODULES or not root[1]:
+            return None
+        if root[1][0] in CRYPTO_ONE_WAY or root[1][0] in ("webcrypto", "subtle") and root[1][-1] in ("digest", "encrypt", "sign"):
+            return "one_way"
+        if root[1][0] in CRYPTO_GIVES_BACK:
+            return "gives_back"
+        return None
+
+    def callback(self, function, receiver: frozenset, frame, values: list | None = None) -> frozenset:
+        """Run a function literal with the variables around it: its first parameter gets `receiver`, or every
+        parameter its argument in `values`."""
+        params = [pattern for _, pattern, *_ in param_patterns(function)]
         inner = _Frame(frame.file, dict(frame.vars), frame.requests, frame.responses, frame.api, frame.depth, frame.via,
-                       frame.function, frame.ctx)
-        if params:
-            self.assign(params[0], receiver, inner)
+                       frame.function, frame.ctx, frame.kinds, frame.nexts, dict(frame.given))
+        for pattern, value in zip(params, values) if values is not None else \
+                zip([pattern for pattern in params if pattern is not None][:1], [receiver]):
+            if pattern is not None:
+                self.assign(pattern, value, inner)
         body = function.child_by_field_name("body")
         result = self.body(body, inner) if body is not None and body.type == "statement_block" else self.value(body, inner)
         frame.vars.update({key: value for key, value in inner.vars.items() if key in frame.vars})
@@ -303,10 +450,17 @@ class _Review:
         via = (*frame.via, (frame.file.rel, line_of(node), target.name or "(anonymous)"))
         inner = _Frame(target.file, {}, set(), set(), frame.api, frame.depth + 1, via, target, self.e.tracer._ctx(target))
         params = [pattern for _, pattern, *_ in param_patterns(target.node)]
+        arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        args = [child for child in arguments.named_children if child.type != "comment"] if arguments is not None else []
         for index, pattern in enumerate(params):
             if pattern is not None:
                 bound = values[index] if index < len(values) else frozenset()
                 self.assign(pattern, frozenset(_with_via(item, via) for item in bound), inner)
+                if pattern.type == "identifier" and index < len(args) and len(args) == len(values):
+                    if args[index].type in FUNCTION_LITERALS:            # g(email, k => log(k)): cb runs that function
+                        inner.given[text(pattern, target.file.src)] = (args[index], frame)
+                    elif args[index].type == "identifier" and text(args[index], frame.file.src) in frame.given:
+                        inner.given[text(pattern, target.file.src)] = frame.given[text(args[index], frame.file.src)]
         self.stack.add(key)
         try:
             body = target.node.child_by_field_name("body")
@@ -352,10 +506,41 @@ class _Review:
                     if declarator.type == "variable_declarator":
                         value = self.value(declarator.child_by_field_name("value"), frame)
                         self.assign(declarator.child_by_field_name("name"), value, frame)
+                        target = declarator.child_by_field_name("name")
+                        kind = self.collection_kind(declarator.child_by_field_name("value"), frame)
+                        if target is not None and target.type == "identifier":
+                            if kind:
+                                frame.kinds[text(target, frame.file.src)] = kind
+                            else:
+                                frame.kinds.pop(text(target, frame.file.src), None)
             elif t == "return_statement":
                 value = frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
                     if node.named_children else frozenset()
                 returned |= value
+            elif t == "throw_statement":
+                for child in node.named_children:      # throw new Error(email): the error carries the value
+                    self.thrown |= self.flatten(self.value(child, frame), child, frame.file.rel)
+            elif t == "try_statement":
+                outer, self.thrown = self.thrown, frozenset()
+                block = node.child_by_field_name("body")
+                if block is not None:
+                    returned |= self.body(block, frame)
+                handler = node.child_by_field_name("handler")
+                if handler is not None:                # catch (e): what the block threw, caught here
+                    caught, self.thrown = self.thrown, outer
+                    parameter = handler.child_by_field_name("parameter")
+                    if parameter is not None:
+                        self.assign(parameter, caught, frame)
+                    inner = handler.child_by_field_name("body")
+                    if inner is not None:
+                        returned |= self.body(inner, frame)
+                else:
+                    self.thrown |= outer
+                final = node.child_by_field_name("finalizer")
+                if final is not None:
+                    body = final.child_by_field_name("body") or next(iter(final.named_children), None)
+                    if body is not None:
+                        returned |= self.body(body, frame)
             elif t == "expression_statement":
                 for child in node.named_children:
                     self.value(child, frame)
@@ -380,11 +565,16 @@ class _Review:
             if len(self.findings) >= MAX_FINDINGS and key not in self.findings:
                 self.unresolved.add("finding_limit")
                 return
+            created = key not in self.findings
             entry = self.findings.setdefault(key, {
                 "source": {"field": trace.field, "file": trace.file, "line": trace.line, "types": sorted(trace.types)},
                 "sink": {**sink, "file": frame.file.rel, "line": line_of(node), "function": frame.function_name()},
                 "via": [{"file": file, "line": line, "handler": handler} for file, line, handler in trace.via]})
             entry["source"]["types"] = sorted(set(entry["source"]["types"]) | set(trace.types))
+            if created and trace.fragment:
+                entry["fragment"] = True         # only a part of the value reaches the sink
+            elif not trace.fragment:
+                entry.pop("fragment", None)      # the whole value reaches it too
 
 
 class _Stop(Exception):
@@ -402,6 +592,9 @@ class _Frame:
     via: tuple = ()
     function: object = None
     ctx: object = None
+    kinds: dict = field(default_factory=dict)   # local name -> "map" / "set" / "array" (a built-in collection)
+    nexts: set = field(default_factory=set)     # Express `next`: next(err) hands err to the error handlers
+    given: dict = field(default_factory=dict)   # parameter -> (function literal passed for it, frame it was written in)
 
     def function_name(self) -> str:
         fv = self.function
@@ -411,27 +604,172 @@ class _Frame:
         return (owner + "." if owner else "") + (fv.name or "(anonymous)")
 
 
+def request_path(adapter, op: dict) -> tuple[list, set]:
+    """([(function, request parameter index, response parameter index, error parameter index or None)], reasons) for
+    code on this API's request path besides the handler: followed when in source, a reason when it cannot be."""
+    functions, reasons = [], set(adapter.unseen_paths.get(op.get("id"), ()))
+    middleware, errors = adapter.middleware_descs.get(op.get("id"), ([], []))
+    for d in middleware:
+        if d.get("special"):
+            continue
+        func = d.get("func")
+        if isinstance(func, FuncV) and func.node is not None:
+            functions.append((func, 1, 2, 0) if d.get("error_handler") else (func, 0, 1, None))
+        elif d.get("module") in REQUEST_LOGGERS:
+            reasons.add("request_logger_not_traced")
+        elif d.get("module") not in QUIET_MIDDLEWARE:
+            reasons.add("middleware_not_traced")
+    for d in errors:
+        func = d.get("func")
+        if isinstance(func, FuncV) and func.node is not None:
+            functions.append((func, 1, 2, 0))
+        elif d.get("requires") != "celebrate":
+            reasons.add("middleware_not_traced")
+    for func in adapter.hook_funcs.get(op.get("id"), ()):
+        functions.append((func, 0, 1, None))
+    wrapper = adapter.wrapper_funcs.get(op.get("id"))          # route('x', h): the wrapper's own code runs too
+    if isinstance(wrapper, FuncV) and wrapper.node is not None:
+        functions.append((wrapper, 0, 1, None))
+    return functions, reasons
+
+
+def _async(function) -> bool:
+    return any(child.type == "async" for child in function.children)
+
+
+def async_throws(packages, files: dict) -> dict:
+    """{package directory: whether a throw in an async Express handler reaches the error handlers}: Express 5 passes the
+    rejection on, Express 4 does only with express-async-errors imported (a version not known: not shown)."""
+    from sade_code_worker.scan.node.gateway import _major
+    out = {}
+    for package in packages:
+        if "express" not in package.frameworks:
+            continue
+        major = _major(package.manifest, "express")
+        prefix = "" if package.directory == "." else package.directory + "/"
+        patched = any(rel.startswith(prefix) and re.search(r"\.[cm]?[jt]sx?$", rel) and re.search(
+            r"""['"]express-async-errors['"]""", raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray))
+            else str(raw or "")) for rel, raw in files.items())
+        out[package.directory] = major is not None and major >= 5 or patched
+    return out
+
+
+def _plugin_scoped(src: str, receiver: str) -> bool:
+    """addHook on `receiver` is encapsulated in a plugin: the receiver is a function parameter (the plugin's instance),
+    not an instance the file creates, and the file does not use fastify-plugin (which lifts hooks to the parent)."""
+    name = re.escape(receiver)
+    if "fastify-plugin" in src or re.search(r"\b" + name + r"\s*=\s*(?:await\s+)?(?:[\w$.]*[Ff]astify\s*\(|require\s*\(\s*['\"]fastify['\"]\s*\)\s*\()", src):
+        return False
+    return bool(re.search(r"(?:\bfunction\b[^(]*\(|[(,])\s*" + name + r"\s*[:,)=]|\b" + name + r"\s*=>", src))
+
+
+def service_paths(files: dict, service_of) -> dict:
+    """{(service, framework): reasons} for code that runs on every request of a service and is declared outside the
+    routes: Fastify addHook and the built-in request logger, NestJS global interceptors / filters / middleware and
+    packages app.use() mounts in a Nest bootstrap file. A Fastify hook added inside an encapsulated plugin is keyed
+    (service, "fastify", file): it runs for the routes registered through that file."""
+    out: dict = {}
+    for rel, raw in files.items():
+        if not re.search(r"\.[cm]?[jt]sx?$", rel):
+            continue
+        src = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
+        found = set()
+        for at in re.finditer(r"\b([\w$]+)\s*\.addHook\s*\(\s*['\"`](?:" + REQUEST_HOOKS + r")['\"`]", src):
+            if _plugin_scoped(src, at.group(1)):
+                # an encapsulated plugin's hook: only the routes registered through this file
+                out.setdefault((service_of(rel), "fastify", rel), set()).add("hook_not_traced")
+            else:
+                found.add(("fastify", "hook_not_traced"))
+        if re.search(r"\b[Ff]astify\s*\(\s*\{[^;]*?\blogger\s*:\s*(?!false\b)", src, re.S):
+            found.add(("fastify", "request_logger_not_traced"))
+        for kind, key in (("Interceptors", "UseInterceptors"), ("Guards", "UseGuards"), ("Pipes", "UsePipes"),
+                          ("Filters", "UseFilters")):
+            for at in re.finditer(r"useGlobal" + kind + r"\s*\(", src):
+                if any(name not in NEST_QUIET[key] for name in _call_argument_names(src, at.end())):
+                    found.add(("nestjs", NEST_NOT_TRACED[key]))
+        for at in re.finditer(r"\bprovide\s*:\s*APP_(INTERCEPTOR|GUARD|PIPE|FILTER)\b", src):
+            key = {"INTERCEPTOR": "UseInterceptors", "GUARD": "UseGuards", "PIPE": "UsePipes", "FILTER": "UseFilters"}[at.group(1)]
+            used = re.match(r"[^{}]*?\buse(?:Class|Value|Existing)\s*:\s*(?:new\s+)?([\w$]+)", src[at.end():])
+            if used is None or used.group(1) not in NEST_QUIET[key]:     # useFactory, or a class of the app
+                found.add(("nestjs", NEST_NOT_TRACED[key]))
+        if re.search(r"\bimplements\s+[\w\s,]*\bNestMiddleware\b|\.apply\s*\([^;]*?\)\s*\.(?:forRoutes|exclude)\s*\(", src, re.S):
+            found.add(("nestjs", "middleware_not_traced"))
+        if "NestFactory" in src:
+            imported = _imported_modules(src)
+            for call in re.findall(r"\bapp\.use\s*\(\s*([\w$]+)", src):
+                module = imported.get(call)
+                if module in REQUEST_LOGGERS:
+                    found.add(("nestjs", "request_logger_not_traced"))
+                elif module not in QUIET_MIDDLEWARE:
+                    found.add(("nestjs", "middleware_not_traced"))
+        if found:
+            service = service_of(rel)
+            for framework, reason in found:
+                out.setdefault((service, framework), set()).add(reason)
+    return out
+
+
+def _call_argument_names(src: str, start: int) -> list[str]:
+    """First identifier of each top-level argument of the call whose `(` ends at `start` (new X(...) -> X)."""
+    names, depth, current, i = [], 0, "", start
+    while i < len(src) and len(current) < 2000:
+        char = src[i]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if char == "," and depth == 0:
+            names.append(current)
+            current = ""
+        else:
+            current += char
+        i += 1
+    names.append(current)
+    found = [re.match(r"\s*(?:new\s+)?([\w$]*)", item).group(1) for item in names if item.strip()]
+    return found
+
+
+def _imported_modules(src: str) -> dict:
+    """Local name -> package of the file's imports (import x / import * as x / import { a as x } / require)."""
+    names = {}
+    for clause, module in re.findall(r"import\s+([^;]+?)\s+from\s+['\"]([^'\"]+)['\"]", src):
+        for name in re.findall(r"([\w$]+)\s*(?=,|\}|$)", clause.strip()):
+            names[name] = module
+    for clause, module in re.findall(r"(?:const|let|var)\s+([^=;]+?)\s*=\s*require\s*\(\s*['\"]([^'\"]+)['\"]\s*\)", src):
+        for name in re.findall(r"[\w$]+", clause):
+            names[name] = module
+    return names
+
+
 def _prefixed(item, name: str):
     if isinstance(item, Bag):
         return item
-    return Trace(item.field, item.types, item.file, item.line, (name, *item.path), item.via)
+    return replace(item, path=(name, *item.path))
 
 
 def _with_via(item, via):
     if isinstance(item, Trace):
-        return Trace(item.field, item.types, item.file, item.line, item.path, via)
+        return replace(item, via=via)
     return item
 
 
 class NodePrivacy:
-    def __init__(self, tracer, sinks: dict, definitions: dict, saved_rules: dict | None = None):
+    def __init__(self, tracer, sinks: dict, definitions: dict, saved_rules: dict | None = None,
+                 async_throws: dict | None = None):
         from sade_common.sensitive import effective
         self.tracer = tracer
+        self.async_throws = async_throws or {}      # package directory -> an async handler's throw reaches the error handlers
         self.sinks = sinks
         self.definitions = definitions
         self.rules = {key: frozenset(value) for key, value in effective(saved_rules).names.items()}
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.flows: list[dict] = []
+
+    def _async_throws_reach(self, rel: str) -> bool:
+        owner = max((d for d in self.async_throws if d == "." or rel.startswith(d + "/")), key=len, default=None)
+        return owner is None or self.async_throws[owner]
 
     def types_of(self, name: str, owner: str | None = None) -> frozenset:
         key = name_key(name)
@@ -446,6 +784,17 @@ class NodePrivacy:
             return self.tracer.ev.deref(self.tracer._value(fn, frame.ctx))
         except Exception:
             return None
+
+    def implementations(self, fn, frame):
+        """Provider classes answering this.repository.find() (flows Providers); None when it is not such a call."""
+        if fn is None or frame.ctx is None or not hasattr(self.tracer, "providers"):
+            return None
+        try:
+            found = self.tracer.providers.implementations(
+                self.tracer._value(fn, frame.ctx), SimpleNamespace(cls=None, this=getattr(frame.ctx, "this", None)))
+        except Exception:
+            return None
+        return None if found is None else found[0]      # (methods, selected by a condition): the methods
 
     def library(self, fn, frame):
         if frame.ctx is None:
@@ -488,7 +837,8 @@ class NodePrivacy:
         return tuple(sorted({field for field in fields if self.types_of(field.rsplit(".", 1)[-1], owner)}))
 
     # ---------- per API ----------
-    def run(self, entry: dict | None, handler: FuncV | None, api: dict) -> dict:
+    def run(self, entry: dict | None, handler: FuncV | None, api: dict, path: tuple = ((), ())) -> dict:
+        """path: (functions on the request path besides the handler, reasons some of it cannot be followed)."""
         if handler is None or handler.node is None:
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         framework = api["code"].get("framework")
@@ -506,8 +856,29 @@ class NodePrivacy:
                 returned = review.value(body, frame)
             if framework in ("nestjs", "fastify") and returned:      # the handler's return value is the response
                 review.record(review.flatten(returned, body, handler.file.rel), {"kind": "response"}, frame, body)
+            handled = False
+            for func, request, response, error in path[0]:          # middleware, error handlers, route hooks
+                around = _Frame(func.file, {}, set(), set(), api, 0, (), func, self.tracer._ctx(func))
+                self._seed_positional(func, around, api, request, response)
+                if error is not None:                   # an error handler: err is what the route threw
+                    handled = True
+                    patterns = [pattern for _, pattern, *_ in param_patterns(func.node)]
+                    if len(patterns) > error and patterns[error] is not None:
+                        review.assign(patterns[error], review.thrown, around)
+                inner = func.node.child_by_field_name("body")
+                if inner is not None and inner.type == "statement_block":
+                    review.body(inner, around)
+                elif inner is not None:
+                    review.value(inner, around)
+            if review.thrown and (not handled or framework == "express" and _async(handler.node)
+                                  and not self._async_throws_reach(handler.file.rel)):
+                # thrown with a personal value and no error handler in source takes it (the framework's own does), or
+                # thrown in an async handler on Express 4: an unhandled rejection, not the error handlers'.
+                # shortcut: next(err) in such a handler does reach them, not told apart; partial either way
+                review.unresolved.add("thrown_value_unresolved")
         except (_Stop, BudgetExceeded, RecursionError):
             review.unresolved.add("analysis_limit")
+        review.unresolved |= set(path[1])
         findings = list(review.findings.values())
         if entry:
             for finding in findings:
@@ -547,22 +918,29 @@ class NodePrivacy:
                                                                        owner=self.body_owner(api) if location == "body" else None)})
                     seeded = seeded or bool(frame.vars[text(pattern, src)])
         else:
-            patterns = [pattern for _, pattern, *_ in params]
-            if patterns and patterns[0] is not None:
-                if patterns[0].type == "identifier":
-                    frame.requests.add(text(patterns[0], src))
-                else:
-                    for prop in patterns[0].named_children:
-                        name = text(prop, src).split(":")[0].strip()
-                        if name in LOCATIONS:
-                            local = text(prop, src).split(":")[-1].strip()
-                            frame.vars[local] = frozenset({Bag(LOCATIONS[name], handler.file.rel, line_of(prop),
-                                                               fields=self.request_fields(api, LOCATIONS[name]),
-                                                               owner=self.body_owner(api) if name == "body" else None)})
-            if len(patterns) > 1 and patterns[1] is not None and patterns[1].type == "identifier":
-                frame.responses.add(text(patterns[1], src))
-            seeded = bool(frame.requests) or any(frame.vars.values())
+            seeded = self._seed_positional(handler, frame, api, 0, 1)
         return seeded
+
+    def _seed_positional(self, func: FuncV, frame, api: dict, request: int, response: int) -> bool:
+        """(req, res) style parameters: the one at `request` is the request (or destructured from it), `response` the reply."""
+        src = func.file.src
+        patterns = [pattern for _, pattern, *_ in param_patterns(func.node)]
+        if len(patterns) > request and patterns[request] is not None:
+            if patterns[request].type == "identifier":
+                frame.requests.add(text(patterns[request], src))
+            else:
+                for prop in patterns[request].named_children:
+                    name = text(prop, src).split(":")[0].strip()
+                    if name in LOCATIONS:
+                        local = text(prop, src).split(":")[-1].strip()
+                        frame.vars[local] = frozenset({Bag(LOCATIONS[name], func.file.rel, line_of(prop),
+                                                           fields=self.request_fields(api, LOCATIONS[name]),
+                                                           owner=self.body_owner(api) if name == "body" else None)})
+        if len(patterns) > response and patterns[response] is not None and patterns[response].type == "identifier":
+            frame.responses.add(text(patterns[response], src))
+        if len(patterns) > response + 1 and patterns[response + 1] is not None and patterns[response + 1].type == "identifier":
+            frame.nexts.add(text(patterns[response + 1], src))
+        return bool(frame.requests) or any(frame.vars.values())
 
     def output(self) -> dict:
         return {"status": "ran", "rules": self.origin,

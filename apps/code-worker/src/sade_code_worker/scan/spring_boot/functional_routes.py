@@ -3,7 +3,7 @@ for WebFlux and WebMvc.fn. Paths come from literals and constants; a definition 
 statically is reported, never guessed."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from tree_sitter import Node
 
@@ -12,7 +12,8 @@ from .java_mapping import JavaClass, JavaMethod, JavaSymbols, _join_path, _resol
 _VERBS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 _CONDITIONS = ("accept", "contentType", "headers", "queryParam", "param", "pathExtension", "all", "attribute")
 _IGNORED = ("build", "before", "after", "filter", "onError", "withAttribute", "withAttributes", "resources")
-_PACKAGE = re.compile(rb"org\.springframework\.web\.(?:reactive|servlet)\.function")
+_PACKAGE = re.compile(rb"org\.springframework\.web\.(?:reactive|servlet)\.function|org\.springdoc\.(?:webflux|webmvc)\.core\.fn")
+_DOCUMENTED ="SpringdocRouteBuilder"   # springdoc-openapi's builder: RouterFunctions.route() with an operation consumer
 
 
 @dataclass
@@ -32,6 +33,7 @@ class _State:
     methods: list[str] | None
     conditions: list[str]
     variables: dict[str, str]
+    documented: bool = False     # springdoc's SpringdocRouteBuilder: every builder call ends with an operation consumer
 
 
 def _args(call: Node) -> list[Node]:
@@ -73,7 +75,7 @@ class _Reader:
     def starts(self, bottom: Node | None, first: tuple[str, list[Node], Node]) -> bool:
         name, args, _ = first
         if bottom is not None:
-            if _text(bottom, self.source).rsplit(".", 1)[-1] != "RouterFunctions":
+            if _text(bottom, self.source).rsplit(".", 1)[-1] not in ("RouterFunctions", _DOCUMENTED):
                 return False
         elif not any(item.endswith("RouterFunctions." + name) for item in self.owner.static_imports.get(name, [])) and \
                 not any(item.endswith("RouterFunctions.*") for item in self.owner.static_imports.get("*", [])):
@@ -119,7 +121,7 @@ class _Reader:
         path, methods, conditions = alternative
         allowed = methods if state.methods is None else [item for item in state.methods if methods is None or item in methods]
         return _State(state.owner, _join_path(state.prefix, path) if path else state.prefix, allowed,
-                      state.conditions + conditions, state.variables)
+                      state.conditions + conditions, state.variables, state.documented)
 
     def predicate(self, node: Node):
         """RequestPredicate -> [(path or None, methods or None, conditions)]; None when not statically known."""
@@ -160,7 +162,8 @@ class _Reader:
             return
         name, args, first = calls[0]
         if name == "route" and not args:
-            return self.builder(calls[1:], state)
+            documented = bottom is not None and _text(bottom, self.source).rsplit(".", 1)[-1] == _DOCUMENTED
+            return self.builder(calls[1:], replace(state, documented=True) if documented else state)
         for call_name, call_args, call in [("andRoute" if name == "route" else "andNest", args, first), *calls[1:]]:
             call_line = call.start_point.row + 1
             if call_name in ("andRoute", "andNest") and len(call_args) == 2:
@@ -181,6 +184,8 @@ class _Reader:
     def builder(self, calls, state: _State) -> None:
         for name, args, call in calls:
             line = call.start_point.row + 1
+            if state.documented and name in (*_VERBS, "route", "path", "nest") and len(args) >= 2:
+                args = args[:-1]                 # .GET(path, handler, ops -> ops.operationId(..)): the doc consumer
             if name in _VERBS and 1 <= len(args) <= 3:
                 if len(args) == 1:
                     self.add(state, ("", [name], []), args[0], line)
@@ -221,6 +226,18 @@ class _Reader:
                 self.router(args[0], state)
             elif name not in _IGNORED:
                 self.problems.append((line, f"RouterFunctions.Builder call .{name}() is not read statically"))
+
+    def builder_variable(self, name: str, body: Node, state: _State) -> None:
+        """Builder b = route(); b.GET(..); b.path(..); return b.build(): the statements on the variable in this method.
+        The builder handed to another method is reported, not followed."""
+        for node in _walk(body):
+            if node.type == "expression_statement" and node.named_children and node.named_children[0].type == "method_invocation":
+                bottom, calls = _chain(node.named_children[0], self.source)
+                if bottom is not None and _text(bottom, self.source) == name:
+                    self.builder(calls, state)
+            elif node.type == "argument_list" and any(_text(item, self.source) == name for item in node.named_children):
+                self.problems.append((node.start_point.row + 1,
+                                      f"route builder `{name}` passed to `{self.text(node.parent)}` is not read statically"))
 
     def nested_builder(self, node: Node, state: _State) -> None:
         """The builder consumer `b -> b.GET(..)..` (expression or block body) or a supplier `() -> route()...build()`."""
@@ -269,6 +286,8 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
                     bottom, calls = _chain(node, owner.source)
                     if calls and reader.starts(bottom, calls[0]) and not _inside_router(node, owner):
                         reader.router(node, state)
+                        if [call[:2] for call in calls] == [("route", [])] and node.parent.type == "variable_declarator":
+                            reader.builder_variable(_text(node.parent.child_by_field_name("name"), owner.source), body, state)
                 routes.extend(reader.routes)
                 problems.extend((owner, line, reason) for line, reason in reader.problems)
     return routes, problems
@@ -281,7 +300,7 @@ def _inside_router(node: Node, owner: JavaClass) -> bool:
         if parent.type == "method_invocation":
             bottom, calls = _chain(parent, owner.source)
             if calls and calls[0][0] in ("route", "nest") and (
-                    bottom is None or _text(bottom, owner.source).rsplit(".", 1)[-1] == "RouterFunctions"):
+                    bottom is None or _text(bottom, owner.source).rsplit(".", 1)[-1] in ("RouterFunctions", _DOCUMENTED)):
                 return True
         parent = parent.parent
     return False

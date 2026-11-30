@@ -109,3 +109,27 @@ def test_gateway_route_with_unknown_payload_does_not_break_classification():
     }
     report, _ = analyze(bundle, {}, "2026-11-08T00:00:00+09:00")
     assert report["status"] in {"completed", "partial"}
+
+
+def test_a_gateway_route_with_an_own_filter_does_not_break_classification():
+    snapshot = SourceSnapshot(
+        "acme/sample", "https://github.com/acme/sample", "d" * 40, None,
+        {
+            "gateway/src/main/resources/application.yml": (
+                "spring:\n  application:\n    name: gateway\n  cloud:\n    gateway:\n"
+                "      routes:\n        - id: orders\n          uri: lb://orders\n"
+                "          predicates:\n            - Path=/orders/**\n          filters:\n            - AuditBody\n"),
+            "orders/src/main/resources/application.yml": "spring:\n  application:\n    name: orders\n",
+            "orders/src/main/java/x/C.java": (
+                '@RestController class C { @GetMapping("/orders") String get() { return "ok"; } }'),
+        },
+    )
+    artifacts = scan_snapshot(snapshot, "gateway-own-filter")
+    bundle = {"inventory": artifacts["code_inventory.json"], "flow": artifacts["code_flow.json"],
+              "openapi": {name.removeprefix("OpenAPI/").removesuffix(".json"): document
+                          for name, document in artifacts.items() if name.startswith("OpenAPI/")}}
+    report, _ = analyze(bundle, {}, "2026-11-30T00:00:00+09:00")
+    assert report["status"] in {"completed", "partial"}
+    route = next(edge for edge in artifacts["code_flow.json"]["edges"] if edge["kind"] == "route")
+    assert route["route"]["rewrite"] is None
+    assert "GATEWAY_REWRITE_UNRESOLVED" in {issue["code"] for issue in artifacts["code_flow.json"]["scan"]["issues"]}

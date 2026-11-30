@@ -71,7 +71,8 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     else:
         rewrite = {"kind": "replace_prefix", "from": change["replace_prefix"], "to": change["with"]}
     route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": rule.get("payload_passthrough"),
-             "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first}}
+             "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first},
+             **({"conditions": rule["conditions"]} if rule.get("conditions") else {})}
     if match_value:
         edge_scope, why = edge_of(gateway, rule, route_map["gateways"], route_map["catalog"])
         scope = "unknown"
@@ -108,6 +109,23 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     return edge
 
 
+def _entry_edges(route_map: dict, nodes: dict, edges: list, written: dict) -> None:
+    """route.edge on the rules of a gateway no route forwards to (where requests come in): is it reachable from
+    outside, by the same judgement as the exposure of the APIs (edge_of). Not known: left out, like the exposure's."""
+    routes = [(index, edge) for index, edge in enumerate(edges) if edge["kind"] == "route"]
+    forwarded = {edge["to"] for _, edge in routes}
+    for _, edge in routes:
+        if edge["from"] in forwarded:
+            continue
+        gateway = str(nodes[edge["from"]]["name"])
+        rule = written.get(id(edge)) or next(        # the analyzer's own Spring routes: the rule of the same route id
+            (r for r in route_map["rules"] if str(r["from_service"]) == gateway
+             and r["evidence"][0].get("route_id") == edge["route"].get("route_id")), {"evidence": [{}]})
+        reachable, _ = edge_of(gateway, rule, route_map.get("gateways") or [], route_map.get("catalog") or [])
+        if reachable is not None:
+            edge["route"]["edge"] = reachable
+
+
 def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, nodes: dict[str, dict],
                     edges: list[dict], issues: list[dict], declaration: str | None = None,
                     extra: dict | None = None) -> dict:
@@ -131,11 +149,14 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
             compose.host_candidates(gateway, target) == {target}
             or any(row.get("kind") == "declared" and row.get("name") == target and row.get("service") == target
                    for row in route_map["catalog"])))
+    written = {}
     for rule in route_map["rules"]:
         first = rule["evidence"][0]
         if first["kind"] in ("spring-cloud-gateway", "zuul") and CONFIG_FILE.search(first["file"]):
             continue               # the analyzer's _gateway_edges / _zuul_edges already wrote it
         edges.append(_route_edge(rule, nodes, route_map))
+        written[id(edges[-1])] = rule
+    _entry_edges(route_map, nodes, edges, written)
     for op_id, value in exposure(route_map, operations).items():
         apis[int(op_id)]["exposure"] = _drop_nulls(value)
     skipped = route_map.get("skipped") or []

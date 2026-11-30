@@ -35,10 +35,15 @@ def _versioned_operation(variants):
     return common
 
 
-def _repo(snapshot: SourceSnapshot) -> dict:
+def _repo(snapshot: SourceSnapshot, profiles: dict | None = None) -> dict:
     result = {"name": snapshot.repo, "commit": snapshot.commit, "url": snapshot.url}
     if snapshot.scan_root:
         result["scan_root"] = snapshot.scan_root
+    if snapshot.config_source:
+        # which configuration revision and which profiles this result is for: one scan, one environment
+        result["config_source"] = {**snapshot.config_source,
+                                   "profiles": {module: list(item.get("profiles") or [])
+                                                for module, item in sorted((profiles or {}).items())}}
     return result
 
 
@@ -331,7 +336,7 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
     flow_issues = deepcopy(snapshot.issues) + deepcopy(analysis.flow_issues)
     inventory = {"schema_version": "1.0.0", "scan": _scan(scan_id, inv_issues),
-                 "repo": _repo(snapshot), "apis": analysis.apis}
+                 "repo": _repo(snapshot, analysis.active_profiles), "apis": analysis.apis}
     if build_evidence:
         inventory["build_evidence"] = build_evidence
     if analysis.definitions:
@@ -390,7 +395,7 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
     if analysis.active_profiles:
         inventory["active_profiles"] = analysis.active_profiles
     flow = {"schema_version": "1.0.0", "scan": _scan(scan_id, flow_issues),
-            "repo": _repo(snapshot), "nodes": analysis.nodes, "edges": analysis.edges}
+            "repo": _repo(snapshot, analysis.active_profiles), "nodes": analysis.nodes, "edges": analysis.edges}
     if analysis.routing:
         flow["routing"] = analysis.routing
     if analysis.call_graph:
@@ -411,7 +416,7 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
         doc = {"openapi": "3.1.0", "info": {"title": service, "version": scan_id},
                "paths": {},
                "x-sade": {"schema_version": "1.0.0", "source_type": "code", "scan": _scan(scan_id, issues),
-                          "repo": _repo(snapshot)}}
+                          "repo": _repo(snapshot, analysis.active_profiles)}}
         if analysis.definitions:
             doc["components"] = {"schemas": {name: _openapi_schema(value)
                                                    for name, value in analysis.definitions.items()}}

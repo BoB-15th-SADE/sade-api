@@ -28,6 +28,14 @@ def _tables(flow: dict) -> dict[str, str]:
             if edge["kind"] == "database_access" and "entry_api" in edge}
 
 
+def _table_sets(flow: dict) -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for edge in flow["edges"]:
+        if edge["kind"] == "database_access" and "entry_api" in edge:
+            found.setdefault(edge["entry_api"]["path"], set()).add(edge["database"]["tables"][0]["name"])
+    return found
+
+
 def test_source_receiver_uses_explicit_field_and_local_scope():
     flow = _scan({CONTROLLER: '''
         package shop;
@@ -61,16 +69,18 @@ def test_source_receiver_uses_explicit_field_and_local_scope():
     }
 
 
-def test_source_selects_an_exact_overload_and_keeps_unknown_call_ambiguous():
+def test_source_selects_overloads_by_argument_types_and_follows_every_one_left():
     flow = _scan({CONTROLLER: '''
         package shop;
         import org.springframework.jdbc.core.JdbcTemplate;
 
         @RestController class Orders {
             Lookup resolver;
+            Clock clock;
             @GetMapping("/text") void text() { resolver.handle("item"); }
             @GetMapping("/numeric") void numeric() { resolver.handle(2); }
-            @GetMapping("/unknown") void unknown() { resolver.handle(value()); }
+            @GetMapping("/returned") void returned() { resolver.handle(value()); }
+            @GetMapping("/unknown") void unknown() { resolver.handle(clock.read()); }
             String value() { return "item"; }
         }
         class Lookup {
@@ -79,7 +89,9 @@ def test_source_selects_an_exact_overload_and_keeps_unknown_call_ambiguous():
             void handle(int number) { jdbc.queryForList("SELECT name FROM numeric_items"); }
         }
     '''})
-    assert _tables(flow) == {"/text": "text_items", "/numeric": "numeric_items"}
+    # value() is declared to return String: its type picks the overload
+    assert _table_sets(flow) == {"/text": {"text_items"}, "/numeric": {"numeric_items"}, "/returned": {"text_items"},
+                                 "/unknown": {"text_items", "numeric_items"}}   # a library value: both are followed
     assert any(issue["code"] == "CALL_AMBIGUOUS" for issue in flow["scan"]["issues"])
 
 
@@ -116,7 +128,11 @@ def test_declared_field_injection_uses_literal_qualifier_and_primary():
             public void run() { jdbc.queryForList("SELECT name FROM canary_items"); }
         }
     '''})
-    assert _tables(flow) == {"/primary": "main_items", "/secondary": "backup_items"}
-    entry_edges = [edge for edge in flow["edges"] if "entry_api" in edge]
+    # the qualifier names a @Profile bean: when the application runs, that is the bean injected
+    assert _table_sets(flow) == {"/primary": {"main_items"}, "/secondary": {"backup_items"}, "/conditional": {"canary_items"},
+                                 # not an injected field: any implementation may be the one, every one is followed
+                                 "/local": {"main_items", "backup_items", "canary_items"}}
+    injected = [edge for edge in flow["edges"] if edge.get("entry_api", {}).get("path") in ("/primary", "/secondary", "/conditional")]
     assert all(any(part.get("handler", "").startswith("Spring bean candidate ") for part in edge["via"])
-               for edge in entry_edges)
+               for edge in injected)
+    assert any(issue["code"] == "CALL_TARGET_SEVERAL" for issue in flow["scan"]["issues"])

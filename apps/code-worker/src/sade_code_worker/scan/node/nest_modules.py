@@ -83,11 +83,14 @@ class ModuleGraph:
             app.complete = False
             app.problems.append(f"{f.rel}:{line_of(node) if node is not None else '?'}: module metadata of {owner} is not static")
             return
-        for item in self._items(obj, "controllers"):
-            value = self.ev.deref(item) if not hasattr(item, "type") else self._val(item, obj.file)
+        raw = obj.props.get("controllers")
+        items = self._written(raw, obj.file, conditions) if hasattr(raw, "type") else \
+            [(item, obj.file, conditions) for item in self._items(obj, "controllers")]
+        for item, item_file, item_conditions in items:
+            value = self.ev.deref(item) if not hasattr(item, "type") else self._val(item, item_file)
             if isinstance(value, ClassV):
-                app.controllers.setdefault((value.file.rel, value.name), list(conditions))
-                if not conditions:
+                app.controllers.setdefault((value.file.rel, value.name), list(item_conditions))
+                if not item_conditions:
                     app.controllers[(value.file.rel, value.name)] = []
             else:
                 app.complete = False
@@ -133,6 +136,15 @@ class ModuleGraph:
                     self._import(child, f, [*conditions, f"{condition} ({side}) at {f.rel}:{line_of(element)}"],
                                  app, seen, owner)
             return
+        if element.type == "identifier" and (declared := self._declared(element, f)) is not None:
+            # const features = [A, ...(flag ? [B] : [])]; imports: [...features]: read the array as written, so each
+            # module keeps its own condition
+            value, owner_file = declared
+            key = ("declared", owner_file.rel, value.start_byte, tuple(conditions))
+            if key not in seen:
+                seen.add(key)
+                self._import(value, owner_file, conditions, app, seen, owner)
+            return
         if element.type == "binary_expression" and text(element.child_by_field_name("operator"), src) in ("&&", "||"):
             condition = text(element.child_by_field_name("left"), src)[:160]
             right = element.child_by_field_name("right")
@@ -162,6 +174,43 @@ class ModuleGraph:
                     return                       # a library's module (TypeOrmModule.forRoot ...): no controllers here
         value = self._val(element, f)
         self._import_value(value, element, f, conditions, app, seen, owner)
+
+    def _written(self, element, f, conditions, depth=0):
+        """[(element, file, conditions)] of a controllers array as written: [...list] of a const array (here or
+        imported by name), cond ? [A] : [B], flag && [A], nested arrays."""
+        if depth > 8 or element.type == "comment":
+            return []
+        src = f.src
+        if element.type in ("array", "spread_element", "parenthesized_expression"):
+            return [found for child in element.named_children for found in self._written(child, f, conditions, depth + 1)]
+        if element.type == "ternary_expression":
+            condition = text(element.child_by_field_name("condition"), src)[:160]
+            return [found for side in ("consequence", "alternative") if element.child_by_field_name(side) is not None
+                    for found in self._written(element.child_by_field_name(side), f,
+                                               [*conditions, f"{condition} ({side}) at {f.rel}:{line_of(element)}"], depth + 1)]
+        if element.type == "binary_expression" and text(element.child_by_field_name("operator"), src) in ("&&", "||"):
+            condition = text(element.child_by_field_name("left"), src)[:160]
+            return self._written(element.child_by_field_name("right"), f,
+                                 [*conditions, f"{condition} at {f.rel}:{line_of(element)}"], depth + 1)
+        if element.type == "identifier" and (declared := self._declared(element, f)) is not None:
+            return self._written(declared[0], declared[1], conditions, depth + 1)
+        return [(element, f, conditions)]
+
+    def _declared(self, element, f):
+        """(array or conditional expression, file) a const / let named by `element` holds, in this file or imported by
+        name from a scanned file; None for anything else (a class, a parameter, a call)."""
+        b = self.ix.lookup(f, element, text(element, f.src))
+        if b is not None and b.kind == "import" and b.imported not in ("default", "*", "cjs", ""):
+            rel = self.ix.resolve_module(f.rel, b.spec)
+            b = self.ix.top_decl(self.ix.files[rel], b.imported) if rel in self.ix.files else None
+        if b is None or b.kind != "var" or b.path:
+            return None
+        value = b.node.child_by_field_name("value")
+        while value is not None and value.type in ("as_expression", "satisfies_expression"):   # [..] as const
+            value = value.named_children[0] if value.named_children else None
+        if value is None or value.type not in ("array", "ternary_expression", "parenthesized_expression"):
+            return None
+        return value, b.file
 
     def _import_value(self, value, element, f, conditions, app, seen, owner) -> None:
         if isinstance(value, ClassV):

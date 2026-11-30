@@ -119,6 +119,75 @@ def test_router_function_builder_and_predicate_forms():
     assert route["registration"]["handler"]["file"] == "src/main/java/com/x/KeyHandler.java"
 
 
+def test_webflux_router_builder_held_in_a_variable():
+    found = declared(scan({
+        "src/main/java/com/x/Routes.java": """
+            package com.x;
+            import org.springframework.context.annotation.*;
+            import org.springframework.web.reactive.function.server.*;
+            import static org.springframework.web.reactive.function.server.RouterFunctions.route;
+            @Configuration
+            public class Routes {
+              private final ItemHandler handler;
+              public Routes(ItemHandler handler) { this.handler = handler; }
+              @Bean RouterFunction<ServerResponse> items() {
+                RouterFunctions.Builder builder = route();
+                builder.GET("/items", handler::list);
+                builder.path("/admin", b -> b.DELETE("/items/{id}", handler::remove));
+                return builder.build();
+              }
+            }""",
+        "src/main/java/com/x/ItemHandler.java": """
+            package com.x;
+            import org.springframework.web.reactive.function.server.*;
+            import reactor.core.publisher.Mono;
+            @org.springframework.stereotype.Component
+            class ItemHandler {
+              Mono<ServerResponse> list(ServerRequest r) { return ServerResponse.ok().build(); }
+              Mono<ServerResponse> remove(ServerRequest r) { return ServerResponse.ok().build(); }
+            }""",
+    }, 'dependencies { implementation("org.springframework.boot:spring-boot-starter-webflux") }\n'))
+    assert {("GET", "/items"), ("DELETE", "/admin/items/{id}")} <= set(found)
+    assert found[("DELETE", "/admin/items/{id}")]["code"]["registration"]["handler"]["name"] == "remove"
+
+
+def test_springdoc_route_builder_reads_like_the_router_functions_builder():
+    found = declared(scan({
+        "src/main/java/com/x/Api.java": """
+            package com.x;
+            import org.springframework.web.reactive.function.server.*;
+            public interface Api { RouterFunction<ServerResponse> endpoint(); }""",
+        "src/main/java/com/x/ItemApi.java": """
+            package com.x;
+            import org.springdoc.webflux.core.fn.SpringdocRouteBuilder;
+            import org.springframework.web.reactive.function.server.*;
+            import static org.springframework.web.reactive.function.server.RequestPredicates.accept;
+            @org.springframework.stereotype.Component
+            public class ItemApi implements Api {
+              private final ItemHandler handler;
+              public ItemApi(ItemHandler handler) { this.handler = handler; }
+              @Override public RouterFunction<ServerResponse> endpoint() {
+                return SpringdocRouteBuilder.route()
+                    .GET("/items", handler::list, ops -> ops.operationId("listItems"))
+                    .POST("/items", accept(org.springframework.http.MediaType.APPLICATION_JSON), handler::create,
+                          ops -> ops.operationId("createItem"))
+                    .build();
+              }
+            }""",
+        "src/main/java/com/x/ItemHandler.java": """
+            package com.x;
+            import org.springframework.web.reactive.function.server.*;
+            import reactor.core.publisher.Mono;
+            @org.springframework.stereotype.Component
+            class ItemHandler {
+              Mono<ServerResponse> list(ServerRequest r) { return ServerResponse.ok().build(); }
+              Mono<ServerResponse> create(ServerRequest r) { return ServerResponse.ok().build(); }
+            }""",
+    }, 'dependencies { implementation("org.springframework.boot:spring-boot-starter-webflux") }\n'))
+    assert {("GET", "/items"), ("POST", "/items")} <= set(found)
+    assert found[("POST", "/items")]["code"]["registration"]["handler"]["name"] == "create"
+
+
 SPEC = """\
 openapi: 3.0.1
 info:

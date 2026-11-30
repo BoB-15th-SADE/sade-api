@@ -262,7 +262,7 @@ SCENARIOS = [
 
     # Patterns from real repositories (11-24 review: before the fixes each of these gave no finding)
 
-    # 8. realworld-java21-springboot3: a record inside the request record, a check-only compact constructor,
+    # 8. a Java 21 Spring Boot project: a record inside the request record, a check-only compact constructor,
     #    and an argument a HandlerMethodArgumentResolver fills (not request data)
     Scenario(
         name="nested_record_request",
@@ -323,7 +323,7 @@ SCENARIOS = [
         expected_absent={("user.password", ("password",), "database", "UserService.signup")},
     ),
 
-    # 9. spring-petclinic-microservices: a hand-written mapper filling an entity through setters, the record
+    # 9. a Spring Cloud microservices project: a hand-written mapper filling an entity through setters, the record
     #    accessors around it, and `return repository.save(owner)` answering the request
     Scenario(
         name="mapper_fills_entity",
@@ -384,7 +384,7 @@ SCENARIOS = [
         expected_absent={("city", ("address",), "database", "OwnerResource.updateOwner")},
     ),
 
-    # 10. spring-petclinic-rest: a MapStruct mapper (implementation written at build time), a repository interface
+    # 10. a Spring REST project with generated code: a MapStruct mapper (implementation written at build time), a repository interface
     #     with several implementations, and new ResponseEntity<>(body, status)
     Scenario(
         name="mapstruct_and_response_entity",
@@ -446,7 +446,7 @@ SCENARIOS = [
         expected_absent=set(),
     ),
 
-    # 11. spring-petclinic-rest: the request type is a model openapi-generator writes at build time
+    # 11. the same Spring REST project: the request type is a model openapi-generator writes at build time
     Scenario(
         name="generated_request_model",
         files={

@@ -81,6 +81,10 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                                on_progress=lambda fraction: report(20 + int(35 * fraction), "source"),
                                **({"declaration": payload["routing_declaration"]}
                                   if payload.get("routing_declaration") is not None else {}))
+        if payload.get("config"):
+            # the external configuration repository (A8): same connection, its yml / properties at one commit
+            from sade_code_worker.config_repository import attach_config_repository
+            snapshot = attach_config_repository(reader, snapshot, payload["config"])
         if lost.is_set():
             raise jobs.LostLease(job_id)
         _set_stage(heartbeat_conn, job_id, token, stage, "parse", 55)

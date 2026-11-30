@@ -190,3 +190,238 @@ def test_lombok_getters_and_logger_try_blocks_and_responses():
     privacy = found["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
     assert {(f["source"]["field"], f["sink"]["kind"]) for f in privacy["findings"]} == {("email", "log"), ("email", "response")}
     assert privacy["status"] == "complete"
+
+
+def _find_status(extra):
+    """/find logs a @RequestParam email and is complete on its own; `extra` adds classes beside it."""
+    found = scan({**SIGNUP, **extra})
+    return next(api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"] if api["path"] == "/find")
+
+
+def test_code_around_every_handler_keeps_the_result_partial():
+    assert _find_status({})["status"] == "complete"
+    cases = {
+        "filter_not_traced": """
+            package demo;
+            import org.springframework.web.filter.OncePerRequestFilter;
+            public class AuditFilter extends OncePerRequestFilter { }
+            """,
+        "interceptor_not_traced": """
+            package demo;
+            import org.springframework.web.servlet.*;
+            public class AuditInterceptor implements HandlerInterceptor { }
+            """,
+        "aspect_not_traced": """
+            package demo;
+            @org.aspectj.lang.annotation.Aspect
+            public class Audit { }
+            """,
+        "body_advice_not_traced": """
+            package demo;
+            public class Wrap implements org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice<Object> { }
+            """,
+        "exception_handler_not_traced": """
+            package demo;
+            @org.springframework.web.bind.annotation.RestControllerAdvice
+            public class Errors {
+                @org.springframework.web.bind.annotation.ExceptionHandler(RuntimeException.class)
+                String failed(RuntimeException e) { return "x"; }
+            }
+            """,
+        "request_logger_not_traced": """
+            package demo;
+            public class Config {
+                @org.springframework.context.annotation.Bean
+                Object logging() { return new org.springframework.web.filter.CommonsRequestLoggingFilter(); }
+            }
+            """,
+    }
+    for reason, source in cases.items():
+        got = _find_status({"src/main/java/demo/Extra.java": source})
+        assert (got["status"], got["unresolved"]) == ("partial", [reason]), reason
+    # a class merely named like one is not one: types decide, not names
+    got = _find_status({"src/main/java/demo/Extra.java": "package demo;\npublic class LoggingFilter { }\n"})
+    assert got["status"] == "complete"
+
+
+def _scoped_reasons(extra):
+    """unresolved of /signup (demo.UserController) and /admin/find (demo.admin.AdminController), `extra` beside them."""
+    found = scan({**SIGNUP, "src/main/java/demo/admin/AdminController.java": """
+        package demo.admin;
+        import org.springframework.web.bind.annotation.*;
+        @RestController
+        public class AdminController {
+            @GetMapping("/admin/find")
+            public String find(@RequestParam String email) { return ""; }
+        }
+        """, **extra})
+    return {api["path"]: set(api["code"]["privacy_taint"]["unresolved"]) for api in found["code_inventory.json"]["apis"]
+            if api["path"] in ("/signup", "/admin/find")}
+
+
+def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select():
+    got = _scoped_reasons({"src/main/java/demo/Extra.java": """
+        package demo;
+        import org.aspectj.lang.annotation.*;
+        @Aspect
+        public class AdminAudit {
+            @Pointcut("within(demo.admin..*)") void admin() { }
+            @Around("admin() && args(email)") Object audit(org.aspectj.lang.ProceedingJoinPoint p, String email) { return null; }
+        }
+        """, "src/main/java/demo/Errors.java": """
+        package demo;
+        import org.springframework.web.bind.annotation.*;
+        @RestControllerAdvice(assignableTypes = demo.admin.AdminController.class)
+        public class Errors {
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+        }
+        """})
+    assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"]
+    assert not {"aspect_not_traced", "exception_handler_not_traced"} & got["/signup"]
+    # a pointcut or selector the scan cannot read keeps every API partial, as before
+    got = _scoped_reasons({"src/main/java/demo/Extra.java": """
+        package demo;
+        @org.aspectj.lang.annotation.Aspect
+        public class Timing {
+            @org.aspectj.lang.annotation.Around("bean(*Controller)") Object time(Object p) { return null; }
+        }
+        """, "src/main/java/demo/Errors.java": """
+        package demo;
+        import org.springframework.web.bind.annotation.*;
+        @RestControllerAdvice(basePackages = Packages.WEB)
+        public class Errors {
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+        }
+        """})
+    assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"] & got["/signup"]
+
+
+def test_jdk_digest_is_judged_one_way_and_get_bytes_keeps_the_value():
+    found = scan({
+        "pom.xml": "<project><artifactId>demo</artifactId></project>",
+        "src/main/java/demo/HashController.java": """
+            package demo;
+            import java.security.MessageDigest;
+            import java.nio.charset.StandardCharsets;
+            import org.springframework.web.bind.annotation.*;
+            @lombok.extern.slf4j.Slf4j
+            @RestController
+            public class HashController {
+                @GetMapping("/hash")
+                public String hash(@RequestParam String email) throws Exception {
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    log.info("id {}", md.digest(email.getBytes(StandardCharsets.UTF_8)));
+                    log.info("id {}", MessageDigest.getInstance("SHA-256").digest(email.getBytes()));
+                    return "";
+                }
+                @GetMapping("/raw")
+                public String raw(@RequestParam String email) {
+                    log.info("raw {}", email.getBytes());
+                    return "";
+                }
+                @GetMapping("/lib")
+                public String lib(@RequestParam String email) {
+                    log.info("id {}", org.apache.commons.codec.digest.DigestUtils.sha256Hex(email));
+                    return "";
+                }
+            }
+            """})
+    by_path = {api["path"]: api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"]}
+    assert (by_path["/hash"]["status"], by_path["/hash"]["findings"]) == ("complete", [])
+    assert [(f["source"]["field"], f["sink"]["kind"]) for f in by_path["/raw"]["findings"]] == [("email", "log")]
+    # a library the scan does not read: not judged, partial
+    assert (by_path["/lib"]["status"], by_path["/lib"]["unresolved"]) == ("partial", ["call_target_unresolved"])
+
+
+def test_cipher_is_one_way_only_when_the_method_sets_it_up_to_encrypt():
+    found = scan({
+        "pom.xml": "<project><artifactId>demo</artifactId></project>",
+        "src/main/java/demo/SealController.java": """
+            package demo;
+            import javax.crypto.Cipher;
+            import org.springframework.web.bind.annotation.*;
+            @lombok.extern.slf4j.Slf4j
+            @RestController
+            public class SealController {
+                private Cipher shared;
+                @GetMapping("/seal")
+                public String seal(@RequestParam String email) throws Exception {
+                    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                    c.init(Cipher.ENCRYPT_MODE, key());
+                    log.info("sealed {}", c.doFinal(email.getBytes()));
+                    return "";
+                }
+                @GetMapping("/open")
+                public String open(@RequestParam String email) throws Exception {
+                    Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+                    c.init(Cipher.DECRYPT_MODE, key());
+                    log.info("opened {}", c.doFinal(email.getBytes()));
+                    return "";
+                }
+                @GetMapping("/shared")
+                public String reuse(@RequestParam String email) throws Exception {
+                    log.info("x {}", shared.doFinal(email.getBytes()));
+                    return "";
+                }
+                private java.security.Key key() { return null; }
+            }
+            """})
+    by_path = {api["path"]: api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"]}
+    assert (by_path["/seal"]["status"], by_path["/seal"]["findings"]) == ("complete", [])
+    assert by_path["/open"]["status"] == "partial"      # decrypt gives the value back: not judged one-way
+    assert by_path["/shared"]["status"] == "partial"    # set up somewhere else: its mode is not known
+
+
+def test_cipher_mode_is_read_per_cipher_variable():
+    found = scan({
+        "pom.xml": "<project><artifactId>demo</artifactId></project>",
+        "src/main/java/demo/BothController.java": """
+            package demo;
+            import javax.crypto.Cipher;
+            import org.springframework.web.bind.annotation.*;
+            @lombok.extern.slf4j.Slf4j
+            @RestController
+            public class BothController {
+                @GetMapping("/sealed") public String sealed(@RequestParam String email) throws Exception {
+                    Cipher seal = Cipher.getInstance("AES/GCM/NoPadding");
+                    Cipher open = Cipher.getInstance("AES/GCM/NoPadding");
+                    seal.init(Cipher.ENCRYPT_MODE, key());
+                    open.init(Cipher.DECRYPT_MODE, key());
+                    log.info("sealed {}", seal.doFinal(email.getBytes()));
+                    return "";
+                }
+                @GetMapping("/opened") public String opened(@RequestParam String email) throws Exception {
+                    Cipher seal = Cipher.getInstance("AES/GCM/NoPadding");
+                    Cipher open = Cipher.getInstance("AES/GCM/NoPadding");
+                    seal.init(Cipher.ENCRYPT_MODE, key());
+                    open.init(Cipher.DECRYPT_MODE, key());
+                    log.info("opened {}", open.doFinal(email.getBytes()));
+                    return "";
+                }
+                private java.security.Key key() { return null; }
+            }
+            """})
+    by_path = {api["path"]: api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"]}
+    # the same method sets up a decrypting cipher too: the encrypting one is still judged by its own init
+    assert (by_path["/sealed"]["status"], by_path["/sealed"]["findings"]) == ("complete", [])
+    assert by_path["/opened"]["status"] == "partial"     # decrypt gives the value back: not judged one-way
+
+
+def test_a_value_handed_to_a_sink_on_the_same_line_is_a_finding():
+    """The sink is the call itself: request.getEmail() written inside save(...) on one line is not taken for it."""
+    found = scan({
+        **{path: text for path, text in SIGNUP.items() if not path.endswith(("UserController.java", "UserServiceImpl.java"))},
+        "src/main/java/demo/UserController.java": """
+            package demo;
+            import org.springframework.web.bind.annotation.*;
+            @RestController
+            public class UserController {
+                private final UserRepository repo;
+                UserController(UserRepository repo) { this.repo = repo; }
+                @PostMapping("/signup")
+                public String signup(@RequestBody SignupRequest req) { repo.save(new User(req.getEmail(), req.getPhoneNumber())); return "ok"; }
+            }
+            """})
+    taint = next(api for api in found["code_inventory.json"]["apis"] if api["path"] == "/signup")["code"]["privacy_taint"]
+    kinds = {(f["source"]["field"], f["sink"]["kind"]) for f in taint["findings"]}
+    assert ("email", "database") in kinds and ("phoneNumber", "database") in kinds

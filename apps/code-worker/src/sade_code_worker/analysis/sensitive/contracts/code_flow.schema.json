@@ -171,6 +171,49 @@
         },
         "scan_root": {
           "$ref": "#/$defs/source_path"
+        },
+        "config_source": {
+          "description": "The external configuration repository read with the application (Spring Cloud Config git backend): its pinned commit, path, and the profiles the scan applied per module. readable false: it could not be read (CONFIG_REPO_UNREADABLE) and only the application's settings were used.",
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "minLength": 1
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1
+            },
+            "commit": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "readable": {
+              "type": "boolean"
+            },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "required": [
+            "repo",
+            "commit",
+            "readable"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -663,6 +706,16 @@
           "type": "string",
           "minLength": 1
         },
+        "conditions": {
+          "description": "Conditions besides path, method and host that decide which requests the rule takes (header, remoteaddr, cookie, query, ...), not modelled. A route with them is never the basis for reachable from outside.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
         "match": {
           "anyOf": [
             {
@@ -681,6 +734,10 @@
             "boolean",
             "null"
           ]
+        },
+        "edge": {
+          "description": "On the rules of a gateway no route forwards to: whether that gateway is reachable from outside, by the same judgement as the APIs' exposure. Absent: not known.",
+          "type": "boolean"
         }
       },
       "required": [

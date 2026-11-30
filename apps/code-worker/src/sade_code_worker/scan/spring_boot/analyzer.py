@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
@@ -15,16 +15,18 @@ from sade_code_worker.scan.spring_boot.application_context import (
     ApplicationContext, discover_applications, mvc_json_modules,
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
+from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
+from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
-    CompilerCall, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
+    CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
 from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.spring_config import (
-    ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders,
+    ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
     resolve_config_expression, resolve_config_text, resolve_mapping_path, resolve_property,
 )
 from sade_code_worker.scan.spring_boot.java_mapping import (
@@ -70,13 +72,13 @@ class ProfileContext:
         """Facts that decide the value, in Spring's order: a profile's value over the default, the profile listed
         last over earlier ones, and .properties over YAML in the same profile."""
         applicable = facts if self.unknown else [
-            fact for fact in facts if fact.profile is None or fact.profile in self.profiles]
+            fact for fact in facts if profile_matches(fact.profile, self.profiles)]
         selected = [fact for fact in applicable if fact.profile is not None] or applicable
         if len({str(fact.value) for fact in selected}) > 1 and not self.unknown:
             rank = {name: index for index, name in enumerate(self.order)}
-            last = max((rank.get(fact.profile, -1) for fact in selected), default=-1)
+            last = max((profile_rank(fact.profile, rank) for fact in selected), default=-1)
             if last >= 0:
-                selected = [fact for fact in selected if rank.get(fact.profile, -1) == last]
+                selected = [fact for fact in selected if profile_rank(fact.profile, rank) == last]
             properties = [fact for fact in selected if fact.file.endswith(".properties")]
             if properties and len({str(fact.value) for fact in selected}) > 1:
                 selected = properties
@@ -105,28 +107,9 @@ class ProfileContext:
 
 
 def _eval_profile_expression(expression: str, profiles: set[str]) -> bool | None:
-    """Evaluate a Spring @Profile expression (supports !, &, | and parentheses)."""
-    expression = expression.strip()
-    if not expression:
-        return None
-    if expression.startswith("!"):
-        inner = _eval_profile_expression(expression[1:], profiles)
-        return None if inner is None else not inner
-    if expression.startswith("(") and expression.endswith(")"):
-        return _eval_profile_expression(expression[1:-1], profiles)
-    if " & " in expression:
-        parts = expression.split(" & ")
-        results = [_eval_profile_expression(part, profiles) for part in parts]
-        if None in results:
-            return None
-        return all(results)
-    if " | " in expression:
-        parts = expression.split(" | ")
-        results = [_eval_profile_expression(part, profiles) for part in parts]
-        if None in results:
-            return None
-        return any(results)
-    return expression in profiles
+    """Evaluate a Spring @Profile expression (supports !, &, | and parentheses): the same evaluator as a configuration
+    document's on-profile (spring_config.profile_matches). None for an empty expression."""
+    return profile_matches(expression, profiles) if expression.strip() else None
 
 
 def resolve_active_profiles(module: str, config: ConfigIndex, compose: ComposeIndex,
@@ -391,7 +374,7 @@ def _server_for_module(module: str, service_name: str, config: ConfigIndex,
                 return None, [{"code": "SERVER_PATH_UNRESOLVED", "at": "/servers",
                                "detail": f"Cannot resolve {key} for {service_name}"}]
             paths.append(value.rstrip("/"))
-            selected = [fact for fact in facts if fact.profile is not None and fact.profile in pctx.profiles]
+            selected = [fact for fact in facts if fact.profile is not None and profile_matches(fact.profile, pctx.profiles)]
             sources.append(f"{(selected or facts)[0].file}:{(selected or facts)[0].line}")
             continue
         values = {str(fact.value) for fact in facts}
@@ -441,7 +424,7 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
     elif dynamic:
         primary_facts = [fact for fact in all_facts
                          if fact.key == "spring.datasource.dynamic.primary"
-                         and (profile_unknown or fact.profile is None or fact.profile in profiles)]
+                         and (profile_unknown or profile_matches(fact.profile, profiles))]
         profile_primary = [fact for fact in primary_facts if fact.profile is not None]
         selected_primary = primary_facts if profile_unknown else (profile_primary or primary_facts)
         primary_sources = [{"file": fact.file, "line": fact.line} for fact in selected_primary]
@@ -488,7 +471,7 @@ def _database(module: str, config: ConfigIndex, compose: ComposeIndex,
             applicable = facts
             all_known = False
         else:
-            applicable = [fact for fact in facts if fact.profile is None or fact.profile in profiles]
+            applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
             conditional = [fact for fact in applicable if fact.profile is not None]
             if conditional:
                 applicable = conditional
@@ -555,7 +538,7 @@ def _mongodb_database(module: str, all_facts: list[ConfigFact], service: Compose
     sources = [*profile_sources, *({"file": fact.file, "line": fact.line} for fact in facts)]
     if profile_unknown and not direct_override:
         return [], sources, False
-    applicable = [fact for fact in facts if fact.profile is None or fact.profile in profiles]
+    applicable = [fact for fact in facts if profile_matches(fact.profile, profiles)]
     conditional = [fact for fact in applicable if fact.profile is not None]
     if conditional:
         applicable = conditional
@@ -761,13 +744,54 @@ def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[d
     return None, None, None
 
 
+# Spring Cloud Gateway filters that change headers, the path, the status or the flow but not the body (CacheRequestBody
+# only keeps it); the ones that rewrite a body. Any other filter (an own GatewayFilterFactory): not known
+BODY_KEEPING_FILTERS = {
+    "AddRequestHeader", "AddRequestHeadersIfNotPresent", "AddRequestParameter", "AddResponseHeader", "CircuitBreaker",
+    "CacheRequestBody", "DedupeResponseHeader", "FallbackHeaders", "LocalResponseCache", "MapRequestHeader", "PrefixPath",
+    "PreserveHostHeader", "RedirectTo", "RemoveRequestHeader", "RemoveRequestParameter",
+    "RemoveResponseHeader", "RequestHeaderSize", "RequestRateLimiter", "RequestSize", "Retry", "RewriteLocationResponseHeader",
+    "RewritePath", "RewriteRequestParameter", "RewriteResponseHeader", "SaveSession", "SecureHeaders", "SetPath",
+    "SetRequestHeader", "SetRequestHostHeader", "SetResponseHeader", "SetStatus", "StripPrefix", "TokenRelay"}
+BODY_CHANGING_FILTERS = {"ModifyRequestBody", "ModifyResponseBody", "JsonToGrpc", "RemoveJsonAttributesResponseBody"}
+
+
+def _gateway_shortcuts(facts: dict[str, ConfigFact], kind: str) -> list[ConfigFact]:
+    """Route predicates in the shortcut form (Header=X-Internal, true). The long form (- name: Header / args: ...)
+    becomes the same text, on the line of its name."""
+    shortcuts, long_form = [], {}
+    for key, fact in sorted(facts.items()):
+        if not key.startswith(kind + "."):
+            continue
+        index, _, rest = key[len(kind) + 1:].partition(".")
+        if rest:
+            long_form.setdefault(index, {})[rest] = fact
+        else:
+            shortcuts.append(fact)
+    for parts in long_form.values():
+        name = parts.get("name")
+        if name is not None:
+            args = ",".join(str(fact.value) for rest, fact in sorted(parts.items()) if rest.startswith("args."))
+            shortcuts.append(replace(name, value=f"{name.value}={args}"))
+    return shortcuts
+
+
 def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, dict],
                    edges: list[dict], issues: list[dict]) -> None:
     grouped: dict[tuple[str, str, str | None, str], dict[str, ConfigFact]] = {}
+    defaults: dict[tuple[str, str | None], dict[str, ConfigFact]] = {}
     for fact in config.facts:
         match = re.match(r"spring\.cloud\.gateway(?:\.server\.webflux)?\.routes\.(\d+)\.(.+)", fact.key)
         if match:
             grouped.setdefault((fact.module, fact.file, fact.profile, match.group(1)), {})[match.group(2)] = fact
+        common = re.match(r"spring\.cloud\.gateway(?:\.server\.webflux)?\.(default-filters\.\d+(?:\..+)?)$", fact.key)
+        if common:
+            defaults.setdefault((fact.module, fact.profile), {})[common.group(1).replace("default-filters", "filters", 1)] = fact
+    # default-filters apply to every route of the gateway (the profile's own and the default ones)
+    default_filters = {key: _gateway_shortcuts(found, "filters") for key, found in defaults.items()}
+    for (module, profile) in list(default_filters):
+        if profile is not None:
+            default_filters[(module, profile)] = default_filters[(module, profile)] + default_filters.get((module, None), [])
     for (module, _, _, _), facts in grouped.items():
         uri = facts.get("uri")
         if uri is None:
@@ -777,7 +801,7 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
         service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + name).strip("_")
         nodes.setdefault(service_id, {"kind": "service", "name": name,
                                       "evidence": [{"file": uri.file, "line": uri.line}]})
-        predicates = [fact for key, fact in sorted(facts.items()) if key.startswith("predicates.")]
+        predicates = _gateway_shortcuts(facts, "predicates")
         filters = [fact for key, fact in sorted(facts.items()) if key.startswith("filters.")]
         path_value = next((str(fact.value).split("=", 1)[1] for fact in predicates
                            if str(fact.value).startswith("Path=")), None)
@@ -798,6 +822,9 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                                if str(fact.value).startswith("Host=")), None)
             if host_value:
                 match_value["host"] = host_value
+        # Header=, RemoteAddr=, Cookie=, Query=, ...: who the route takes, not read here (Weight only splits traffic)
+        conditions = sorted({str(fact.value).split("=", 1)[0].strip().lower() for fact in predicates
+                             if "=" in str(fact.value)} - {"path", "method", "host", "weight"})
         rewrite = {"kind": "identity"} if not filters else None
         raw_rewrite = None
         if match_value:
@@ -819,6 +846,10 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                                    "detail": f"Regex rewrite unresolved in {fact.file}:{fact.line}"})
         if raw_rewrite:
             rewrite = None
+        elif match_value and rewrite is None:
+            # an own filter, or one not read as a path change: the path the target gets is not known, and is said
+            issues.append({"code": "GATEWAY_REWRITE_UNRESOLVED", "at": f"/edges/{len(edges)}/route/rewrite",
+                           "detail": f"Gateway filters not read as a path rewrite in {filters[0].file}:{filters[0].line}"})
         resolved_uri, target_sources = resolve_config_expression(
             str(uri.value), config, compose, module, uri.profile)
         try:
@@ -849,21 +880,28 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
             issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges", "detail": f"Gateway target unresolved in {uri.file}"})
         evidence = [{"file": fact.file, "line": fact.line} for fact in [uri, *predicates, *filters]]
         evidence.extend(source for source in target_sources if source not in evidence)
-        route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": None}
+        names = {str(item.value).split("=", 1)[0].strip() for item in
+                 [*_gateway_shortcuts(facts, "filters"), *default_filters.get((module, uri.profile), [])]}
+        passthrough = False if names & BODY_CHANGING_FILTERS else True if names <= BODY_KEEPING_FILTERS else None
+        route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": passthrough}
         if uri.profile:
             route["profile"] = uri.profile
         if facts.get("id") and facts["id"].value:
             route["route_id"] = str(facts["id"].value)
         if raw_rewrite:
             route["raw_rewrite"] = raw_rewrite
+        if conditions:
+            route["conditions"] = conditions
         edge = {"from": service_id, "to": target_id, "kind": "route",
                 "resolution": "candidate" if target_id and parsed and parsed.scheme == "lb" else "resolved" if target_id else "unresolved", "evidence": evidence,
                 "route": route}
         if target_id:
             edge["basis"] = "service_name" if parsed and parsed.scheme == "lb" else "route_rule"
         edges.append(edge)
-        issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
-                       "detail": f"Gateway payload behavior unresolved in {uri.file}"})
+        if passthrough is None:
+            issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
+                           "detail": f"Gateway payload behavior unresolved in {uri.file}: filter "
+                                     + ", ".join(sorted(names - BODY_KEEPING_FILTERS)) + " is not known"})
 
 
 def _zuul_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, dict],
@@ -1114,7 +1152,7 @@ def _resolve_feign_property(key: str, module: str, config: ConfigIndex,
         return None, [*sources, *pctx.sources], True
     if value is None:
         return None, pctx.sources, False
-    selected_facts = [fact for fact in facts if fact.profile is None or fact.profile in pctx.profiles]
+    selected_facts = [fact for fact in facts if profile_matches(fact.profile, pctx.profiles)]
     return value, [*({"file": fact.file, "line": fact.line} for fact in selected_facts), *pctx.sources], True
 
 
@@ -1309,11 +1347,12 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
         edges.append(edge)
 
 
-def _implementation(target: JavaClass, owner: JavaClass, current: JavaMethod, receiver: Node | None,
-                    classes: dict, reachable: set[str], application: ApplicationContext | None
-                    ) -> tuple[JavaClass | None, list[dict], str | None]:
-    """The bean behind an interface-typed call: the injected field's @Qualifier / @Primary candidate, else the one
-    unconditional implementation. Returns (class, evidence, issue code when not decided)."""
+def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, receiver: Node | None,
+                     classes: dict, reachable: set[str], application: ApplicationContext | None
+                     ) -> tuple[list[JavaClass], list[dict], str | None]:
+    """The beans behind an interface-typed call: the injected field's @Qualifier / @Primary / name candidate, else every
+    implementation in the scan (@Profile / @Conditional ones too: which one runs is configuration). Returns
+    (classes, evidence, issue code): CALL_TARGET_SEVERAL when more than one is followed."""
     if target.dependency is not None:
         reachable = {target.module}
         application = None  # dependency classes are outside the source repository's module graph
@@ -1328,12 +1367,92 @@ def _implementation(target: JavaClass, owner: JavaClass, current: JavaMethod, re
         eligible = implementations if all(application is None or application.scans(candidate) is True
                                           for candidate in implementations) else []
         chosen, evidence, requires_qualifier = spring_field_candidate(owner, current, receiver, eligible)
-    if chosen is None and not requires_qualifier and len(implementations) == 1 and not any(
-            name == "Profile" or name.startswith("Conditional") for name, _, _ in implementations[0].annotations):
-        chosen = implementations[0]
-    if chosen is None:
-        return None, [], "CALL_TARGET_AMBIGUOUS" if len(implementations) > 1 else "CALL_TARGET_UNRESOLVED"
-    return chosen, evidence, None
+    if chosen is not None:
+        conditional = any(name == "Profile" or name.startswith("Conditional") for name, _, _ in chosen.annotations)
+        if conditional and not requires_qualifier and len(implementations) > 1:
+            # @Primary on a bean that may not be active: when it is not, another implementation is injected
+            return [chosen, *(item for item in implementations if item is not chosen)], evidence, "CALL_TARGET_SEVERAL"
+        return [chosen], evidence, None
+    if requires_qualifier or not implementations:
+        return [], [], "CALL_TARGET_UNRESOLVED"
+    return implementations, [], "CALL_TARGET_SEVERAL" if len(implementations) > 1 else None
+
+
+def _call_owner(call: Node, owner: JavaClass, current: JavaMethod, classes: dict, types: ExpressionTypes,
+                binding: "CompilerCall | None") -> tuple[str | None, JavaClass | None]:
+    """(receiver type name, class of the scan that declares the method or is the receiver's type) for a call: the
+    receiver's declared type (expression_types), `this` / super and inherited methods, a static import, or a class
+    named for a static call. (None, None) when the receiver's type is not known."""
+    name = _text(call.child_by_field_name("name"), owner.source)
+    receiver = call.child_by_field_name("object")
+    if binding:
+        return binding.owner.name, binding.owner
+    if receiver is None or receiver.type == "this":
+        anonymous = _anonymous_class(call, current)
+        if anonymous is not None:            # new HashMap<>() {{ put(..) }}: `this` is the anonymous object
+            target = _resolve_class(classes, owner, anonymous)
+            declaring = types.declaring(target, name) if target is not None else None
+            if declaring is not None or target is None:
+                return anonymous, declaring
+        declaring = types.declaring(owner, name)
+        if declaring is None and receiver is None and (imported := types.static_import(owner, name)) is not None:
+            return imported.name, types.declaring(imported, name) or imported
+        if declaring is None and receiver is None and owner.static_imports.get(name):
+            return owner.static_imports[name][0].rsplit(".", 1)[0], None    # import static a.lib.Collectors.toList
+        library = [item.removesuffix(".*") for item in owner.static_imports.get("*", [])
+                   if not types.in_scan(owner, item.removesuffix(".*"))]
+        if declaring is None and receiver is None and library:
+            return library[0], None          # not in the class or a class of the scan: a library's static member via *
+        return owner.name, declaring or owner
+    if receiver.type == "super":
+        parent = _resolve_class(classes, owner, owner.superclass) if owner.superclass else None
+        return (parent.name, types.declaring(parent, name) or parent) if parent else (owner.superclass, None)
+    written = types.of(owner, current, receiver)
+    if written is None:
+        return None, None
+    written = written.removeprefix("static:")
+    target = _resolve_class(classes, owner, written)
+    if target is not None and target.kind != "interface_declaration":
+        target = types.declaring(target, name) or target
+    return written, target
+
+
+def _bean_conditions(implementation: JavaClass, declared: JavaClass) -> list[dict]:
+    """The @Profile / @Conditional* an implementation behind an interface carries: the call goes there only when the
+    condition holds, so the condition stays on the path (via)."""
+    if implementation is declared:
+        return []
+    refs = []
+    for name, raw, line in implementation.annotations:
+        if name == "Profile" or name.startswith("Conditional"):
+            profile = _annotation_string(raw) if name == "Profile" else None
+            refs.append({**implementation.source_ref(line, f"implementation {implementation.name} {raw}"[:200]),
+                         **({"profile": profile} if profile else {})})
+    return refs
+
+
+def _anonymous_class(call: Node, current: JavaMethod) -> str | None:
+    """The type an anonymous class extends when the call is written in its body (new T() { ... })."""
+    node = call.parent
+    while node is not None and node != current.node:
+        if node.type == "class_body" and node.parent is not None and node.parent.type == "object_creation_expression":
+            written = node.parent.child_by_field_name("type")
+            return written.text.decode("utf-8", "replace") if written is not None else None
+        node = node.parent
+    return None
+
+
+def _generated_accessor(target: JavaClass, name: str) -> bool:
+    """getX / isX / setX / x() named after a field or record component: written by Lombok or the compiler, no source."""
+    field = re.sub(r"^(?:get|is|set)(?=[A-Z])", "", name)
+    field = field[:1].lower() + field[1:] if field != name else name
+    return field in target.fields or any(item == field for item, _ in target.record_fields)
+
+
+def _mapstruct_mapper(target: JavaClass) -> bool:
+    """A MapStruct @Mapper interface: the implementation is generated at build time."""
+    return any(name == "Mapper" and (target.imports.get("Mapper") == "org.mapstruct.Mapper" or raw.startswith("@org.mapstruct."))
+               for name, raw, _ in target.annotations)
 
 
 def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str], owner: JavaClass,
@@ -1344,36 +1463,49 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
     receiver = call.child_by_field_name("object")
     target_method = _text(call.child_by_field_name("name"), owner.source)
     binding = compiler_calls.get((owner.file, call.start_byte, target_method))
-    if binding:
-        target: JavaClass | None = binding.owner
-    elif receiver is None or receiver.type == "this":
-        target = owner
-    else:
-        target_name = _receiver_type(owner, current, receiver, owner.source)
-        target = _resolve_class(classes, owner, target_name) if target_name else None
-    if target is None or target_method not in target.methods:
+    types = ExpressionTypes(classes)
+    _, target = _call_owner(call, owner, current, classes, types, binding)
+    if target is None or types.declaring(target, target_method) is None:
         return []
     if target.dependency is not None and owner.dependency != target.dependency:
         if binding is None or binding.owner is not target:
             return []
     if owner.dependency is not None and target.dependency != owner.dependency:
         return []
+    owners = [target]
     if target.kind == "interface_declaration":
-        target, _, _ = _implementation(target, owner, current, receiver, classes, reachable, None)
-        if target is None:
-            return []
-        matches = binding.overrides(target, classes) if binding else overload_candidates(
-            call, owner, current, target, target_method, classes)
-    else:
-        matches = [binding.method] if binding else overload_candidates(call, owner, current, target, target_method, classes)
-    return [(target, matches[0])] if (len(matches) == 1 and binary_method_available(target, matches[0], classes)
-                                      and matches[0].node.child_by_field_name("body")) else []
+        owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, None)
+        owners = [types.declaring(item, target_method) or item for item in owners]
+    found, missing = [], not owners
+    for item in owners:
+        if binding:
+            matches = [binding.method] if item is binding.owner else binding.overrides(item, classes)
+        else:
+            matches = overload_candidates(call, owner, current, item, target_method, classes, types)
+        missing |= not matches
+        for match in matches:
+            if match.node.child_by_field_name("body") and binary_method_available(item, match, classes):
+                found.append((item, match))
+            else:
+                missing = True          # abstract or generated: what it does is not known
+    # every implementation / remaining overload is followed; one that cannot be read leaves the call unknown
+    return [] if missing else found
 
 
-def _sinks(edges: list[dict], nodes: dict[str, dict]) -> dict[tuple[str, int], dict]:
-    """Call sites the analyzer already linked to a database or an outbound HTTP target, by (file, line)."""
+def _mark_sink_call(sink_calls: dict, marked, edges: list[dict], owner: JavaClass, call: Node | None):
+    """The traversal's previous call made edges (a database or HTTP call): remember that call node, so the privacy
+    trace finds the sink by the call itself, not by its line (request.getEmail() written inside jdbc.update(...) on
+    the same line is not the sink). Returns the mark for this call."""
+    if marked is not None and len(edges) > marked[1]:
+        sink_calls.setdefault(marked[0], marked[1])
+    return ((owner.file, call.start_byte), len(edges)) if call is not None else None
+
+
+def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str, int], int]) -> dict[tuple[str, int], dict]:
+    """Call sites the analyzer already linked to a database or an outbound HTTP target, by (file, call start byte)."""
     out: dict[tuple[str, int], dict] = {}
-    for edge in edges:
+    for call_site, index in sink_calls.items():
+        edge = edges[index]
         site = edge["evidence"][0] if edge.get("evidence") else None
         if not site or not site.get("line"):
             continue
@@ -1381,14 +1513,14 @@ def _sinks(edges: list[dict], nodes: dict[str, dict]) -> dict[tuple[str, int], d
         if edge["kind"] == "database_access":
             detail = edge.get("database") or {}
             call = detail.get("repository_call") or {}
-            out.setdefault((site["file"], site["line"]), {
+            out.setdefault(call_site, {
                 "kind": "database", "operation": detail.get("operation"),
                 **({"repository": call["type_name"]} if call.get("type_name") else {}),
                 **({"table": detail["tables"][0]["name"]} if detail.get("tables") else {}),
                 **({"database": target.get("name") or target.get("host")} if target else {})})
         elif edge["kind"] == "http_call":
             detail = edge.get("http_call") or {}
-            out.setdefault((site["file"], site["line"]), {
+            out.setdefault(call_site, {
                 "kind": "http", "method": detail.get("method"), "path": detail.get("path"),
                 **({"target": target.get("name") or target.get("host")} if target else {})})
     return {key: {k: v for k, v in value.items() if v is not None} for key, value in out.items()}
@@ -1450,6 +1582,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     for owner, line, reason in route_problems:
         inv_issues.append({"code": "FUNCTIONAL_ROUTE_UNRESOLVED", "at": "/apis", "detail": f"{owner.file}:{line}: {reason}"})
     graph = CallGraph()
+    sink_calls: dict[tuple[str, int], int] = {}     # (file, call start byte) -> the first edge that call made
+    expression_types = ExpressionTypes(classes)
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
     library = LibraryEndpoints(snapshot.files, project_classes, config,
@@ -1714,12 +1848,18 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                         _exception_distance(type_name, caught, owner, classes) is not None
                                         for caught in caught_context | local_catches))
                 next_via = via + [owner.source_ref(current.node.start_point.row + 1, current.name)]
-                for call in _walk(body_node):
+                marked = None
+                for call in [*_walk(body_node), None]:
+                    marked = _mark_sink_call(sink_calls, marked, edges, owner, call)
+                    if call is None:
+                        break
                     if call.type == "method_reference" and len(call.named_children) >= 2:
                         receiver, referred = call.named_children[:2]
                         if receiver.type == "this":
                             name = _text(referred, owner.source)
                             references = owner.methods.get(name, [])
+                            call_probe.note("java", "followed" if len(references) == 1 else "ambiguous" if references
+                                            else "not_found", owner.file, call.start_point.row + 1, _text(call, owner.source))
                             if len(references) == 1:
                                 graph.call((owner, current), (owner, references[0]), call.start_point.row + 1, service_name)
                                 queue.append((owner, references[0], next_via, caught_context))
@@ -1729,6 +1869,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     if call.type != "method_invocation":
                         continue
+                    site_line, site_text = call.start_point.row + 1, _text(call, owner.source)[:120]
                     chained_mapper = mybatis_index.chained_mapper_call(call, owner, current)
                     mybatis_session = (chained_mapper[0] if chained_mapper else
                                        mybatis_index.session_call(call, owner, current, constants))
@@ -1763,6 +1904,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants))
                     if jdbc:
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
                         targets, evidence, resolved = db_targets, db_evidence, db_resolved
                         if jdbc.datasource_name is not None and not jdbc.driver_manager:
@@ -1774,6 +1916,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     jdk_client = _jdk_http_call(call, owner, current, classes, constants)
                     if jdk_client:
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
                         _append_http_edge(jdk_client, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
@@ -1784,6 +1927,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     restclient = (_restclient_call(call, owner, current, classes, constants)
                                   or _webclient_call(call, owner, current, constants))
                     if restclient:
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
                         _append_http_edge(restclient, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
@@ -1791,14 +1935,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     target_method = _text(call.child_by_field_name("name"), owner.source)
                     binding = compiler_calls.get((owner.file, call.start_byte, target_method))
                     receiver = call.child_by_field_name("object")
-                    target_name = binding.owner.name if binding else (
-                        owner.name if receiver is None or receiver.type == "this"
-                        else _receiver_type(owner, current, receiver, owner.source))
+                    target_name, target = _call_owner(call, owner, current, classes, expression_types, binding)
                     if not target_name or not target_method:
+                        call_probe.note("java", "type_unknown", owner.file, site_line, site_text)
                         continue
-                    target = binding.owner if binding else (
-                        owner if receiver is None or receiver.type == "this"
-                        else _resolve_class(classes, owner, target_name))
+                    if target is None:
+                        call_probe.note("java", "library", owner.file, site_line, site_text)
                     if target is not None and target.dependency is not None and owner.dependency != target.dependency:
                         if binding is None or binding.owner is not target:
                             continue
@@ -1807,7 +1949,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     call_ref = owner.source_ref(call.start_point.row + 1,
                                                 binding.signature if binding else f"{target_name}.{target_method}")
                     matches = [binding.method] if binding else (
-                        overload_candidates(call, owner, current, target, target_method, classes) if target else [])
+                        overload_candidates(call, owner, current, target, target_method, classes, expression_types)
+                        if target else [])
                     if target is not None and target.dependency is not None:
                         matches = [method for method in matches if binary_method_available(target, method, classes)]
                         if not matches:
@@ -1839,6 +1982,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                            "repository_call": execution}
                         if query:
                             database_detail["query"] = query
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
                         for db_id, target_evidence in (db_targets or [(None, db_evidence)]):
                             edge = {"from": service_id, "to": db_id, "kind": "database_access",
                                     "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
@@ -1853,47 +1997,69 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 flow_issues.append({"code": "QUERY_UNRESOLVED", "at": f"/edges/{len(edges)-1}/database/query",
                                                     "detail": f"Repository query unresolved at {query_source['file']}:{query_source['line']}"})
                     elif http_fact := _http_call(target_name, target_method, call, owner):
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
                         _append_http_edge(http_fact, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
                     elif target and any(name == "FeignClient" for name, _, _ in target.annotations):
                         feign = _feign_call(target, matches[0], call_ref, constants) if len(matches) == 1 else None
+                        call_probe.note("java", "sink" if feign else "unresolved", owner.file, site_line, site_text)
                         if feign is None:
                             flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
                                 "detail": f"Feign call unresolved at {owner.file}:{call.start_point.row + 1}"})
                             continue
                         _append_http_edge(feign, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
-                    elif target and target_method in target.methods:
+                    elif target and expression_types.declaring(target, target_method) is not None:
                         bean_evidence = []
+                        callees = [(target, matches, target)]
                         if target.kind == "interface_declaration":
-                            chosen, bean_evidence, problem = _implementation(
+                            chosen, bean_evidence, problem = _implementations(
                                 target, owner, current, receiver, classes, gradle_reachable.get(module, {module}), application)
-                            if chosen is None:
+                            if not chosen:
+                                call_probe.note("java", "generated" if _mapstruct_mapper(target) else "unresolved",
+                                                owner.file, site_line, site_text)
                                 flow_issues.append({"code": problem, "at": "/edges",
                                     "detail": f"Implementation of {target.name} unresolved at {owner.file}:{call.start_point.row + 1}"})
                                 continue
-                            target = chosen
-                            matches = binding.overrides(target, classes) if binding else overload_candidates(
-                                call, owner, current, target, target_method, classes)
-                        if len(matches) == 1 and binary_method_available(target, matches[0], classes):
-                            for item in _access(target, matches[0], composed):
+                            if problem == "CALL_TARGET_SEVERAL":
+                                flow_issues.append({"code": problem, "at": "/edges",
+                                    "detail": f"{len(chosen)} implementations of {target.name} at {owner.file}:"
+                                              f"{call.start_point.row + 1}; every one is followed"})
+                            callees = []
+                            for implementation in chosen:
+                                declaring = expression_types.declaring(implementation, target_method) or implementation
+                                callees.append((declaring, binding.overrides(declaring, classes) if binding else
+                                                overload_candidates(call, owner, current, declaring, target_method, classes,
+                                                                    expression_types), implementation))
+                        followed = [(callee_class, item, bean) for callee_class, items, bean in callees for item in items
+                                    if binary_method_available(callee_class, item, classes)]
+                        call_probe.note("java", "several" if len(followed) > 1 else "followed" if followed else "not_found",
+                                        owner.file, site_line, site_text)
+                        if any(len(items) > 1 for _, items, _ in callees):
+                            flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
+                                "detail": f"Overloaded call at {owner.file}:{call.start_point.row + 1}: the argument types "
+                                          "do not pick one; every candidate is followed"})
+                        for callee_class, callee, bean in followed:
+                            for item in _access(callee_class, callee, composed):
                                 if item not in api["code"]["access"]:
                                     api["code"]["access"].append(item)
-                            for item in _access(target, matches[0], composed, scope_prefix="callee"):
+                            for item in _access(callee_class, callee, composed, scope_prefix="callee"):
                                 if item not in access_declarations:
                                     access_declarations.append(item)
                             catches = _enclosing_catches(call, owner)
-                            graph.call((owner, current), (target, matches[0]), call.start_point.row + 1, service_name,
+                            graph.call((owner, current), (callee_class, callee), call.start_point.row + 1, service_name,
                                        compiler_resolved=binding is not None)
-                            call_via = [*next_via, *([call_ref] if binding else []), *bean_evidence]
-                            queue.append((target, matches[0], call_via,
+                            call_via = [*next_via, *([call_ref] if binding else []), *bean_evidence,
+                                        *_bean_conditions(bean, target)]
+                            queue.append((callee_class, callee, call_via,
                                           caught_context | frozenset(catches)))
-                        elif len(matches) > 1:
-                            flow_issues.append({"code": "CALL_AMBIGUOUS", "at": "/edges",
-                                "detail": f"Overloaded call ambiguous at {owner.file}:{call.start_point.row + 1}"})
-                        else:
+                        if not followed:
                             flow_issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                 "detail": f"No matching method at {owner.file}:{call.start_point.row + 1}"})
+                    elif target is not None:
+                        call_probe.note("java", "generated" if target.generated or _generated_accessor(target, target_method)
+                                        else "not_found",
+                                        owner.file, site_line, site_text)
             for type_name, throw_owner, throw_node in thrown_facts:
                 added, unresolved = _exception_responses(type_name, throw_owner, throw_node, clazz, classes,
                                                          definitions, application)
@@ -1916,7 +2082,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 body = method.node.child_by_field_name("body")
                 if body is None:
                     continue
-                for call in _walk(body):
+                marked = None
+                for call in [*_walk(body), None]:
+                    marked = _mark_sink_call(sink_calls, marked, edges, clazz, call)
+                    if call is None:
+                        break
                     if call.type != "method_invocation":
                         continue
                     chained_mapper = mybatis_index.chained_mapper_call(call, clazz, method)
@@ -2054,7 +2224,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                               routing_declaration)
     privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(
         classes, gradle_reachable.get(module, {module}), owner, current, call, compiler_calls),
-        _sinks(edges, nodes), sensitive_rules, lambda module: gradle_reachable.get(module, {module}))
+        _sinks(edges, nodes, sink_calls), sensitive_rules, lambda module: gradle_reachable.get(module, {module}))
     for index, entry_api, owner, method, route, controller, module in flow_entries:
         apis[index]["code"]["privacy_taint"] = privacy.run(entry_api, owner, method, module, route, controller)
     if on_progress:
