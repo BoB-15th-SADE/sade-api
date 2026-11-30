@@ -2874,7 +2874,8 @@
   "free-only mode": "무료 전용 모드",
   "Load models": "모델 불러오기",
   "Other models for the chat (optional)": "채팅에서 함께 쓸 모델 (선택)",
-  "Find missed personal data fields": "놓친 개인정보 필드 찾기"
+  "Find missed personal data fields": "놓친 개인정보 필드 찾기",
+  "Part of the value": "값 일부"
  },
  "patterns": [
   [

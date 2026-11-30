@@ -13,6 +13,7 @@ import '@xyflow/react/dist/style.css';
 import type { DataFlowRow, DataFlowTable, DataFlowType, SourceName } from '../../api/types';
 import { Icon, type IconName } from '../../components/Icon';
 import { Method } from '../../components/values';
+import { useT } from '../../i18n/i18n';
 import { askSadeAi } from '../assessments/ask';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -43,7 +44,7 @@ export interface ApiInfo {
   tables: DataFlowTable[];
   file: string | null;
   line: number | null;
-  sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[] }[];
+  sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[]; fragment: boolean }[];
   calls: string[];
 }
 
@@ -88,7 +89,7 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
       // A store with no table: code stores the value but which table is not known (a guessed call has no evidence).
       const targets = (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean);
       for (const target of targets.length ? targets : row.kind === 'store' ? [UNKNOWN_TABLE] : []) {
-        info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence });
+        info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence, fragment: !!row.fragment });
       }
     } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
       info.calls.push(row.target);
@@ -102,18 +103,18 @@ export const apiCount = (type: DataFlowType) => [...apisOf(type).values()].filte
 
 // Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
 // logs, and other APIs it sends it to. `at`: the code line, when known.
-// `guessed`: no evidence confirms it.
-export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean }
+// `guessed`: no evidence confirms it. `fragment`: only a part of the value goes there; the whole value too clears it.
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean; fragment: boolean }
 export function destinationsOf(api: ApiInfo): Destination[] {
   const out: Destination[] = [];
   for (const s of api.sinks) {
     const name = s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
     const known = out.find(d => d.kind === s.kind && d.name === name);
-    if (known) { known.guessed &&= !s.evidence.length; continue; }
+    if (known) { known.guessed &&= !s.evidence.length; known.fragment &&= s.fragment; continue; }
     const table = s.kind === 'table' ? api.tables.find(t => t.name === s.target) : undefined;
-    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length });
+    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length, fragment: s.fragment });
   }
-  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false });
+  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false, fragment: false });
   return out;
 }
 
@@ -287,14 +288,17 @@ export function FieldTag({ name, direction, part, icon = false }: { name: string
 
 const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph' };
 
-// One place the value goes; the code line and the raw call names show on hover. A guess is dashed and says so.
+// One place the value goes; the code line and the raw call names show on hover. A guess is dashed and says so; a
+// place only a part of the value reaches says that, so it does not read as the whole value.
 export function DestinationTag({ to }: { to: Destination }) {
+  const t = useT();
   return (
     <span className="max-w-full" title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
       <Tag icon={DESTINATION_ICON[to.kind]} className={to.guessed ? 'border-dashed' : undefined}>
         <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{to.name}</span>
         {to.operations.map(op => <span key={op} className="whitespace-nowrap font-medium">{op}</span>)}
         {to.guessed && <span className="whitespace-nowrap">Guessed</span>}
+        {to.fragment && <span className="whitespace-nowrap text-amber">{t('Part of the value')}</span>}
       </Tag>
     </span>
   );

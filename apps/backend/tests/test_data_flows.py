@@ -105,6 +105,26 @@ def test_a_traced_call_to_a_resolved_host_that_is_no_service_of_ours_is_shared_o
     assert [(r.target, r.line, r.evidence) for r in outside] == [("api.mailgun.example", 61, ["code"])]
 
 
+def test_a_trace_that_carries_only_a_part_of_the_value_is_a_fragment():
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        # email.substring(0, 3) logged: a part only. The whole email stored: no fragment mark.
+        {"source": source, "sink": {"kind": "log", "file": "UserService.java", "line": 9, "call": "log.info"}, "via": [],
+         "fragment": True},
+        {"source": source, "sink": {"kind": "database", "file": "UserService.java", "line": 52, "table": "users",
+                                    "operation": "write"}, "via": []}]})
+
+    result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
+
+    assert [(r.kind, r.fragment) for r in _rows(result, "email", "log")] == [("log", True)]
+    assert [(r.target, r.fragment) for r in _rows(result, "email", "store") if r.path == "/api/users"] == [("users", False)]
+    # Read back from the stored output, the mark is there only where the code worker wrote it.
+    dumped = signup.code.privacy_taint.model_dump(exclude_none=True)["findings"]
+    assert [f.get("fragment") for f in dumped] == [True, None]
+
+
 def test_a_call_between_services_no_one_confirmed_has_no_evidence():
     payload = fake_flow()
     edge = next(e for e in payload["edges"] if e["id"] == "svc:user-service->svc:order-service#http")

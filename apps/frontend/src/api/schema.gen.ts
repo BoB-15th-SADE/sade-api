@@ -1806,6 +1806,11 @@ export interface components {
       /** File */
       file: string | null;
       /**
+       * Fragment
+       * @default false
+       */
+      fragment?: boolean;
+      /**
        * Kind
        * @enum {string}
        */
@@ -3456,6 +3461,8 @@ export interface components {
     };
     /** PrivacyTrace */
     PrivacyTrace: {
+      /** Fragment */
+      fragment?: boolean | null;
       sink: components["schemas"]["PrivacySink"];
       source: components["schemas"]["PrivacySource"];
       /** Via */
