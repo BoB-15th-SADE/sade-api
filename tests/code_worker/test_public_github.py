@@ -173,3 +173,55 @@ def test_authenticated_organization_preserves_private_visibility(monkeypatch):
     assert [(item["name"], item["private"]) for item in result["items"]] == [
         ("acme/public", False), ("acme/private", True),
     ]
+
+
+def _user_connection(monkeypatch, token: str, login: str):
+    """A connection to https://github.com/jane with `token`, whose account is `login`. Returns the GitHub calls made."""
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, *args):
+            return self
+
+        def fetchone(self):
+            return ("https://github.com/jane", b"ciphertext")
+
+    monkeypatch.setattr(code_sources.db, "connect", Connection)
+    monkeypatch.setattr(code_sources, "decrypt", lambda _: token)
+    calls = []
+
+    def github_get(api_base, token, path, params=None, *, allow_404=False):
+        calls.append((path, params))
+        if path == "/orgs/jane":
+            return None
+        if path == "/users/jane":
+            return {"login": "jane", "type": "User"}
+        if path == "/user":
+            return {"login": login}
+        if path == "/user/repos":
+            return [{"full_name": "jane/public", "default_branch": "main", "private": False},
+                    {"full_name": "jane/secret", "default_branch": "main", "private": True}]
+        if path == "/users/jane/repos":
+            return [{"full_name": "jane/public", "default_branch": "main", "private": False}]
+        return [{"name": "main"}]
+
+    monkeypatch.setattr(code_sources, "_github_get", github_get)
+    return calls
+
+
+def test_a_personal_account_with_its_own_token_lists_its_private_repositories(monkeypatch):
+    calls = _user_connection(monkeypatch, "test-token", login="Jane")
+    result = code_sources.list_repos(uuid4(), limit=50)
+    assert [(item["name"], item["private"]) for item in result["items"]] == [("jane/public", False), ("jane/secret", True)]
+    assert ("/user/repos", {"per_page": 50, "page": 1, "sort": "updated", "affiliation": "owner", "visibility": "all"}) in calls
+
+
+def test_another_persons_account_lists_only_public_repositories(monkeypatch):
+    calls = _user_connection(monkeypatch, "test-token", login="someone-else")
+    result = code_sources.list_repos(uuid4(), limit=50)
+    assert [item["name"] for item in result["items"]] == ["jane/public"]
+    assert not any(path == "/user/repos" for path, _ in calls)

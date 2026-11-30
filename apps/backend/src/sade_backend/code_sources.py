@@ -199,9 +199,17 @@ def list_repos(source_id: UUID, limit: int = Query(50, ge=1, le=100), cursor: st
     owner = _github_owner(row[0])
     if owner:
         owner_type = _github_owner_type(api_base, token, owner)
-        repos = _github_get(api_base, token, f"/{'orgs' if owner_type == 'organization' else 'users'}/{owner}/repos",
-                            {"per_page": limit, "page": page, "sort": "updated",
-                             "type": ("all" if token else "public") if owner_type == "organization" else "owner"})
+        # /users/{owner}/repos lists only public repositories, whoever asks. The token's own account lists its
+        # private ones through /user/repos; another person's private repositories are never listed.
+        own = (owner_type != "organization" and bool(token)
+               and str((_github_get(api_base, token, "/user") or {}).get("login", "")).lower() == owner.lower())
+        if own:
+            repos = _github_get(api_base, token, "/user/repos", {"per_page": limit, "page": page, "sort": "updated",
+                                                                "affiliation": "owner", "visibility": "all"})
+        else:
+            repos = _github_get(api_base, token, f"/{'orgs' if owner_type == 'organization' else 'users'}/{owner}/repos",
+                                {"per_page": limit, "page": page, "sort": "updated",
+                                 "type": ("all" if token else "public") if owner_type == "organization" else "owner"})
     elif not token:
         if not repo:
             return {"items": [], "next_cursor": None}
