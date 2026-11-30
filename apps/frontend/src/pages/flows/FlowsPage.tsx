@@ -26,7 +26,7 @@ import { RunGate } from '../../components/RunGate';
 import { Section } from '../../components/section';
 import { Empty, ErrorState, Loading } from '../../components/states';
 import { Hint, Method, SOURCE_LABEL, Tag } from '../../components/values';
-import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { PriorityBadge, priorityReason } from '../../components/priority';
 import { SourceBadges } from '../inventory/look';
 import { useT } from '../../i18n/i18n';
 import { PageHead } from '../../layout/Shell';
@@ -541,7 +541,7 @@ function ApiData({ runId, apiRef, params, update }: { runId: string; apiRef: str
         onClick={() => update({ api: null, focus: `svc:${api.service}`, trace: null, attack: null, impact: null, mode: null })}>{api.service}</button>
       <Method method={api.method} /><strong className="font-mono [overflow-wrap:anywhere]">{api.path_template}</strong>
       <PriorityBadge priority={api.priority} /><SourceBadges sources={api.sources} />
-      {api.priority?.matched_rules.map(rule => <Tag key={rule} hint={rule}>{t(PRIORITY_REASON[rule])}</Tag>)}
+      {api.priority?.matched_rules.map(rule => <Tag key={rule} hint={rule}>{priorityReason(api.priority!, rule, t)}</Tag>)}
       <Button variant="outline" asChild className="ml-auto"><Link to={`/apis/${encodeApiRef(api.api_key)}?run_id=${encodeURIComponent(runId)}`}>{t('API Details')}</Link></Button>
     </div>
     {impact.data && <ApiAnswers api={api} impact={impact.data} />}

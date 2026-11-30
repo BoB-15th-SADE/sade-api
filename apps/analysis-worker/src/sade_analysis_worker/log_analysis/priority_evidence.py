@@ -2,12 +2,14 @@
 import json
 import ipaddress
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sade_common import sensitive as sensitive_types
 
 VERSION = "priority-evidence-v1"
+SUMMARY_VERSION = "priority-evidence-v2"
 FACTS = ("sensitive", "url_credential", "observed_http", "external_http_sensitive", "confirmed_url_credential")
+SUMMARY_FACTS = (*FACTS, "external_http")
 COVERAGE = ("request_body", "response_body", "path", "query")
 STATES = {"complete", "partial", "not_available", "unsupported", "unknown"}
 TYPE_CATEGORIES = {item["id"]: item["category"] for item in sensitive_types.builtin()["types"]}
@@ -20,6 +22,20 @@ def _and(*values):
 def _or(values):
     values = list(values)
     return True if True in values else None if None in values or not values else False
+
+
+def _transport(obs):
+    observed = obs["scheme_basis"] in ("observed", "trusted_forwarded") and obs["direction"] != "unknown"
+    http = (obs["scheme"] == "http") if observed and obs["scheme"] != "unknown" else None
+    external = False if obs["point_kind"] == "service_http" or obs["external"] is False else (
+        True if obs["point_id"] and obs["point_kind"] == "external_http" and obs["external"] is True else None)
+    return http, external
+
+
+def _utc(value):
+    # ClickHouse returns an unqualified UTC timestamp; structured windows may carry offsets.
+    parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
 
 def event(raw):
@@ -79,11 +95,8 @@ def event(raw):
         relevant = ["response_body"] if obs["direction"] == "response" else ["request_body", "path", "query"]
         has_sensitive = True if marks else False if all(coverage[k] == "complete" for k in relevant) else None
         sensitive.append(has_sensitive)
-        observed = obs["scheme_basis"] in ("observed", "trusted_forwarded") and obs["direction"] != "unknown"
-        transport = (obs["scheme"] == "http") if observed and obs["scheme"] != "unknown" else None
+        transport, external = _transport(obs)
         http.append(transport)
-        external = False if obs["point_kind"] == "service_http" or obs["external"] is False else (
-            True if obs["point_id"] and obs["point_kind"] == "external_http" and obs["external"] is True else None)
         # A typed field declaration alone is not proof a nonempty sensitive value crossed this leg.
         delivered = _or(_and(m["value_present"], True if m["detection"] != "name" or m["context_confirmed"] is True else None) for m in marks) if marks else has_sensitive
         joint.append(_and(delivered, transport, external))
@@ -114,14 +127,16 @@ def event(raw):
     return facts, clean, coverage
 
 
+ENVIRONMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}")
+
+
 def attach(inventory, rows, prefixes, rules, ips):
     """Consume every FINAL event once for its API; representative examples never limit counters."""
     from sade_analysis_worker.log_analysis import aggregate
 
     apis = {a["sade.api_key"]: a for a in inventory["sade.apis"]}
     window = inventory["sade.window"]
-    parse_time = lambda value: datetime.fromisoformat(aggregate.iso_seconds(value).replace("Z", "+00:00"))
-    start, end = parse_time(window["from"]), parse_time(window["to"])
+    start, end = _utc(window["from"]), _utc(window["to"])
     if start > end:
         raise ValueError("Invalid priority evidence window")
     summaries, seen, missing_ips = {}, {}, {}
@@ -130,22 +145,26 @@ def attach(inventory, rows, prefixes, rules, ips):
         key = aggregate.api_key(row["service"], row["method"], aggregate.api_template(row["service"], row["method"], row["path"], rules))
         if key not in apis:
             continue
-        summary = summaries.setdefault(key, {"schema_version": VERSION, "event_count": 0,
-            "facts": {name: {"true_count": 0, "false_count": 0, "unknown_count": 0} for name in FACTS},
+        summary = summaries.setdefault(key, {"schema_version": SUMMARY_VERSION, "event_count": 0,
+            "facts": {name: {"true_count": 0, "false_count": 0, "unknown_count": 0} for name in SUMMARY_FACTS},
+            "o_events": {"count": 0, "last_seen_at": None},
             "examples": [], "examples_truncated": False,
             "scope": {"window": dict(window), "input_refs": [], "observation_points": []}})
-        for metadata, event_id, source, timestamp, ip in raw_row.get("priority_events", []):
+        for record in raw_row.get("priority_events", []):
+            metadata, event_id, source, timestamp, ip, *labels = record
+            environment = labels[0] if len(labels) == 1 and isinstance(labels[0], str) and ENVIRONMENT.fullmatch(labels[0]) else None
             if not isinstance(event_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", event_id):
                 raise ValueError("Invalid priority event reference")
             if (key, event_id) in seen:
-                if seen[(key, event_id)] != (metadata, source, timestamp, ip):
+                if seen[(key, event_id)] != (metadata, source, timestamp, ip, environment):
                     raise ValueError("Conflicting priority event identity")
                 continue
-            if not start <= parse_time(timestamp) <= end:
+            instant = _utc(timestamp)
+            if not start <= instant <= end:
                 raise ValueError("Priority event outside selected window")
             if source not in ("csv", "syslog", "kafka", ""):
                 raise ValueError("Invalid priority input reference")
-            seen[(key, event_id)] = (metadata, source, timestamp, ip)
+            seen[(key, event_id)] = (metadata, source, timestamp, ip, environment)
             try:
                 address = ipaddress.ip_address(ip)
                 if getattr(address, "scope_id", None) is not None:
@@ -153,6 +172,16 @@ def attach(inventory, rows, prefixes, rules, ips):
             except ValueError:
                 missing_ips[key] = missing_ips.get(key, 0) + 1
             facts, observations, _coverage = event(metadata)
+            facts["external_http"] = _or(_and(*_transport(obs)) for obs in observations)
+            # The union is counted once per deduplicated event, before sampling observations.
+            qualifies = _or([facts["confirmed_url_credential"], facts["external_http_sensitive"]])
+            repeats = summary["o_events"]
+            if qualifies is None:
+                repeats.update(count=None, last_seen_at=None)
+            elif qualifies and repeats["count"] is not None:
+                repeats["count"] += 1
+                if repeats["last_seen_at"] is None or instant > _utc(repeats["last_seen_at"]):
+                    repeats["last_seen_at"] = instant.isoformat().replace("+00:00", "Z")
             summary["event_count"] += 1
             for name, value in facts.items():
                 summary["facts"][name]["unknown_count" if value is None else "true_count" if value else "false_count"] += 1
@@ -163,10 +192,15 @@ def attach(inventory, rows, prefixes, rules, ips):
                 if obs["point_id"] and obs["point_id"] not in summary["scope"]["observation_points"]:
                     summary["scope"]["observation_points"].append(obs["point_id"])
                 if len(summary["examples"]) < 20:
-                    summary["examples"].append({**obs, "event_id": event_id, "input_ref": ref})
+                    example = {**obs, "event_id": event_id, "input_ref": ref}
+                    if environment is not None:
+                        example["environment"] = environment
+                    summary["examples"].append(example)
                 else:
                     summary["examples_truncated"] = True
     for key, summary in summaries.items():
+        if not summary["event_count"]:
+            summary["o_events"]["count"] = None
         for name in ("input_refs", "observation_points"):
             summary["scope"][name].sort()
         apis[key]["sade.priority_evidence"] = summary
@@ -182,13 +216,32 @@ def validate(summary, window):
     """Fixed aggregate contract guard, also available to the mapper. Never coerces counts or scopes."""
     if not isinstance(summary, dict):
         raise ValueError("Invalid priority evidence object")
+    for example in summary.get("examples", []):
+        if not isinstance(example, dict) or ("environment" in example and
+                (not isinstance(example["environment"], str) or not ENVIRONMENT.fullmatch(example["environment"]))):
+            raise ValueError("Invalid priority example environment")
     count = summary.get("event_count")
-    if summary.get("schema_version") != VERSION or type(count) is not int or count < 0:
+    version = summary.get("schema_version")
+    if version not in (VERSION, SUMMARY_VERSION) or type(count) is not int or count < 0:
         raise ValueError("Invalid priority evidence count/version")
     if not isinstance(summary.get("scope"), dict) or summary["scope"].get("window") != window:
         raise ValueError("Priority evidence scope mismatch")
-    if not isinstance(summary.get("facts"), dict) or set(summary["facts"]) != set(FACTS):
+    if not isinstance(summary.get("facts"), dict) or set(summary["facts"]) != set(SUMMARY_FACTS if version == SUMMARY_VERSION else FACTS):
         raise ValueError("Invalid priority facts")
     for counters in summary["facts"].values():
         if not isinstance(counters, dict) or set(counters) != {"true_count", "false_count", "unknown_count"} or any(type(n) is not int or n < 0 for n in counters.values()) or sum(counters.values()) != count:
             raise ValueError("Invalid priority fact counters")
+    if version == SUMMARY_VERSION:
+        facts = summary["facts"]
+        totals = summary.get("o_events")
+        if not isinstance(totals, dict) or set(totals) != {"count", "last_seen_at"}:
+            raise ValueError("Invalid O event summary")
+        n, last = totals["count"], totals["last_seen_at"]
+        a, b = (facts[key]["true_count"] for key in ("external_http_sensitive", "confirmed_url_credential"))
+        if not a <= facts["external_http"]["true_count"] <= facts["observed_http"]["true_count"]:
+            raise ValueError("Contradictory external HTTP counts")
+        if n is not None and (type(n) is not int or not count or not max(a, b) <= n <= min(count, a + b)):
+            raise ValueError("Invalid distinct O event count")
+        if last is not None and (not isinstance(last, str) or not (a or b) or
+                                 not _utc(window["from"]) <= _utc(last) <= _utc(window["to"])):
+            raise ValueError("Invalid O observation time")

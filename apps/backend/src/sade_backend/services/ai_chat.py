@@ -7,8 +7,9 @@ from collections import Counter, defaultdict
 from psycopg.types.json import Jsonb
 
 from sade_backend import db
-from sade_backend.models import ApiDetail
+from sade_backend.models import ApiDetail, PRIORITY_GRADES
 from sade_backend.problems import ProblemException
+from sade_backend.services.inventory_priority import RULE_WORDS, sort_key
 from sade_backend.services import ai_assessments, ai_models as m, ai_providers, flow, framework_checks, impact, results
 
 MAX_APIS = 16
@@ -18,6 +19,8 @@ MAX_FIELDS = 60
 MAX_STEPS = 12
 
 PRIORITY_REVIEW_REASONS = {
+    "V4_MATRIX": "데이터·변경 영향과 외부 도달성",
+    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE": "외부 익명 접근 및 DB 쓰기 또는 민감 응답",
     "P1_EXTERNAL_HTTP_SENSITIVE": "외부 HTTP에서 민감정보 전송 관측",
     "P1_URL_LONG_CREDENTIAL": "URL에서 장기 사용 자격 증명 관측",
     "P2_SENSITIVE_EXTERNAL": "외부 접근 및 민감 필드",
@@ -102,8 +105,8 @@ def _api_label(api: ApiDetail) -> dict:
 def _priority_candidate(api: ApiDetail) -> dict:
     return {
         **_api_label(api), "grade": api.priority.grade, "status": api.priority.status,
-        "reasons": [reason.code for reason in api.priority.reasons[:4]],
-        "review_reason": PRIORITY_REVIEW_REASONS.get(next(iter(api.priority.matched_rules), ""),
+        "reasons": (api.priority.matched_rules if api.priority.assessment else [r.code for r in api.priority.reasons])[:4],
+        "review_reason": (RULE_WORDS["ko"] if api.priority.rule_version == "api-priority-v5" else PRIORITY_REVIEW_REASONS).get(next(iter(api.priority.matched_rules), ""),
                                                      "관리 우선순위 평가 결과"),
         "external": api.external, "authentication": api.access.auth.model_dump(),
         "sensitive_labels": api.sensitive_labels, "spec_status": api.status,
@@ -112,7 +115,7 @@ def _priority_candidate(api: ApiDetail) -> dict:
 
 def _run_facts(apis: list[ApiDetail]) -> dict:
     """Small evidence lists and exact counts computed over the complete run."""
-    ordered = sorted(apis, key=lambda api: (api.priority.grade or "P5", api.service, api.path_template, api.method))
+    ordered = sorted(apis, key=lambda api: (*sort_key(api.priority, api.api_key), api.service, api.path_template, api.method))
     prioritized = [api for api in ordered if api.priority.grade]
     public = [api for api in ordered if api.external == "public" and not api.external_target]
     spec = {status: [api for api in ordered if api.status == status]
@@ -246,7 +249,7 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
         "inventory": {
             "total": len(apis),
             "priority_counts": {grade: sum(api.priority.grade == grade for api in apis)
-                                for grade in ("P1", "P2", "P3", "P4")},
+                                for grade in PRIORITY_GRADES},
             "spec_status_counts": dict(Counter(api.status for api in apis)),
             "shown_apis": safe_apis,
             "run_facts": _run_facts(apis),

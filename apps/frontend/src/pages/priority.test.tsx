@@ -5,6 +5,8 @@ import { expect, it, vi } from 'vitest';
 import type { ApiPriority } from '../api/types';
 import { API_DETAILS, toListItem } from '../mocks/data';
 import { LEGACY_PRIORITY } from '../mocks/priority';
+import { ORDER_PRIORITY_V4, UNASSESSED_V4, mockPriorityV5 } from '../mocks/priority';
+import { publishNewRun } from '../mocks/handlers';
 import { server } from '../test/setup';
 import { Providers, pressTab, recordRequests, renderApp, testQueryClient } from '../test/render';
 import { PriorityManagement, PrioritySummary } from './api-detail/priority';
@@ -13,6 +15,102 @@ import { readInventoryParams } from './inventory/params';
 import { exportQuery } from './inventory/export';
 import { inventoryCsv } from '../mocks/inventoryCsv';
 import { inventoryXlsx } from '../mocks/inventoryXlsx';
+import { byGrade } from '../mocks/inventoryPriority';
+
+it('reads the v4 matrix, floor, evidence and unknowns from the selected run', async () => {
+  publishNewRun('v4');
+  const api = API_DETAILS.find(a => a.api_key === 'order-service:POST:/api/orders')!;
+  const run = 'run-20261106-1100';
+  renderApp('/inventory?run_id=' + run + '&priority_grade=P3');
+  const path = await screen.findByRole('link', { name: api.path_template });
+  const row = path.closest('tr')!;
+  expect(row.querySelector('[data-priority]')).toHaveTextContent(/^P3$/);
+  fireEvent.click(path);
+  await screen.findByLabelText('Key Facts');
+  fireEvent.click(detail().getByRole('button', { name: 'Why' }));
+  const panel = screen;
+  expect(await panel.findByText('Medium impact × Unconfirmed → P3')).toBeInTheDocument();
+  expect(panel.getByText('P3 floor (Asset maintenance)')).toBeInTheDocument();
+  expect(panel.getByText('API-linked DB write', { selector: 'dt' })).toBeInTheDocument();
+  expect(panel.getByText('External reachability')).toBeInTheDocument();
+  expect(panel.getByText(/OrderService\.java:41/)).toBeInTheDocument();
+  expect(panel.queryByText('Grade rules')).toBeNull();
+});
+
+it('shows P5 from the selected ladder run, with its stored reason and the scope of the checks', async () => {
+  publishNewRun('v5');
+  renderApp('/inventory?run_id=run-20261106-1100&priority_grade=P5');
+  const link = await screen.findByRole('link', { name: '/api/products' });
+  expect(link.closest('tr')!.querySelector('[data-priority]')).toHaveTextContent(/^P5$/);
+  fireEvent.click(link);
+  await screen.findByLabelText('Key Facts');
+  fireEvent.click(detail().getByRole('button', { name: 'Why' }));
+  expect(await screen.findByText('Checks in this assessment')).toBeInTheDocument();
+  expect(screen.getByText('Applicable checks completed without a higher-grade reason')).toBeInTheDocument();
+  expect(screen.getAllByText('Outside assessment scope')).toHaveLength(2);
+  expect(screen.queryByText('Impact × reachability')).toBeNull();
+  const order = API_DETAILS.find(a => a.path_template === '/api/products')!;
+  const rows = [{ ...order, priority: mockPriorityV5(order.api_key) }];
+  expect(inventoryCsv(rows, 'en', 0)).toContain('P5,evaluated,P5_CHECKS_COMPLETE,api-priority-v5');
+  expect(new TextDecoder().decode(inventoryXlsx(rows, 'en', 0))).toContain('Applicable checks completed');
+});
+
+it('renders the stored P4 follow-up and a missing P1 observation count without substituting zero', () => {
+  const p = structuredClone(mockPriorityV5('order-service:POST:/api/orders'));
+  if (!p.assessment || !('checks' in p.assessment)) throw new Error('Missing ladder fixture');
+  p.grade = 'P4';
+  p.matched_rules = p.assessment.applied_rules = ['P4_CHECK_REACHABILITY'];
+  manage(p);
+  expect(screen.getByText('Follow-up checks')).toBeInTheDocument();
+  expect(screen.getByText('Check external reachability')).toBeInTheDocument();
+  cleanup();
+  p.grade = 'P1';
+  p.matched_rules = p.assessment.applied_rules = ['P1_URL_LONG_CREDENTIAL'];
+  p.assessment.sort.o_event_count = null;
+  manage(p);
+  expect(screen.getByText('Distinct delivery events').nextElementSibling).toHaveTextContent('Unconfirmed');
+});
+
+it('keeps missing v4 grades separate from P4 in screen and exports', () => {
+  const a = { ...API_DETAILS[0]!, priority: UNASSESSED_V4 };
+  const b = { ...API_DETAILS[1]!, priority: ORDER_PRIORITY_V4 };
+  manage(UNASSESSED_V4);
+  expect(screen.getByLabelText('Unassessed')).toHaveTextContent(/^—$/);
+  expect(screen.queryByText('P4')).toBeNull();
+  expect(inventoryCsv([a], 'en', 0)).toContain('—,unassessed');
+  const workbook = new TextDecoder().decode(inventoryXlsx([a, b], 'en', 0));
+  expect(workbook).toContain('medium × unknown → P3');
+  expect(workbook).toContain('Disabled for v4 runs');
+  expect(workbook).not.toContain('the grade is final');
+});
+
+it('explains the stored direction of an authentication conflict and separates a declared response from an observation', () => {
+  const priority = structuredClone(ORDER_PRIORITY_V4);
+  const assessment = priority.assessment!;
+  priority.matched_rules = assessment.applied_rules = ['V4_MATRIX', 'P3_AUTH_CONFLICT'];
+  assessment.auth_conflict_direction = 'code_stricter';
+  assessment.code_anonymous = false;
+  assessment.spec_anonymous = true;
+  assessment.sensitive_response = ['declared'];
+  render(<Providers client={testQueryClient()} lang="ko"><PriorityManagement priority={priority} runId="v4" /></Providers>);
+  expect(screen.getByText('코드의 인증 요구가 명세보다 엄격함')).toBeInTheDocument();
+  expect(screen.getByText('익명 허용')).toBeInTheDocument();
+  expect(screen.getByText('익명 접근 제한')).toBeInTheDocument();
+  expect(screen.getByText('계약에 선언됨')).toBeInTheDocument();
+  expect(screen.queryByText('전달 관측')).toBeNull();
+  expect(screen.getByText('외부 도달성')).toBeInTheDocument();
+});
+
+it('uses the stored intra-grade order for the workbook, including unknown measurements and stable ties', () => {
+  const makeRow = (id: string, changes: Partial<NonNullable<ApiPriority['assessment']>['sort']>) => {
+    const p = structuredClone(ORDER_PRIORITY_V4);
+    Object.assign(p.assessment!.sort, changes);
+    return { ...API_DETAILS[0]!, api_key: id, priority: p };
+  };
+  const unknown = makeRow('unknown', { calls: null, db_write: null }), measured = makeRow('zero', { calls: 0 });
+  const x = makeRow('a', { calls: 3 }), y = makeRow('b', { calls: 3 });
+  expect(byGrade([unknown, y, measured, x]).map(a => a.api_key)).toEqual(['a', 'b', 'zero', 'unknown']);
+});
 
 const RUN = 'run-20261106-0900';
 const P2: ApiPriority = { ...structuredClone(LEGACY_PRIORITY), grade: 'P2', status: 'provisional', provisional: true,
@@ -143,7 +241,7 @@ it('keeps historical run selection through API tabs even when latest is a differ
   server.use(http.get('/api/v1/apis/:ref', ({ params }) => params.ref === stored.api_ref ? HttpResponse.json(old) : undefined));
   renderApp('/apis/' + stored.api_ref + '?run_id=historical-snapshot');
   await screen.findByLabelText('Key Facts');
-  expect(detail().getByText('Unassessed')).toBeInTheDocument();
+  expect(detail().getByLabelText('Unassessed')).toHaveTextContent('—');
   expect(screen.queryByText('P4')).toBeNull();
   pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
   expect(await screen.findByText('This result has no priority assessment. Reanalysis is required.')).toBeInTheDocument();

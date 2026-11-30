@@ -3,11 +3,11 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useRun } from '../api/run';
 import { ApiError } from '../api/client';
 import { useApiPage, useAssetOverview, useSensitiveTypes } from '../api/hooks';
-import { PRIORITY_GRADES, EXPOSURES, type AssetOverview } from '../api/types';
+import { gradesInRun, EXPOSURES, type AssetOverview } from '../api/types';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { Hint, Method, Time, Tag } from '../components/values';
 import { Icon } from '../components/Icon';
-import { PriorityBadge, PRIORITY_REASON } from '../components/priority';
+import { PriorityBadge, priorityReason, reasonOrder } from '../components/priority';
 import { useLang, useT } from '../i18n/i18n';
 import { PageHead } from '../layout/Shell';
 import { Card } from './policy/OverviewCard';
@@ -40,7 +40,7 @@ function TopPriorityApis({ runId, hasApis }: { runId: string; hasApis: boolean }
           <TableCell className="[overflow-wrap:anywhere]"><Link className={link} to={`/inventory?run_id=${encodeURIComponent(runId)}&sort=priority&service=${encodeURIComponent(api.service)}`}>{api.service}</Link></TableCell>
           <TableCell className="text-center"><PriorityBadge priority={api.priority} /></TableCell>
           <TableCell><div className="flex flex-col items-start gap-1">
-            <div className="flex flex-wrap gap-1">{api.priority?.matched_rules.length ? api.priority.matched_rules.slice(0, 2).map(code => <Tag key={code} hint={code}>{t(PRIORITY_REASON[code])}</Tag>) :
+            <div className="flex flex-wrap gap-1">{api.priority?.matched_rules.length ? reasonOrder(api.priority).slice(0, 2).map(code => <Tag key={code} hint={code}>{priorityReason(api.priority!, code, t)}</Tag>) :
               <span className="text-[13px] text-muted-foreground">{t('No priority evidence recorded')}</span>}</div>
             <SourceBadges sources={api.sources} />
           </div></TableCell>
@@ -78,8 +78,8 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
     { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner' },
     { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true', historyKey: 'sensitive_apis' },
   ] as const;
-  const priorities = [...PRIORITY_GRADES.map((grade, i) => ({ name: grade, value: counts.by_priority[grade], href: inventory + '&priority_grade=' + grade,
-    color: [chartColors.red, chartColors.amber, chartColors.blue, chartColors.slate][i]! })),
+  const priorities = [...gradesInRun(run.priority_rule_version).map((grade, i) => ({ name: grade, value: counts.by_priority[grade] ?? 0, href: inventory + '&priority_grade=' + grade,
+    color: [chartColors.red, chartColors.amber, chartColors.blue, chartColors.slate, chartColors.teal][i]! })),
     { name: t('Unassessed'), value: counts.by_priority.unassessed, href: inventory + '&priority_status=unassessed', color: chartColors.pending }];
   // The same words as Inventory, so a number here reads like its column there.
   const scopeLabels = ko ? { public: '외부 노출', partner: '협력사', internal: '내부', unknown: '알 수 없음' } : { public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' };

@@ -248,14 +248,30 @@ OWN_ROUTE = "if(observer = 1 AND route != '' AND status NOT IN ('404', '405'), r
 BASE_ROUTES = _base_sql("l.`http.route` AS route, l.`url.path` AS raw_path,")
 
 
-def inventory_sql(scope: str = "true", include_priority: bool = False, routes: bool = False) -> str:
+def inventory_sql(scope: str = "true", include_priority: bool = False, routes: bool = False, access: bool = False) -> str:
     """One row per API path, status, kind of log and mode; aggregate.choose_rows settles the "guess" rows.
     `scope` narrows the rows returned (path_counts asks for one service, method, path pattern and window); which
     rows are the same request is still decided over all stored rows, so the narrowed counts match the Inventory.
     `routes`: sade.logs has http.route (ROUTE_COLUMNS_READY), so a service's own rows use it as their path."""
-    evidence = ", groupArray((priority_metadata, event_id, log_source, toString(ts), ip)) AS priority_events" if include_priority else ""
-    rows = (f"SELECT * REPLACE ({OWN_ROUTE} AS path) FROM (SELECT * FROM ({BASE_ROUTES}) WHERE {COMPLETE})"
-            if routes else f"SELECT *, path AS raw_path FROM ({BASE}) WHERE {COMPLETE}")
+    base = BASE_ROUTES if routes else BASE
+    evidence = ""
+    if include_priority:
+        fields = "l.`http.route` AS route, l.`url.path` AS raw_path," if routes else ""
+        deployment = "l.`deployment.environment.name`" if routes else "''"
+        access_event = "l.`sade.access_event`" if access else "''"
+        # Both labels and priority metadata come from this physical log row. A gateway or caller's
+        # environment must not be inherited by the target API. Conflicting labels stay unknown.
+        base = _base_sql(fields + f"""
+            {deployment} AS deployment_label, {access_event} AS access_context,
+            JSONExtractString(access_context, 'environment') AS access_label,
+            if(observer = 1 AND NOT answered AND l.`service.name` = api_service AND (
+                access_context = '' OR (JSONExtractString(access_context, 'role') = 'app'
+                AND JSONExtractString(access_context, 'service') = api_service AND access_label != ''
+                AND (deployment_label = '' OR deployment_label = access_label))),
+                if(access_context = '', deployment_label, access_label), '') AS priority_environment,""")
+        evidence = ", groupArray((priority_metadata, event_id, log_source, toString(ts), ip, priority_environment)) AS priority_events"
+    rows = (f"SELECT * REPLACE ({OWN_ROUTE} AS path) FROM (SELECT * FROM ({base}) WHERE {COMPLETE})"
+            if routes else f"SELECT *, path AS raw_path FROM ({base}) WHERE {COMPLETE}")
     return f"""
 WITH b AS ({rows}),
 kinds AS (
@@ -434,12 +450,13 @@ def run(conn) -> str | None:
             "SELECT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')").fetchone()[0])
         window = {"from": now, "to": now}
     else:
-        window = {"from": aggregate.iso_seconds(window_row["first"]), "to": aggregate.iso_seconds(window_row["last"])}
+        window = {"from": aggregate.iso_utc(window_row["first"]), "to": aggregate.iso_utc(window_row["last"])}
     refresh(conn)
     routes = routes_ready()
-    raw_rows, answered = aggregate.split_gateway_answered(query(INVENTORY_ROUTES if routes else INVENTORY))
+    access = bool(has_logs and int(query(ACCESS_COLUMN_READY)[0]["ready"]))
+    raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(include_priority=True, routes=routes, access=access)))
     route_observations = query(ROUTE_OBSERVATIONS) if routes else []
-    access_events = query(ACCESS_EVENTS) if has_logs and int(query(ACCESS_COLUMN_READY)[0]["ready"]) else []
+    access_events = query(ACCESS_EVENTS) if access else []
     prefixes = aggregate.gateway_prefixes(query(PAIRS))
     inv_rows = aggregate.choose_rows(raw_rows, prefixes)
     # ID positions counted over the rows the Inventory counts (path_counts learns them from the same rows).

@@ -223,9 +223,68 @@ def save_owners(conn: psycopg.Connection, inventory: Json) -> None:
             cur.executemany(OWNER_UPSERT, rows)
 
 
+def _validate_assessment(priority):
+    a = priority["assessment"]
+    ladder = priority["rule_version"] == "api-priority-v5"
+    required = {"impact", "reachability", "matrix_rank", "applied_rules", "unknowns", "evidence",
+                "auth_conflict_direction", "management", "sort", "sensitive_response", "code_anonymous",
+                "spec_anonymous", "environment", "deployment_version"}
+    sort_keys = {"db_write", "calls", "dependency_count", "last_called_at"}
+    if ladder:
+        required.update(("data_level", "sensitive_write", "checks"))
+        sort_keys.update(("o_event_count", "o_last_seen_at", "evidence_basis"))
+    if (not isinstance(a, dict) or set(a) != required or a["impact"] not in ("high", "medium", "low", "unknown")
+            or a["reachability"] not in ("public", "partner", "unknown")
+            or a["auth_conflict_direction"] not in (None, "code_stricter", "code_weaker")
+            or any(x is not None and not isinstance(x, str) for x in (a["environment"], a["deployment_version"]))
+            or a["applied_rules"] != priority["matched_rules"] or a["unknowns"] != priority["missing_inputs"]
+            or not isinstance(a["sensitive_response"], list) or not set(a["sensitive_response"]) <= {"declared", "observed"}
+            or not isinstance(a["management"], dict) or set(a["management"]) != {"registration_gap", "field_mismatch"}
+            or not isinstance(a["sort"], dict) or set(a["sort"]) != sort_keys):
+        raise ValueError("Invalid priority assessment fields")
+    sort = a["sort"]
+    flags = [a["code_anonymous"], a["spec_anonymous"], sort["db_write"], *a["management"].values()]
+    if (not ladder and sort["db_write"] is False) or any(v is not None and type(v) is not bool for v in flags):
+        raise ValueError("Invalid priority assessment boolean")
+    counts = [sort["calls"], sort["dependency_count"]]
+    if ladder:
+        checks = a["checks"]
+        if (a["data_level"] not in ("high", "medium", "none", "unknown")
+                or (a["sensitive_write"] is not True and a["sensitive_write"] is not None)
+                or a["matrix_rank"] is not None or not isinstance(checks, list)
+                or any(not isinstance(c, dict) or set(c) != {"code", "status", "reason"}
+                       or c["status"] not in ("confirmed", "not_applicable", "unknown")
+                       or any(not isinstance(c[k], str) or not c[k].strip() for k in ("code", "reason")) for c in checks)
+                or len({c["code"] for c in checks}) != len(checks)
+                or sort["evidence_basis"] not in (None, "observation", "declaration", "inference")):
+            raise ValueError("Invalid ladder assessment")
+        data = a["data_level"]
+        linked = a["sensitive_write"] is True
+        expected_impact = "high" if linked else {"none":"low", "medium":"medium", "high":"high", "unknown":"unknown"}[data]
+        if (a["impact"] != expected_impact or linked and (data not in ("high", "medium") or sort["db_write"] is not True)):
+            raise ValueError("Ladder impact differs from data and linked write evidence")
+        counts.append(sort["o_event_count"])
+        if any(sort[k] is not None for k in ("o_event_count", "o_last_seen_at")):
+            from .priority_v4 import comparable_sort_usage
+            if (priority["grade"] != "P1" or sort["o_event_count"] == 0 or
+                    (sort["o_event_count"], sort["o_last_seen_at"]) != comparable_sort_usage(
+                        priority["quality"]["log_window"], sort["o_event_count"], sort["o_last_seen_at"])):
+                raise ValueError("Unqualified ladder observation summary")
+    if any(v is not None and (type(v) is not int or v < 0) for v in counts):
+        raise ValueError("Invalid priority count")
+    if sort["last_called_at"] is not None and (not isinstance(sort["last_called_at"], str)
+            or datetime.fromisoformat(sort["last_called_at"]).tzinfo is None):
+        raise ValueError("Invalid priority call timestamp")
+    if any(v is not None for v in (sort["calls"], sort["last_called_at"])):
+        from .priority_v4 import comparable_sort_usage
+        expected = comparable_sort_usage(priority["quality"]["log_window"], priority["reference"]["calls"],
+                                         priority["reference"]["last_called_at"])
+        if (sort["calls"], sort["last_called_at"]) != expected:
+            raise ValueError("Priority sort differs from the run usage snapshot")
+
+
 def _validate_priorities(conn, run_id, inventory):
     """Reject incompatible new writers before any results/history/latest are published."""
-    from .priority import evaluate_priority
     version, settings, window, started = conn.execute(
         "SELECT priority_rule_version,settings_version,log_window,started_at FROM result.run WHERE run_id=%s", (run_id,)).fetchone()
     window = window or {"from": None, "to": None}
@@ -236,8 +295,10 @@ def _validate_priorities(conn, run_id, inventory):
     for api in inventory["sade.apis"]:
         priority = api.get("sade.priority")
         if priority is None:
-            continue  # Old writer: search copies remain legacy unassessed.
-        if not isinstance(priority, dict) or set(priority) != required or priority["rule_version"] != version or version != RULE_VERSION:
+            if version in ("api-priority-v4", "api-priority-v5"):
+                raise ValueError("A priority run must assess every inventory row")
+            continue  # Historical writer without a priority contract.
+        if not isinstance(priority, dict) or set(priority) != required | {"assessment"} or priority["rule_version"] != version or version not in ("api-priority-v4", "api-priority-v5"):
             raise ValueError("Priority payload and run rule version disagree")
         if type(priority["provisional"]) is not bool or any(not isinstance(priority[k], list) or
                 any(not isinstance(v, str) for v in priority[k]) or len(priority[k]) != len(set(priority[k]))
@@ -245,7 +306,20 @@ def _validate_priorities(conn, run_id, inventory):
             raise ValueError("Invalid priority state metadata")
         if priority["quality"]["settings_version"] != settings or priority["quality"]["log_window"] != window:
             raise ValueError("Priority settings/window differ from the run snapshot")
-        checked = evaluate_priority(priority, o_rules=priority["matched_rules"] if priority["grade"] == "P1" else None)
+        _validate_assessment(priority)
+        if any(priority["signals"][key] is True for key in ("O", "U")) and priority["signals"]["S"] is not True:
+            raise ValueError("Positive credential/observation has no sensitive signal")
+        if version == "api-priority-v5":
+            from .priority_v5 import evaluate_priority_v5
+            checked = evaluate_priority_v5(priority)
+            if (checked["assessment"]["sort"] != priority["assessment"]["sort"]
+                    or checked["reasons"] != priority["reasons"]):
+                raise ValueError("Ladder reasons or sort differ from the winning evidence")
+        else:
+            from .priority_v4 import evaluate_priority_v4
+            checked = evaluate_priority_v4(priority)
+        if checked["assessment"]["matrix_rank"] != priority["assessment"]["matrix_rank"]:
+            raise ValueError("Matrix cell differs from the stored facts")
         if any(checked[key] != priority[key] for key in ("grade", "status", "provisional", "matched_rules", "evidence_version")):
             raise ValueError("Priority publication differs from its normalized facts")
         ids = [item["id"] for item in priority["evidence"]]
@@ -261,6 +335,10 @@ def _validate_priorities(conn, run_id, inventory):
                 raise ValueError("Invalid priority evidence contract")
         if len(ids) != len(set(ids)) or any(item["api_key"] != api["sade.api_key"] or item["window"] != window for item in priority["evidence"]):
             raise ValueError("Priority evidence identity/scope mismatch")
+        assessment = priority["assessment"]
+        if (assessment["applied_rules"] != priority["matched_rules"]
+                or not set(assessment["evidence"]) <= set(ids)):
+            raise ValueError("Invalid priority assessment references")
         if any(not set(reason["evidence_ids"]) <= set(ids) for reason in priority["reasons"]):
             raise ValueError("Unresolved priority evidence reference")
         if any(priority["signals"][signal] is True and not any(e["signal"] == signal and e["value"] is True for e in priority["evidence"])

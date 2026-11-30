@@ -165,3 +165,24 @@ def test_period_and_scope_mismatch_rejected():
     with pytest.raises(ValueError):
         summary_for([("", "same-event", "csv", WINDOW["from"], ""),
                      ("", "same-event", "csv", WINDOW["to"], "")])
+
+
+def test_plaintext_and_o_union_are_scoped_to_observation_and_distinct_event():
+    both = observation()
+    both["sensitive"][0].update(type_id="password", location="query", credential_kind="password", context_confirmed=True)
+    split = metadata(observation(scheme="https"), observation(kind="service_http", sensitive=False), complete=True)
+    def record(raw, identifier, time):
+        return json.dumps(raw), identifier, "csv", time, ""
+    seen = record(metadata(both, complete=True), "both", "2026-11-15 10:00:00.500")
+    plain = record(metadata(observation(sensitive=False), complete=True), "plain", WINDOW["to"])
+    mixed = record(split, "split", WINDOW["from"])
+    summary = summary_for([plain, seen, seen, mixed])["sade.priority_evidence"]
+    assert summary["schema_version"] == pe.SUMMARY_VERSION
+    assert summary["facts"]["external_http"]["true_count"] == 2
+    assert summary["o_events"] == {"count": 1, "last_seen_at": "2026-11-15T10:00:00.500000Z"}
+    assert summary_for([mixed])["sade.priority_evidence"]["facts"]["external_http"]["false_count"] == 1
+    assert summary_for([mixed])["sade.priority_evidence"]["o_events"] == {"count": 0, "last_seen_at": None}
+    assert summary_for([seen, record({}, "legacy", WINDOW["to"])])["sade.priority_evidence"]["o_events"]["count"] is None
+    summary["o_events"]["count"] = 3
+    with pytest.raises(ValueError):
+        pe.validate(summary, WINDOW)

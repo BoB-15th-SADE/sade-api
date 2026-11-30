@@ -26,8 +26,8 @@ MIN_WIDTH, MAX_WIDTH = 8, 60
 # Style indexes into cellXfs below.
 _TEXT, _HEADER, _CHECK, _NUMBER, _GRADE = 0, 1, 2, 3, 4
 _TITLE, _NOTE, _BOLD, _BOLD_NUMBER = 9, 10, 11, 12
-# The grade tag: P1 to P4 get a fill, anything else (unassessed) stays plain.
-GRADE_STYLE = {"P1": 5, "P2": 6, "P3": 7, "P4": 8}
+# A completed P5 uses the neutral grade style.
+GRADE_STYLE = {"P1": 5, "P2": 6, "P3": 7, "P4": 8, "P5": _GRADE}
 # Characters XML 1.0 does not allow.
 _BAD_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 _NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -101,10 +101,19 @@ def _sheet(header: tuple[str, ...], rows: list[list[str | int | None]], styles: 
     )
 
 
-def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang) -> str:
+def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang, priority_version: str | None) -> str:
     """Two small tables: APIs per grade, then the missing data and how many APIs it could change."""
     w = inventory_priority.SUMMARY_WORDS[lang]
-    s = inventory_priority.summary(payloads, lang)
+    s = inventory_priority.summary(payloads, lang, priority_version)
+    if s["v4"] or s["v5"]:
+        w = {**w, "where": "Source" if lang == "en" else "출처",
+             "none": "No unknown inputs" if lang == "en" else "미확인 입력 없음",
+             "helps": "API count per unknown input" if lang == "en" else "미확인 입력별 API 수",
+             "highest": "Unknown inputs are recorded for this run." if lang == "en" else "분석 시점의 미확인 입력입니다.",
+             "calls": "Comparable call counts order APIs within a grade." if lang == "en" else "같은 등급에서는 관측 기간이 같은 호출 수를 정렬에 사용합니다."}
+    if s["v5"]:
+        w["calls"] = ("P1 uses distinct events and their latest observation. P2–P5 use evidence, calls, dependencies and recency."
+                      if lang == "en" else "P1은 고유 이벤트 수와 최근 관측, P2~P5는 판정 근거·호출량·의존 수·최근 호출로 정렬합니다.")
     lines: list[list[tuple[str | int | None, int]]] = [
         [(w["title"], _TITLE)],
         [],
@@ -180,7 +189,8 @@ _STYLES = (
 )
 
 
-def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset: int = 0) -> bytes:
+def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset: int = 0,
+           *, priority_version: str | None = None) -> bytes:
     """The workbook bytes. It opens on the Summary; the Priority rows go by grade, the Inventory keeps the order given."""
     payloads = list(payloads)
     header = inventory_csv.HEADER[lang]
@@ -233,7 +243,7 @@ def render(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", utc_offset:
         "xl/worksheets/sheet2.xml": _sheet(p_header, p_rows, _styles(
             inventory_priority.HEADER["en"], inventory_priority.CHECK_COLUMNS, inventory_priority.NUMBER_COLUMNS,
             inventory_priority.GRADE_COLUMN)),
-        "xl/worksheets/sheet3.xml": _summary_sheet(payloads, lang),
+        "xl/worksheets/sheet3.xml": _summary_sheet(payloads, lang, priority_version),
     }
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

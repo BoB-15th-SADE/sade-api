@@ -11,6 +11,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 import pytest
+import psycopg
 from psycopg.types.json import Jsonb
 
 from sade_backend import api_ref, cursor
@@ -160,6 +161,7 @@ def test_status_dimensions_count_the_whole_selected_run_and_versions_stay_indepe
     assert filtered["total"] < len(all_rows)
     status = request(client, "/status", run)
     expected_grades = Counter(p["priority"]["grade"] or "unassessed" for p in all_rows)
+    expected_grades.setdefault("P5", 0)  # historical runs still expose a zero for the new grade
     expected_status = Counter(p["priority"]["status"] for p in all_rows)
     assert status["counts"]["by_priority"] == dict(expected_grades)
     assert status["counts"]["by_priority_status"] == dict(expected_status)
@@ -168,7 +170,7 @@ def test_status_dimensions_count_the_whole_selected_run_and_versions_stay_indepe
     assert conn.execute("SELECT rule_version FROM result.run WHERE run_id=%s", (run,)).fetchone()[0] == "sensitive-existing"
     old = request(client, "/status", priority_run["old"])
     assert old["run"]["priority_rule_version"] is None
-    assert old["counts"]["by_priority"] == {"P1": 0, "P2": 0, "P3": 0, "P4": 0, "unassessed": 1}
+    assert old["counts"]["by_priority"] == {"P1": 0, "P2": 0, "P3": 0, "P4": 0, "P5": 0, "unassessed": 1}
 
 
 def test_old_run_and_later_history_do_not_rewrite_the_priority_snapshot(client, conn, priority_run):
@@ -254,3 +256,164 @@ def test_invalid_new_priority_is_a_safe_data_state_error_on_all_read_paths(clien
     finally:
         conn.execute("UPDATE result.inventory SET payload=jsonb_set(payload,'{sade.priority}',%s) WHERE run_id=%s AND api_key=%s",
                      (Jsonb(priority_run["priorities"][key]), priority_run["run"], key))
+
+
+def test_v4_priority_ties_match_cursor_csv_xlsx_and_detail(client, conn):
+    run = f"priority-v4-{uuid4().hex}"
+    # Expected order; give the strongest rows the lexically *last* keys.
+    cases = [
+        ("high", "unknown", True, 4, 2, "2026-01-02T00:00:00Z"),
+        ("high", "unknown", True, 4, 2, "2026-01-01T00:00:00Z"),
+        ("high", "unknown", True, 4, 2, None),
+        ("high", "unknown", True, 4, None, None),
+        ("high", "unknown", True, None, 4, None),
+        ("high", "unknown", None, None, None, None),
+        ("medium", "partner", None, 0, None, None),
+        ("medium", "unknown", True, 3, None, None),
+        ("low", "public", None, None, None, None),
+        ("unknown", "public", None, None, None, None),
+        ("unknown", "public", None, None, None, None),
+        ("unknown", "unknown", None, None, None, None),
+    ]
+    payloads = []
+    for index, (impact, scope, write, calls, deps, last) in enumerate(cases):
+        p = api("user-service", "GET", f"/v4/{len(cases)-index:02d}", status="documented", sources="code")
+        grade = None if scope == impact == "unknown" else "P3"
+        rules = ["V4_MATRIX"] if grade else []
+        priority = stored_priority(grade, "evaluated" if grade else "unassessed")
+        priority.update(rule_version="api-priority-v4", matched_rules=rules, missing_inputs=["deployment_version"], assessment={
+            "impact": impact, "reachability": scope, "matrix_rank": grade, "sort": {
+                "db_write": write, "calls": calls, "dependency_count": deps, "last_called_at": last},
+            "applied_rules": rules, "unknowns": ["deployment_version"], "evidence": [],
+            "auth_conflict_direction": None, "spec_anonymous": None, "code_anonymous": None,
+            "sensitive_response": [], "management": {"registration_gap": None, "field_mismatch": None},
+            "environment": None, "deployment_version": None,
+        })
+        p["sade.priority"] = priority
+        payloads.append(p)
+    with conn.transaction():
+        insert_run(conn, run, [{k:v for k,v in p.items() if k != "sade.priority"} for p in payloads], fake_services(), latest=False)
+        conn.execute("UPDATE result.run SET priority_rule_version='api-priority-v4' WHERE run_id=%s", (run,))
+        for p in payloads:
+            q = p["sade.priority"]
+            conn.execute("UPDATE result.inventory SET priority_grade=%s,priority_status=%s,"
+                         "payload=jsonb_set(payload,'{sade.priority}',%s) WHERE run_id=%s AND api_key=%s",
+                         (q["grade"], q["status"], Jsonb(q), run, p["sade.api_key"]))
+    try:
+        expected = [p["sade.path_template"] for p in payloads]
+        expected[-3:-1] = sorted(expected[-3:-1])  # stable api_key for equal stored facts
+        rows = []
+        page = request(client, "/apis", run, limit=2)
+        while True:
+            rows.extend(page["items"])
+            if not page["next_cursor"]:
+                break
+            page = request(client, "/apis", run, cursor=page["next_cursor"], limit=2)
+        assert [p["path_template"] for p in rows] == expected
+        # V4 cannot persist a P4 even if a writer also supplies consistent search copies.
+        with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+            conn.execute("UPDATE result.inventory SET priority_grade='P4',"
+                         "payload=jsonb_set(payload,'{sade.priority,grade}',to_jsonb('P4'::text))"
+                         " WHERE run_id=%s AND api_key=%s", (run, rows[0]["api_key"]))
+        detail = request(client, "/apis/" + rows[0]["api_ref"], run)
+        assert detail["priority"] == rows[0]["priority"] == payloads[0]["sade.priority"]
+        assert request(client, "/status", run)["counts"]["by_priority"]["P4"] == 0
+        csv_rows = list(csv.DictReader(io.StringIO(client.get("/api/v1/apis/export", params={
+            "run_id": run}).text.lstrip("\ufeff"))))
+        assert [r["API"] for r in csv_rows] == expected
+        assert csv_rows[0]["Priority Reasons"] == "V4_MATRIX (high × unknown → P3)"
+        assert csv_rows[-1]["Priority"] == "—"
+        workbook = client.get("/api/v1/apis/export", params={"run_id": run, "format": "xlsx"})
+        with zipfile.ZipFile(io.BytesIO(workbook.content)) as book:
+            for sheet, column, expected_cells in (("sheet1", "B", expected), ("sheet2", "B", ["GET "+p for p in expected])):
+                root = ET.fromstring(book.read(f"xl/worksheets/{sheet}.xml"))
+                cells = [root.find(f".//{{*}}c[@r='{column}{n}']/{{*}}is/{{*}}t").text for n in range(2,len(expected)+2)]
+                assert cells == expected_cells
+    finally:
+        conn.execute("DELETE FROM result.run WHERE run_id=%s", (run,))
+
+
+def test_ladder_priority_filters_and_ties_match_detail_and_exports(client, conn):
+    run = f"priority-ladder-{uuid4().hex}"
+    # Rows with otherwise stronger traffic must not outrank a qualified P1 event or a decisive observation.
+    older, newer = "2026-01-01T01:00:00Z", "2026-01-01T02:00:00Z"
+    cases = [
+        ("P1", 3, older, None, None, None, None),
+        ("P1", 2, newer, None, None, None, None),
+        ("P1", 2, older, None, 90, None, None),
+        ("P1", None, None, None, 999, None, None),
+        ("P3", None, None, "observation", 1, 3, newer),
+        ("P3", None, None, "observation", 1, 3, older),
+        ("P3", None, None, "observation", 1, 3, None),
+        ("P3", None, None, "observation", 1, None, newer),
+        ("P3", None, None, "observation", 0, 1, None),
+        ("P3", None, None, "observation", None, 99, None),
+        ("P3", None, None, "declaration", 999, 10, newer),
+        ("P3", None, None, "inference", 999, 99, newer),
+        ("P3", None, None, None, None, None, None),
+        ("P5", None, None, "declaration", None, None, None),
+        (None, None, None, None, None, None, None),
+    ]
+    payloads = []
+    for index, (grade, count, last_event, basis, calls, deps, last_call) in enumerate(cases):
+        p = api("user-service", "GET", f"/ladder/{len(cases)-index:02d}", status="documented", sources="code")
+        rules = {"P1":["P1_EXTERNAL_HTTP_SENSITIVE"], "P3":["P3_EXTERNAL_HTTP"] if basis == "observation"
+                 else ["P3_MAINTENANCE"], "P5":["P5_CHECKS_COMPLETE"], None:[]}[grade]
+        q = stored_priority(None, "unassessed")
+        q.update(grade=grade, status="evaluated" if grade else "unassessed", evidence_version="priority-evidence-v2",
+                 rule_version="api-priority-v5", matched_rules=rules, assessment={
+                     "data_level":"none", "impact":"low", "sensitive_write":None, "checks":[],
+                     "matrix_rank":None, "reachability":"public", "applied_rules":rules,
+                     "unknowns":q["missing_inputs"], "evidence":[], "auth_conflict_direction":None,
+                     "code_anonymous":False, "spec_anonymous":None, "sensitive_response":[],
+                     "management":{"registration_gap":None,"field_mismatch":None},
+                     "environment":"test", "deployment_version":None,
+                     "sort":{"db_write":False,"calls":calls,"dependency_count":deps,"last_called_at":last_call,
+                             "o_event_count":count,"o_last_seen_at":last_event,"evidence_basis":basis},
+                 })
+        p["sade.priority"] = q
+        payloads.append(p)
+    with conn.transaction():
+        insert_run(conn, run, [{k:v for k,v in p.items() if k != "sade.priority"} for p in payloads],
+                   fake_services(), latest=False)
+        conn.execute("UPDATE result.run SET priority_rule_version='api-priority-v5' WHERE run_id=%s", (run,))
+        for p in payloads:
+            q = p["sade.priority"]
+            conn.execute("UPDATE result.inventory SET priority_grade=%s,priority_status=%s,"
+                         "payload=jsonb_set(payload,'{sade.priority}',%s) WHERE run_id=%s AND api_key=%s",
+                         (q["grade"], q["status"], Jsonb(q), run, p["sade.api_key"]))
+    try:
+        expected = [p["sade.path_template"] for p in payloads]
+        ordered = all_pages(client, run, sort="priority", limit=2)
+        assert [p["path_template"] for p in ordered] == expected
+        assert [p["path_template"] for p in all_pages(client, run, sort="-priority", limit=2)] == (
+            [expected[-2]] + expected[4:-2] + expected[:4] + [expected[-1]])
+        filtered = request(client, "/apis", run, priority_grade="P5")
+        assert filtered["total"] == 1 and filtered["items"][0]["path_template"] == expected[-2]
+        p5 = filtered["items"][0]
+        assert request(client, "/apis/"+p5["api_ref"], run)["priority"] == p5["priority"]
+        assert request(client, "/overview/assets", run)["counts"]["by_priority"] == {
+            "P1":4, "P2":0, "P3":9, "P4":0, "P5":1, "unassessed":1}
+        for fmt in ("csv", "xlsx"):
+            reply = client.get("/api/v1/apis/export",params={"run_id":run,"format":fmt,"sort":"priority"})
+            assert reply.status_code == 200
+            if fmt == "csv":
+                records=list(csv.DictReader(io.StringIO(reply.text.lstrip("﻿"))))
+                assert [r["API"] for r in records] == expected
+                assert records[-2]["Priority"] == "P5" and records[-2]["Priority Reasons"] == "P5_CHECKS_COMPLETE"
+            else:
+                with zipfile.ZipFile(io.BytesIO(reply.content)) as book:
+                    for sheet, prefix in (("sheet1",""),("sheet2","GET ")):
+                        root = ET.fromstring(book.read(f"xl/worksheets/{sheet}.xml"))
+                        cells = [root.find(f".//{{*}}c[@r='B{n}']/{{*}}is/{{*}}t").text for n in range(2,len(expected)+2)]
+                        assert cells == [prefix+path for path in expected]
+        empty = client.get("/api/v1/apis/export",params={"run_id":run,"format":"xlsx","q":"no-such-api"})
+        with zipfile.ZipFile(io.BytesIO(empty.content)) as book:
+            summary = book.read("xl/worksheets/sheet3.xml").decode()
+            assert ">P5<" in summary and "Applicable checks completed" in summary
+        # An old version cannot assign P5, even if it supplies a matching denormalized grade.
+        with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+            conn.execute("""UPDATE result.inventory SET payload=jsonb_set(payload,'{sade.priority,rule_version}',
+                         to_jsonb('api-priority-v1'::text)) WHERE run_id=%s AND api_key=%s""",(run,p5["api_key"]))
+    finally:
+        conn.execute("DELETE FROM result.run WHERE run_id=%s", (run,))

@@ -75,7 +75,7 @@ def declaration(name="PermitAll", args=None, scope="handler_method"):
 
 
 def declared_api(method="DELETE", declarations=None, path="/items"):
-    api = code_api("shop", method, path)
+    api = deepcopy(code_api("shop", method, path))
     api["code"]["access_declarations"] = dict(schema_version="code-access-declarations-v1",
         items=[declaration()] if declarations is None else declarations)
     return api
@@ -143,17 +143,17 @@ def test_fastify_auth_and_response_evidence_reach_inventory_and_priority(mode, a
                for item in result_priority["evidence"])
 
 
-def test_public_declared_delete_with_permitall_supports_m_without_db_execution():
+def test_public_declared_delete_with_permitall_needs_write_or_sensitive_response_for_floor():
     value = priority(code_inventory=inventory(declared_api()), log_inventory=logs(log_row()))
-    assert value["signals"]["M"] is True and value["context"]["W"] is True
-    assert value["grade"] == "P2" and "P2_PUBLIC_ANON_WRITE" in value["matched_rules"]
+    assert value["signals"]["M"] is None and value["context"]["W"] is True
+    assert value["grade"] == "P4" and value["matched_rules"] == ["P4_CHECK_WRITE", "P4_CHECK_DATA"]
 
 
 @pytest.mark.parametrize("method", ["POST", "GET"])
 def test_post_and_log_only_methods_are_not_write_evidence(method):
     value = priority(code_inventory=inventory(declared_api(method)), log_inventory=logs(log_row(method)))
     assert value["context"]["W"] is None and value["signals"]["M"] is None
-    assert value["grade"] == "P3"
+    assert value["grade"] == "P4"
     value = priority(log_inventory=logs(log_row("DELETE")))
     assert value["context"]["W"] is None
 
@@ -162,19 +162,19 @@ def test_partner_is_external_but_not_public_and_settings_are_run_pinned():
     value = priority(code_inventory=inventory(declared_api()), log_inventory=logs(log_row()),
         settings={"partner_ips": [{"name": "Test boundary", "cidr": "203.0.113.0/24"}]})
     assert value["signals"]["E"] is True and value["context"]["public_access"] is False
-    assert value["signals"]["M"] is False and value["grade"] == "P3"
+    assert value["signals"]["M"] is None and value["grade"] == "P4"
     assert value["quality"]["settings_version"] == "2"
 
 
 def test_internal_observation_with_unknown_config_does_not_make_e_false():
     value = priority(log_inventory=logs(log_row(ip="10.0.0.1", sensitive=True,
         external_http_sensitive=False, confirmed_url_credential=False, url_credential=False)))
-    assert value["signals"]["E"] is None and value["status"] == "provisional"
+    assert value["signals"]["E"] is None and value["status"] == "unassessed"
 
 
 def test_joint_counters_not_independent_http_and_sensitive_and_not_examples():
     value = priority(log_inventory=logs(log_row(sensitive=True, observed_http=True)))
-    assert value["signals"]["O"] is None and value["grade"] == "P2"
+    assert value["signals"]["O"] is None and value["grade"] == "P4"
     value = priority(log_inventory=logs(log_row(sensitive=True, external_http_sensitive=True)))
     assert value["grade"] == "P1" and value["status"] == "evaluated" and value["evidence"]
     assert value["matched_rules"] == ["P1_EXTERNAL_HTTP_SENSITIVE"]
@@ -229,7 +229,7 @@ def test_full_source_ip_beyond_preview_is_used():
         all_ips=["10.0.0.1", "203.0.113.1"], all_ips_complete=True, unattributed_count=0)
     row["sade.access_observations"] = [access_observation("10.0.0.1")] * 100 + [access_observation("203.0.113.1")]
     value = priority(log_inventory=logs(row))
-    assert value["signals"]["E"] is True and value["grade"] == "P2"
+    assert value["signals"]["E"] is True and value["grade"] == "P4"
 
 
 def test_internal_only_logs_do_not_supply_external_negative_for_p4():
@@ -261,7 +261,7 @@ def test_explicit_linked_write_supports_w_but_other_api_write_does_not(method):
         "entry_api": {"method": method, "path": "/items"}, "database": {"operation": "write"}}
     flow = {"scan": {"id": "s1"}, "nodes": {"s": {"kind": "service", "name": "shop"}}, "edges": [edge]}
     value = priority(code_inventory=inventory(code), code_flow=flow, log_inventory=logs(log_row(method)))
-    assert value["context"]["W"] is True and value["signals"]["M"] is True
+    assert value["context"]["W"] is True and value["assessment"]["sort"]["db_write"] is True
     edge["entry_api"]["path"] = "/other"
     value = priority(code_inventory=inventory(code), code_flow=flow, log_inventory=logs(log_row(method)))
     assert value["context"]["W"] is None
@@ -336,7 +336,7 @@ def test_unrelated_sensitive_and_http_facts_do_not_override_negative_joint_count
     value = priority(log_inventory=logs(log_row(sensitive=True, observed_http=True,
         external_http_sensitive=False, confirmed_url_credential=False, url_credential=False)))
     assert value["signals"]["O"] is False
-    assert (value["grade"], value["status"]) == ("P2", "evaluated")
+    assert (value["grade"], value["status"]) == ("P4", "evaluated")
 
 
 def test_per_api_legacy_preview_without_scoped_reachability_stays_unknown():
@@ -388,9 +388,8 @@ def test_every_positive_source_reference_and_pointer_resolves_in_selected_inputs
         assert target is not None
         checked_sources.add(evidence["source"])
     assert checked_sources == {"code", "spec", "log"}
-    conjunction = next(reason for reason in value["reasons"] if reason["code"] == "PUBLIC_ANONYMOUS_MUTATION_CONJUNCTION")
-    proof = [e for e in value["evidence"] if e["id"] in conjunction["evidence_ids"]]
-    assert {e["signal"] for e in proof} >= {"M", "public_access", "anonymous_allowed", "W"}
+    assert "P1_EXTERNAL_HTTP_SENSITIVE" in value["matched_rules"]
+    assert not any(reason["code"] == "PUBLIC_ANONYMOUS_MUTATION_CONJUNCTION" for reason in value["reasons"])
 
 
 def test_failed_classification_is_preserved_without_erasing_valid_declaration_positive():
@@ -398,7 +397,7 @@ def test_failed_classification_is_preserved_without_erasing_valid_declaration_po
         log_inventory=logs(log_row()))
     assert value["quality"]["sources"]["code"] == "failed"
     assert value["signals"]["S"] is None
-    assert value["signals"]["M"] is True and value["grade"] == "P2"
+    assert value["signals"]["M"] is None and value["grade"] == "P4"
 
 
 def test_explicit_request_binary_is_auxiliary_and_preserves_grade():

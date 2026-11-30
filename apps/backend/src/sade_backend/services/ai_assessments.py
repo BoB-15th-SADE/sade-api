@@ -154,6 +154,13 @@ def evidence_projection(apis: list[dict]) -> list[dict]:
             'sensitive_field_labels':{'labels':a['sensitive_labels'],'state':a['sensitive_state']},
             'usage_summary':a['usage'],
         }
+        assessment = a['priority'].get('assessment')
+        if assessment:
+            values['priority'].update({k: assessment[k] for k in (
+                'impact', 'reachability', 'matrix_rank', 'applied_rules', 'auth_conflict_direction')})
+            if a['priority']['rule_version'] == 'api-priority-v5':
+                values['priority'].update({k: assessment[k] for k in ('data_level', 'sensitive_write', 'checks')})
+            values['exposure']['scope'] = assessment['reachability']
         facts=[{'id':f'E{index+1:03d}-{name}','field':name,'value':clean_tree(value)} for name,value in values.items()]
         projected.append({'api_key':a['api_key'],'api_ref':a['api_ref'],'service':clean(a['service']),
             'method':a['method'],'path':clean(a['path_template'].split('?')[0]),

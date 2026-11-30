@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } fro
 import { Link, useSearchParams } from 'react-router';
 import { useRun } from '../api/run';
 import { useApiFacets, useApiPage, useServices, useStatus } from '../api/hooks';
-import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
+import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, gradesInRun, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
 import { PriorityBadge, PRIORITY_STATUS_LABEL } from '../components/priority';
 import { Icon } from '../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../components/panel-resize';
@@ -261,6 +261,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const rows = useMemo(() => apis.data?.items ?? [], [apis.data]);
 
   const counts = status.data?.counts;
+  const availableGrades = gradesInRun(status.data?.run?.priority_rule_version);
   // One section of a filter menu: a list filter in the address (?method=GET,POST).
   const section = (key: ListKey, options: FilterOption[], label?: string): FilterSection => ({
     label,
@@ -282,7 +283,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   // Every filter. The ⊕ offers those not hidden; hidden ones only come from links (Flows: ?analysis_status=)
   // and show on the bar while they have values.
   const all: { key: string; label: string; sections: FilterSection[]; clear: string[]; hidden?: boolean }[] = [
-    { key: 'priority_grade', label: t('Management Priority'), clear: ['priority_grade'], sections: [section('priority_grade', PRIORITY_GRADES.map(value => ({ value, label: value, count: counts?.by_priority?.[value] })))] },
+    { key: 'priority_grade', label: t('Management Priority'), clear: ['priority_grade'], sections: [section('priority_grade', availableGrades.map(value => ({ value, label: value, count: counts?.by_priority?.[value] })))] },
     { key: 'priority_status', hidden: true, label: t('Priority Assessment'), clear: ['priority_status'], sections: [section('priority_status', PRIORITY_STATUSES.filter(value => value !== 'provisional').map(value => ({ value, label: t(PRIORITY_STATUS_LABEL[value]), count: counts?.by_priority_status?.[value] })))] },
     { key: 'service', label: t('Service'), clear: ['service'], sections: [section('service', (services.data ?? []).map(s => ({ value: s.service, label: s.service, count: s.counts.apis })))] },
     { key: 'method', label: t('Method'), clear: ['method'], sections: [section('method', counted(facets.data?.methods, v => v, true))] },
@@ -381,7 +382,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const grades = filters.priority_grade, statuses = filters.priority_status;
   const tiles: { key: string; label: string; count: number | undefined; on: boolean; pick: Record<string, string | null> }[] = [
     { key: 'all', label: 'All APIs', count: counts?.apis, on: !grades.length && !statuses.length, pick: { priority_grade: null, priority_status: null } },
-    ...PRIORITY_GRADES.map(grade => ({ key: grade, label: grade, count: counts?.by_priority?.[grade],
+    ...availableGrades.map(grade => ({ key: grade, label: grade, count: counts?.by_priority?.[grade],
       on: grades.length === 1 && grades[0] === grade && !statuses.length, pick: { priority_grade: grade, priority_status: null } })),
     { key: 'unassessed', label: 'Unassessed', count: counts?.by_priority?.unassessed,
       on: !grades.length && statuses.length === 1 && statuses[0] === 'unassessed', pick: { priority_grade: null, priority_status: 'unassessed' } },

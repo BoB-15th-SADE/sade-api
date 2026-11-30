@@ -8,7 +8,7 @@ import { PriorityBadge } from '../../components/priority';
 import { useT } from '../../i18n/i18n';
 import { cn } from '@/lib/utils';
 
-const GRADE_ORDER: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3 };
+const GRADE_ORDER: Record<string, number> = { P1: 0, P2: 1, P3: 2, P4: 3, P5: 4 };
 
 // Vulnerable framework checks per API, from the rule-judged checks of the same run.
 function useVulnerableCounts(runId: string) {
