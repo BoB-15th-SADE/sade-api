@@ -2767,7 +2767,8 @@ export interface components {
     };
     /**
      * MissedField
-     * @description One field path the rules did not mark, with every API it appears in.
+     * @description One field the rules did not mark, in one place (body, query, path...) of one kind of resource, with every API
+     * it appears in. The same name elsewhere (tenants' name, inquiries' name) is another line, judged on its own.
      */
     MissedField: {
       /** Apis */
@@ -2778,8 +2779,12 @@ export interface components {
       label: string;
       /** Name */
       name: string;
+      /** Part */
+      part: string;
       /** Reason */
       reason: string;
+      /** Resource */
+      resource: string;
     };
     /** MissedFields */
     MissedFields: {

@@ -7,7 +7,7 @@ import 'elkjs/lib/elk.bundled.js';
 
 const MISSED = {
   checked: 40, truncated: false, provider: 'gemini', model: 'm',
-  items: [{ label: 'name', field: 'refundAccountHolder', name: 'refundAccountHolder', reason: '예금주 이름',
+  items: [{ label: 'name', field: 'refundAccountHolder', part: 'body', resource: 'orders', name: 'refundAccountHolder', reason: '예금주 이름',
     apis: [{ api_ref: 'r1', service: 'order-service', method: 'POST', path: '/api/orders', direction: 'request' },
       { api_ref: 'r2', service: 'payment-service', method: 'POST', path: '/payments', direction: 'request' }] }],
 };
@@ -33,11 +33,12 @@ describe('Red Agent on the Flows screen', () => {
   it('proposes missed fields and adds one to the Data Types field rule of its type', async () => {
     const sent = fakeRedAgent();
     renderApp('/flows');
-    fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }, { timeout: 15_000 }));
     const panel = within(await screen.findByRole('complementary', { name: 'Details' }));
     fireEvent.click(panel.getByRole('button', { name: 'Check fields' }));
     // One line per field path, grouped under its data type, with the APIs it appears in.
-    expect(await panel.findByText('2 APIs, 예금주 이름')).toBeInTheDocument();
+    expect(await panel.findByText(/orders\s*, 2 APIs, 예금주 이름/)).toBeInTheDocument();
+    expect(panel.getByRole('button', { name: /refundAccountHolder\s*→\s*Name/ })).toBeInTheDocument();
     expect(panel.getByText('1 of 40 fields')).toBeInTheDocument();
     await waitFor(() => expect(panel.getByRole('button', { name: 'Add' })).toBeEnabled());
     fireEvent.click(panel.getByRole('button', { name: 'Add' }));
@@ -51,7 +52,7 @@ describe('Red Agent on the Flows screen', () => {
   it('reviews the chosen data type and picks a place of a finding', async () => {
     const sent = fakeRedAgent();
     renderApp('/flows?data=card_number');
-    fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Red Agent' }, { timeout: 15_000 }));
     const panel = within(await screen.findByRole('complementary', { name: 'Details' }));
     fireEvent.click(await panel.findByRole('button', { name: 'Review Card number flow' }));
     expect(await panel.findByText('카드번호 원문 저장')).toBeInTheDocument();

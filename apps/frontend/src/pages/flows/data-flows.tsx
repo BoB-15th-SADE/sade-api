@@ -92,11 +92,10 @@ function Evidence({ rows }: { rows: DataFlowRow[] }) {
   );
 }
 
-export function DataTable({ type, picked, onPick, onMap }: {
+export function DataTable({ type, picked, onPick }: {
   type: DataFlowType;
   picked: number | null;
   onPick: (index: number | null) => void;
-  onMap: (index: number | null) => void;
 }) {
   const t = useT();
   const groups = useMemo(() => groupsOf(type), [type]);
@@ -173,12 +172,7 @@ export function DataTable({ type, picked, onPick, onMap }: {
                       </td>
                       <td className="px-2 py-1.5"><Touches rows={[row]} /></td>
                       <td className="px-2 py-1.5">
-                        <span className="flex items-center gap-2">
-                          {row.file && <span className="font-mono text-[12px] text-muted-foreground">{row.file.split('/').pop()}{row.line ? `:${row.line}` : ''}</span>}
-                          <button type="button" aria-label={t('Show on service map')} title={t('Show on service map')} className="text-muted-foreground hover:text-foreground" onClick={() => onMap(index)}>
-                            <Icon name="graph" className="size-3.5" />
-                          </button>
-                        </span>
+                        {row.file && <span className="font-mono text-[12px] text-muted-foreground">{row.file.split('/').pop()}{row.line ? `:${row.line}` : ''}</span>}
                       </td>
                     </tr>
                   ))}

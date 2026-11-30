@@ -178,8 +178,9 @@ describe('Flows page', () => {
     expect(line).toHaveTextContent('pay.example-pg.com:443');
     fireEvent.click(field);
     expect(table.getByRole('button', { name: /order-service\s*POST\s*\/api\/orders/ })).toBeInTheDocument();
-    // One API on the service map.
-    fireEvent.click(table.getAllByRole('button', { name: 'Show on service map' })[0]!);
+    // One API picked, then the service map shows it.
+    fireEvent.click(table.getByRole('button', { name: /order-service\s*POST\s*\/api\/orders/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Service map' }));
     await waitFor(() => expect(nodeDimmed(CATALOG_DB)).toBe(true));
     for (const id of [GATEWAY, ORDER]) expect(nodeDimmed(id)).toBe(false);
     expect(nodeDimmed(PG)).toBe(true);

@@ -467,7 +467,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
                 ))}
               </div>
             )}
-            {showTable && !trace ? <DataTable key={dataType.label} type={dataType} picked={dataRow} onPick={setDataRow} onMap={i => { setDataRow(i); setDataView('map'); }} />
+            {showTable && !trace ? <DataTable key={dataType.label} type={dataType} picked={dataRow} onPick={setDataRow} />
               : view.nodes.length === 0 ? <Empty title="Nothing in These Layers" text="Turn on more layers to see nodes and connections." /> : <FlowCanvas
               view={view}
               lines={lines}
@@ -636,8 +636,10 @@ function FlowContent({ runId, params, update }: { runId: string; params: FlowPar
       <FlowFinder runId={runId}
         onService={id => pinnedUpdate({ api: null, focus: id, dir: null, depth: null, trace: null, data: null })}
         onApi={ref => pinnedUpdate({ api: ref, focus: null, trace: null, data: null })} />
-      <strong>{t(params.api !== null ? (params.impact ? 'Impact' : 'API direct relations') : params.focus ? 'Neighborhood' : 'Whole map')}</strong>
-      {(params.api !== null || params.focus) && <Button variant="outline" onClick={() => pinnedUpdate({ api: null, focus: null, trace: null, data: null, impact: null })}>{t('Whole map')}</Button>}
+      {/* Back to the first screen: the whole map with nothing chosen. */}
+      <Button variant="outline" aria-pressed={params.api === null && !params.focus && !params.data && !params.trace}
+        onClick={() => pinnedUpdate({ api: null, focus: null, trace: null, data: null, impact: null })}>{t('Whole map')}</Button>
+      {(params.api !== null || params.focus) && <strong>{t(params.api !== null ? (params.impact ? 'Impact' : 'API direct relations') : 'Neighborhood')}</strong>}
       <div ref={setSlot} className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden" />
     </div>
     {params.api !== null ? invalidApi

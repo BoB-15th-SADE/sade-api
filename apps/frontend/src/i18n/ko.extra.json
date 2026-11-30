@@ -2741,7 +2741,6 @@
   "Checking fields…": "필드 점검 중…",
   "Field or target": "필드 또는 대상",
   "API touches": "API가 접근하는 곳",
-  "Show on service map": "서비스 맵에서 보기",
   "{found} of {checked} fields": "필드 {checked}개 중 {found}개",
   "(first {n} only)": "(앞 {n}개만)",
   "Choose a data type first.": "데이터 유형을 먼저 고르세요"

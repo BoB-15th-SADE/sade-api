@@ -42,10 +42,15 @@ function MissedFieldRow({ m, done, disabled, onAdd }: { m: MissedField; done: bo
     <li className="px-3 py-2 text-[13.5px]">
       <div className="flex items-start justify-between gap-2">
         <button type="button" aria-expanded={open} onClick={() => setOpen(o => !o)} className="min-w-0 text-left">
-          <span className="flex items-center gap-1.5 font-mono [overflow-wrap:anywhere]">
-            <Icon name="chevron" className={cn('size-3.5 flex-none transition-transform', open && 'rotate-90')} />{m.field}
+          <span className="flex flex-wrap items-center gap-1.5">
+            <Icon name="chevron" className={cn('size-3.5 flex-none transition-transform', open && 'rotate-90')} />
+            <span className="font-mono [overflow-wrap:anywhere]">{m.field}</span>
+            <span className="text-muted-foreground">→</span>
+            <span className="font-medium">{t(dataTypeName(m.label))}</span>
           </span>
-          <span className="block pl-5 text-[12.5px] text-muted-foreground">{t('{n} APIs', { n: m.apis.length })}, {m.reason}</span>
+          <span className="block pl-5 text-[12.5px] text-muted-foreground">
+            {m.resource} {m.part !== 'body' ? `(${m.part})` : ''}, {t('{n} APIs', { n: m.apis.length })}, {m.reason}
+          </span>
         </button>
         <Button size="sm" variant="outline" disabled={done || disabled} onClick={onAdd}>{t(done ? 'Added' : 'Add')}</Button>
       </div>
@@ -54,7 +59,8 @@ function MissedFieldRow({ m, done, disabled, onAdd }: { m: MissedField; done: bo
           {m.apis.map(a => (
             <li key={`${a.api_ref}|${a.direction}`}>
               <Method method={a.method} /> <span className="font-mono">{a.path}</span>
-              <span className="text-muted-foreground"> {a.direction === 'request' ? 'Request' : 'Response'}</span>
+              <span className="text-muted-foreground"> {a.direction === 'request' ? 'Request' : 'Response'} </span>
+              <span className="font-mono">{m.field}</span>
             </li>
           ))}
         </ul>
@@ -107,7 +113,7 @@ function MissedFieldList({ runId }: { runId: string }) {
           <p className="m-0 mb-1 text-[13px] font-medium">{t(dataTypeName(group.label))} <span className="font-normal text-muted-foreground">{group.items.length}</span></p>
           <ul className="m-0 list-none divide-y divide-line rounded-md border border-line p-0">
             {group.items.map(m => (
-              <MissedFieldRow key={m.field} m={m} done={added.has(keyOf(m))} disabled={!rules.data || save.isPending} onAdd={() => add(m)} />
+              <MissedFieldRow key={`${m.field}|${m.part}|${m.resource}`} m={m} done={added.has(keyOf(m))} disabled={!rules.data || save.isPending} onAdd={() => add(m)} />
             ))}
           </ul>
         </div>

@@ -6812,7 +6812,7 @@
         "type": "object"
       },
       "MissedField": {
-        "description": "One field path the rules did not mark, with every API it appears in.",
+        "description": "One field the rules did not mark, in one place (body, query, path...) of one kind of resource, with every API\nit appears in. The same name elsewhere (tenants' name, inquiries' name) is another line, judged on its own.",
         "properties": {
           "apis": {
             "items": {
@@ -6833,14 +6833,24 @@
             "title": "Name",
             "type": "string"
           },
+          "part": {
+            "title": "Part",
+            "type": "string"
+          },
           "reason": {
             "title": "Reason",
+            "type": "string"
+          },
+          "resource": {
+            "title": "Resource",
             "type": "string"
           }
         },
         "required": [
           "label",
           "field",
+          "part",
+          "resource",
           "name",
           "reason",
           "apis"
