@@ -24,8 +24,8 @@ export interface Look {
 export { DASH };
 
 export const ACCESS_SCOPE: Record<External, Look> = {
-  public: { text: 'Public', tone: 'public', hint: 'External access classification from source IPs, gateway configuration or spec addresses. May include Partner access; runtime reachability is not verified.' },
-  none: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Seen only from inside, and no route or public address reaches it.' },
+  public: { text: 'Public', tone: 'public', hint: 'External access classification from source IPs or gateway routes. May include Partner access; runtime reachability is not verified.' },
+  none: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Seen only from inside, and the evaluated gateway routes do not reach it.' },
   unknown: { text: DASH, tone: 'quiet', hint: 'Not enough evidence to tell whether it can be reached from outside.' },
 };
 

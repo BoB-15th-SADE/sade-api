@@ -60,8 +60,6 @@ services:
       SADE_SYSLOG_PLAIN_PORT: ${SADE_SYSLOG_PLAIN_PORT:-1514}
       # name=IP pairs added to /etc/hosts (deploy/scripts/extra-hosts.sh): the Kafka check connects from here.
       SADE_EXTRA_HOSTS: ${SADE_EXTRA_HOSTS:-}
-      # Exact internal OpenAPI JSON URLs the Specifications screen may import. Empty disables URL imports.
-      SADE_SPEC_FETCH_ALLOWED_URLS: ${SADE_SPEC_FETCH_ALLOWED_URLS:-}
       # Exact HTML directory URLs for batch import. The public list requires HTTPS and public DNS addresses.
       SADE_SPEC_FETCH_ALLOWED_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_DIRECTORIES:-}
       SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES:-}

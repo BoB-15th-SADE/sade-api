@@ -5,6 +5,7 @@ import ipaddress
 
 from .exposure import DEFAULT_INTERNAL, code_way_in
 from .links import ApiIndex
+from .hosts import ENTRY_KEY
 from .model import Json, MappingInputs, OriginAddress, OriginAddressSink
 from .names import ServiceNames
 from .paths import GatewayRoute
@@ -18,6 +19,8 @@ ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
 class FlowBuilder:
     def __init__(self, inputs: MappingInputs, names: ServiceNames, *, origin_address_sink: OriginAddressSink | None = None):
         self.inputs = inputs
+        # {request host: {writer service: calls it logged}} (hosts.with_entry_hosts)
+        self.entry_hosts: dict[str, dict[str, int]] = (inputs.log_flow or {}).get(ENTRY_KEY) or {}
         self.origin_address_sink = origin_address_sink
         self.legacy_reconciled = True
         self.names = names
@@ -43,6 +46,12 @@ class FlowBuilder:
             system, host, port, name = values
             return f"db:{system}/{host}:{port}/{name}"
         return f"db:{(flow.get('scan') or {}).get('id')}/{node_id}"
+
+    def _call_target(self, name: str) -> str:
+        """Where a call to `name` lands: a request host node in front of its writers, else the service."""
+        if name in self.entry_hosts:
+            return self._other(f"host:{name}", "host", name, "log")
+        return self._service(name)
 
     def _service(self, name: str) -> str:
         display = self.names.display(name)
@@ -312,7 +321,7 @@ class FlowBuilder:
         networks = self._origin_networks() if extended else None
         for target, (ips, complete, remainder) in sorted(extended.items()):
             reasons = [] if complete else ["incomplete_ip_counts"]
-            target_node = self._service(target)
+            target_node = self._call_target(target)
             if networks is None:
                 source = self._origin("unknown", ips=ips, complete=complete,
                     reasons=[*reasons, "settings_unavailable"], unknown_total=not complete,
@@ -373,6 +382,10 @@ class FlowBuilder:
             if call.get("to_type") == "database" and call.get("db_system") and call["from"] != "clients":
                 log_dbs.setdefault((self.names.group(call["from"]), call["db_system"].lower()), set()).add(call["to"])
         for call in calls:
+            if call["from"] == "clients" and len(self.entry_hosts.get(call["to"], ())) == 1:
+                # the host received the requests and its writer (the gateway) handled them
+                self._observe(self._call_target(call["to"]), self._service(next(iter(self.entry_hosts[call["to"]]))),
+                              "http", int(call.get("count") or 0))
             if call["from"] == "clients" and call.get("to_type") == "service" and call["to"] in extended:
                 continue  # already reconciled and replaced by exact origin counts
             source = (self._origin("legacy", complete=False, reasons=["legacy_input"], unknown_total=True)
@@ -385,9 +398,16 @@ class FlowBuilder:
                 target, kind = self._service(self.address_services[call["to"]]), "http"
             elif to_type == "external":
                 target, kind = self._other(f"ext:{call['to']}", "external", call["to"], "log"), "http"
+            elif call["from"] == "clients":
+                target, kind = self._call_target(call["to"]), "http"
             else:
-                target, kind = self._service(call["to"]), "http"
+                target, kind = self._call_target(call["to"]), "http"
             self._observe(source, target, kind, int(call.get("count") or 0))
+        for name, writers in self.entry_hosts.items():
+            if len(writers) > 1:
+                # one host in front of several services: each line counts the requests that service logged for it
+                for writer, count in sorted(writers.items()):
+                    self._observe(self._call_target(name), self._service(writer), "http", count)
 
     def _observe(self, source: str, target: str, kind: str, count: int) -> None:
         """A log call goes to ONE edge between the two nodes: the code edge of the same kind, else a code

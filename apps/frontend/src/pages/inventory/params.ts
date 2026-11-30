@@ -49,7 +49,7 @@ export interface InventoryFilters {
 export const FILTER_KEYS = [
   'priority_grade', 'priority_status',
   'service', 'external', 'access_scope', 'exposure', 'sensitive', 'analysis_status', 'auth', 'status', 'source', 'method', 'usage', 'label',
-  'gateway_bypass', 'kind', 'q',
+  'gateway_bypass', 'kind', 'q', 'added_since_run_id', 'added_since_scan_id',
 ] as const;
 
 const listOf = <T extends string>(v: string | null, allowed?: readonly T[]): T[] =>
@@ -94,6 +94,8 @@ export function readInventoryParams(p: URLSearchParams) {
     priority_grade: filters.priority_grade.length ? filters.priority_grade : undefined,
     priority_status: filters.priority_status.length ? filters.priority_status : undefined,
     scan_id: p.get('scan_id')?.trim() || undefined,
+    added_since_run_id: p.get('added_since_run_id')?.trim() || undefined,
+    added_since_scan_id: p.get('added_since_scan_id')?.trim() || undefined,
     service: filters.service.length ? filters.service : undefined,
     external: filters.external.length ? filters.external : undefined,
     access_scope: filters.access_scope.length ? filters.access_scope : undefined,

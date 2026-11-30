@@ -26,7 +26,7 @@ import { RunGate } from '../../components/RunGate';
 import { Section } from '../../components/section';
 import { Empty, ErrorState, Loading } from '../../components/states';
 import { Hint, Method, SOURCE_LABEL, Tag } from '../../components/values';
-import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { PriorityBadge, priorityReason } from '../../components/priority';
 import { SourceBadges } from '../inventory/look';
 import { useT } from '../../i18n/i18n';
 import { PageHead } from '../../layout/Shell';
@@ -541,7 +541,7 @@ function ApiData({ runId, apiRef, params, update }: { runId: string; apiRef: str
         onClick={() => update({ api: null, focus: `svc:${api.service}`, trace: null, attack: null, impact: null, mode: null })}>{api.service}</button>
       <Method method={api.method} /><strong className="font-mono [overflow-wrap:anywhere]">{api.path_template}</strong>
       <PriorityBadge priority={api.priority} /><SourceBadges sources={api.sources} />
-      {api.priority?.matched_rules.map(rule => <Tag key={rule} hint={rule}>{t(PRIORITY_REASON[rule])}</Tag>)}
+      {api.priority?.matched_rules.map(rule => <Tag key={rule} hint={rule}>{priorityReason(api.priority!, rule, t)}</Tag>)}
       <Button variant="outline" asChild className="ml-auto"><Link to={`/apis/${encodeApiRef(api.api_key)}?run_id=${encodeURIComponent(runId)}`}>{t('API Details')}</Link></Button>
     </div>
     {impact.data && <ApiAnswers api={api} impact={impact.data} />}
@@ -595,13 +595,14 @@ function FlowContent({ runId, params, update }: { runId: string; params: FlowPar
   const t = useT();
   // Pin implicit/latest entry before any shareable view change.
   const pinnedUpdate = (change: FlowChange) => update({ ...change, run_id: runId });
+  // Hooks run before the mode branch: switching tabs reuses this component, so the hook count must not change.
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   if (params.mode === 'api') return <>
     <ModeTabs mode="api" onMode={mode => pinnedUpdate(mode === 'api' ? {} : { mode: null, api: null, impact: null })} />
     <ApiFlows runId={runId} params={params} update={pinnedUpdate} />
   </>;
   const apiKey = params.api === null ? null : decodeApiRef(params.api);
   const invalidApi = params.api !== null && (!apiKey || params.api.length > 4000 || encodeApiRef(apiKey) !== params.api);
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
   return <ToolbarSlot.Provider value={slot}>
     <ModeTabs mode="map" onMode={mode => pinnedUpdate(mode === 'api' ? { mode: 'api', focus: null, trace: null, attack: null } : {})} />
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-2 text-[14px]">

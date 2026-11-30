@@ -168,6 +168,31 @@ def _method_parameters(owner: JavaClass, method: JavaMethod, classes: dict) -> t
     return tuple(_declared_type(owner, type_name, classes) for _, type_name, _ in method.params)
 
 
+def binary_method_available(owner: JavaClass, method: JavaMethod, classes: dict) -> bool:
+    """A dependency source method must also exist in the selected binary's class metadata."""
+    if owner.dependency is None:
+        return True
+    primitive = {"boolean": "Z", "byte": "B", "char": "C", "short": "S", "int": "I",
+                 "long": "J", "float": "F", "double": "D", "void": "V"}
+
+    def descriptor(raw):
+        raw = raw.split("<", 1)[0].strip().replace("...", "[]")
+        dimensions = 0
+        while raw.endswith("[]"):
+            dimensions += 1
+            raw = raw[:-2]
+        resolved = raw if raw in primitive else _declared_type(owner, raw, classes)
+        if resolved is None:
+            return None
+        return "[" * dimensions + primitive.get(resolved, "L" + resolved.replace(".", "/") + ";")
+
+    args = [descriptor(raw) for _, raw, _ in method.params]
+    returns = descriptor(method.returns)
+    if None in args or returns is None:
+        return False
+    return (method.name, "(" + "".join(args) + ")" + returns) in owner.binary_methods
+
+
 def overload_candidates(call: Node, owner: JavaClass, current: JavaMethod, target: JavaClass,
                         name: str, classes: dict, types=None) -> list[JavaMethod]:
     """The overloads of `name` the call can mean: same arity, then the one whose parameter types equal the argument
@@ -222,7 +247,8 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         return {}, []
     artifact = {"schema_version": SCHEMA_VERSION, "kind": "code_artifact",
                 "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
-    anchors, _ = _callsite_index(snapshot, list(_methods(classes)), identity["module"])
+    anchors, _, offsets = _callsite_index(snapshot, [(owner, method) for owner, method in _methods(classes)
+                                                   if owner.file in snapshot.files], identity["module"])
     verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors)
     issues = []
     if verified["status"] != "accepted":
@@ -233,29 +259,42 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
             code = "COMPILER_PLUGIN_EVIDENCE_LOMBOK"
         else:
             code = "COMPILER_PLUGIN_EVIDENCE_PARTIAL"
+        languages = {anchor["language"] for anchor in anchors.values()}
+        label = ("Kotlin compiler" if languages == {"kotlin"} else
+                 "javac plugin" if languages == {"java"} else "compiler")
         issues.append({"code": code, "at": "/edges",
-                       "detail": "javac plugin call evidence: " + ", ".join(reasons)})
-    by_name = {".".join(filter(None, (clazz.package, clazz.qualified_name))): clazz for clazz in classes.values()}
-    sources = {clazz.file: clazz.source for clazz in classes.values()}
+                       "detail": label + " call evidence: " + ", ".join(reasons)})
+    by_name = {}
+    for clazz in classes.values():
+        name = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+        dep = clazz.dependency
+        by_name[(name, dep["gav"] if dep else None, dep["binary_sha256"] if dep else None)] = clazz
+    sources = {clazz.file: clazz.source for clazz in classes.values() if clazz.file in snapshot.files}
     calls: dict[tuple[str, int, str], CompilerCall] = {}
     for symbol in verified["symbols"]:
         declaration = symbol["declaration"]
-        if declaration["module"] is None:          # a library method: no source to continue into
-            continue
-        target = by_name.get(declaration["owner"].replace("$", "."))
+        dep = declaration["dependency"]
+        target = by_name.get((declaration["owner"].replace("$", "."),
+                              dep["gav"] if dep else None, dep["binary_sha256"] if dep else None))
         name, _, rest = declaration["signature"].partition("(")
         parameters = tuple(part for part in rest.partition(")")[0].split(",") if part)
         candidates = target.methods.get(name, []) if target else []
         exact = [method for method in candidates if _method_parameters(target, method, classes) == parameters]
         same_arity = [method for method in candidates if len(method.params) == len(parameters)]
-        chosen = exact if len(exact) == 1 else same_arity      # javac erases generics; our types keep them
+        chosen = exact if len(exact) == 1 else ([] if dep else same_arity)
+        if dep:
+            chosen = [method for method in chosen if binary_method_available(target, method, classes)] if target else []
         source = sources.get(symbol["file"])
         if len(chosen) != 1 or source is None:
+            if dep:
+                issues.append({"code": "LIBRARY_FLOW_UNVERIFIED", "at": "/edges",
+                               "detail": f"Selected library source or method could not be verified at "
+                                         f"{symbol['file']}:{symbol['line']}"})
             continue
-        lines = source.split(b"\n")
-        if symbol["line"] > len(lines):
+        site = (symbol["file"], symbol["line"], symbol["column"])
+        offset = offsets.get(site)
+        if offset is None:
             continue
-        offset = sum(len(line) + 1 for line in lines[:symbol["line"] - 1]) + symbol["column"] - 1
         calls[(symbol["file"], offset, name)] = CompilerCall(
             target, chosen[0], f"{declaration['owner']}#{declaration['signature'].partition(':')[0]}", parameters)
     return calls, issues

@@ -49,21 +49,29 @@
       // all_ips_complete는 이 입력에 IP 결측/무효 또는 gateway 경로 불확실성이 없을 때만 true. false/부재로 외부 접근 없음을 확정하지 않는다.
       // unattributed_count는 이 API 평가 이벤트의 주소 결측/무효 횟수. 기존 root request count나 개별 사용자 수가 아니다.
       // 새 분석은 IP가 전혀 없어도 ips=[], all_ips_complete=false와 미식별 횟수를 제공할 수 있다. 구 입력의 필드 부재는 legacy다.
+      // 11-29 (선택, mapping_rules.md 2장): 서비스 이름이 도메인이나 IP인 API에만 있다. 이 줄을 찍은 기계 이름(host.name, 파드 꼬리 뗌), 최대 20개.
+      // 예: "sade.writers": ["c0ffee01", "orders"]. 요청 host 하나를 여러 서비스가 찍었을 때 Mapper가 API를 찍은 서비스에 나눠 붙인다.
       "sade.priority_evidence": {
-        "schema_version": "priority-evidence-v1", "event_count": 4,
+        "schema_version": "priority-evidence-v2", "event_count": 4,
         "facts": {
           "sensitive": { "true_count": 0, "false_count": 0, "unknown_count": 4 },
           "url_credential": { "true_count": 0, "false_count": 0, "unknown_count": 4 },
           "observed_http": { "true_count": 0, "false_count": 0, "unknown_count": 4 },
           "external_http_sensitive": { "true_count": 0, "false_count": 0, "unknown_count": 4 },
-          "confirmed_url_credential": { "true_count": 0, "false_count": 0, "unknown_count": 4 }
+          "confirmed_url_credential": { "true_count": 0, "false_count": 0, "unknown_count": 4 },
+          "external_http": { "true_count": 0, "false_count": 0, "unknown_count": 4 }
         },
+        "o_events": { "count": null, "last_seen_at": null },
+        // 관측 방향의 필드 검사가 partial 또는 unsupported인 환경 목록. 환경 미확인은 null이며 해당 근거가 없으면 키를 생략합니다.
+        "partial_sensitive_environments": [null],
         "examples": [], "examples_truncated": false,
         "scope": { "window": { "from": "2026-10-29T10:39:00Z", "to": "2026-10-30T10:34:00Z" },
           "input_refs": ["clickhouse:logs:csv"], "observation_points": [] }
       },
       // facts는 전체 FINAL 이벤트로 집계, examples만 최대20. 레거시/미지원/잘못된 metadata는 unknown; event_count=0은 음성이 아니다.
       // 물리 중복 제거 뒤 관측 이벤트 수이며 같은 trace의 여러 span/point를 병합하지 않는다. usage calls와 같다고 보장하지 않는다.
+      // external_http는 한 관측 지점의 외부 구간과 HTTP가 확인된 경우이다. o_events는 두 O 조건을 만족한 이벤트 합집합의 건수·최근 시각이다.
+      // 기존 v1 집계의 다섯 facts는 그대로 읽는다. v2 전용 외부 평문·고유 건수·최근 시각은 구 집계에서 미확인이다.
       "sade.base_urls": [ { "scheme": "https", "domain": "api.shop.com", "calls": 4 } ]
       // v1.6 (제안, 3번과 4번 확인 필요): 이 API 호출에서 본 url.scheme, url.domain과 호출 수. 호출 수가 많은 순, 최대 20개. scheme을 모르면 null
       // Vector 출력에 url.domain, url.scheme이 들어와야 채울 수 있다 (implementation_guide.md 3번 절). 없어도 된다. 없으면 Mapper가 설정과 명세로만 Base URL을 채운다 (mapping_rules.md 12장)

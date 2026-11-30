@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
+from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
 from sade_code_worker.scan.node.detect import NodePackage
 
 DOTENV_LOAD = re.compile(r"""require\(\s*['"]dotenv['"]\s*\)\s*\.config\s*\(|from\s+['"]dotenv/config['"]|"""
@@ -84,6 +85,7 @@ class ServiceSettings:
     node_env_unknown: bool = False
     ports: list[int] = field(default_factory=list)
     name_taken: str | None = None       # the declared name another service of the scan already uses
+    other_names: list[dict] = field(default_factory=list)   # service_names.aliases: names it also goes by
 
 
 def _compose_service(directory: str, compose: ComposeIndex) -> list[ComposeService]:
@@ -127,14 +129,15 @@ def resolve_services(packages: list[NodePackage], files: dict[str, str], compose
     for directory, package, project, project_source in roots:
         services = _compose_service(directory, compose)
         service = services[0] if len(services) == 1 else None
-        if service is not None:
-            name, source = service.key, {"file": service.file, "line": service.line}
-        elif project is not None:
-            name, source = project, project_source
-        elif package.name:
-            name, source = _scoped(package.name), {"file": package.manifest_file, "line": _line(files.get(package.manifest_file, ""), "name")}
-        else:
-            name, source = (PurePosixPath(directory).name if directory != "." else "service"), None
+        candidates = deployment_candidates(service)
+        if project is not None:
+            candidates.append(NameCandidate(project, "app_name", project_source))
+        if package.name:
+            candidates.append(NameCandidate(_scoped(package.name), "app_name", {
+                "file": package.manifest_file, "line": _line(files.get(package.manifest_file, ""), "name")}))
+        candidates.append(NameCandidate(PurePosixPath(directory).name if directory != "." else "service", "folder"))
+        chosen = choose(candidates)
+        name, source = chosen.name, (None if chosen.kind == "folder" else chosen.source)
         clash = None
         if name in used:
             clash, source = name, None
@@ -142,7 +145,8 @@ def resolve_services(packages: list[NodePackage], files: dict[str, str], compose
             while name in used:
                 name += "-node"
         used.add(name)
-        settings = ServiceSettings(directory, name, source, service, name_taken=clash)
+        settings = ServiceSettings(directory, name, source, service, name_taken=clash,
+                                   other_names=name_aliases(name, candidates))
         if service is not None:
             for key, value in service.environment.items():
                 if value is not None and "${" not in value:

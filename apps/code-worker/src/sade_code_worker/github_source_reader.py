@@ -32,7 +32,7 @@ def _read_order(path: str) -> tuple[int, str]:
     if name in {"pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"} or (
             name.startswith(("application", "bootstrap")) and name.endswith((".yml", ".yaml", ".properties"))):
         return 0, path
-    return (1 if name.endswith(".java") else 2), path
+    return (1 if name.endswith((".java", ".kt")) else 2), path
 
 
 def _skipped_issue(skipped: list[str]) -> list[dict[str, str]]:
@@ -181,9 +181,10 @@ class GitHubSourceReader:
             return True
         if path.endswith(".java") and "/src/main/java/" in f"/{path}":
             return True
-        if path.endswith(".kt") and re.search(r"/src/main/(?:kotlin|java)/", f"/{path}"):
-            # Kotlin RouteLocatorBuilder routes (Spring Cloud Gateway in code); read after Java under the size limit.
-            # shortcut: only the gateway routes read Kotlin; its APIs and symbols are not analyzed here
+        if path.endswith(".kt") and any(root in f"/{path}" for root in ("/src/main/kotlin/", "/src/main/java/")):
+            return True
+        if path.endswith(".xml") and any(f"/src/main/{directory}/" in f"/{path}"
+                                         for directory in ("java", "resources")):
             return True
         if name.endswith(".json") and re.search(r"openapi|swagger|api", name, re.IGNORECASE):
             return True      # OpenAPI specs a code generator turns into controller interfaces at build time

@@ -8,6 +8,7 @@ from zlib import error as DeflateError
 
 from sade_common.ci_symbols import source_path
 from sade_common.code_evidence import SCHEMA_VERSION, match_build
+from sade_code_worker.scan.library_bytecode import _ClassFile
 
 
 MAX_JAR_BYTES = 16 * 1024 * 1024
@@ -125,6 +126,36 @@ def _jar(raw, coordinate, sources=False):
         raise
     except (BadZipFile, DeflateError, EOFError, ValueError, RuntimeError, OSError):
         raise LibraryInputError("dependency_archive_unsupported") from None
+
+
+def binary_members(raw):
+    """Read class and method identities from the already hash-verified selected JAR."""
+    try:
+        result = {}
+        total = 0
+        with ZipFile(BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            if len(entries) > MAX_ENTRIES:
+                raise LibraryInputError("dependency_archive_limit")
+            for entry in entries:
+                if not entry.filename.endswith(".class") or entry.filename.startswith("META-INF/"):
+                    continue
+                total += entry.file_size
+                if entry.file_size > MAX_ENTRY_BYTES or total > MAX_JAR_BYTES:
+                    raise LibraryInputError("dependency_archive_limit")
+                with archive.open(entry) as handle:
+                    data = handle.read(MAX_ENTRY_BYTES + 1)
+                if len(data) > MAX_ENTRY_BYTES:
+                    raise LibraryInputError("dependency_archive_limit")
+                clazz = _ClassFile(data)
+                if clazz.name != entry.filename.removesuffix(".class"):
+                    raise LibraryInputError("dependency_binary_mismatch")
+                result[clazz.name.replace("/", ".")] = clazz.member_signatures
+        return result
+    except LibraryInputError:
+        raise
+    except (BadZipFile, DeflateError, EOFError, ValueError, RuntimeError, OSError):
+        raise LibraryInputError("dependency_binary_unsupported") from None
 
 
 def _unique_keys(entries):

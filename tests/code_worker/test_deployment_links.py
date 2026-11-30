@@ -118,6 +118,43 @@ def test_each_environment_may_run_its_own_build_of_the_commit(tmp_path):
     assert "BUILD_EVIDENCE_AMBIGUOUS" not in issues
 
 
+def test_cd_evidence_links_only_to_the_same_ci_jar(tmp_path):
+    path, raw = deploy(tmp_path, "prod", 12, "/orders/{id}")
+    cd = json.loads(raw)
+    ci = collect_build_evidence(tmp_path / "app.jar", "order-service", revision=COMMIT)
+    cd["capture"].update(image_digest="sha256:" + "b" * 64, config_revision="release-7",
+                         observed_at="2026-11-30T12:00:00Z")
+    cd["gateway_routes"] = [{"host": "shop.example.com", "method": "GET", "path": "/shop/orders/{id}"}]
+    files = {**SOURCE, "deploy/prod/nginx.conf": nginx("order-service:8080"),
+             ".sade-ci/sade-build-evidence.json": json.dumps(ci), path: json.dumps(cd)}
+
+    snapshot = SourceSnapshot("acme/shop", "https://github.com/acme/shop", COMMIT, None, files)
+    inventory = scan_snapshot(snapshot, "s1")["code_inventory.json"]
+    validate("inventory", inventory)
+    evidence = next(item for item in inventory["build_evidence"] if item["file"] == path)
+    assert evidence["ci_build_match"] == "match"
+    assert evidence["registered_routes"] == [{"method": "GET", "path": "/orders/{id}"}]
+    assert evidence["gateway_routes"] == cd["gateway_routes"]
+    url = next(api for api in inventory["apis"] if api["path"] == "/orders/{id}")["exposure"]["urls"][0]
+    assert url["route_status"] == "deployed"
+    assert url["gateway_observation"] == {"host": "shop.example.com", "observed_at": "2026-11-30T12:00:00Z"}
+
+    cd["gateway_routes"][0]["host"] = "another.example.com"
+    unrelated_url, _ = url_of({**files, path: json.dumps(cd)})
+    assert unrelated_url["route_status"] == "deployed"
+    assert "gateway_observation" not in unrelated_url
+
+    cd["build"]["sha256"] = "c" * 64
+    url, issues = url_of({**files, path: json.dumps(cd)})
+    assert url["route_status"] == "configuration"
+    assert "gateway_observation" not in url
+    assert "DEPLOYMENT_BUILD_MISMATCH" in issues
+
+    url, issues = url_of({name: text for name, text in files.items() if name != ".sade-ci/sade-build-evidence.json"})
+    assert url["route_status"] == "configuration"
+    assert "DEPLOYMENT_BUILD_UNVERIFIED" in issues
+
+
 def test_a_scoped_scan_ignores_another_services_workflow_report(tmp_path):
     path, report = deploy(tmp_path, "prod", 12, "/orders/{id}", "/pay")
     other = json.loads(report)

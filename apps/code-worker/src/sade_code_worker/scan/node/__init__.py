@@ -328,8 +328,10 @@ def _analyze(files, packages, supported, services, adapter, report, applications
         if not rows:
             continue
         evidence = [settings.name_source] if settings.name_source and settings.name_source.get("file") else             [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
-        nodes.setdefault(service_node_id(directory, settings.name),
-                         {"kind": "service", "name": settings.name, "evidence": evidence})
+        node = nodes.setdefault(service_node_id(directory, settings.name),
+                                {"kind": "service", "name": settings.name, "evidence": evidence})
+        if settings.other_names:
+            node.setdefault("aliases", settings.other_names)
         if settings.name_taken is not None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Another service of the scan is already named {settings.name_taken}; "

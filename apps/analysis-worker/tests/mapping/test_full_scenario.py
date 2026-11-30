@@ -45,7 +45,7 @@ ENUMS = {
     "edge_code": {"resolved", "candidate", None},
     "exposure": {"public", "partner", "internal", "unknown"},
     "external": {"public", "none", "unknown"},
-    "exposure_from": {"log_ip", "log_service", "code_route", "settings_gateway", "spec_servers", "spec_x_internal"},
+    "exposure_from": {"log_ip", "log_service", "code_route", "settings_gateway"},
     "operation": {"read", "write", "read_write", None},
 }
 

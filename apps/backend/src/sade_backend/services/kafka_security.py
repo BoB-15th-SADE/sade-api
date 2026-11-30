@@ -128,9 +128,20 @@ def stored(conf: dict | None = None) -> dict:
     return out
 
 
-def effective(conf: dict, new: dict, clear: set) -> dict:
-    """What a connection with these settings would use: saved secrets, less the cleared ones, with the new ones on top."""
-    out = {k: v for k, v in stored(conf).items() if k not in clear}
+def same_target(saved: dict | None, conf: dict) -> bool:
+    """Whether `conf` sends to the brokers, with the protocol and SASL identity, the saved secrets were entered for.
+    Saved secrets are reused only then: otherwise a request naming another broker would receive the saved password."""
+    if not saved:
+        return False
+    keys = ("security_protocol", "sasl_mechanism", "sasl_username")
+    return (sorted(saved.get("bootstrap_servers") or []) == sorted(conf.get("bootstrap_servers") or [])
+            and all(saved.get(k) == conf.get(k) for k in keys))
+
+
+def effective(conf: dict, new: dict, clear: set, reuse_saved: bool = True) -> dict:
+    """What a connection with these settings would use: saved secrets (only when reuse_saved), less the cleared ones,
+    with the new ones on top."""
+    out = {k: v for k, v in stored(conf).items() if k not in clear} if reuse_saved else {}
     out.update({k: v for k, v in new.items() if k in used(conf)})
     return out
 
@@ -197,7 +208,8 @@ def librdkafka(conf: dict, secrets: dict) -> dict:
 
 
 def _q(value: str) -> str:
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # Vector replaces ${VAR} anywhere in its config files, quoted or not; $$ keeps a typed $ (log_mapping does the same).
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("$", "$$") + '"'
 
 
 def _secret(name: str) -> str:

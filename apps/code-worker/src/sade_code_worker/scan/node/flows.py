@@ -685,6 +685,29 @@ class FlowTracer:
         binding = self.ix.lookup(handler.file, receiver, text(receiver, handler.file.src))
         return False if binding and binding.kind == "param" and binding.node == handler.node else None
 
+        for site, evidence, via in clients.deferred_calls():
+            self.result.sites.add(site)
+            sink = Sink("http", "contentful", method="GET", conditional=True, unresolved="SDK client selected at request time")
+            self.result.edges.append((entry, sink, evidence, via, service))
+
+    def _absent_param_guard(self, node, handler, absent):
+        while node is not None and node.type == "parenthesized_expression":
+            node = node.named_children[0]
+        if node is None or node.type != "member_expression":
+            return None
+        params = node.child_by_field_name("object")
+        prop = node.child_by_field_name("property")
+        if params is None or params.type != "member_expression" or text(prop, handler.file.src) not in absent:
+            return None
+        receiver = params.child_by_field_name("object")
+        if receiver.type != "identifier" or text(params.child_by_field_name("property"), handler.file.src) != "params":
+            return None
+        first = next(iter(param_patterns(handler.node)), None)
+        if first is None or first[1] is None or first[1].text != receiver.text:
+            return None
+        binding = self.ix.lookup(handler.file, receiver, text(receiver, handler.file.src))
+        return False if binding and binding.kind == "param" and binding.node == handler.node else None
+
     def _own_call(self, fn, fv: FuncV) -> bool:
         """The code calls something of its own: this.x.y() / this.y() or an identifier imported from a local file."""
         src = fv.file.src

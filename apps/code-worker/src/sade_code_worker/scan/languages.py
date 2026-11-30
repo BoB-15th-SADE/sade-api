@@ -1,4 +1,4 @@
-"""A scan with a Node.js backend: Spring (when Java modules exist) and Node.js analyses merged into one Analysis,
+"""A scan with a Node.js backend: Spring (when Java or Kotlin modules exist) and Node.js analyses merged into one Analysis,
 then the language-independent stages once over the merged result."""
 
 import copy
@@ -20,7 +20,7 @@ from sade_code_worker.scan.spring_boot.ci_enrichment import enrich_code_artifact
 from sade_code_worker.scan.spring_boot.code_declarations import build_code_artifact
 from sade_code_worker.scan.spring_boot.spring_config import analyze_application_config
 
-JAVA_SOURCE = re.compile(r"\.java$")
+SPRING_SOURCE = re.compile(r"\.(?:java|kt)$")
 
 
 def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_id: str,
@@ -31,10 +31,10 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     from sade_code_worker.scan import _ci_input, routing_deferred, spring_view
     spring_snapshot = spring_view(snapshot)
     compose = analyze_compose(snapshot.files)
-    has_java = any(JAVA_SOURCE.search(path) for path in spring_snapshot.files)
+    has_spring_source = any(SPRING_SOURCE.search(path) for path in spring_snapshot.files)
     ci_input = attachments = problem = None
     spring = None
-    if has_java:
+    if has_spring_source:
         config = analyze_application_config(spring_snapshot.files)
         ci_input, attachments, problem = _ci_input(spring_snapshot)
         if ci_input is not None and build is None:
@@ -63,7 +63,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
                                        extra=node.gateway)
     enrich_api_provenance(snapshot, analysis, history_reader)
-    build_evidence = import_build_reports(spring_snapshot, analysis) if has_java else []
+    build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source)
     if on_progress:
         on_progress(0.9)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues])

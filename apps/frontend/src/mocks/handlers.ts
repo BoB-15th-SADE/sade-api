@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw/http';
 import { decodeApiRef, encodeApiRef } from '../api/client';
 import {
   ACCESS_SCOPES,
-  API_STATUSES,
+  API_STATUSES, MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION,
   AUTH_SUMMARIES,
   EXTERNALS,
   EXPOSURES,
@@ -32,6 +32,8 @@ import {
 import { API_DETAILS, HIDDEN_DETAILS, SERVICE_ITEMS, ago, toListItem } from './data';
 import { HIDDEN_KINDS, ROW_KINDS } from '../api/types';
 import { inventoryCsv } from './inventoryCsv';
+import { comparePriorityTies } from './inventoryPriority';
+import { mockPriorityV4, mockPriorityV5 } from './priority';
 import { inventoryXlsx, XLSX_TYPE } from './inventoryXlsx';
 import { FLOW_DATASETS, type FlowDatasetName } from './flow';
 import { analysisState, ANALYSIS_STATES, EMPTY_ANALYSIS_COUNTS } from '../api/analysis';
@@ -59,7 +61,7 @@ const LATENCY_MS = 150;
 interface MockState {
   clientIps: Map<string, ClientIpItem[]>;
   owners: Map<string, ApiDetail['owner_assignment']>;
-  runs: { run_id: string; finished_at: string; input_scope?: string | null }[];
+  runs: { run_id: string; finished_at: string; input_scope?: string | null; priority_rule_version?: string | null }[];
   stale: boolean;
   // Why the newest analysis failed (GET /status analysis_failure); null when it did not.
   failure: StatusResponse['analysis_failure'];
@@ -106,9 +108,9 @@ export function chooseFlowDataset(name: FlowDatasetName) {
 }
 
 // Makes a newer run the latest one, as if mapping had just finished.
-export function publishNewRun() {
+export function publishNewRun(version: 'v4' | 'v5' = 'v5') {
   const n = mockState.runs.length + 1;
-  mockState.runs.push({ run_id: `run-20261106-${String(900 + n * 100).padStart(4, '0')}`, finished_at: new Date().toISOString() });
+  mockState.runs.push({ run_id: `run-20261106-${String(900 + n * 100).padStart(4, '0')}`, finished_at: new Date().toISOString(), priority_rule_version: 'api-priority-' + version });
   mockState.stale = false;
 }
 
@@ -123,6 +125,11 @@ export function markAnalysisFailed(failure: NonNullable<StatusResponse['analysis
 }
 
 const latestRun = () => mockState.runs.at(-1)!;
+
+function priorityInRun(api: ApiDetail, run: MockState['runs'][number]) {
+  if (run.priority_rule_version === LADDER_PRIORITY_VERSION) return { ...api, priority: mockPriorityV5(api.api_key) };
+  return run.priority_rule_version === MATRIX_PRIORITY_VERSION ? { ...api, priority: mockPriorityV4(api.api_key) } : api;
+}
 
 function problem(status: number, title: string, detail: string, extra: Partial<Problem> = {}) {
   return HttpResponse.json<Problem>(
@@ -253,7 +260,7 @@ const lastAlways = (key: SortKey, a: ApiDetail) =>
 const rowKind = (a: ApiDetail) => (a.external_target ? 'external_target' : a.gateway_probe ? 'gateway_probe' : 'api');
 const hiddenCounts = () => Object.fromEntries(HIDDEN_KINDS.map(k => [k, HIDDEN_DETAILS.filter(a => rowKind(a) === k).length])) as StatusResponse['counts']['hidden'];
 
-function filterApis(url: URL): ApiDetail[] | Response {
+function filterApis(url: URL, run: MockState['runs'][number]): ApiDetail[] | Response {
   const accessScope = list(url, 'access_scope');
   if (accessScope.some(scope => !['public', 'internal', 'partner', 'unknown'].includes(scope)))
     return problem(422, 'Validation error', 'Invalid access scope filter');
@@ -271,7 +278,7 @@ function filterApis(url: URL): ApiDetail[] | Response {
   const kinds = list(url, 'kind');
   if (url.searchParams.getAll('kind').length > 1 || kinds.some(v => !(ROW_KINDS as readonly string[]).includes(v)))
     return problem(422, 'Validation error', 'Invalid kind filter');
-  const shown = kinds.length ? [...API_DETAILS, ...HIDDEN_DETAILS].filter(a => kinds.includes(rowKind(a))) : API_DETAILS;
+  const shown = (kinds.length ? [...API_DETAILS, ...HIDDEN_DETAILS].filter(a => kinds.includes(rowKind(a))) : API_DETAILS).map(api => priorityInRun(api, run));
   const bad =
     usage.find(s => !['ok', 'not_called', 'no_logs_for_service'].includes(s)) ??
     status.find(s => !(API_STATUSES as readonly string[]).includes(s)) ??
@@ -317,6 +324,7 @@ function filterApis(url: URL): ApiDetail[] | Response {
     (x, y) =>
       Number(lastAlways(key, x)) - Number(lastAlways(key, y)) ||
       (desc ? -by(x, y) : by(x, y)) ||
+      (key === 'priority' ? comparePriorityTies(x, y) : 0) ||
       x.api_key.localeCompare(y.api_key),
   );
 }
@@ -324,8 +332,15 @@ function filterApis(url: URL): ApiDetail[] | Response {
 // run and counts follow the run asked for (run_id) or the latest. inputs and results_stale are always current.
 function statusBody(run: MockState['runs'][number]): StatusResponse {
   const by_status = Object.fromEntries(API_STATUSES.map(s => [s, API_DETAILS.filter(a => a.status === s).length])) as StatusResponse['counts']['by_status'];
+  const by_priority = { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0, unassessed: 0 };
+  const by_priority_status = { evaluated: 0, provisional: 0, unassessed: 0 };
+  for (const api of API_DETAILS) {
+    const p = priorityInRun(api, run).priority;
+    by_priority[p?.grade ?? 'unassessed']++;
+    by_priority_status[p?.status ?? 'unassessed']++;
+  }
   return {
-    run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null },
+    run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: run.priority_rule_version ?? null },
     inputs: {
       code: { connected: true, updated_at: ago(8) },
       spec: { connected: true, updated_at: ago(2 * 24 * 60) },
@@ -340,8 +355,7 @@ function statusBody(run: MockState['runs'][number]): StatusResponse {
       exposed_apis: API_DETAILS.filter(a => a.external === 'public').length,
       bypass_apis: API_DETAILS.filter(a => a.gateway_bypass === true).length,
       by_status,
-      by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: API_DETAILS.length },
-      by_priority_status: { evaluated: 0, provisional: 0, unassessed: API_DETAILS.length },
+      by_priority, by_priority_status,
       by_analysis: { ...EMPTY_ANALYSIS_COUNTS, ...Object.fromEntries(ANALYSIS_STATES.map(state => [state, API_DETAILS.filter(a => analysisState(a) === state).length])) },
       hidden: hiddenCounts(),
     },
@@ -444,7 +458,7 @@ export const handlers = [
         return response;
       }
     }
-    const body: Assessments = { run: run ? { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null } : null,
+    const body: Assessments = { run: run ? { ...run, input_scope: run.input_scope ?? null, priority_rule_version: run.priority_rule_version ?? null } : null,
       api_ref: ref, score: { score: null, evaluated: 0, satisfied: 0, excluded: 0, status: 'not_assessed' }, readiness: { framework: 'not_configured', model: 'not_connected', execution: 'not_started' }, history: [], results: [] };
     return HttpResponse.json(body, { headers: run ? runHeaders(run.run_id) : {} });
   }),
@@ -455,14 +469,14 @@ export const handlers = [
     if (!run) return problem(404, 'Run not found', 'Run is not available');
     const ref = String(params.apiRef), found = (apiImpact as Record<string, unknown>)[ref];
     if (!found) return problem(404, 'API Not Found', 'API is not available in this run');
-    return HttpResponse.json({ ...(found as object), run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null } }, { headers: runHeaders(run.run_id) });
+    return HttpResponse.json({ ...(found as object), run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: run.priority_rule_version ?? null } }, { headers: runHeaders(run.run_id) });
   }),
   // A real backend answer: services/framework_checks.py run on the mock API_DETAILS (no run in it; added here).
   http.get(`${BASE}/framework-checks`, ({ request }) => {
     const asked = new URL(request.url).searchParams.get('run_id');
     const run = asked !== null ? mockState.runs.find(r => r.run_id === asked) : latestRun();
     if (asked !== null && !run) return problem(404, 'Run not found', 'Run is not available');
-    const body = { ...frameworkChecks, run: run ? { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null } : null } as FrameworkChecks;
+    const body = { ...frameworkChecks, run: run ? { ...run, input_scope: run.input_scope ?? null, priority_rule_version: run.priority_rule_version ?? null } : null } as FrameworkChecks;
     return HttpResponse.json(body, { headers: run ? runHeaders(run.run_id) : {} });
   }),
   http.get(`${BASE}/overview/assets`, ({ request }) => {
@@ -471,7 +485,7 @@ export const handlers = [
     const run = asked ? mockState.runs.find(r => r.run_id === asked) : latestRun();
     if (asked && !run) return problem(404, 'Run not found', 'Run is not available');
     const body: AssetOverview = run ? {
-      state: 'ready', run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: null },
+      state: 'ready', run: { ...run, input_scope: run.input_scope ?? null, priority_rule_version: run.priority_rule_version ?? null },
       counts: statusBody(run).counts, assessment_score: mockCheckScore(), metric_history: [],
       access_scope_counts: API_DETAILS.reduce((counts, api) => {
         counts[api.access_scope ?? 'unknown'] += 1;
@@ -493,7 +507,7 @@ export const handlers = [
       apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
       by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 },
       by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
-      by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 },
+      by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0, unassessed: 0 },
       by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },
       hidden: { gateway_probe: 0, external_target: 0 },
     }, source_counts: { code: 0, spec: 0, log: 0, unknown: 0 }, access_scope_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, exposure_counts: { public: 0, partner: 0, internal: 0, unknown: 0 }, log_window: null };
@@ -520,7 +534,7 @@ export const handlers = [
     const url = new URL(request.url);
     const { run, error } = resolveRun(url);
     if (error) return error;
-    const rows = filterApis(url);
+    const rows = filterApis(url, run);
     if (rows instanceof Response) return rows;
     return paginate(url, run.run_id, rows.map(toListItem), true);
   }),
@@ -531,7 +545,7 @@ export const handlers = [
     const url = new URL(request.url);
     const { run, error } = resolveRun(url);
     if (error) return error;
-    const rows = filterApis(url);
+    const rows = filterApis(url, run);
     if (rows instanceof Response) return rows;
     const lang = url.searchParams.get('lang') === 'ko' ? 'ko' : 'en';
     const offset = Number(url.searchParams.get('utc_offset') ?? 0);
@@ -599,7 +613,7 @@ export const handlers = [
     // Rows left out of the list keep their details (Flow's External edge links to them).
     const api = [...API_DETAILS, ...HIDDEN_DETAILS].find(a => a.api_key === apiKey);
     if (!api) return problem(404, 'API not found', `${apiKey} is not in run ${run.run_id}`);
-    return HttpResponse.json({ ...api, owner_assignment: mockState.owners.get(apiKey) ?? api.owner_assignment },
+    return HttpResponse.json({ ...priorityInRun(api, run), owner_assignment: mockState.owners.get(apiKey) ?? api.owner_assignment },
       { headers: runHeaders(run.run_id) });
   }),
 
@@ -615,20 +629,23 @@ export const handlers = [
     if (update.run_id !== latestRun().run_id) return problem(409, 'Run changed', 'Refresh the latest analysis');
     const current = mockState.owners.get(apiKey) ?? api.owner_assignment;
     if (update.base_version !== current.version) return problem(409, 'Owners changed', 'Refresh before saving');
-    if (update.mode !== 'manual' && update.mode !== 'codeowners') return problem(422, 'Invalid owners', 'Unknown owner mode');
+    if (update.mode !== 'manual' && update.mode !== 'automatic' && update.mode !== 'codeowners') return problem(422, 'Invalid owners', 'Unknown owner mode');
     if (!Array.isArray(update.owners) || update.owners.length > 20 || update.owners.some(owner =>
       typeof owner !== 'string' || !owner.trim() || /\s/.test(owner.trim()) || owner.length > 200)) {
       return problem(422, 'Invalid owners', 'Owner handles must be nonempty strings without spaces');
     }
     const requested = update.owners.map(owner => (owner as string).trim());
-    if (new Set(requested).size !== requested.length || update.mode === 'codeowners' && requested.length) {
+    if (new Set(requested).size !== requested.length || update.mode !== 'manual' && requested.length) {
       return problem(422, 'Invalid owners', 'Owner handles must be unique');
     }
     const candidates = api.code?.owner_candidates;
-    if (update.mode === 'codeowners' && !candidates) return problem(409, 'No CODEOWNERS evidence', 'Cannot restore automatic owners');
-    const owners = update.mode === 'codeowners'
-      ? [...new Set(candidates!.map(candidate => candidate.handle))] : requested;
-    const saved: ApiDetail['owner_assignment'] = { owners, source: update.mode,
+    if (update.mode !== 'manual' && !candidates) return problem(409, 'No automatic owner evidence', 'Cannot restore automatic owners');
+    const codeowners = [...new Set(candidates?.map(candidate => candidate.handle) ?? [])];
+    const lastLogin = api.code?.last_change?.author_login;
+    const owners = update.mode !== 'manual'
+      ? codeowners.length ? codeowners : lastLogin ? [`@${lastLogin}`] : [] : requested;
+    const source = update.mode === 'manual' ? 'manual' : codeowners.length ? 'codeowners' : lastLogin ? 'last_editor' : 'none';
+    const saved: ApiDetail['owner_assignment'] = { owners, source,
       version: current.version + 1, updated_at: new Date().toISOString() };
     mockState.owners.set(apiKey, saved);
     return HttpResponse.json(saved);

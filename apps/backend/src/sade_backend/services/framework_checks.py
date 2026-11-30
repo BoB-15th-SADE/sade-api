@@ -21,7 +21,7 @@ from sade_common.tables.code_sensitive import digest
 from sade_backend import api_ref as api_refs
 from sade_backend.models import ApiDetail
 from sade_backend.services import log_daily
-from sade_backend.services.results import HISTORY_SQL
+from sade_backend.services.results import HISTORY_SQL, LISTED_SQL
 
 CATALOG = json.loads((Path(__file__).parent.parent / "data" / "framework_checks.json").read_text(encoding="utf-8"))
 
@@ -552,7 +552,8 @@ def score(result: dict) -> dict:
 
 def load_apis(conn: psycopg.Connection, run_id: str) -> list[ApiDetail]:
     rows = conn.execute(
-        f"SELECT api_key, payload, {HISTORY_SQL} AS history FROM result.inventory WHERE run_id=%s",
+        # Gateway probes and outside targets are not this app's APIs; the inventory list leaves them out too.
+        f"SELECT api_key, payload, {HISTORY_SQL} AS history FROM result.inventory WHERE run_id=%s AND {LISTED_SQL}",
         (run_id,),
     ).fetchall()
     keys = [r["api_key"] for r in rows]

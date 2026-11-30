@@ -216,8 +216,11 @@ def _annotations(node: Node, source: bytes) -> list[tuple[str, str, int]]:
 
 
 def _module(path: str) -> str:
-    prefix, found, _ = ("/" + path).partition("/src/main/java/")
-    return (prefix.lstrip("/") or ".") if found else "."
+    for root in ("/src/main/java/", "/src/main/kotlin/"):
+        prefix, found, _ = ("/" + path).partition(root)
+        if found:
+            return prefix.lstrip("/") or "."
+    return "."
 
 
 def _annotation_attribute(raw: str, key: str) -> list[str]:
@@ -334,6 +337,9 @@ class JavaClass:
     wildcard_imports: list[str] = field(default_factory=list)
     generated: bool = False      # rebuilt from an OpenAPI spec: the generator writes it at build time
     node: Node | None = None     # the declaration in the parsed source
+    language: str = "java"
+    dependency: dict[str, str] | None = None  # selected CI binary and source artifact identity
+    binary_methods: set[tuple[str, str]] = field(default_factory=set)
 
     def source_ref(self, line: int | None = None, handler: str | None = None) -> dict[str, Any]:
         result: dict[str, Any] = {"file": self.file, "line": line or self.line}
@@ -354,9 +360,26 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
     the Java an OpenAPI generator writes at build time."""
     classes: dict[tuple[str, str], JavaClass] = {}
     issues = []
-    java_files = [(path, content, None, False) for path, content in snapshot.files.items()
-                  if path.endswith(".java") and "/src/main/java/" in f"/{path}"] + list(extra)
-    for index, (path, content, module_override, generated) in enumerate(java_files, 1):
+    java_files = [(path, content, None, False, "java") for path, content in snapshot.files.items()
+                  if path.endswith(".java") and "/src/main/java/" in f"/{path}"]
+    java_files += [(path, content, module, generated, "java") for path, content, module, generated in extra]
+    kotlin_files = [(path, content) for path, content in snapshot.files.items()
+                    if path.endswith(".kt") and any(root in f"/{path}"
+                                                    for root in ("/src/main/kotlin/", "/src/main/java/"))]
+    if kotlin_files:
+        from pathlib import PurePosixPath
+        from sade_code_worker.scan.spring_boot import kotlin_bridge
+        sources = [(PurePosixPath(path), content.encode("utf-8")) for path, content in kotlin_files]
+        members = kotlin_bridge.prepass(sources)
+        for path, content in sources:
+            try:
+                transformed, parse_error, _ = kotlin_bridge.to_java(path, content, members)
+                if parse_error:
+                    issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"})
+                java_files.append((str(path), transformed.decode("utf-8"), None, False, "kotlin"))
+            except (IndexError, ValueError, TypeError) as exc:
+                issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}: {exc}"})
+    for index, (path, content, module_override, generated, language) in enumerate(java_files, 1):
         source = content.encode("utf-8")
         root = _PARSER.parse(source).root_node
         package = next((_text(item, source).removeprefix("package ").rstrip(";").strip()
@@ -388,6 +411,7 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
             clazz = JavaClass(module, name, path, node.start_point.row + 1, source, _annotations(node, source))
             clazz.generated = generated
             clazz.node = node
+            clazz.language = language
             parents = []
             ancestor = node.parent
             while ancestor:
@@ -934,6 +958,7 @@ def _parameters(method: JavaMethod, clazz: JavaClass, classes: dict, definitions
     unannotated = False
     consumes = _media_types(method, clazz, "consumes")
     for name, type_name, annotations in method.params:
+        kotlin_optional = any(kind in {"KotlinNullable", "KotlinDefault"} for kind, _, _ in annotations)
         simple_type = type_name.rsplit(".", 1)[-1]
         if simple_type == "Pageable" and (
             type_name == "org.springframework.data.domain.Pageable"
@@ -984,7 +1009,7 @@ def _parameters(method: JavaMethod, clazz: JavaClass, classes: dict, definitions
         if kind == "RequestBody":
             body = {"content": [{"media_type": media_type, "schema": schema}
                                 for media_type in (consumes or [None])]}
-            body_required = re.search(r"\brequired\s*=\s*false\b", raw) is None
+            body_required = not kotlin_optional and re.search(r"\brequired\s*=\s*false\b", raw) is None
         elif kind == "RequestPart":
             multipart[_name_from_annotation(raw, name)] = schema
             body_required = True
@@ -995,7 +1020,8 @@ def _parameters(method: JavaMethod, clazz: JavaClass, classes: dict, definitions
                 pname = pname.lower()
             params.append({"in": location, "name": pname, "schema": schema})
             required.append(location == "path" or (
-                re.search(r"\brequired\s*=\s*false\b", raw) is None and "defaultValue" not in raw))
+                not kotlin_optional and re.search(r"\brequired\s*=\s*false\b", raw) is None
+                and "defaultValue" not in raw))
     if multipart:
         body = {"content": [{"media_type": "multipart/form-data",
                              "schema": {"type": "object", "properties": multipart}}]}
@@ -1021,7 +1047,7 @@ def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions:
                 continue
             constraint = {}
             for name, raw, _ in annotations:
-                if name in {"NotNull", "NotBlank", "NotEmpty"}:
+                if name in {"NotNull", "NotBlank", "NotEmpty", "KotlinRequired"}:
                     required.append(output_name)
                 if name == "Email":
                     constraint["format"] = "email"

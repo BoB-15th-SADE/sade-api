@@ -27,7 +27,7 @@ def test_inventory_merges_paths_and_statuses_into_one_api():
         "sade.api_key": "cart:GET:/cart/items/{}", "sade.service": "cart", "http.request.method": "GET",
         "sade.path_template": "/cart/items/{id}", "sade.kind": "http", "sade.calls": 4,
         "sade.status_counts": {"200": 3, "502": 1},
-        "sade.first_seen": "2026-10-30T01:35:09Z", "sade.last_seen": "2026-10-30T04:20:43Z",
+        "sade.first_seen": "2026-10-30T01:35:09Z", "sade.last_seen": "2026-10-30T04:20:43.500000Z",
         "sade.sensitive_labels": {}}]
 
 
@@ -43,6 +43,18 @@ def test_query_names_follow_collapsed_api_without_values():
     api = aggregate.inventory("j", WINDOW, rows)["sade.apis"][0]
     assert api["sade.query_parameters"] == ["filter", "page", "sort"]
     assert "=1" not in str(api)
+
+
+def test_writers_are_kept_only_for_an_address_named_service():
+    def row(service, path, writers):
+        return {"service": service, "method": "GET", "path": path, "status": "200", "calls": 1,
+                "first_seen": "2026-10-30 01:00:00", "last_seen": "2026-10-30 01:00:00", "writers": writers}
+    apis = aggregate.inventory("j", WINDOW, [row("api.internal.example.com", "/orders", ["orders"]),
+                                             row("api.internal.example.com", "/orders", ["pay"]),
+                                             row("cart", "/cart", ["c0ffee01"])])["sade.apis"]
+    by_service = {a["sade.service"]: a for a in apis}
+    assert by_service["api.internal.example.com"]["sade.writers"] == ["orders", "pay"]
+    assert "sade.writers" not in by_service["cart"]
 
 
 def test_body_fields_come_from_masked_bodies_without_values():

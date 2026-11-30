@@ -62,7 +62,7 @@
         "type": "object"
       },
       "AliasSuggestion": {
-        "description": "A code or spec service with many of this log service's APIs (mapping_rules.md 2장, 11-27). Not applied.",
+        "description": "A service with many of this log-only or spec-only service's APIs (mapping_rules.md 2장). Not applied: a\nperson adds the rule (settings `service_aliases`) or renames the spec.",
         "properties": {
           "display": {
             "title": "Display",
@@ -76,8 +76,15 @@
             "type": "array"
           },
           "log_apis": {
-            "title": "Log Apis",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Apis"
           },
           "service": {
             "title": "Service",
@@ -86,13 +93,23 @@
           "shared_apis": {
             "title": "Shared Apis",
             "type": "integer"
+          },
+          "spec_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Apis"
           }
         },
         "required": [
           "service",
           "display",
           "shared_apis",
-          "log_apis",
           "examples"
         ],
         "title": "AliasSuggestion",
@@ -1618,6 +1635,20 @@
         "additionalProperties": false,
         "description": "Stored run-pinned management priority, not a vulnerability severity or a backend calculation.",
         "properties": {
+          "assessment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriorityAssessmentV5"
+              },
+              {
+                "$ref": "#/components/schemas/PriorityAssessment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment"
+          },
           "context": {
             "$ref": "#/components/schemas/PriorityContext"
           },
@@ -1631,7 +1662,10 @@
           "evidence_version": {
             "anyOf": [
               {
-                "const": "priority-evidence-v1",
+                "enum": [
+                  "priority-evidence-v1",
+                  "priority-evidence-v2"
+                ],
                 "type": "string"
               },
               {
@@ -1647,7 +1681,8 @@
                   "P1",
                   "P2",
                   "P3",
-                  "P4"
+                  "P4",
+                  "P5"
                 ],
                 "type": "string"
               },
@@ -1659,20 +1694,59 @@
           },
           "matched_rules": {
             "items": {
-              "enum": [
-                "P1_EXTERNAL_HTTP_SENSITIVE",
-                "P1_URL_LONG_CREDENTIAL",
-                "P2_SENSITIVE_EXTERNAL",
-                "P2_URL_CREDENTIAL",
-                "P2_PUBLIC_ANON_WRITE",
-                "P2_AUTH_CONFLICT",
-                "P3_SENSITIVE",
-                "P3_EXTERNAL",
-                "P3_AUTH_CONFLICT",
-                "P3_MAINTENANCE",
-                "P4_EVALUATED_NEGATIVE"
-              ],
-              "type": "string"
+              "anyOf": [
+                {
+                  "enum": [
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_SENSITIVE_EXTERNAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_PUBLIC_ANON_WRITE",
+                    "P2_AUTH_CONFLICT",
+                    "P3_SENSITIVE",
+                    "P3_EXTERNAL",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P4_EVALUATED_NEGATIVE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "V4_MATRIX",
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "enum": [
+                    "P1_EXTERNAL_HTTP_SENSITIVE",
+                    "P1_URL_LONG_CREDENTIAL",
+                    "P2_URL_CREDENTIAL",
+                    "P2_EXTERNAL_HIGH_IMPACT",
+                    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                    "P3_EXTERNAL_MEDIUM_IMPACT",
+                    "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                    "P3_AUTH_CONFLICT",
+                    "P3_MAINTENANCE",
+                    "P3_EXTERNAL_HTTP",
+                    "P4_CHECK_AUTH",
+                    "P4_CHECK_WRITE",
+                    "P4_CHECK_DATA",
+                    "P4_CHECK_REACHABILITY",
+                    "P4_CHECK_AUTH_COMPARISON",
+                    "P4_CHECK_FIELD_COMPARISON",
+                    "P4_CHECK_METHOD_REACH",
+                    "P5_CHECKS_COMPLETE"
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "title": "Matched Rules",
             "type": "array",
@@ -1707,7 +1781,11 @@
           "rule_version": {
             "anyOf": [
               {
-                "const": "api-priority-v1",
+                "enum": [
+                  "api-priority-v1",
+                  "api-priority-v4",
+                  "api-priority-v5"
+                ],
                 "type": "string"
               },
               {
@@ -3319,6 +3397,17 @@
       },
       "CodeInventoryView": {
         "properties": {
+          "added_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added Apis"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -3354,6 +3443,39 @@
             "title": "Operation Count",
             "type": "integer"
           },
+          "previous_mapped_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Mapped Run Id"
+          },
+          "previous_scan_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Scan Id"
+          },
+          "removed_apis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed Apis"
+          },
           "repo": {
             "$ref": "#/components/schemas/RepoView"
           },
@@ -3386,7 +3508,11 @@
           "repo",
           "services",
           "operation_count",
-          "unbound_handlers"
+          "unbound_handlers",
+          "added_apis",
+          "removed_apis",
+          "previous_scan_id",
+          "previous_mapped_run_id"
         ],
         "title": "CodeInventoryView",
         "type": "object"
@@ -4091,6 +4217,32 @@
           "ids"
         ],
         "title": "DeleteCodeInventoriesInput",
+        "type": "object"
+      },
+      "DeploymentRepositoryInput": {
+        "properties": {
+          "deployment_repo": {
+            "maxLength": 201,
+            "title": "Deployment Repo",
+            "type": "string"
+          },
+          "deployment_source_id": {
+            "format": "uuid",
+            "title": "Deployment Source Id",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 201,
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "deployment_source_id",
+          "deployment_repo"
+        ],
+        "title": "DeploymentRepositoryInput",
         "type": "object"
       },
       "DetectedVsClosed": {
@@ -5008,6 +5160,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],
@@ -5513,6 +5666,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],
@@ -5594,6 +5748,7 @@
             "enum": [
               "service",
               "clients",
+              "host",
               "database",
               "external"
             ],
@@ -6495,6 +6650,7 @@
           "source": {
             "enum": [
               "codeowners",
+              "last_editor",
               "manual",
               "none"
             ],
@@ -6537,6 +6693,7 @@
           },
           "mode": {
             "enum": [
+              "automatic",
               "codeowners",
               "manual"
             ],
@@ -7081,6 +7238,399 @@
         "title": "PolicyValidateOut",
         "type": "object"
       },
+      "PriorityAssessment": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_rules": {
+            "items": {
+              "enum": [
+                "V4_MATRIX",
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE"
+              ],
+              "type": "string"
+            },
+            "title": "Applied Rules",
+            "type": "array"
+          },
+          "auth_conflict_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_stricter",
+                  "code_weaker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Conflict Direction"
+          },
+          "code_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Anonymous"
+          },
+          "deployment_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Version"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "evidence": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ],
+            "title": "Impact",
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/PriorityManagement"
+          },
+          "matrix_rank": {
+            "anyOf": [
+              {
+                "enum": [
+                  "P2",
+                  "P3"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matrix Rank"
+          },
+          "reachability": {
+            "enum": [
+              "public",
+              "partner",
+              "unknown"
+            ],
+            "title": "Reachability",
+            "type": "string"
+          },
+          "sensitive_response": {
+            "items": {
+              "enum": [
+                "declared",
+                "observed"
+              ],
+              "type": "string"
+            },
+            "title": "Sensitive Response",
+            "type": "array"
+          },
+          "sort": {
+            "$ref": "#/components/schemas/PrioritySortFacts"
+          },
+          "spec_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Anonymous"
+          },
+          "unknowns": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "impact",
+          "reachability",
+          "matrix_rank",
+          "applied_rules",
+          "unknowns",
+          "evidence",
+          "auth_conflict_direction",
+          "code_anonymous",
+          "spec_anonymous",
+          "sensitive_response",
+          "management",
+          "sort",
+          "environment",
+          "deployment_version"
+        ],
+        "title": "PriorityAssessment",
+        "type": "object"
+      },
+      "PriorityAssessmentV5": {
+        "additionalProperties": false,
+        "properties": {
+          "applied_rules": {
+            "items": {
+              "enum": [
+                "P1_EXTERNAL_HTTP_SENSITIVE",
+                "P1_URL_LONG_CREDENTIAL",
+                "P2_URL_CREDENTIAL",
+                "P2_EXTERNAL_HIGH_IMPACT",
+                "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE",
+                "P3_EXTERNAL_MEDIUM_IMPACT",
+                "P3_HIGH_IMPACT_UNKNOWN_REACH",
+                "P3_AUTH_CONFLICT",
+                "P3_MAINTENANCE",
+                "P3_EXTERNAL_HTTP",
+                "P4_CHECK_AUTH",
+                "P4_CHECK_WRITE",
+                "P4_CHECK_DATA",
+                "P4_CHECK_REACHABILITY",
+                "P4_CHECK_AUTH_COMPARISON",
+                "P4_CHECK_FIELD_COMPARISON",
+                "P4_CHECK_METHOD_REACH",
+                "P5_CHECKS_COMPLETE"
+              ],
+              "type": "string"
+            },
+            "title": "Applied Rules",
+            "type": "array"
+          },
+          "auth_conflict_direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "code_stricter",
+                  "code_weaker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Conflict Direction"
+          },
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/PriorityCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "code_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Anonymous"
+          },
+          "data_level": {
+            "enum": [
+              "high",
+              "medium",
+              "none",
+              "unknown"
+            ],
+            "title": "Data Level",
+            "type": "string"
+          },
+          "deployment_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Version"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "evidence": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "unknown"
+            ],
+            "title": "Impact",
+            "type": "string"
+          },
+          "management": {
+            "$ref": "#/components/schemas/PriorityManagement"
+          },
+          "matrix_rank": {
+            "title": "Matrix Rank",
+            "type": "null"
+          },
+          "reachability": {
+            "enum": [
+              "public",
+              "partner",
+              "unknown"
+            ],
+            "title": "Reachability",
+            "type": "string"
+          },
+          "sensitive_response": {
+            "items": {
+              "enum": [
+                "declared",
+                "observed"
+              ],
+              "type": "string"
+            },
+            "title": "Sensitive Response",
+            "type": "array"
+          },
+          "sensitive_write": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitive Write"
+          },
+          "sort": {
+            "$ref": "#/components/schemas/PrioritySortV5"
+          },
+          "spec_anonymous": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Anonymous"
+          },
+          "unknowns": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Unknowns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "impact",
+          "reachability",
+          "matrix_rank",
+          "applied_rules",
+          "unknowns",
+          "evidence",
+          "auth_conflict_direction",
+          "code_anonymous",
+          "spec_anonymous",
+          "sensitive_response",
+          "management",
+          "sort",
+          "environment",
+          "deployment_version",
+          "data_level",
+          "sensitive_write",
+          "checks"
+        ],
+        "title": "PriorityAssessmentV5",
+        "type": "object"
+      },
+      "PriorityCheck": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "confirmed",
+              "not_applicable",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "reason"
+        ],
+        "title": "PriorityCheck",
+        "type": "object"
+      },
       "PriorityContext": {
         "additionalProperties": false,
         "properties": {
@@ -7371,6 +7921,11 @@
             "title": "P4",
             "type": "integer"
           },
+          "P5": {
+            "default": 0,
+            "title": "P5",
+            "type": "integer"
+          },
           "unassessed": {
             "title": "Unassessed",
             "type": "integer"
@@ -7384,6 +7939,39 @@
           "unassessed"
         ],
         "title": "PriorityGradeCounts",
+        "type": "object"
+      },
+      "PriorityManagement": {
+        "additionalProperties": false,
+        "properties": {
+          "field_mismatch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Mismatch"
+          },
+          "registration_gap": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Gap"
+          }
+        },
+        "required": [
+          "registration_gap",
+          "field_mismatch"
+        ],
+        "title": "PriorityManagement",
         "type": "object"
       },
       "PriorityPoint": {
@@ -7756,6 +8344,167 @@
           "D"
         ],
         "title": "PrioritySignals",
+        "type": "object"
+      },
+      "PrioritySortFacts": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "db_write": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Write"
+          },
+          "dependency_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Count"
+          },
+          "last_called_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Called At"
+          }
+        },
+        "required": [
+          "db_write",
+          "calls",
+          "dependency_count",
+          "last_called_at"
+        ],
+        "title": "PrioritySortFacts",
+        "type": "object"
+      },
+      "PrioritySortV5": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Calls"
+          },
+          "db_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Write"
+          },
+          "dependency_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dependency Count"
+          },
+          "evidence_basis": {
+            "anyOf": [
+              {
+                "enum": [
+                  "observation",
+                  "declaration",
+                  "inference"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Basis"
+          },
+          "last_called_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Called At"
+          },
+          "o_event_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "O Event Count"
+          },
+          "o_last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "O Last Seen At"
+          }
+        },
+        "required": [
+          "db_write",
+          "calls",
+          "dependency_count",
+          "last_called_at",
+          "o_event_count",
+          "o_last_seen_at",
+          "evidence_basis"
+        ],
+        "title": "PrioritySortV5",
         "type": "object"
       },
       "PrioritySources": {
@@ -9190,6 +9939,33 @@
             "title": "Candidates",
             "type": "array"
           },
+          "ci_build_match": {
+            "anyOf": [
+              {
+                "enum": [
+                  "match",
+                  "different",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Build Match"
+          },
+          "config_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Revision"
+          },
           "deployment_version": {
             "anyOf": [
               {
@@ -9216,6 +9992,40 @@
             "title": "File",
             "type": "string"
           },
+          "gateway_route_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Route Count"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
           "profile": {
             "anyOf": [
               {
@@ -9226,6 +10036,17 @@
               }
             ],
             "title": "Profile"
+          },
+          "registered_api_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered Api Count"
           },
           "registered_count": {
             "anyOf": [
@@ -10849,39 +11670,6 @@
           "service"
         ],
         "title": "SpecDirectoryItem",
-        "type": "object"
-      },
-      "SpecFromUrlInput": {
-        "properties": {
-          "logical_spec_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Logical Spec Id"
-          },
-          "service": {
-            "minLength": 1,
-            "title": "Service",
-            "type": "string"
-          },
-          "url": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "service",
-          "url"
-        ],
-        "title": "SpecFromUrlInput",
         "type": "object"
       },
       "SpecInfoView": {
@@ -13310,6 +14098,44 @@
             }
           },
           {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
+            }
+          },
+          {
             "description": "HTTP methods or *, comma separated",
             "in": "query",
             "name": "method",
@@ -13478,7 +14304,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -13491,7 +14317,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },
@@ -13579,7 +14405,7 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^P[1-4](,P[1-4])*$",
+                  "pattern": "^P[1-5](,P[1-5])*$",
                   "type": "string"
                 },
                 {
@@ -13839,6 +14665,44 @@
             }
           },
           {
+            "description": "Previous mapped run for added code APIs",
+            "in": "query",
+            "name": "added_since_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous mapped run for added code APIs",
+              "title": "Added Since Run Id"
+            }
+          },
+          {
+            "description": "Previous code scan for added code APIs",
+            "in": "query",
+            "name": "added_since_scan_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Previous code scan for added code APIs",
+              "title": "Added Since Scan Id"
+            }
+          },
+          {
             "description": "HTTP methods or *, comma separated",
             "in": "query",
             "name": "method",
@@ -14007,7 +14871,7 @@
             }
           },
           {
-            "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+            "description": "Reachable by a code or settings gateway route. APIs with null match neither",
             "in": "query",
             "name": "reachable",
             "required": false,
@@ -14020,7 +14884,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Reachable by gateway route or spec servers. APIs with null match neither",
+              "description": "Reachable by a code or settings gateway route. APIs with null match neither",
               "title": "Reachable"
             }
           },
@@ -14108,7 +14972,7 @@
               "anyOf": [
                 {
                   "maxLength": 200,
-                  "pattern": "^P[1-4](,P[1-4])*$",
+                  "pattern": "^P[1-5](,P[1-5])*$",
                   "type": "string"
                 },
                 {
@@ -17765,6 +18629,153 @@
         "summary": "Delete Connection"
       }
     },
+    "/api/v1/sources/code/{source_id}/deployment-repository": {
+      "delete": {
+        "operationId": "remove_deployment_repository_api_v1_sources_code__source_id__deployment_repository_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "maxLength": 201,
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Deployment Repository"
+      },
+      "get": {
+        "operationId": "get_deployment_repository_api_v1_sources_code__source_id__deployment_repository_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": true,
+            "schema": {
+              "maxLength": 201,
+              "title": "Repo",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DeploymentRepositoryInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Deployment Repository Api V1 Sources Code  Source Id  Deployment Repository Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Deployment Repository"
+      },
+      "put": {
+        "operationId": "set_deployment_repository_api_v1_sources_code__source_id__deployment_repository_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeploymentRepositoryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeploymentRepositoryInput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Deployment Repository"
+      }
+    },
     "/api/v1/sources/code/{source_id}/repos": {
       "get": {
         "operationId": "list_repos_api_v1_sources_code__source_id__repos_get",
@@ -18130,75 +19141,6 @@
           }
         },
         "summary": "Upload Spec File"
-      }
-    },
-    "/api/v1/specs/from-url": {
-      "post": {
-        "operationId": "import_spec_from_url_api_v1_specs_from_url_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpecFromUrlInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Forbidden"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Request Entity Too Large"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "502": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              },
-              "application/problem+json": {}
-            },
-            "description": "Bad Gateway"
-          }
-        },
-        "summary": "Import Spec From Url"
       }
     },
     "/api/v1/specs/{spec_id}": {

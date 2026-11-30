@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sade_common.tables.code_sensitive import JUDGMENT_FINGERPRINT_SQL, digest
 
 from sade_backend.cursor import InvalidCursor
-from sade_backend.models import API_STATUSES, SOURCE_NAMES, PRIORITY_GRADES, PRIORITY_STATUSES, read_priority
+from sade_backend.models import API_STATUSES, SOURCE_NAMES, PRIORITY_GRADES, PRIORITY_STATUSES, PRIORITY_V4, PRIORITY_V5, read_priority
 from sade_backend.problems import ProblemException
 
 
@@ -54,6 +54,8 @@ class ApiFilters:
 
     service: tuple[str, ...] = ()
     scan_id: str | None = None
+    added_since_run_id: str | None = None
+    added_since_scan_id: str | None = None
     method: tuple[str, ...] = ()
     status: tuple[str, ...] = ()
     source: tuple[str, ...] = ()
@@ -151,12 +153,51 @@ _SORTS: dict[str, tuple[SortKey, ...]] = {
 _API_KEY = SortKey("api_key", str)
 
 
-def sort_keys(sort: str) -> tuple[SortKey, ...]:
+_ASSESSMENT = "(payload -> 'sade.priority' -> 'assessment')"
+_SORT_FACTS = f"({_ASSESSMENT} -> 'sort')"
+# These fields are normalized by the mapper for the pinned time window. Sentinel -1
+# follows known nonnegative counts in descending order, including a confirmed zero.
+_V4_TIES = (
+    _rank(f"({_ASSESSMENT} ->> 'impact')", ("high", "medium", "low")),
+    _rank(f"({_ASSESSMENT} ->> 'reachability')", ("public", "partner")),
+    _rank(f"({_SORT_FACTS} ->> 'db_write')", ("true", "false")),
+    SortKey(f"COALESCE(({_SORT_FACTS} ->> 'calls')::bigint, -1)", int, desc=True),
+    SortKey(f"COALESCE(({_SORT_FACTS} ->> 'dependency_count')::bigint, -1)", int, desc=True),
+    _missing_last(f"({_SORT_FACTS} ->> 'last_called_at') IS NULL"),
+    SortKey(f"COALESCE(({_SORT_FACTS} ->> 'last_called_at')::timestamptz, 'epoch')", datetime, desc=True),
+)
+
+
+def _ladder_fact(name: str, *, observed_o: bool = False) -> str:
+    applicable = "priority_grade = 'P1'" if observed_o else "priority_grade IN ('P2','P3','P4','P5')"
+    return f"(CASE WHEN {applicable} THEN {_SORT_FACTS} ->> '{name}' END)"
+
+
+def _recent_first(expr: str) -> tuple[SortKey, SortKey]:
+    return (_missing_last(f"{expr} IS NULL"),
+            SortKey(f"COALESCE({expr}::timestamptz, 'epoch')", datetime, desc=True))
+
+
+_V5_TIES = (
+    SortKey(f"COALESCE({_ladder_fact('o_event_count', observed_o=True)}::bigint, -1)", int, desc=True),
+    *_recent_first(_ladder_fact('o_last_seen_at', observed_o=True)),
+    _rank(_ladder_fact('evidence_basis'), ("observation", "declaration", "inference")),
+    SortKey(f"COALESCE({_ladder_fact('calls')}::bigint, -1)", int, desc=True),
+    SortKey(f"COALESCE({_ladder_fact('dependency_count')}::bigint, -1)", int, desc=True),
+    *_recent_first(_ladder_fact('last_called_at')),
+)
+
+
+def sort_keys(sort: str, priority_version: str | None = None) -> tuple[SortKey, ...]:
     """ORDER BY terms for a `sort` value; a leading `-` reverses every term except the missing-last ones."""
     name = sort.removeprefix("-")
     keys = _SORTS[name]
     if sort.startswith("-"):
         keys = tuple(k if k.fixed else SortKey(k.expr, k.kind, not k.desc) for k in keys)
+    if name == "priority" and priority_version == PRIORITY_V5:
+        return (*keys, *_V5_TIES, SortKey('api_key COLLATE "C"', str))
+    if name == "priority" and priority_version == PRIORITY_V4:
+        return (*keys, *_V4_TIES, SortKey('api_key COLLATE "C"', str))
     return (*keys, _API_KEY)
 
 
@@ -225,12 +266,13 @@ def list_apis(
     limit: int,
     after: list[Any] | None,
     offset: int = 0,
+    priority_version: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[Any] | None]:
     """One page of inventory rows, and the sort values to continue from (None on the last page).
     `offset` skips that many rows first (page numbers); `after` continues from a cursor. Not both."""
     assert not (offset and after is not None)
     where, params = _api_where(run_id, filters)
-    keys = sort_keys(sort)
+    keys = sort_keys(sort, priority_version)
     if after is not None:
         clause, values = _after(keys, after)
         where.append(clause)
@@ -253,13 +295,14 @@ def list_apis(
 EXPORT_PAGE = 500
 
 
-def all_apis(conn: psycopg.Connection, run_id: str, filters: ApiFilters, sort: str) -> list[dict[str, Any]]:
+def all_apis(conn: psycopg.Connection, run_id: str, filters: ApiFilters, sort: str,
+             priority_version: str | None = None) -> list[dict[str, Any]]:
     """Every inventory row matching the filters, in `sort` order (the CSV export, #119). Reads page by page
     with the list's own keyset, so the rows and their order are the list's."""
     out: list[dict[str, Any]] = []
     after: list[Any] | None = None
     while True:
-        rows, after = list_apis(conn, run_id, filters, sort, EXPORT_PAGE, after)
+        rows, after = list_apis(conn, run_id, filters, sort, EXPORT_PAGE, after, priority_version=priority_version)
         out += rows
         if after is None:
             return out
@@ -287,6 +330,11 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
     if filters.scan_id:
         where.append("payload -> 'sade.code' ->> 'scan_id' = %s")
         params.append(filters.scan_id)
+    if filters.added_since_run_id and filters.added_since_scan_id:
+        where.append("NOT EXISTS (SELECT 1 FROM result.inventory previous "
+                     "WHERE previous.run_id = %s AND previous.api_key = result.inventory.api_key "
+                     "AND previous.payload -> 'sade.code' ->> 'scan_id' = %s)")
+        params.extend((filters.added_since_run_id, filters.added_since_scan_id))
     if filters.source:
         # Positive source expressions match the existing partial indexes; unknown is a fixed predicate.
         assert set(filters.source) <= {*SOURCE_NAMES, "unknown"}

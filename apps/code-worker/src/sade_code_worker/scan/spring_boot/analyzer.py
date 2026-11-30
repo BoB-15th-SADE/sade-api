@@ -16,12 +16,15 @@ from sade_code_worker.scan.spring_boot.application_context import (
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
+from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
-    CompilerCall, _annotation_string, overload_candidates, plugin_calls, spring_field_candidate,
+    CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
 from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
-from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
+from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex
+from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
     resolve_config_expression, resolve_config_text, resolve_mapping_path, resolve_property,
@@ -323,17 +326,28 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
     return [], f"No declared response mapping for {thrown}"
 
 
-def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
-    names = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile is None and f.value}
+def _service_candidates(module: str, config: ConfigIndex, compose: ComposeIndex) -> list[NameCandidate]:
+    """Declared names of the module's service (service_names.ORDER decides which one shows)."""
+    facts = [f for f in config.values(module, "spring.application.name") if f.profile is None and f.value]
+    names = {str(f.value) for f in facts}
+    sources = {str(f.value): {"file": f.file, "line": f.line} for f in facts}
     for service in compose.services.values():
         if service.build_context == module and not service.profiles and service.environment.get("SPRING_APPLICATION_NAME"):
-            names.add(str(service.environment["SPRING_APPLICATION_NAME"]))
+            value = str(service.environment["SPRING_APPLICATION_NAME"])
+            names.add(value)
+            origin = service.env_sources.get("SPRING_APPLICATION_NAME", (service.file, service.line))
+            sources.setdefault(value, {"file": origin[0], "line": origin[1]})
     conditional = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile and f.value}
-    if conditional and (conditional != names):
-        return PurePosixPath(module).name if module != "." else "service"
-    if len(names) == 1:
-        return names.pop()
-    return PurePosixPath(module).name if module != "." else "service"
+    candidates = deployment_candidates(_compose_for_module(module, compose))
+    if len(names) == 1 and not (conditional and conditional != names):
+        name = next(iter(names))
+        candidates.append(NameCandidate(name, "app_name", sources.get(name)))
+    candidates.append(NameCandidate(PurePosixPath(module).name if module != "." else "service", "folder"))
+    return candidates
+
+
+def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
+    return choose(_service_candidates(module, config, compose)).name
 
 
 def _server_for_module(module: str, service_name: str, config: ConfigIndex,
@@ -595,6 +609,14 @@ def _named_jdbc_targets(module: str, datasource_name: str, config: ConfigIndex,
 def _repository_entity(clazz: JavaClass) -> str | None:
     match = re.search(r"(?:JpaRepositoryImplementation|JpaRepository|MongoRepository|CrudRepository|Repository)<\s*([A-Za-z_][A-Za-z0-9_]*)", clazz.extends)
     return match.group(1) if match else None
+
+
+def _repository_technology(clazz: JavaClass) -> str | None:
+    if re.search(r"\b(?:JpaRepositoryImplementation|JpaRepository)\s*<", clazz.extends):
+        return "jpa"
+    if re.search(r"\bMongoRepository\s*<", clazz.extends):
+        return "mongodb"
+    return None
 
 
 def _table_attribute(raw: str, key: str) -> str | None:
@@ -1230,7 +1252,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                        db_resolved: bool, via: list[dict], entry: dict | None,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
-    detail = {"operation": fact.operation, "tables": fact.tables}
+    detail = {"technology": fact.technology, "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables}
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
@@ -1266,14 +1289,77 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
         edges.append(edge)
 
 
+def _append_mybatis_edges(fact: MyBatisCallFact, call_ref: dict, service_id: str,
+                          db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
+                          db_resolved: bool, via: list[dict], entry: dict | None,
+                          nodes: dict[str, dict], edges: list[dict]) -> None:
+    detail = {"technology": "mybatis", "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables}
+    if fact.query:
+        detail["query"] = fact.query
+    targets = [(db_id, evidence) for db_id, evidence in db_targets
+               if nodes[db_id].get("system") != "mongodb"]
+    if len(targets) != len(db_targets):
+        db_resolved, db_evidence = False, []
+    for db_id, target_evidence in (targets or [(None, db_evidence)]):
+        sources = []
+        for source in [call_ref, *fact.sources, *target_evidence]:
+            if source not in sources:
+                sources.append(source)
+        edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                "evidence": sources, "via": via, "database": detail}
+        if db_id:
+            edge["basis"] = "configured_address"
+        if entry:
+            edge["entry_api"] = entry
+        edges.append(edge)
+
+
+def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id: str,
+                      db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
+                      db_resolved: bool, via: list[dict], entry: dict | None,
+                      nodes: dict[str, dict], edges: list[dict], config: ConfigIndex,
+                      compose: ComposeIndex, profiles: ProfileContext | None) -> None:
+    tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
+    detail = {"technology": fact.technology, "execution": fact.execution,
+              "operation": fact.operation, "tables": fact.tables or tables}
+    if fact.entity:
+        detail["entity_type"] = fact.entity.name
+    if fact.query:
+        detail["query"] = fact.query
+    targets = [(db_id, evidence) for db_id, evidence in db_targets
+               if nodes[db_id].get("system") != "mongodb"]
+    if len(targets) != len(db_targets):
+        db_resolved, db_evidence = False, []
+    for db_id, target_evidence in (targets or [(None, db_evidence)]):
+        sources = []
+        for source in [call_ref, *fact.sources, *table_sources, *target_evidence]:
+            if source not in sources:
+                sources.append(source)
+        edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                "evidence": sources, "via": via, "database": detail}
+        if db_id:
+            edge["basis"] = "configured_address"
+        if entry:
+            edge["entry_api"] = entry
+        edges.append(edge)
+
+
 def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, receiver: Node | None,
                      classes: dict, reachable: set[str], application: ApplicationContext | None
                      ) -> tuple[list[JavaClass], list[dict], str | None]:
     """The beans behind an interface-typed call: the injected field's @Qualifier / @Primary / name candidate, else every
     implementation in the scan (@Profile / @Conditional ones too: which one runs is configuration). Returns
     (classes, evidence, issue code): CALL_TARGET_SEVERAL when more than one is followed."""
+    if target.dependency is not None:
+        reachable = {target.module}
+        application = None  # dependency classes are outside the source repository's module graph
     implementations = [candidate for candidate in classes.values()
                        if candidate.module in reachable
+                       and (target.dependency is None or any(
+                           name in {"Component", "Service", "Repository"} for name, _, _ in candidate.annotations))
                        and (application is None or application.scans(candidate) is not False)
                        and any(_resolve_class(classes, candidate, interface) is target for interface in candidate.interfaces)]
     chosen, evidence, requires_qualifier = None, [], False
@@ -1381,6 +1467,11 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
     _, target = _call_owner(call, owner, current, classes, types, binding)
     if target is None or types.declaring(target, target_method) is None:
         return []
+    if target.dependency is not None and owner.dependency != target.dependency:
+        if binding is None or binding.owner is not target:
+            return []
+    if owner.dependency is not None and target.dependency != owner.dependency:
+        return []
     owners = [target]
     if target.kind == "interface_declaration":
         owners, _, _ = _implementations(target, owner, current, receiver, classes, reachable, None)
@@ -1393,7 +1484,7 @@ def _call_targets(classes: dict[tuple[str, str], JavaClass], reachable: set[str]
             matches = overload_candidates(call, owner, current, item, target_method, classes, types)
         missing |= not matches
         for match in matches:
-            if match.node.child_by_field_name("body"):
+            if match.node.child_by_field_name("body") and binary_method_available(item, match, classes):
                 found.append((item, match))
             else:
                 missing = True          # abstract or generated: what it does is not known
@@ -1447,14 +1538,19 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     extra = [(path, text, module, True) for path, text, module in generated]
     classes, parse_issues = _parse_classes(
         snapshot, (lambda fraction: on_progress(0.25 * fraction)) if on_progress else None, extra)
+    project_classes = classes
+    applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
+    json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
+    from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
+    classes = {**project_classes, **pinned_library_classes(snapshot, build, ci_input, ci_attachments)}
     # call targets the javac plugin recorded in the customer's own compile (deploy/integrations/spring/compiler)
     compiler_calls, compiler_issues = plugin_calls(snapshot, classes, build, ci_input, ci_attachments or {})
     parse_issues = [*parse_issues, *generated_issues]
     if on_progress:
         on_progress(0.25)
-    applications, gradle_reachable = discover_applications(classes, snapshot.files)
-    json_modules = mvc_json_modules(snapshot.files, classes, gradle_reachable) if applications else set()
     constants = JavaSymbols(classes)
+    mybatis_index = MyBatisIndex(snapshot.files, classes)
+    jpa_index = JpaIndex(classes)
     composed = _composed_annotations(
         snapshot.files, (lambda fraction: on_progress(0.25 + 0.15 * fraction)) if on_progress else None)
     if on_progress:
@@ -1472,8 +1568,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     api_conditions: list[dict] = []
     covered_sites: set[tuple[str, int]] = set()
     controller_contexts: list[tuple[str, JavaClass, ApplicationContext | None, list[tuple] | None]] = []
-    prefix_rules = path_prefix_rules(classes, constants)
-    routes, route_problems = functional_routes(classes, constants)
+    prefix_rules = path_prefix_rules(project_classes, constants)
+    routes, route_problems = functional_routes(project_classes, constants)
     route_mappings: dict[tuple[str, str], list[tuple]] = {}
     route_sources: dict[int, dict] = {}
     for route in routes:
@@ -1490,7 +1586,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     expression_types = ExpressionTypes(classes)
     flow_entries: list[tuple[int, dict, JavaClass, JavaMethod, JavaMethod, JavaClass, str]] = []
     code_declarations: list[tuple] = []
-    library = LibraryEndpoints(snapshot.files, classes, config, lambda module: _service_name(module, config, compose))
+    library = LibraryEndpoints(snapshot.files, project_classes, config,
+                               lambda module: _service_name(module, config, compose))
     # every application's active profiles before anything reads its settings: a library controller's
     # @ConditionalOnProperty and spring.autoconfigure.exclude are judged with the same profiles as its APIs
     profile_cache: dict[str, ProfileContext] = {}
@@ -1502,6 +1599,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     library.profile_contexts = profile_cache
     activated: dict[tuple[str, str, str], dict] = {}
     for clazz in classes.values():
+        if clazz.dependency is not None:
+            continue
         fixed = route_mappings.get((clazz.file, clazz.qualified_name))
         if not fixed and not _controller_kinds(clazz, composed):
             continue
@@ -1547,16 +1646,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     "spring.http.converters.preferred-json-mapper")
                         for fact in config.values(module, key))
         )
-        service_name = _service_name(module, config, compose)
-        declared_names = {str(f.value) for f in config.values(module, "spring.application.name")
-                          if f.profile is None and f.value}
-        declared_names.update(str(service.environment["SPRING_APPLICATION_NAME"])
-                              for service in compose.services.values()
-                              if service.build_context == module and not service.profiles
-                              and service.environment.get("SPRING_APPLICATION_NAME"))
-        conditional_names = {str(f.value) for f in config.values(module, "spring.application.name")
-                             if f.profile and f.value}
-        if len(declared_names) != 1 or conditional_names and conditional_names != declared_names:
+        candidates = _service_candidates(module, config, compose)
+        chosen = choose(candidates)
+        service_name = chosen.name
+        if chosen.kind == "folder":
             inv_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                "detail": f"Using module name for service in {module}"})
         if service_name not in server_urls and service_name not in server_issues:
@@ -1568,7 +1661,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + service_name).strip("_")
         evidence = ([{"file": application.source_file, "line": application.source_line}]
                     if application else []) + [clazz.source_ref()]
-        nodes.setdefault(service_id, {"kind": "service", "name": service_name, "evidence": evidence})
+        node = nodes.setdefault(service_id, {"kind": "service", "name": service_name, "evidence": evidence})
+        if other_names := name_aliases(service_name, candidates):
+            node.setdefault("aliases", other_names)
         db_nodes, db_evidence, db_resolved = _database(
             module, config, compose, gradle_reachable.get(module, {module}), pctx=pctx)
         if db_nodes and not db_resolved:
@@ -1661,6 +1756,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
+            if method_owner.language == "kotlin":
+                api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
                 api["code"]["registration"] = {"kind": "library-controller", **why}
             if api_owner.generated:
@@ -1773,6 +1870,37 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     if call.type != "method_invocation":
                         continue
                     site_line, site_text = call.start_point.row + 1, _text(call, owner.source)[:120]
+                    chained_mapper = mybatis_index.chained_mapper_call(call, owner, current)
+                    mybatis_session = (chained_mapper[0] if chained_mapper else
+                                       mybatis_index.session_call(call, owner, current, constants))
+                    if mybatis_session:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = (_datasource_name(chained_mapper[1], chained_mapper[2]) if chained_mapper
+                                    else _datasource_name(owner, current, call.child_by_field_name("object")))
+                        if selector is None and chained_mapper:
+                            selector = _datasource_name(owner, current, call.child_by_field_name("object"))
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_mybatis_edges(mybatis_session,
+                                              owner.source_ref(call.start_point.row + 1), service_id,
+                                              targets, evidence, resolved, next_via, entry, nodes, edges)
+                        continue
+                    jpa = jpa_index.call(call, owner, current, constants)
+                    if jpa:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = _datasource_name(owner, current, call.child_by_field_name("object"))
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_jpa_edges(jpa, owner.source_ref(call.start_point.row + 1), module,
+                                          service_id, targets, evidence, resolved, next_via, entry,
+                                          nodes, edges, config, compose, profile_cache.get(module))
+                        continue
                     jdbc = (spring_jdbc_call(call, owner, current, constants)
                             or raw_jdbc_call(call, owner, current, constants))
                     if jdbc:
@@ -1813,21 +1941,45 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     if target is None:
                         call_probe.note("java", "library", owner.file, site_line, site_text)
+                    if target is not None and target.dependency is not None and owner.dependency != target.dependency:
+                        if binding is None or binding.owner is not target:
+                            continue
+                    if owner.dependency is not None and target is not None and target.dependency != owner.dependency:
+                        continue
                     call_ref = owner.source_ref(call.start_point.row + 1,
                                                 binding.signature if binding else f"{target_name}.{target_method}")
                     matches = [binding.method] if binding else (
                         overload_candidates(call, owner, current, target, target_method, classes, expression_types)
                         if target else [])
-                    if target and _repository_entity(target):
+                    if target is not None and target.dependency is not None:
+                        matches = [method for method in matches if binary_method_available(target, method, classes)]
+                        if not matches:
+                            continue
+                    mybatis_mapper = mybatis_index.mapper_call(target, target_method, matches) if target else None
+                    if mybatis_mapper:
+                        covered_sites.add((owner.file, call.start_byte))
+                        targets, evidence, resolved = db_targets, db_evidence, db_resolved
+                        selector = _datasource_name(target, matches[0])
+                        if selector is None:
+                            selector = _datasource_name(owner, current, receiver)
+                        if selector is not None:
+                            targets, evidence, resolved = _named_jdbc_targets(
+                                module, selector, config, compose,
+                                gradle_reachable.get(module, {module}), nodes)
+                        _append_mybatis_edges(mybatis_mapper, call_ref, service_id,
+                                              targets, evidence, resolved, next_via, entry, nodes, edges)
+                    elif target and _repository_entity(target):
                         entity_name = _repository_entity(target)
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
-                        database_detail = {"operation": query_operation if query_source else _operation(target_method),
+                        execution = {"type_name": target.name, "method_name": target_method}
+                        database_detail = {"technology": _repository_technology(target),
+                                           "execution": execution,
+                                           "operation": query_operation if query_source else _operation(target_method),
                                            "tables": tables,
                                            "entity_type": entity_name,
-                                           "repository_call": {"type_name": target.name,
-                                                               "method_name": target_method}}
+                                           "repository_call": execution}
                         if query:
                             database_detail["query"] = query
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
@@ -1879,7 +2031,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 callees.append((declaring, binding.overrides(declaring, classes) if binding else
                                                 overload_candidates(call, owner, current, declaring, target_method, classes,
                                                                     expression_types), implementation))
-                        followed = [(callee_class, item, bean) for callee_class, items, bean in callees for item in items]
+                        followed = [(callee_class, item, bean) for callee_class, items, bean in callees for item in items
+                                    if binary_method_available(callee_class, item, classes)]
                         call_probe.note("java", "several" if len(followed) > 1 else "followed" if followed else "not_found",
                                         owner.file, site_line, site_text)
                         if any(len(items) > 1 for _, items, _ in callees):
@@ -1921,9 +2074,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     # declaration as an outbound call, but leave entry_api absent and explain it.
     if on_progress:
         on_progress(0.8)
-    for class_index, clazz in enumerate(classes.values()):
+    for class_index, clazz in enumerate(project_classes.values()):
         if on_progress:
-            on_progress(0.8 + 0.15 * class_index / len(classes))
+            on_progress(0.8 + 0.15 * class_index / len(project_classes))
         for methods in clazz.methods.values():
             for method in methods:
                 body = method.node.child_by_field_name("body")
@@ -1936,9 +2089,29 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         break
                     if call.type != "method_invocation":
                         continue
+                    chained_mapper = mybatis_index.chained_mapper_call(call, clazz, method)
+                    mybatis_datasource = (_datasource_name(chained_mapper[1], chained_mapper[2]) if chained_mapper
+                                          else None)
+                    if mybatis_datasource is None:
+                        mybatis_datasource = _datasource_name(clazz, method, call.child_by_field_name("object"))
+                    mybatis = (chained_mapper[0] if chained_mapper else
+                               mybatis_index.session_call(call, clazz, method, constants))
+                    if mybatis is None:
+                        receiver = call.child_by_field_name("object")
+                        target_name = _receiver_type(clazz, method, receiver, clazz.source) if receiver else None
+                        target = _resolve_class(classes, clazz, target_name) if target_name else None
+                        if target:
+                            call_name = _text(call.child_by_field_name("name"), clazz.source)
+                            matches = overload_candidates(call, clazz, method, target, call_name, classes)
+                            mybatis = mybatis_index.mapper_call(target, call_name, matches)
+                            if mybatis is not None:
+                                mapper_datasource = _datasource_name(target, matches[0])
+                                if mapper_datasource is not None:
+                                    mybatis_datasource = mapper_datasource
+                    jpa = jpa_index.call(call, clazz, method, constants) if mybatis is None else None
                     jdbc = (spring_jdbc_call(call, clazz, method, constants)
-                            or raw_jdbc_call(call, clazz, method, constants))
-                    if jdbc is not None:
+                            or raw_jdbc_call(call, clazz, method, constants)) if mybatis is None and jpa is None else None
+                    if jdbc is not None or mybatis is not None or jpa is not None:
                         site = (clazz.file, call.start_byte)
                         if site in covered_sites:
                             continue
@@ -1948,7 +2121,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             owners = [app for app in applications if app.scans(clazz) is True]
                             if len(owners) != 1:
                                 flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
-                                    "detail": f"No unique application for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                                    "detail": f"No unique application for database call at {clazz.file}:{call.start_point.row + 1}"})
                                 continue
                             source_module = owners[0].module
                         name = _service_name(source_module, config, compose)
@@ -1962,18 +2135,36 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             db_id = _database_node_id(source_module, node, nodes)
                             nodes.setdefault(db_id, node)
                             targets.append((db_id, node["evidence"]))
-                        if jdbc.datasource_name is not None and not jdbc.driver_manager:
+                        if jdbc is not None and jdbc.datasource_name is not None and not jdbc.driver_manager:
                             targets, db_evidence, db_resolved = _named_jdbc_targets(
                                 source_module, jdbc.datasource_name, config, compose,
                                 gradle_reachable.get(source_module, {source_module}), nodes)
+                        if mybatis is not None and mybatis_datasource is not None:
+                            targets, db_evidence, db_resolved = _named_jdbc_targets(
+                                source_module, mybatis_datasource, config, compose,
+                                gradle_reachable.get(source_module, {source_module}), nodes)
+                        if jpa is not None:
+                            selector = _datasource_name(clazz, method, call.child_by_field_name("object"))
+                            if selector is not None:
+                                targets, db_evidence, db_resolved = _named_jdbc_targets(
+                                    source_module, selector, config, compose,
+                                    gradle_reachable.get(source_module, {source_module}), nodes)
                         previous = len(edges)
-                        _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
-                                           db_resolved,
-                                           [clazz.source_ref(method.node.start_point.row + 1, method.name)],
-                                           None, nodes, edges)
+                        via = [clazz.source_ref(method.node.start_point.row + 1, method.name)]
+                        if mybatis is not None:
+                            _append_mybatis_edges(mybatis, clazz.source_ref(call.start_point.row + 1),
+                                                  service_id, targets, db_evidence, db_resolved, via, None, nodes, edges)
+                        elif jpa is not None:
+                            _append_jpa_edges(jpa, clazz.source_ref(call.start_point.row + 1),
+                                              source_module, service_id, targets, db_evidence, db_resolved,
+                                              via, None, nodes, edges, config, compose,
+                                              profile_cache.get(source_module))
+                        else:
+                            _append_jdbc_edges(jdbc, source_module, service_id, targets, db_evidence,
+                                               db_resolved, via, None, nodes, edges)
                         for index in range(previous, len(edges)):
                             flow_issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{index}",
-                                "detail": f"No Controller path confirmed for JDBC call at {clazz.file}:{jdbc.evidence['line']}"})
+                                "detail": f"No Controller path confirmed for database call at {clazz.file}:{call.start_point.row + 1}"})
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
                              or _restclient_call(call, clazz, method, classes, constants)

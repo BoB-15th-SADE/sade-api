@@ -157,6 +157,10 @@ class CodeInventoryView(BaseModel):
     services: list[str]
     operation_count: int
     unbound_handlers: int
+    added_apis: int | None
+    removed_apis: int | None
+    previous_scan_id: str | None
+    previous_mapped_run_id: str | None
 
 
 class RouteMapView(BaseModel):
@@ -238,11 +242,17 @@ class ScanBuildEvidenceView(BaseModel):
     service: str
     build_sha256: str
     revision_match: Literal["match", "different", "unknown"]
+    ci_build_match: Literal["match", "different", "unknown"] | None = None
     profile: str | None = None
     deployment_version: str | None = None
     environment: str | None = None
     target: dict[str, str | int] | None = None     # the deployment's address (host, port, namespace) from CD
+    image_digest: str | None = None
+    config_revision: str | None = None
+    observed_at: datetime | None = None
     registered_count: int | None
+    registered_api_count: int | None = None
+    gateway_route_count: int | None = None
     candidate_count: int | None
     bytecode_complete: bool | None = None
     candidates: list[LibraryRouteCandidateView]

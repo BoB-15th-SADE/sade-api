@@ -40,6 +40,11 @@ class ServiceNames:
         seen = self._seen.get(self.group(name))
         return bool(seen and seen[source])
 
+    def written(self, name: str, source: str) -> bool:
+        """Was this exact name written by that source (not only another name of its group)?"""
+        seen = self._seen.get(self.group(name))
+        return bool(seen and name in seen[source])
+
     def known(self, name: str) -> bool:
         return self.group(name) in self._seen
 

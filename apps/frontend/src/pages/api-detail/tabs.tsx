@@ -9,7 +9,7 @@ import { useLang } from '../../i18n/i18n';
 import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
 import { analysisState } from '../../api/analysis';
 import { LookText, SourceBadges } from '../inventory/look';
-import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { PriorityBadge, priorityReason, reasonOrder } from '../../components/priority';
 import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
 import { useInventoryT } from '../inventory/words';
 import { AccessRules, Findings, SensitiveValue, SpecMatch } from './parts';
@@ -44,7 +44,7 @@ function Fact({ label, children, action }: { label: string; children: ReactNode;
 // The five answers a reviewer looks for first, each in its own box.
 function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailTab) => void; narrow?: boolean }) {
   const t = useInventoryT();
-  const reasons = api.priority?.matched_rules ?? [];
+  const reasons = reasonOrder(api.priority);
   const observedScopes = api.access_scope_evidence?.filter(entry => entry.source === 'log' && entry.state === 'confirmed').map(entry => entry.scope) ?? [];
   const internalObservation = observedScopes.length > 0 && observedScopes.every(scope => scope === 'internal');
   return (
@@ -52,7 +52,7 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
       ? 'grid-cols-2 [&>*:nth-child(odd)]:border-r [&>*:nth-child(-n+2)]:border-b'
       : 'grid-cols-4 [&>*:not(:last-child)]:border-r max-[1100px]:grid-cols-2 max-[1100px]:[&>*:nth-child(2)]:border-r-0 max-[1100px]:[&>*:nth-child(-n+2)]:border-b')} aria-label={t('Key Facts')}>
       <Fact label="Management Priority" action={<button type="button" className="text-[13px] text-primary-text hover:underline" onClick={() => onTab('manage')}>{t('Why')}</button>}>
-        <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{t(PRIORITY_REASON[r])}</span>)}</span>
+        <span className="flex flex-wrap items-center gap-1.5"><PriorityBadge priority={api.priority} />{reasons.slice(0, 1).map(r => <span key={r} className="text-[13.5px] text-muted-foreground">{priorityReason(api.priority!, r, t)}</span>)}</span>
       </Fact>
       <Fact label="Access Scope">
         <LookText look={accessScopeLook(api.access_scope)} />
@@ -73,7 +73,7 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
 
 const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
 
-// The confirmed owners, from CODEOWNERS or changed by a person; a person's change outlives later scans.
+// Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.
 function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
   const t = useInventoryT();
@@ -95,7 +95,7 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
         <Button type="submit" size="sm" disabled={save.isPending}>{t('Save')}</Button>
         <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => setEditing(false)}>{t('Cancel')}</Button>
         {assignment.source === 'manual' && <Button type="button" variant="outline" size="sm" disabled={save.isPending}
-          onClick={() => save.mutate({ mode: 'codeowners', owners: [], baseVersion: assignment.version }, done)}>{t('Return to CODEOWNERS')}</Button>}
+          onClick={() => save.mutate({ mode: 'automatic', owners: [], baseVersion: assignment.version }, done)}>{t('Restore automatic owner')}</Button>}
       </div>
       {save.isError && <p role="alert" className="text-[13.5px] text-danger">{save.error.message}</p>}
     </form>
@@ -104,7 +104,8 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {assignment.owners.length ? <span className={mono}>{assignment.owners.join(', ')}</span> : <span className="text-muted-foreground">{t('No assigned owner')}</span>}
       {(assignment.owners.length > 0 || assignment.source === 'manual') && <span className="text-[13px] text-muted-foreground">
-        {t(assignment.source === 'manual' ? 'Manually changed' : 'Automatically assigned from CODEOWNERS')}</span>}
+        {t(assignment.source === 'manual' ? 'Manually changed' : assignment.source === 'last_editor'
+          ? 'Automatically assigned from last editor' : 'Automatically assigned from CODEOWNERS')}</span>}
       <Button variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
         title={historical ? t('Open the latest analysis to change the owner.') : undefined}
         onClick={() => { setDraft(assignment.owners.join(', ')); setEditing(true); save.reset(); }}>{t('Change Owner')}</Button>
@@ -134,7 +135,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
           : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
         {!!code?.registration_chains?.length && <KeyValue label={t('Route registration')}>
           {code.registration_chains.map(chain => <details key={JSON.stringify(chain)}>
-            <summary className="cursor-pointer">{chain.repo} · {chain.commit?.slice(0, 8)}
+            <summary className="cursor-pointer">{chain.repo}{chain.commit && `@${chain.commit.slice(0, 8)}`}
               {chain.sites.some(site => site.condition) && <span className="ml-2 text-muted-foreground">{t('Conditional registration')}</span>}
             </summary>
             <ol className="my-2 pl-5">{chain.sites.map((site, i) => <li key={i}>
@@ -150,8 +151,8 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             {code.request_versions.map(v => <li key={JSON.stringify(v)}>
               <span className={mono}>{v.state === 'neutral' ? t('Version neutral')
                 : v.state === 'unresolved' ? t('Version selector unresolved')
-                : v.kind === 'header' ? `${v.header}: ${v.value}` : `Accept · ${v.key}${v.value}`}</span>
-              <span className="ml-2 text-muted-foreground">{v.handler} · {v.file}:{v.line}</span>
+                : v.kind === 'header' ? `${v.header}: ${v.value}` : `Accept: ${v.key}${v.value}`}</span>
+              <span className="ml-2 text-muted-foreground">{v.handler} ({v.file}:{v.line})</span>
             </li>)}
           </ul>
         </KeyValue>}

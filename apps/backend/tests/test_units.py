@@ -142,6 +142,13 @@ def test_rows_before_v1_6_read_with_empty_defaults():
     assert out["code"]["first_change"] is None and out["code"]["last_change"] is None
 
 
+@pytest.mark.parametrize("source", ["spec_servers", "spec_x_internal"])
+def test_legacy_spec_exposure_sources_still_read(source):
+    payload = {**fake_apis()[0], "sade.exposure_from": [source]}
+    out = ApiDetail.model_validate({**payload, "api_ref": "x"}).model_dump(mode="json", by_alias=True)
+    assert out["exposure_from"] == [source]
+
+
 def test_list_item_leaves_out_detail_fields():
     out = ApiListItem.model_validate({**fake_apis()[0], "api_ref": "x"}).model_dump(mode="json", by_alias=True)
     assert "fields" not in out and "code" not in out and "mismatch" not in out
@@ -189,6 +196,7 @@ def test_fake_apis_cover_every_exposure_value():
     assert {a["sade.exposure"] for a in apis} == {"public", "partner", "internal", "unknown"}
     assert {a["sade.reachable"] for a in apis} == {True, False}
     assert {a["sade.gateway_bypass"] for a in apis} == {True, False}
+    assert all(not {"spec_servers", "spec_x_internal"}.intersection(a["sade.exposure_from"]) for a in apis)
     for a in apis:
         assert a["sade.hosts"] == [] or all(":" not in h for h in a["sade.hosts"])  # server names, no port
 

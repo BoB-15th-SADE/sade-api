@@ -1,0 +1,6 @@
+{
+  "name": "documents",
+  "private": true,
+  "scripts": {"start": "tsx src/server.ts"},
+  "dependencies": {"fastify": "5"}
+}

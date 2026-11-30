@@ -324,7 +324,7 @@ describe('Inventory side panel', () => {
     const summary = (await screen.findByText('Conditional registration')).closest('summary')!;
     fireEvent.click(summary);
     expect(screen.getByText('NODE_ENV=test')).toBeVisible();
-    expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list · src/v2.ts:8');
+    expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list (src/v2.ts:8)');
   });
 
   it('shows the confirmed owner, where it came from, and the last editor in Basic Info', async () => {
@@ -356,9 +356,22 @@ describe('Inventory side panel', () => {
     expect(panel).toHaveTextContent('@person');
 
     fireEvent.click(within(panel).getByRole('button', { name: '담당자 변경' }));
-    fireEvent.click(within(panel).getByRole('button', { name: 'CODEOWNERS 자동 지정으로 되돌리기' }));
+    fireEvent.click(within(panel).getByRole('button', { name: '자동 담당자로 되돌리기' }));
     await waitFor(() => expect(panel).toHaveTextContent('CODEOWNERS에서 자동 지정'));
     expect(panel).toHaveTextContent('@acme/order-team');
+  });
+
+  it('shows the last API editor as the automatic owner when CODEOWNERS found nobody', async () => {
+    const source = api('/api/orders', 'POST');
+    const target = { ...source, code: { ...source.code!, owner_candidates: [],
+      last_change: { author_login: 'bob', commit: 'b'.repeat(40), at: '2024-11-10T00:00:00Z' } },
+      owner_assignment: { owners: ['@bob'], source: 'last_editor', version: 1, updated_at: null } } satisfies ApiDetail;
+    server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
+    renderApp(`/inventory?api=${target.api_ref}`, { lang: 'ko' });
+    const panel = await screen.findByRole('complementary', { name: 'API 상세' });
+    await within(panel).findByRole('heading', { name: '기본 정보' });
+    expect(valueOf(panel, '담당자')).toHaveTextContent('@bob');
+    expect(valueOf(panel, '담당자')).toHaveTextContent('최근 수정자로 자동 지정');
   });
 
   it('saves a manual owner when CODEOWNERS found nobody', async () => {

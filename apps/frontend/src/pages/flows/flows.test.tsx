@@ -56,6 +56,16 @@ describe('Flows page', () => {
     expect(document.querySelector('[data-box]')).toBeNull();
   });
 
+  it('switches between Service map and Flows by API and back without breaking the page', async () => {
+    renderApp('/flows');
+    await screen.findByText('api-gateway');
+    fireEvent.click(screen.getByRole('tab', { name: 'Flows by API' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Flows by API' })).toHaveAttribute('aria-selected', 'true'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Service map' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Service map' })).toHaveAttribute('aria-selected', 'true'));
+    expect(await screen.findByText('api-gateway')).toBeInTheDocument();
+  }, 20_000);
+
   it('keeps node labels and legends without old mark subtitles', async () => {
     renderApp('/flows');
     await waitFor(() => expect(drawn()).toHaveLength(12));

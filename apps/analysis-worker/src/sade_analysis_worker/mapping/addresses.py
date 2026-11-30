@@ -80,7 +80,7 @@ class AddressBuilder:
             for server in entry.spec.upload.document.get("servers") or []:
                 parts = urlsplit(server.get("url") or "")
                 host = domain(parts.hostname)
-                if host:  # a domain is the public-host condition of chapter 11
+                if host:  # Retain the declared address; it does not prove external access.
                     found.append((host, parts.scheme or None, "spec", None))
 
         rows: list[tuple[int, str, str | None, str, int | None]] = []  # (first index, domain, scheme, from, calls)

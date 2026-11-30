@@ -1,4 +1,4 @@
-"""Package the customer's successful javac run and explicitly approved dependency bytes."""
+"""Package successful Java or Kotlin compiler captures and approved dependency bytes."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -75,7 +75,8 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         rows = raw_report.decode("utf-8").splitlines()
     except UnicodeDecodeError:
         return manifest, None
-    if not rows or rows[0] != "sade-javac-symbols-v1":
+    language = {"sade-javac-symbols-v1": "java", "sade-kotlin-symbols-v1": "kotlin"}.get(rows[0]) if rows else None
+    if language is None:
         return manifest, None
     compiled, records, partial = {}, [], False
     for raw in rows[1:]:
@@ -85,7 +86,8 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         if len(fields) == 3 and fields[0] == "F":
             file, digest = fields[1:]
             provenance = approved_sources.get(file)
-            if source_path(file) and provenance and digest == provenance["source_sha256"]:
+            if (source_path(file) and file.endswith(".kt") == (language == "kotlin")
+                    and provenance and digest == provenance["source_sha256"]):
                 compiled[file] = provenance
                 continue
         elif len(fields) == 9 and fields[0] == "C":
@@ -114,10 +116,12 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         calls.append({"file": file, "line": int(line), "column": int(column), **provenance,
                       "receiver_type": receiver, "declaration": declaration})
 
-    uncovered = sorted(set(approved_sources) - set(compiled))
+    uncovered = sorted(file for file in approved_sources if file.endswith(".kt") == (language == "kotlin")
+                       and file not in compiled)
     has_lombok = any(d.get("gav", "").startswith("org.projectlombok:lombok:") for d in dependencies)
     coverage = "complete" if not partial and not uncovered else "partial"
     document = {"schema_version": SYMBOL_VERSION, "build": build, "module": module,
+                "language": language,
                 "source_manifest_sha256": source_manifest_sha256,
                 "coverage": coverage, "compiled_files": compiled, "calls": calls,
                 **({"uncovered_sources": uncovered} if uncovered else {}),
@@ -127,5 +131,6 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         return manifest, None
     payload["coverage"] = coverage
     attachments.append({"kind": "compiler_symbols", "module": module, "ref": symbol_ref,
+                        "language": language,
                         "sha256": sha256(data).hexdigest(), "coverage": coverage})
     return manifest, data

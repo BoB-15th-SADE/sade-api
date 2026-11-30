@@ -1,4 +1,4 @@
-"""Verify opt-in Java CI evidence without accessing source or artifact storage."""
+"""Verify opt-in Java and Kotlin CI symbols without accessing artifact storage."""
 from hashlib import sha256
 import json
 import re
@@ -15,7 +15,7 @@ def _hash(value, git=False):
 
 
 def source_path(value):
-    return (isinstance(value, str) and value.endswith(".java") and not re.search(r"[\\:\x00-\x1f]", value)
+    return (isinstance(value, str) and value.endswith((".java", ".kt")) and not re.search(r"[\\:\x00-\x1f]", value)
             and all(part not in {"", ".", ".."} for part in value.split("/")))
 
 
@@ -104,6 +104,10 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
                 or not isinstance(evidence.get("compiled_files"), dict) or not isinstance(evidence.get("calls"), list)):
             reasons.add("attachment_mismatch")
             continue
+        language = evidence.get("language", "java")
+        if language not in {"java", "kotlin"}:
+            reasons.add("attachment_invalid")
+            continue
         if coverage == "partial":
             uncovered = evidence.get("uncovered_sources")
             if isinstance(uncovered, list) and uncovered and not any(
@@ -119,7 +123,8 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
                 reasons.add("callsite_unverified")
                 continue
             file, line, column = (row.get(k) for k in ("file", "line", "column"))
-            if (not source_path(file) or (module != "." and not file.startswith(module + "/"))
+            if (not source_path(file) or file.endswith(".kt") != (language == "kotlin")
+                    or (module != "." and not file.startswith(module + "/"))
                     or any(type(x) is not int or x < 1 for x in (line, column))):
                 reasons.add("callsite_unverified")
                 continue
@@ -130,7 +135,8 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
             if (not isinstance(anchor, dict) or not _hash(provenance["source_sha256"])
                     or not _hash(provenance["source_blob_hash"], git=True)
                     or evidence["compiled_files"].get(file) != provenance
-                    or any(anchor.get(k) != v for k, v in provenance.items()) or not _text(row.get("receiver_type"))
+                    or any(anchor.get(k) != v for k, v in provenance.items())
+                    or anchor.get("language", "java") != language or not _text(row.get("receiver_type"))
                     or not matching_origin(declaration)
                     or declaration["signature"].partition("(")[0] != anchor.get("method")):
                 reasons.add("callsite_unverified")

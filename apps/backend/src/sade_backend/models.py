@@ -6,7 +6,7 @@ Result rows keep the data-spec names (`sade.api_key`, `http.request.method`). Fi
 
 import ipaddress
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -213,7 +213,7 @@ OwnerHandle = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 
 class OwnerAssignment(Model):
     owners: list[str]
-    source: Literal["codeowners", "manual", "none"]
+    source: Literal["codeowners", "last_editor", "manual", "none"]
     version: int = Field(ge=0)
     updated_at: datetime | None
 
@@ -221,15 +221,15 @@ class OwnerAssignment(Model):
 class OwnerUpdate(Model):
     run_id: str = Field(min_length=1, max_length=200)
     base_version: int = Field(ge=0)
-    mode: Literal["codeowners", "manual"]
+    mode: Literal["automatic", "codeowners", "manual"]
     owners: list[OwnerHandle] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def validate_owners(self):
         if len(self.owners) != len(set(self.owners)):
             raise ValueError("owner handles must be unique")
-        if self.mode == "codeowners" and self.owners:
-            raise ValueError("owners must be empty when restoring CODEOWNERS")
+        if self.mode in ("automatic", "codeowners") and self.owners:
+            raise ValueError("owners must be empty when restoring automatic assignment")
         return self
 
 
@@ -381,16 +381,28 @@ class ApiHistory(Model):
     last_call: LastCall
 
 
-PriorityGrade = Literal["P1", "P2", "P3", "P4"]
+PriorityGrade = Literal["P1", "P2", "P3", "P4", "P5"]
 PriorityStatus = Literal["evaluated", "provisional", "unassessed"]
-PRIORITY_GRADES = ("P1", "P2", "P3", "P4")
+PRIORITY_GRADES = get_args(PriorityGrade)
 PRIORITY_STATUSES = ("evaluated", "provisional", "unassessed")
 PrioritySignal = Literal["S", "E", "H", "U", "M", "O", "D", "public_access", "anonymous_allowed", "W", "T", "F"]
-PriorityRule = Literal[
+PriorityRuleV1 = Literal[
     "P1_EXTERNAL_HTTP_SENSITIVE", "P1_URL_LONG_CREDENTIAL", "P2_SENSITIVE_EXTERNAL", "P2_URL_CREDENTIAL",
     "P2_PUBLIC_ANON_WRITE", "P2_AUTH_CONFLICT", "P3_SENSITIVE", "P3_EXTERNAL", "P3_AUTH_CONFLICT",
     "P3_MAINTENANCE", "P4_EVALUATED_NEGATIVE",
 ]
+PriorityRuleV4 = Literal[
+    "V4_MATRIX", "P1_EXTERNAL_HTTP_SENSITIVE", "P1_URL_LONG_CREDENTIAL", "P2_URL_CREDENTIAL",
+    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE", "P3_AUTH_CONFLICT", "P3_MAINTENANCE",
+]
+PriorityRuleV5 = Literal[
+    "P1_EXTERNAL_HTTP_SENSITIVE", "P1_URL_LONG_CREDENTIAL", "P2_URL_CREDENTIAL", "P2_EXTERNAL_HIGH_IMPACT",
+    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE", "P3_EXTERNAL_MEDIUM_IMPACT", "P3_HIGH_IMPACT_UNKNOWN_REACH",
+    "P3_AUTH_CONFLICT", "P3_MAINTENANCE", "P3_EXTERNAL_HTTP", "P4_CHECK_AUTH", "P4_CHECK_WRITE",
+    "P4_CHECK_DATA", "P4_CHECK_REACHABILITY", "P4_CHECK_AUTH_COMPARISON", "P4_CHECK_FIELD_COMPARISON",
+    "P4_CHECK_METHOD_REACH", "P5_CHECKS_COMPLETE",
+]
+PriorityRule = PriorityRuleV1 | PriorityRuleV4 | PriorityRuleV5
 PrioritySourceState = Literal["complete", "partial", "failed", "not_available", "unsupported", "unknown"]
 PriorityCode = Annotated[str, StringConstraints(min_length=1)]
 
@@ -494,13 +506,80 @@ class PriorityReference(PriorityModel):
     last_called_at: str | None
 
 
+class PrioritySortFacts(PriorityModel):
+    db_write: Literal[True] | None
+    calls: Annotated[int, Field(ge=0)] | None
+    dependency_count: Annotated[int, Field(ge=0)] | None
+    last_called_at: str | None
+
+    @field_validator("last_called_at")
+    @classmethod
+    def valid_call_time(cls, value):
+        if value is not None and datetime.fromisoformat(value).tzinfo is None:
+            raise ValueError("last call must include timezone")
+        return value
+
+
+class PriorityManagement(PriorityModel):
+    registration_gap: bool | None
+    field_mismatch: bool | None
+
+
+class PriorityAssessment(PriorityModel):
+    impact: Literal["high", "medium", "low", "unknown"]
+    reachability: Literal["public", "partner", "unknown"]
+    matrix_rank: Literal["P2", "P3"] | None
+    applied_rules: list[PriorityRuleV4]
+    unknowns: list[PriorityCode]
+    evidence: list[PriorityCode]
+    auth_conflict_direction: Literal["code_stricter", "code_weaker"] | None
+    code_anonymous: bool | None
+    spec_anonymous: bool | None
+    sensitive_response: list[Literal["declared", "observed"]]
+    management: PriorityManagement
+    sort: PrioritySortFacts
+    environment: str | None
+    deployment_version: str | None
+
+
+class PrioritySortV5(PrioritySortFacts):
+    db_write: bool | None
+    o_event_count: Annotated[int, Field(ge=0)] | None
+    o_last_seen_at: str | None
+    evidence_basis: Literal["observation", "declaration", "inference"] | None
+
+    @field_validator("o_last_seen_at")
+    @classmethod
+    def valid_observation_time(cls, value):
+        return cls.valid_call_time(value)
+
+
+class PriorityCheck(PriorityModel):
+    code: PriorityCode
+    status: Literal["confirmed", "not_applicable", "unknown"]
+    reason: PriorityCode
+
+
+class PriorityAssessmentV5(PriorityAssessment):
+    matrix_rank: None
+    applied_rules: list[PriorityRuleV5]
+    data_level: Literal["high", "medium", "none", "unknown"]
+    sensitive_write: Literal[True] | None
+    checks: list[PriorityCheck]
+    sort: PrioritySortV5
+
+
+PRIORITY_V4 = "api-priority-v4"
+PRIORITY_V5 = "api-priority-v5"
+
+
 class ApiPriority(PriorityModel):
     """Stored run-pinned management priority, not a vulnerability severity or a backend calculation."""
     grade: PriorityGrade | None
     status: PriorityStatus
     provisional: bool
-    rule_version: Literal["api-priority-v1"] | None
-    evidence_version: Literal["priority-evidence-v1"] | None
+    rule_version: Literal["api-priority-v1", "api-priority-v4", "api-priority-v5"] | None
+    evidence_version: Literal["priority-evidence-v1", "priority-evidence-v2"] | None
     matched_rules: list[PriorityRule] = Field(json_schema_extra={"uniqueItems": True})
     signals: PrioritySignals
     context: PriorityContext
@@ -509,6 +588,7 @@ class ApiPriority(PriorityModel):
     reasons: list[PriorityReason]
     evidence: list[PriorityEvidence]
     reference: PriorityReference
+    assessment: PriorityAssessmentV5 | PriorityAssessment | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def stored_contract(self):
@@ -519,15 +599,34 @@ class ApiPriority(PriorityModel):
             valid = self.grade in ("P2", "P3") and self.provisional and bool(self.matched_rules)
         else:
             valid = self.grade is not None and not self.provisional and bool(self.matched_rules)
-        if not valid or (self.grade and any(not rule.startswith(self.grade + "_") for rule in self.matched_rules)):
+        if (self.signals.U is True or self.signals.O is True) and self.signals.S is not True:
+            raise ValueError("inconsistent stored priority signals")
+        if self.rule_version == PRIORITY_V5:
+            a = self.assessment
+            if (not isinstance(a, PriorityAssessmentV5) or self.provisional or not valid
+                    or self.evidence_version != "priority-evidence-v2"
+                    or a.unknowns != self.missing_inputs or a.applied_rules != self.matched_rules
+                    or self.grade and any(not rule.startswith(self.grade + "_") for rule in a.applied_rules)
+                    or not set(a.evidence) <= {e.id for e in self.evidence}):
+                raise ValueError("invalid ladder priority assessment")
+            return self
+        if self.rule_version == PRIORITY_V4:
+            if (type(self.assessment) is not PriorityAssessment or self.grade in ("P4", "P5") or self.provisional or not valid
+                    or self.evidence_version != "priority-evidence-v1"
+                    or self.assessment.unknowns != self.missing_inputs
+                    or self.assessment.applied_rules != self.matched_rules
+                    or not set(self.assessment.evidence) <= {e.id for e in self.evidence}):
+                raise ValueError("invalid v4 priority assessment")
+            return self
+        if (self.assessment is not None or not valid
+                or self.grade == "P5" or not set(self.matched_rules) <= set(get_args(PriorityRuleV1))
+                or self.grade and any(not rule.startswith(self.grade + "_") for rule in self.matched_rules)):
             raise ValueError("inconsistent stored priority state")
         if self.rule_version is None:
             if self.status != "unassessed" or self.evidence_version is not None:
                 raise ValueError("invalid legacy priority version")
         elif self.evidence_version != "priority-evidence-v1":
             raise ValueError("invalid priority evidence version")
-        if (self.signals.U is True or self.signals.O is True) and self.signals.S is not True:
-            raise ValueError("inconsistent stored priority signals")
         if self.signals.M is True and not all(v is True for v in (
                 self.signals.E, self.context.public_access, self.context.anonymous_allowed, self.context.W)):
             raise ValueError("inconsistent stored public access context")
@@ -632,7 +731,7 @@ class ApiListItem(ResponseWithDefaults):
     access_scope: Exposure = Field(default="unknown", validation_alias="sade.access_scope")
     access_scope_evidence: list[ApiAccessScopeEvidence] = Field(default_factory=list, validation_alias="sade.access_scope_evidence")
     external_access_unconfirmed: bool = Field(default=True, validation_alias="sade.external_access_unconfirmed")
-    reachable: bool | None = Field(validation_alias="sade.reachable")  # from gateway routes and spec servers
+    reachable: bool | None = Field(validation_alias="sade.reachable")  # from code and settings gateway routes
     gateway_bypass: bool | None = Field(validation_alias="sade.gateway_bypass")
     usage: UsageSummary = Field(validation_alias="sade.usage")
     # 11-27: an API-looking request a gateway answered itself that no code or spec declares (POST /api/graphql).
@@ -769,6 +868,7 @@ class PriorityGradeCounts(Model):
     P2: int
     P3: int
     P4: int
+    P5: int = 0
     unassessed: int
 
 
@@ -951,12 +1051,14 @@ class GatewayTraffic(Model):
 
 
 class AliasSuggestion(Model):
-    """A code or spec service with many of this log service's APIs (mapping_rules.md 2장, 11-27). Not applied."""
+    """A service with many of this log-only or spec-only service's APIs (mapping_rules.md 2장). Not applied: a
+    person adds the rule (settings `service_aliases`) or renames the spec."""
 
     service: str  # the name to put in settings `service_aliases[].service`
     display: str
     shared_apis: int
-    log_apis: int
+    log_apis: int | None = None  # set when this service comes from logs
+    spec_apis: int | None = None  # set when it comes from an uploaded spec
     examples: list[str]
 
 
@@ -976,7 +1078,7 @@ class ServicePage(Model):
 
 # GET /flow, /flow/explore (result_flow.json, mapping_rules.md 9장)
 
-NodeType = Literal["service", "clients", "database", "external"]
+NodeType = Literal["service", "clients", "host", "database", "external"]
 EdgeKind = Literal["http", "route", "database"]
 FlowLayer = Literal["code", "spec", "log"]
 ExploreDirection = Literal["upstream", "downstream", "both"]

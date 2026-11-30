@@ -17,6 +17,8 @@ export async function startMocks() {
   // ?flow=code-only|logs-only|no-servers|large|random before the # picks other fake Flow data.
   const flow = new URLSearchParams(window.location.search).get('flow');
   if (isFlowDataset(flow)) chooseFlowDataset(flow);
+  const version = new URLSearchParams(window.location.search).get('priority');
+  if (version === 'v4' || version === 'v5') publishNewRun(version);
 
   const realFetch = window.fetch.bind(window);
   if (import.meta.env.VITE_SADE_MOCKS === 'policy') {

@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type MouseEvent } fro
 import { Link, useSearchParams } from 'react-router';
 import { useRun } from '../api/run';
 import { useApiFacets, useApiPage, useServices, useStatus } from '../api/hooks';
-import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
+import { ACCESS_SCOPES, API_STATUSES, AUTH_SUMMARIES, EXTERNALS, EXPOSURES, SOURCES, SOURCE_FILTERS, gradesInRun, PRIORITY_STATUSES, ROW_KINDS, HIDDEN_KINDS, type RowKind, type ApiListItem, type ApiSort, type SortKey, type UsageReason } from '../api/types';
 import { PriorityBadge, PRIORITY_STATUS_LABEL } from '../components/priority';
 import { Icon } from '../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../components/panel-resize';
@@ -51,6 +51,7 @@ import { ANALYSIS_LOOK, CENTERED_TABLE, LEFT_CELL } from './inventory/display';
 import { ApiPanel } from './inventory/panel';
 import { AddFilter, FilterMenu, type FilterOption, type FilterSection } from './inventory/filters';
 import { UnknownServiceNote } from './logs/stored';
+import { SameServiceCard } from './inventory/merge';
 import { DEFAULT_SORT, FILTER_KEYS, nextSort, readInventoryParams, sortOf, type InventoryFilters } from './inventory/params';
 
 type ListKey = Exclude<keyof InventoryFilters, 'sensitive' | 'analysis_status' | 'gateway_bypass'>;
@@ -260,6 +261,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const rows = useMemo(() => apis.data?.items ?? [], [apis.data]);
 
   const counts = status.data?.counts;
+  const availableGrades = gradesInRun(status.data?.run?.priority_rule_version);
   // One section of a filter menu: a list filter in the address (?method=GET,POST).
   const section = (key: ListKey, options: FilterOption[], label?: string): FilterSection => ({
     label,
@@ -281,7 +283,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   // Every filter. The ⊕ offers those not hidden; hidden ones only come from links (Flows: ?analysis_status=)
   // and show on the bar while they have values.
   const all: { key: string; label: string; sections: FilterSection[]; clear: string[]; hidden?: boolean }[] = [
-    { key: 'priority_grade', label: t('Management Priority'), clear: ['priority_grade'], sections: [section('priority_grade', PRIORITY_GRADES.map(value => ({ value, label: value, count: counts?.by_priority?.[value] })))] },
+    { key: 'priority_grade', label: t('Management Priority'), clear: ['priority_grade'], sections: [section('priority_grade', availableGrades.map(value => ({ value, label: value, count: counts?.by_priority?.[value] })))] },
     { key: 'priority_status', hidden: true, label: t('Priority Assessment'), clear: ['priority_status'], sections: [section('priority_status', PRIORITY_STATUSES.filter(value => value !== 'provisional').map(value => ({ value, label: t(PRIORITY_STATUS_LABEL[value]), count: counts?.by_priority_status?.[value] })))] },
     { key: 'service', label: t('Service'), clear: ['service'], sections: [section('service', (services.data ?? []).map(s => ({ value: s.service, label: s.service, count: s.counts.apis })))] },
     { key: 'method', label: t('Method'), clear: ['method'], sections: [section('method', counted(facets.data?.methods, v => v, true))] },
@@ -367,7 +369,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
     if (!isPinned(f)) setAdded(a => a.filter(k => k !== f.key));
     update(Object.fromEntries(f.clear.map(k => [k, null])));
   };
-  const filtered = all.some(hasValues) || !!query.scan_id || !!query.q;
+  const filtered = all.some(hasValues) || !!query.scan_id || !!query.added_since_run_id || !!query.q;
   // Rows left out of the list and its counts, shown on the bar while no kind is picked. A click lists them.
   const hidden = HIDDEN_KINDS.filter(k => (counts?.hidden?.[k] ?? 0) > 0);
   // APIs matching the filters, across every page.
@@ -380,7 +382,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
   const grades = filters.priority_grade, statuses = filters.priority_status;
   const tiles: { key: string; label: string; count: number | undefined; on: boolean; pick: Record<string, string | null> }[] = [
     { key: 'all', label: 'All APIs', count: counts?.apis, on: !grades.length && !statuses.length, pick: { priority_grade: null, priority_status: null } },
-    ...PRIORITY_GRADES.map(grade => ({ key: grade, label: grade, count: counts?.by_priority?.[grade],
+    ...availableGrades.map(grade => ({ key: grade, label: grade, count: counts?.by_priority?.[grade],
       on: grades.length === 1 && grades[0] === grade && !statuses.length, pick: { priority_grade: grade, priority_status: null } })),
     { key: 'unassessed', label: 'Unassessed', count: counts?.by_priority?.unassessed,
       on: !grades.length && statuses.length === 1 && statuses[0] === 'unassessed', pick: { priority_grade: null, priority_status: 'unassessed' } },
@@ -432,11 +434,17 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
         {query.scan_id && (
           <span className="inline-flex items-center gap-1 rounded-sm border bg-card py-0.5 pr-1 pl-2.5 text-[13.5px]">
             {t('Code scan')}: {query.scan_id}
-            <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ scan_id: null, run_id: null })} aria-label={t('Remove filter {name}', { name: t('Code scan') })}>
+            <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ scan_id: null, run_id: null, added_since_run_id: null, added_since_scan_id: null })} aria-label={t('Remove filter {name}', { name: t('Code scan') })}>
               <Icon name="close" className="size-3" />
             </button>
           </span>
         )}
+        {query.added_since_run_id && <span className="inline-flex items-center gap-1 rounded-sm border bg-card py-0.5 pr-1 pl-2.5 text-[13.5px]">
+          {t('Added APIs')}
+          <button type="button" className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-hover" onClick={() => update({ added_since_run_id: null, added_since_scan_id: null })} aria-label={t('Remove filter {name}', { name: t('Added APIs') })}>
+            <Icon name="close" className="size-3" />
+          </button>
+        </span>}
         {!filters.kind.length && hidden.length > 0 && (
           <button type="button" data-hidden-rows="" className="text-[13.5px] text-muted-foreground hover:text-foreground hover:underline"
             title={t('Requests that never reached an app, and calls to hosts outside our services. They are kept, not listed.')}
@@ -589,6 +597,8 @@ export function InventoryPage() {
       <PageHead title={t('Inventory')} />
       {/* Stored log rows no API can take (no service.name, no host.name). */}
       {!params.get('scan_id') && <UnknownServiceNote rows={latest?.logs?.unknown_service_rows} />}
+      {/* Names that look like another service: merged only when a person chooses (shown run only). */}
+      {!params.get('scan_id') && !linkedRunId && run.kind === 'ready' && run.runId && <SameServiceCard runId={run.runId} />}
       <Section>
         {linkedRunId && runId ? <ApiTable key={runId} runId={runId} picked={picked} onPick={pick} /> :
           <RunGate what="APIs">{id => <ApiTable key={id} runId={id} picked={picked} onPick={pick} />}</RunGate>}

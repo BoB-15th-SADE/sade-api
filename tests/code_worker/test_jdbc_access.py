@@ -1,8 +1,11 @@
 """Direct JDBC executions produce DB flow without inventing Repository calls."""
 
+import pytest
+
+from sade_code_worker.analysis.sensitive.validation import validate_flow as validate_sensitive_flow
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
-from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.scan.contract_validation import validate_artifacts, validate_flow
 
 
 def _flow(source: str, config: str | dict[str, str] = "spring:\n  datasource:\n    url: jdbc:postgresql://db:5432/shop\n") -> dict:
@@ -39,6 +42,9 @@ def test_jdbc_template_query_emits_api_database_access_with_sql_evidence():
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] == [{"name": "items"}]
     assert edges[0]["database"]["query"]["statement"] == "SELECT name FROM items WHERE id = ?"
+    assert edges[0]["database"]["technology"] == "jdbc_template"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "org.springframework.jdbc.core.JdbcTemplate", "method_name": "queryForList"}
     assert "repository_call" not in edges[0]["database"]
 
 
@@ -77,8 +83,9 @@ def test_accessor_is_not_execution_but_chained_execute_is():
     assert edges[0]["evidence"][0]["handler"] == "JdbcOperations.execute"
 
 
-def test_unrelated_get_connection_and_execute_update_are_not_jdbc():
+def test_unrelated_get_connection_is_not_jdbc_but_jpa_execute_update_is_detected():
     flow = _flow('''
+        import jakarta.persistence.EntityManager;
         @RestController class Items {
           private RedisConnectionFactory redis;
           private EntityManager entityManager;
@@ -89,7 +96,10 @@ def test_unrelated_get_connection_and_execute_update_are_not_jdbc():
           }
         }
     ''')
-    assert _db_edges(flow) == []
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["technology"] == "jpa"
+    assert edges[0]["database"]["operation"] == "write"
 
 
 def test_prepared_statement_emits_one_edge_at_execution_not_connection():
@@ -114,6 +124,9 @@ def test_prepared_statement_emits_one_edge_at_execution_not_connection():
     assert edges[0]["entry_api"] == {"method": "GET", "path": "/items"}
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] == [{"name": "items"}]
+    assert edges[0]["database"]["technology"] == "jdbc"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "java.sql.PreparedStatement", "method_name": "executeQuery"}
 
 
 def test_driver_manager_url_targets_its_own_database():
@@ -135,6 +148,38 @@ def test_driver_manager_url_targets_its_own_database():
     assert flow["nodes"][edges[0]["to"]]["host"] == "direct-db"
     assert edges[0]["database"]["operation"] == "write"
     assert edges[0]["database"]["query"]["statement"] == "DELETE FROM items WHERE id = ?"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "java.sql.Statement", "method_name": "executeUpdate"}
+
+
+def test_database_access_contract_rejects_unknown_technology():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    _db_edges(flow)[0]["database"]["technology"] = "invented"
+    with pytest.raises(ValueError, match="database/technology"):
+        validate_flow(flow)
+
+
+def test_database_access_format_is_accepted_by_sensitive_flow_contract():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") String items() {
+            jdbc.queryForList("SELECT * FROM items");
+            return "ok";
+          }
+        }
+    ''')
+    validate_sensitive_flow(flow, [])
 
 
 def test_jdbc_call_gets_one_edge_per_possible_configured_database():
@@ -365,3 +410,97 @@ def test_unreached_jdbc_candidates_with_same_host_keep_distinct_ports():
     assert len(edges) == 2
     assert len({edge["to"] for edge in edges}) == 2
     assert {flow["nodes"][edge["to"]]["port"] for edge in edges} == {5432, 6432}
+
+
+def test_chained_datasource_connection_and_prepared_statement_execute():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        @RestController class Items {
+          private DataSource dataSource;
+          @GetMapping("/items") void items() throws Exception {
+            dataSource.getConnection().prepareStatement("SELECT * FROM items").executeQuery();
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["technology"] == "jdbc"
+    assert edges[0]["database"]["execution"] == {
+        "type_name": "java.sql.PreparedStatement", "method_name": "executeQuery"}
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+
+
+def test_chained_driver_manager_connection_uses_direct_url():
+    flow = _flow('''
+        import java.sql.DriverManager;
+        @RestController class Items {
+          @PostMapping("/items") void items() throws Exception {
+            DriverManager.getConnection("jdbc:postgresql://direct-db:5432/direct")
+                .createStatement().executeUpdate("DELETE FROM items");
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert flow["nodes"][edges[0]["to"]]["host"] == "direct-db"
+    assert edges[0]["database"]["operation"] == "write"
+
+
+def test_datasource_utils_connection_is_traced_to_datasource():
+    flow = _flow('''
+        import javax.sql.DataSource;
+        import java.sql.Connection;
+        import java.sql.Statement;
+        import org.springframework.jdbc.datasource.DataSourceUtils;
+        @RestController class Items {
+          private DataSource dataSource;
+          @GetMapping("/items") void items() throws Exception {
+            Connection conn = DataSourceUtils.getConnection(dataSource);
+            Statement stmt = conn.createStatement();
+            stmt.executeQuery("SELECT * FROM items");
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 1
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+
+
+def test_jdbc_template_resolves_local_sql_string_but_not_reassigned_value():
+    flow = _flow('''
+        import org.springframework.jdbc.core.JdbcTemplate;
+        @RestController class Items {
+          private JdbcTemplate jdbc;
+          @GetMapping("/items") void items(String dynamic) {
+            String sql = "SELECT * FROM items";
+            jdbc.queryForList(sql);
+            sql = dynamic;
+            jdbc.queryForList(sql);
+          }
+        }
+    ''')
+    edges = _db_edges(flow)
+    assert len(edges) == 2
+    assert edges[0]["database"]["tables"] == [{"name": "items"}]
+    assert edges[1]["database"]["tables"] is None
+
+
+def test_unrelated_connection_factory_chain_is_not_jdbc():
+    flow = _flow('''
+        class OtherFactory {
+          OtherConnection getConnection() { return null; }
+        }
+        class OtherConnection {
+          OtherStatement prepareStatement(String sql) { return null; }
+        }
+        class OtherStatement {
+          void executeQuery() { }
+        }
+        @RestController class Items {
+          private OtherFactory factory;
+          @GetMapping("/items") void items() {
+            factory.getConnection().prepareStatement("SELECT * FROM items").executeQuery();
+          }
+        }
+    ''')
+    assert _db_edges(flow) == []

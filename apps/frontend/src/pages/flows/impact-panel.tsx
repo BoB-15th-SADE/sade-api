@@ -7,7 +7,7 @@ import { PanelHead } from './panel';
 
 type T = ReturnType<typeof useT>;
 type Table = ApiImpact['tables'][number];
-const KIND = { service: 'Internal service', clients: 'External clients', database: 'Data store', external: 'External service' } as const;
+const KIND = { service: 'Internal service', clients: 'External clients', host: 'Request host', database: 'Data store', external: 'External service' } as const;
 const OPERATION = { read: 'Reads', write: 'Writes', read_write: 'Reads and writes' } as const;
 
 // One short source tag per connection: logs win over code, code over a guess.
@@ -66,7 +66,7 @@ export function ImpactSummary({ data, title, onClose, wide = false }: { data: Ap
   const httpCalls = (parent: string, level: number) => pendingHttp.filter(row => row.parent === parent).flatMap(row =>
     row.evidence.map((e, index) => <Row key={`http:${parent}:${index}`} level={level}
       name={[e.library, e.http_method, e.http_path].filter(Boolean).join(' ') || 'HTTP'}
-      sub={[t('HTTP destination unconfirmed'), e.file && [e.file, e.line].filter(Boolean).join(':')].filter(Boolean).join(' · ')}
+      sub={[t('HTTP destination unconfirmed'), e.file && [e.file, e.line].filter(Boolean).join(':')].filter(Boolean).join(', ')}
       labels={[]} tag={e.conditional_call ? t('Conditional call candidate') : t('In source code')} />));
   const stats = [
     { label: 'Incoming paths', n: data.upstream.length },

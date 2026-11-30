@@ -7,9 +7,11 @@ import json
 import os
 import re
 import urllib.parse
+from datetime import datetime, timezone
 
 # One rule for log analysis and the Mapper, so API keys match (mapping_rules.md).
 from sade_common.paths import ID_SEGMENT
+from sade_analysis_worker.mapping.hosts import is_address
 
 DB_PORTS = {5432: "postgresql", 3306: "mysql", 1521: "oracle", 1433: "mssql", 27017: "mongodb", 6379: "redis",
             9200: "elasticsearch", 9300: "elasticsearch", 9042: "cassandra", 11211: "memcached", 26257: "cockroachdb",
@@ -127,6 +129,13 @@ def mask_example(value: str) -> str:
 def iso_seconds(value: str) -> str:
     """'2026-10-30 01:35:09.123' (UTC) → '2026-10-30T01:35:09Z'."""
     return value.replace(" ", "T")[:19] + "Z"
+
+
+def iso_utc(value: str) -> str:
+    """Preserve ClickHouse event precision in the inventory and its comparison window."""
+    timestamp = datetime.fromisoformat(value)
+    timestamp = timestamp.replace(tzinfo=timezone.utc) if timestamp.tzinfo is None else timestamp.astimezone(timezone.utc)
+    return timestamp.isoformat().replace("+00:00", "Z")
 
 
 def gateway_prefixes(pairs: list[dict]) -> dict[str, str]:
@@ -247,6 +256,8 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
         api["sade.calls"] += calls
         if r.get("query_names"):
             api.setdefault("sade.query_parameters", set()).update(r["query_names"])
+        if r.get("writers") and is_address(r["service"]):
+            api.setdefault("sade.writers", set()).update(r["writers"])
         for direction, bodies in (("request", r.get("req_bodies")), ("response", r.get("res_bodies"))):
             status = r["status"] if direction == "response" and r["status"] not in ("", "0") else None
             for text in bodies or ():
@@ -271,14 +282,16 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
     for api in apis.values():
         if "sade.query_parameters" in api:
             api["sade.query_parameters"] = sorted(api["sade.query_parameters"])
+        if "sade.writers" in api:
+            api["sade.writers"] = sorted(api["sade.writers"])
         if "sade.body_fields" in api:
             listed = body_field_list(api.pop("sade.body_fields"))
             if listed:
                 api["sade.body_fields"] = listed
         api["sade.status_counts"] = dict(sorted(api["sade.status_counts"].items()))
         api["sade.sensitive_labels"] = dict(sorted(api.get("sade.sensitive_labels", {}).items()))
-        api["sade.first_seen"] = iso_seconds(api["sade.first_seen"])
-        api["sade.last_seen"] = iso_seconds(api["sade.last_seen"])
+        api["sade.first_seen"] = iso_utc(api["sade.first_seen"])
+        api["sade.last_seen"] = iso_utc(api["sade.last_seen"])
     ordered = sorted((a for a in apis.values() if not is_probe(a) and not is_static(a)),
                      key=lambda a: (a["sade.service"], a["sade.path_template"], a["http.request.method"]))
     return {"sade.job_id": job_id, "sade.window": window, "sade.apis": ordered}

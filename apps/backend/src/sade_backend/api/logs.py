@@ -10,7 +10,7 @@ import urllib.error
 from pathlib import Path
 
 import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from psycopg.types.json import Jsonb
 from starlette.concurrency import run_in_threadpool
@@ -35,6 +35,15 @@ SYSLOG_CERT_DIR = os.environ.get("SADE_SYSLOG_CERT_DIR", "/var/lib/sade/syslog-c
 
 def error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
+
+
+async def json_body(request: Request):
+    """The JSON body, only when sent as JSON. A browser can send a text/plain POST from any page without asking first,
+    so reading such a body as JSON would let another site drive these endpoints (secrets saved here are reused)."""
+    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media != "application/json" and not media.endswith("+json"):
+        raise HTTPException(415, "Send the body as application/json.")
+    return await request.json()
 
 
 def saved_mapping(conn, source: str = SOURCE) -> tuple[dict | None, str | None]:
@@ -258,7 +267,7 @@ def get_mapping():
 @router.put("/mapping")
 async def put_mapping(request: Request):
     """Save the mapping of one CSV header shape (`columns`). Without `columns`: the older single mapping."""
-    body = (await request.json()) or {}
+    body = (await json_body(request)) or {}
     try:
         mapping = log_mapping.validate(body.get("mapping"))
         columns = clean_columns(body["columns"]) if body.get("columns") is not None else None
@@ -510,7 +519,11 @@ def kafka_request(body, need_topics: bool = True) -> tuple[dict, dict, set, dict
     Raises SourceError or SecurityError; neither message holds a secret value."""
     conf = stream_source.validate("kafka", body, need_topics=need_topics)
     new, clear = kafka_security.incoming(body if isinstance(body, dict) else {})
-    secrets = kafka_security.effective(conf, new, clear)
+    with db.connect() as conn:
+        saved = saved_source(conn, "kafka")
+    # Saved secrets go only to the brokers they were saved for; a new address needs them entered again.
+    reuse = kafka_security.same_target(saved["config"] if saved else None, conf)
+    secrets = kafka_security.effective(conf, new, clear, reuse_saved=reuse)
     kafka_security.require(conf, secrets)
     return conf, new, clear, secrets
 
@@ -520,7 +533,7 @@ async def test_kafka(request: Request):
     """Read-only check: brokers, Kafka answer, topics to choose from, message counts, period. See kafka_check.
     Secrets sent here are used for this check only; they are saved with the connection."""
     try:
-        conf, _, _, secrets = kafka_request(await request.json(), need_topics=False)
+        conf, _, _, secrets = kafka_request(await json_body(request), need_topics=False)
     except (stream_source.SourceError, kafka_security.SecurityError) as exc:
         return error(400, str(exc))
     return await run_in_threadpool(kafka_check.check, conf, settings_module.load().log_retention_days, secrets)
@@ -530,7 +543,7 @@ async def test_kafka(request: Request):
 async def put_connection(source: str, request: Request):
     if (bad := unknown(source)):
         return bad
-    body = await request.json()
+    body = await json_body(request)
     new: dict = {}
     try:
         if source == "kafka":
@@ -587,7 +600,7 @@ async def put_stream_mapping(source: str, request: Request):
     """Saving the mapping makes the source live: rows go through normalize and mask into ClickHouse from now on."""
     if (bad := unknown(source)):
         return bad
-    body = await request.json()
+    body = await json_body(request)
     try:
         mapping = log_mapping.validate_stream((body or {}).get("mapping"), source)
     except log_mapping.MappingError as exc:

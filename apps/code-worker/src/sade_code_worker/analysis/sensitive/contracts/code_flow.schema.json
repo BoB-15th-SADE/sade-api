@@ -287,6 +287,26 @@
               "items": {
                 "$ref": "#/$defs/source"
               }
+            },
+            "aliases": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "enum": ["otel", "compose_key", "container_name", "hostname", "app_name"]
+                  },
+                  "source": {
+                    "$ref": "#/$defs/source"
+                  }
+                },
+                "required": ["name", "kind"],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -730,6 +750,35 @@
     "database": {
       "type": "object",
       "properties": {
+        "technology": {
+          "enum": [
+            "jdbc",
+            "jdbc_template",
+            "mybatis",
+            "jpa",
+            "hibernate",
+            "mongodb",
+            null
+          ]
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "type_name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "method_name": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "type_name",
+            "method_name"
+          ],
+          "additionalProperties": false
+        },
         "operation": {
           "enum": [
             "read",

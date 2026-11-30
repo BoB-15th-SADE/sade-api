@@ -108,7 +108,7 @@ def test_historical_counts_sources_analysis_and_priority(client, snapshots):
     assert counts["sensitive_apis"] == 2 and counts["exposed_apis"] == 2 and counts["bypass_apis"] == 1
     assert counts["by_status"] == dict.fromkeys(("documented", "shadow", "not_in_spec", "unknown"), 3)
     assert counts["by_analysis"] == {**dict.fromkeys(STATES, 1), "unknown": 6}
-    assert counts["by_priority"] == {"P1": 1, "P2": 1, "P3": 0, "P4": 1, "unassessed": 9}
+    assert counts["by_priority"] == {"P1": 1, "P2": 1, "P3": 0, "P4": 1, "P5": 0, "unassessed": 9}
     assert counts["by_priority_status"] == {"evaluated": 2, "provisional": 1, "unassessed": 9}
     for key in ("by_status", "by_analysis", "by_priority", "by_priority_status"):
         assert sum(counts[key].values()) == counts["apis"]

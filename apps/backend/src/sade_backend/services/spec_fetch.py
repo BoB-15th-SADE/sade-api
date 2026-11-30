@@ -112,13 +112,6 @@ def _fetch(url: str, *, public: bool = False, max_bytes: int = MAX_SPEC_BYTES, a
         raise HTTPException(502, "Specification endpoint unavailable") from None
 
 
-def fetch_spec(url: str) -> bytes:
-    _parsed_url(url)
-    if url not in _allowed("SADE_SPEC_FETCH_ALLOWED_URLS"):
-        raise HTTPException(403, "Specification URL is not allowed")
-    return _fetch(url)
-
-
 class _Links(HTMLParser):
     def __init__(self):
         super().__init__()

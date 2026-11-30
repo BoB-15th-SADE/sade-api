@@ -64,6 +64,20 @@ def test_codeowners_refreshes_automatic_owners_but_preserves_manual_changes(clea
     assert clean.execute("SELECT owners,source,version FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone() == (
         ["@team/new"], "codeowners", 2)
 
+    def last_editor(result):
+        code = next(api["sade.code"] for api in result["sade.apis"] if api.get("sade.code"))
+        code["owner_candidates"] = []
+        code["last_change"] = {"author_login": "bob", "commit": "b" * 40, "at": "2024-11-10T00:00:00Z"}
+
+    publish(clean, "owners-fallback", edit=last_editor)
+    assert clean.execute("SELECT owners,source,version FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone() == (
+        ["@bob"], "last_editor", 3)
+    publish(clean, "owners-fallback-same", edit=last_editor)
+    assert clean.execute("SELECT version FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone()[0] == 3
+    publish(clean, "owners-codeowners-again", edit=candidate("@team/new"))
+    assert clean.execute("SELECT owners,source FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone() == (
+        ["@team/new"], "codeowners")
+
     clean.execute("UPDATE ops.api_owners SET owners=ARRAY['@person'],source='manual',version=version+1 WHERE api_key=%s", (key,))
     publish(clean, "owners-3", edit=candidate("@team/changed-again"))
     assert clean.execute("SELECT owners,source FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone() == (
@@ -72,7 +86,7 @@ def test_codeowners_refreshes_automatic_owners_but_preserves_manual_changes(clea
     clean.execute("UPDATE ops.api_owners SET source='codeowners' WHERE api_key=%s", (key,))
     publish(clean, "owners-4", edit=candidate(None))
     assert clean.execute("SELECT owners,source FROM ops.api_owners WHERE api_key=%s", (key,)).fetchone() == (
-        [], "codeowners")
+        [], "none")
 
 
 @pytest.mark.parametrize("damage", ["rule", "settings", "window", "evidence_ref", "raw_field", "contradiction", "grade", "provisional_type"])
@@ -93,7 +107,7 @@ def test_invalid_new_publication_keeps_previous_latest_and_writes_no_partial_res
         elif damage == "contradiction":
             priority["signals"].update(S=False, U=True)
         elif damage == "grade":
-            priority["grade"] = "P4"
+            priority["grade"] = "P2" if priority["grade"] == "P1" else "P1"
         else:
             priority["provisional"] = 1
     with pytest.raises(ValueError):

@@ -200,6 +200,14 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
             <span className="ml-2 text-muted-foreground" title={build.build_sha256}>{build.build_sha256.slice(0, 12)}</span>
           </summary>
           <p className="mb-2 mt-2 text-muted-foreground">{t('Registered library routes')} {build.registered_count ?? t('Not collected')}, {t('Library route candidates')} {build.candidate_count ?? t('Not collected')}</p>
+          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 break-all">
+            <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'Artifact matches' : build.ci_build_match === 'different' ? 'Artifact differs' : 'Artifact unverified')}</dd>
+            {build.image_digest && <><dt>{t('Image digest')}</dt><dd className="font-mono">{build.image_digest}</dd></>}
+            {build.config_revision && <><dt>{t('Configuration revision')}</dt><dd>{build.config_revision}</dd></>}
+            {build.observed_at && <><dt>{t('Observed at')}</dt><dd><Time value={build.observed_at} why="Not available" /></dd></>}
+            {build.registered_api_count != null && <><dt>{t('Registered app APIs')}</dt><dd>{build.registered_api_count}</dd></>}
+            {build.gateway_route_count != null && <><dt>{t('Observed gateway routes')}</dt><dd>{build.gateway_route_count}</dd></>}
+          </dl>}
           {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">{t('Build revision needs verification against this scan.')}</p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
@@ -250,15 +258,26 @@ export function SourceCodePage() {
     {scans.error && <ErrorState error={scans.error} what="scans" flush />}
     </TabsContent><TabsContent value="inventories" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : !items.length ? <Empty title="No code inventory yet" text="Connect GitHub in the Repositories tab and scan repositories." /> : <>
       <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{selectedInventories.length} {t('selected')}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
-      <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Unresolved handlers','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
+      <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Changed APIs','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
         const { owner, repo } = splitRepo(i.repo.name), isSelected = selectedInventoryIds.includes(i.id);
+        const addedHref = i.added_apis && i.mapped_run_id && i.previous_scan_id && i.previous_mapped_run_id
+          ? `/inventory?run_id=${encodeURIComponent(i.mapped_run_id)}&scan_id=${encodeURIComponent(i.scan_id)}&added_since_run_id=${encodeURIComponent(i.previous_mapped_run_id)}&added_since_scan_id=${encodeURIComponent(i.previous_scan_id)}`
+          : null;
         return <motion.tr key={i.id} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}>
           <TableCell><input type="checkbox" aria-label={`${t('Select code inventory')} ${i.repo.name} ${i.scan_id}`} checked={isSelected} onChange={event => setSelectedInventoryIds(current => event.target.checked ? [...current, i.id] : current.filter(id => id !== i.id))} /></TableCell>
           <TableCell className="text-muted-foreground"><span className="block truncate" title={owner ?? undefined}>{owner ?? '—'}</span></TableCell>
           <TableCell className="font-medium">{typeof i.repo.url === 'string' ? <a href={i.repo.url} target="_blank" rel="noreferrer" className="block truncate hover:underline" title={i.repo.name}>{repo}</a> : <span className="block truncate" title={i.repo.name}>{repo}</span>}</TableCell>
           <TableCell className="text-center"><Hint hint={i.services.length ? i.services.join(', ') : t('No services')}><span className="inline-block tabular-nums underline decoration-input decoration-dotted underline-offset-[3px]">{i.services.length}</span></Hint></TableCell>
           <TableCell className="text-center tabular-nums">{i.operation_count}</TableCell>
-          <TableCell className="text-center tabular-nums">{i.unbound_handlers ? <Tag tone="amber" hint={t('Endpoints whose handler code could not be identified.')}>{i.unbound_handlers}</Tag> : <span className="text-faint">0</span>}</TableCell>
+          <TableCell className="text-center tabular-nums">{i.added_apis === null || i.removed_apis === null
+            ? <Hint hint={t('No prior matching scan or the scan failed.')}><span className="text-faint">—</span></Hint>
+            : <Hint hint={t('APIs found only in this scan (+) or the previous matching scan (−). Partial scans may miss APIs.')}>
+                <span className="inline-flex items-center gap-1 font-medium">{addedHref
+                  ? <Link to={addedHref} aria-label={t('Show {count} added APIs', { count: i.added_apis })} className="text-ok underline underline-offset-2 hover:opacity-75">+{i.added_apis}</Link>
+                  : <span className={i.added_apis ? 'text-ok' : 'text-faint'}>+{i.added_apis}</span>}
+                  <span className="text-faint"> / </span><span className={i.removed_apis ? 'text-danger' : 'text-faint'}>−{i.removed_apis}</span></span>
+              </Hint>}
+          </TableCell>
           <TableCell className="text-center"><Tag tone={STATUS_TONE[i.status] ?? 'neutral'}>{t(i.status)}</Tag></TableCell>
           <TableCell className="text-center"><Time value={i.created_at} why="Not available" /></TableCell>
           <TableCell className="text-center">{i.mapped_run_id ? <Button variant="ghost" size="sm" asChild><Link to={`/inventory?run_id=${encodeURIComponent(i.mapped_run_id)}&scan_id=${encodeURIComponent(i.scan_id)}`}>{t('View details')}</Link></Button> : <span className="text-xs text-muted-foreground">{t('No mapped result')}</span>}</TableCell>

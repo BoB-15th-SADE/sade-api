@@ -113,9 +113,14 @@ export const EXTERNALS = ['public', 'none', 'unknown'] as const;
 export const EXPOSURES = ['public', 'partner', 'internal', 'unknown'] as const satisfies readonly Exposure[];
 export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service'] as const;
 export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'access_scope', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
-export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4'] as const satisfies readonly PriorityGrade[];
+export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4', 'P5'] as const satisfies readonly PriorityGrade[];
+export const MATRIX_PRIORITY_VERSION = 'api-priority-v4';
+export const LADDER_PRIORITY_VERSION = 'api-priority-v5';
+export function gradesInRun(version: string | null | undefined): readonly PriorityGrade[] {
+  return version === LADDER_PRIORITY_VERSION ? PRIORITY_GRADES : PRIORITY_GRADES.slice(0, 4);
+}
 export const PRIORITY_STATUSES = ['evaluated', 'provisional', 'unassessed'] as const satisfies readonly PriorityStatus[];
-export const FLOW_NODE_TYPES = ['clients', 'service', 'database', 'external'] as const;
+export const FLOW_NODE_TYPES = ['clients', 'host', 'service', 'database', 'external'] as const;
 // What an inventory row is (GET /apis?kind=). Only `api` rows are listed and counted unless asked: the others are
 // kept for Flow and API details. gateway_probe: the gateway answered it itself and no code or spec declares it;
 // external_target: a call our services made to a host outside them.
@@ -153,6 +158,8 @@ export interface ApiListQuery {
   priority_grade?: PriorityGrade[];
   priority_status?: PriorityStatus[];
   scan_id?: string;
+  added_since_run_id?: string;
+  added_since_scan_id?: string;
   service?: string[];
   method?: string[];
   status?: ApiStatus[];

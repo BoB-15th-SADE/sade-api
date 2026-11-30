@@ -113,9 +113,11 @@ class _ClassFile:
             self.reader.skip(6)
             self._attributes(read_annotations=False)
         self.methods = []
+        self.member_signatures = set()
         for _ in range(self.reader.number(2)):
             access, name, descriptor = (self.reader.number(2) for _ in range(3))
             annotations = self._attributes()
+            self.member_signatures.add((self.utf8(name), self.utf8(descriptor)))
             if annotations:
                 self.methods.append((access, self.utf8(name), self.utf8(descriptor), annotations))
         self.annotations = self._attributes()
