@@ -18,11 +18,11 @@ class ProviderError(Exception):
 ERRORS = {
     'missing_credentials': '모델 연결 정보가 없습니다. 설정에서 키를 등록해 주세요.',
     'free_only': '무료 전용 모드입니다. Gemini 무료 모델이나 내부망에 있는 로컬 모델만 실행할 수 있습니다.',
-    'quota_exceeded': '무료 이용 한도에 도달했습니다. 잠시 후 다시 실행해 주세요. 유료 모델로 전환하지 않았습니다.',
+    'quota_exceeded': '모델 사용 한도를 넘었습니다. 잠시 후 다시 실행해 주세요.',
     'authentication_failed': '모델 키나 접근 권한을 확인해 주세요.',
     'provider_unavailable': '모델 서버에 연결하지 못했습니다. 잠시 후 연결을 확인해 주세요.',
     'invalid_request': '모델이 요청 형식이나 모델 ID를 지원하지 않습니다. 연결 설정을 확인해 주세요.',
-    'provider_busy': '무료 모델 서버에 요청이 몰려 점검하지 못했습니다. 잠시 후 다시 실행해 주세요. 유료 모델로 전환하지 않았습니다.',
+    'provider_busy': '모델 서버에 요청이 몰렸습니다. 잠시 후 다시 실행해 주세요.',
     'invalid_output': '모델 응답의 형식이나 근거를 검증하지 못했습니다. 결과로 저장하지 않았습니다.',
     'interrupted': '서버가 다시 시작되어 점검이 중단됐습니다. 다시 실행해 주세요.',
 }

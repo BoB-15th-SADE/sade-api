@@ -107,6 +107,7 @@ export function StatusBadge({ status }: { status: ApiStatus }) {
 
 // ---------- sources ----------
 export const SOURCE_LABEL: Record<SourceName, string> = { code: 'Code', spec: 'Spec', log: 'Log' };
+export const SOURCE_DOT: Record<SourceName, string> = { code: '#9cc8f0', spec: '#bfb2f0', log: '#f5a58c' };
 
 const outlineTag = 'h-[22px] rounded-sm border px-1.5 text-xs font-normal';
 

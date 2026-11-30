@@ -302,9 +302,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
           <img src="/logo-white.svg" alt="" width={22} height={28} className="h-7 w-[22px] object-contain invert dark:invert-0" />
           <div className="min-w-0 flex-1">
             <h2 className="m-0 text-base font-semibold">{t('SADE AI')}</h2>
-            <p className="m-0 truncate text-xs text-muted-foreground">
-              {checkId ? t('About check {n}', { n: shortNumber(checkId) }) : t('Ask about your current API analysis.')}
-            </p>
+            {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: shortNumber(checkId) })}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}

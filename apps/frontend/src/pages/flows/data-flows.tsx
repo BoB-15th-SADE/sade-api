@@ -8,7 +8,7 @@ import { Method } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { placeOf, TableTag } from './api-flow';
+import { fileLine, placeOf, TableTag, tablesOf } from './api-flow';
 
 export const DATA_TYPE_NAME: Record<string, string> = {
   name: 'Name', email: 'Email', phone: 'Phone number', address: 'Address', rrn: 'Resident registration number',
@@ -48,11 +48,13 @@ export function DataPicker({ types, value, disabled, onChange }: {
 
 interface Api { method: string; path: string; part: string | null; file: string | null; line: number | null }
 interface Goes { icon: IconName; text: string; note?: string }
-// One line: a field in one direction, every API carrying it, and where it goes.
-interface Line { key: string; field: string; direction: 'request' | 'response'; apis: Api[]; goes: Goes[]; tables: DataFlowTable[] }
+interface Stored { target: string; file: string | null; line: number | null }
+// One line: a field in one direction, every API carrying it, and where it goes: tables code stores it in, outside
+// calls and logs, and the tables those APIs touch.
+interface Line { key: string; field: string; direction: 'request' | 'response'; apis: Api[]; goes: Goes[]; stored: Stored[]; tables: DataFlowTable[] }
 
+const SHOWN_TAGS = 6;
 const apiKey = (method: string | null, path: string | null) => `${method ?? ''} ${(path ?? '').replace(/\{[^}]*\}/g, '{}')}`;
-const fileLine = (file: string | null, line: number | null) => (file ? `${file.split('/').pop()}${line ? `:${line}` : ''}` : undefined);
 const last = (field: string | null) => (field ?? '').split('.').pop()!.replace('[]', '');
 
 function linesOf(type: DataFlowType): Line[] {
@@ -61,7 +63,7 @@ function linesOf(type: DataFlowType): Line[] {
     if (row.kind !== 'collect' && row.kind !== 'respond') continue;
     const direction = row.kind === 'collect' ? 'request' : 'response';
     const key = `${direction}|${row.field}`;
-    const line = lines.get(key) ?? { key, field: row.field ?? '', direction, apis: [], goes: [], tables: [] };
+    const line = lines.get(key) ?? { key, field: row.field ?? '', direction, apis: [], goes: [], stored: [], tables: [] };
     line.apis.push({ method: row.method ?? '', path: row.path ?? '', part: row.part, file: row.file, line: row.line });
     for (const t of row.tables) {
       const known = line.tables.find(x => x.name === t.name);
@@ -72,26 +74,44 @@ function linesOf(type: DataFlowType): Line[] {
   }
   // Where code takes the value: rows of the same API whose traced field is this field.
   for (const row of type.rows) {
-    const goes: Goes | null = row.kind === 'store' ? { icon: 'database', text: row.target ?? '', note: fileLine(row.file, row.line) }
-      : row.kind === 'external' ? { icon: 'globe', text: row.target ?? '', note: fileLine(row.file, row.line) }
-        : row.kind === 'log' ? { icon: 'flag', text: fileLine(row.file, row.line) ?? row.target ?? '' }
-          : row.kind === 'transfer' && row.direction === 'request' ? { icon: 'graph', text: row.target ?? '' } : null;
-    if (!goes) continue;
+    const goes: Goes | null = row.kind === 'external' ? { icon: 'globe', text: row.target ?? '', note: fileLine(row.file, row.line) ?? undefined }
+      : row.kind === 'log' ? { icon: 'flag', text: fileLine(row.file, row.line) ?? row.target ?? '' }
+        : row.kind === 'transfer' && row.direction === 'request' ? { icon: 'graph', text: row.target ?? '' } : null;
+    if (!goes && row.kind !== 'store') continue;
     const at = apiKey(row.method, row.path);
     for (const line of lines.values()) {
       if (line.direction !== 'request' || !line.apis.some(a => apiKey(a.method, a.path) === at)) continue;
       if (row.field && last(row.field) !== last(line.field)) continue;
-      if (!line.goes.some(g => g.text === goes.text)) line.goes.push(goes);
+      if (goes && !line.goes.some(g => g.text === goes.text)) line.goes.push(goes);
+      if (!goes) for (const target of (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean)) line.stored.push({ target, file: row.file, line: row.line });
     }
   }
   return [...lines.values()].sort((a, b) => (a.direction === b.direction ? 0 : a.direction === 'request' ? -1 : 1)
-    || b.goes.length - a.goes.length || b.apis.length - a.apis.length || a.field.localeCompare(b.field));
+    || b.goes.length + b.stored.length - a.goes.length - a.stored.length || b.apis.length - a.apis.length || a.field.localeCompare(b.field));
 }
 
 function Tag({ icon, children }: { icon?: IconName; children: ReactNode }) {
   return (
     <span className="inline-flex h-6 items-center gap-1 rounded-full border border-line bg-sunk px-2 text-[12px] text-muted-foreground">
       {icon && <Icon name={icon} className="size-3.5" />}{children}
+    </span>
+  );
+}
+
+// Where a line goes: tables code stores it in first, then outside calls and logs, then the other tables the APIs touch.
+function GoesTo({ line }: { line: Line }) {
+  const [all, setAll] = useState(false);
+  const tables = tablesOf(line.tables, line.stored);
+  const tags = [
+    ...tables.filter(x => x.at !== null).map(x => <TableTag key={'t:' + x.table.name} table={x.table} at={x.at} />),
+    ...line.goes.map(g => <span key={'g:' + g.text} title={g.note}><Tag icon={g.icon}><span className="text-foreground">{g.text}</span></Tag></span>),
+    ...tables.filter(x => x.at === null).map(x => <TableTag key={'t:' + x.table.name} table={x.table} />),
+  ];
+  const hidden = all ? 0 : Math.max(0, tags.length - SHOWN_TAGS);
+  return (
+    <span className="flex flex-wrap gap-1">
+      {hidden ? tags.slice(0, SHOWN_TAGS) : tags}
+      {hidden > 0 && <button type="button" onClick={() => setAll(true)} className="h-6 rounded-full border border-line px-2 text-[12px] text-muted-foreground hover:text-foreground">+{hidden}</button>}
     </span>
   );
 }
@@ -137,12 +157,7 @@ export function DataTable({ type }: { type: DataFlowType }) {
                       </span>
                       <span className="mt-1 flex"><Tag icon={line.direction === 'request' ? 'enter' : 'back'}>{placeOf(line.direction, first.part)}</Tag></span>
                     </td>
-                    <td className="px-2 py-2.5">
-                      <span className="flex flex-wrap gap-1">
-                        {line.goes.map(g => <span key={g.text} title={g.note}><Tag icon={g.icon}><span className="text-foreground">{g.text}</span></Tag></span>)}
-                        {line.tables.map(tb => <TableTag key={tb.name} table={tb} />)}
-                      </span>
-                    </td>
+                    <td className="px-2 py-2.5"><GoesTo line={line} /></td>
                   </tr>
                   {isOpen && line.apis.map((a, i) => (
                     <tr key={i} className="border-b border-line bg-sunk/40 text-[13px]">

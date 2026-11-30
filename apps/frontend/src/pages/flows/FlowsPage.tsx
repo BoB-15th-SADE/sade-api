@@ -24,7 +24,7 @@ const API_PANEL_WIDTH: WidthLimits = { min: 280, max: 560, initial: 320, step: 2
 import { RunGate } from '../../components/RunGate';
 import { Section } from '../../components/section';
 import { Empty, ErrorState, Loading } from '../../components/states';
-import { Hint, Method, SOURCE_LABEL, Tag } from '../../components/values';
+import { Hint, Method, SOURCE_DOT, SOURCE_LABEL, Tag } from '../../components/values';
 import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
 import { SourceBadges } from '../inventory/look';
 import { useT } from '../../i18n/i18n';
@@ -46,7 +46,6 @@ import { DataPicker, DataTable, dataLights, dataTypeName } from './data-flows';
 import { ApiFlow } from './api-flow';
 
 const DIRECTION_LABEL = { upstream: 'Upstream', downstream: 'Downstream', both: 'Both Ways' } as const;
-const SOURCE_DOT: Record<SourceName, string> = { code: '#9cc8f0', spec: '#bfb2f0', log: '#f5a58c' };
 
 interface GraphData {
   nodes: FlowNode[];
@@ -450,7 +449,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       ) : (
         <div
           className={cn(
-            'grid min-h-[440px]', apiMode && !panel ? 'h-[52dvh]' : 'h-[calc(100dvh-236px)]',
+            'grid min-h-[440px]', apiMode && !panel ? 'h-[52dvh]' : dataType && !trace && !explore ? 'h-[calc(100dvh-292px)]' : 'h-[calc(100dvh-236px)]',
             panel && onService ? 'grid-cols-[minmax(0,1fr)_min(var(--panel-w),62%)] max-[1000px]:grid-cols-1' : 'grid-cols-1',
           )}
           style={{ '--panel-w': `${panelWidth}px` } as CSSProperties}
