@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import psycopg
 
-from sade_common import db, jobs
+from sade_common import db, deployment_sources, jobs
 from sade_common import mapping_jobs
 from sade_code_worker.analysis.sensitive.worker import run_sensitive_classify
 from sade_code_worker.credential_provider import get_credential
@@ -86,8 +86,24 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         _set_stage(heartbeat_conn, job_id, token, stage, "parse", 55)
         reported = 55
         if isinstance(reader, GitHubSourceReader):
-            # build and compiler evidence the repository's CI uploaded for this commit (artifact sade-code-evidence)
-            snapshot = add_build_artifact(reader, snapshot)
+            link = deployment_sources.lookup(conn, payload["source_id"], payload["repo"])
+            if link is None:
+                snapshot = add_build_artifact(reader, snapshot)
+            else:
+                deployment_reader = None
+                try:
+                    try:
+                        deployment_base, deployment_token = get_credential(conn, link[0])
+                    except ValueError:
+                        # The connection may have been removed after the link was read.
+                        pass
+                    else:
+                        deployment_reader = GitHubSourceReader(deployment_base, deployment_token)
+                    snapshot = add_build_artifact(reader, snapshot, deployment_repo=link[1],
+                                                  deployment_reader=deployment_reader)
+                finally:
+                    if deployment_reader is not None:
+                        deployment_reader.close()
         # the team's saved Data Types rules decide which fields privacy flows follow (built-in rules when unreadable)
         saved_rules, _ = read_saved_rules(conn)
         artifacts = scan_snapshot(snapshot, payload["scan_id"], sensitive_rules=saved_rules, build=payload.get("build"),

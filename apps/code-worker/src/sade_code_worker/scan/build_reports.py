@@ -1,9 +1,10 @@
-"""Read optional build evidence committed within the selected scan scope."""
+"""Read build reports for the selected scan and link deployments to CI evidence."""
 
 import hashlib
 import json
 import re
 from collections import defaultdict
+from datetime import datetime
 from pathlib import PurePosixPath
 
 from sade_common.paths import make_path_key
@@ -26,9 +27,13 @@ REVISION = re.compile(r"(?:[a-f0-9]{40}|[a-f0-9]{64})")
 DEPLOY_PATH = re.compile(r"\.sade-ci/deploy-([0-9]+)/")
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}")
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+GITHUB_REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
 COORDINATES = {"group", "artifact", "version"}
 REPORT_FIELDS = {"schema_version", "service", "build", "dependencies", "library_routes"}
 CAPTURE_LABELS = {"profile", "deployment_version", "environment"}
+DEPLOYMENT_METADATA = {"image_digest", "config_revision", "observed_at"}
+IMAGE_DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", re.ASCII)
 
 
 def _matches(value, pattern: re.Pattern) -> bool:
@@ -50,6 +55,84 @@ def _configurations(value: object) -> bool:
             and all(isinstance(name, str) and is_library_handler(f"{name}#config") for name in value))
 
 
+def _observation_time(value: object) -> bool:
+    if not _matches(value, TIMESTAMP):
+        return False
+    try:
+        return datetime.fromisoformat(value).utcoffset() is not None
+    except ValueError:
+        return False
+
+
+def _gateway_route(route: object) -> bool:
+    return (isinstance(route, dict) and route.keys() == {"host", "method", "path"}
+            and valid_target({"host": route["host"]}) and isinstance(route["method"], str)
+            and route["method"] in LIBRARY_HTTP_METHODS and is_library_route_path(route["path"]))
+
+
+def _registered_route(route: object) -> bool:
+    return (isinstance(route, dict) and route.keys() == {"method", "path"}
+            and isinstance(route["method"], str) and route["method"] in LIBRARY_HTTP_METHODS
+            and is_library_route_path(route["path"]))
+
+
+def _capture_valid(capture: object, *, spring: bool) -> bool:
+    extra = {"mappings_sha256", "database_connections"} if spring else set()
+    return (isinstance(capture, dict)
+            and capture.keys() <= CAPTURE_LABELS | DEPLOYMENT_METADATA | {"context_path", "target"} | extra
+            and ("database_connections" not in capture or ("environment" in capture
+                 and valid_database_connections(capture["database_connections"])))
+            and ("target" not in capture or ("environment" in capture and valid_target(capture["target"])))
+            and all(_matches(capture[key], CAPTURE_LABEL) for key in capture.keys() & CAPTURE_LABELS)
+            and (("environment" in capture) == ("deployment_version" in capture))
+            and (not (DEPLOYMENT_METADATA & capture.keys()) or "environment" in capture)
+            and ("image_digest" not in capture or _matches(capture["image_digest"], IMAGE_DIGEST))
+            and ("config_revision" not in capture or _matches(capture["config_revision"], LABEL))
+            and ("observed_at" not in capture or _observation_time(capture["observed_at"]))
+            and ("mappings_sha256" not in capture or _matches(capture["mappings_sha256"], SHA256))
+            and ("context_path" not in capture or (is_library_route_path(capture["context_path"])
+                 and "{" not in capture["context_path"])))
+
+
+def _runtime_routes(report: dict, capture: dict, *, spring: bool) -> None:
+    if "registered_routes" in report:
+        registered = report["registered_routes"]
+        required = "mappings_sha256" if spring else "observed_at"
+        if (required not in capture or not isinstance(registered, list) or len(registered) > MAX_LIBRARY_ROUTES
+                or not all(_registered_route(route) for route in registered)):
+            raise ValueError("Invalid registered route list.")
+    if "gateway_routes" in report:
+        gateway = report["gateway_routes"]
+        if ("observed_at" not in capture or not isinstance(gateway, list) or len(gateway) > MAX_LIBRARY_ROUTES
+                or not all(_gateway_route(route) for route in gateway)):
+            raise ValueError("Invalid gateway observations.")
+
+
+def _generic_report(report: dict) -> dict:
+    required = {"schema_version", "source", "service", "build"}
+    if not required <= report.keys() <= required | {"dependencies", "capture", "registered_routes", "gateway_routes"}:
+        raise ValueError("Invalid version 3 evidence fields.")
+    source, build = report["source"], report["build"]
+    if (not isinstance(source, dict) or source.keys() != {"repo", "commit"}
+            or not _matches(source["repo"], GITHUB_REPO) or not _matches(source["commit"], REVISION)
+            or not isinstance(build, dict) or build.keys() != {"sha256", "build_id"}
+            or not _matches(build["sha256"], SHA256) or not _matches(build["build_id"], LABEL)):
+        raise ValueError("Invalid generic source or build identity.")
+    dependencies = report.get("dependencies", [])
+    if (not isinstance(dependencies, list) or len(dependencies) > MAX_DEPENDENCIES
+            or not all(isinstance(dep, dict) and {"name"} <= dep.keys() <= {"name", "version", "sha256"}
+                       and isinstance(dep["name"], str) and 0 < len(dep["name"]) <= 256 and dep["name"].isprintable()
+                       and ("version" not in dep or isinstance(dep["version"], str)
+                            and 0 < len(dep["version"]) <= 200 and dep["version"].isprintable())
+                       and ("sha256" not in dep or _matches(dep["sha256"], SHA256)) for dep in dependencies)):
+        raise ValueError("Invalid generic dependencies.")
+    capture = report.get("capture", {})
+    if not _capture_valid(capture, spring=False):
+        raise ValueError("Invalid deployment capture metadata.")
+    _runtime_routes(report, capture, spring=False)
+    return {**report, "build": {**build, "revision": source["commit"]}, "dependencies": dependencies, "library_routes": []}
+
+
 def _route(route, archives: set[str], *, candidate: bool = False) -> bool:
     keys = {"method", "path", "handler", "archive"}
     optional = {"auto_configurations"} if candidate else set()
@@ -64,27 +147,22 @@ def _parse(text: str) -> dict:
     if len(text.encode("utf-8")) > MAX_REPORT_BYTES:
         raise ValueError("Report exceeds the size limit.")
     report = json.loads(text)
-    if (not isinstance(report, dict) or not REPORT_FIELDS <= report.keys()
-            or type(report["schema_version"]) is not int or report["schema_version"] not in {1, 2}
-            or not _matches(report["service"], SERVICE)):
+    if (not isinstance(report, dict) or type(report.get("schema_version")) is not int
+            or not _matches(report.get("service"), SERVICE)):
         raise ValueError("Expected a supported build evidence report.")
     version = report["schema_version"]
+    if version == 3:
+        return _generic_report(report)
+    if version not in {1, 2} or not REPORT_FIELDS <= report.keys():
+        raise ValueError("Expected a supported build evidence report.")
     if version == 1 and report.keys() != REPORT_FIELDS:
         raise ValueError("Invalid version 1 build evidence.")
     if version == 2:
         required = REPORT_FIELDS | {"capture", "library_candidates", "bytecode_complete"}
-        if not required <= report.keys() <= required | {"registered_routes"}:
+        if not required <= report.keys() <= required | {"registered_routes", "gateway_routes"}:
             raise ValueError("Invalid version 2 build evidence.")
         capture = report["capture"]
-        if (not isinstance(capture, dict) or not capture.keys() <= CAPTURE_LABELS | {"mappings_sha256", "context_path", "target", "database_connections"}
-                or ("database_connections" in capture and ("environment" not in capture
-                    or not valid_database_connections(capture["database_connections"])))
-                or ("target" in capture and ("environment" not in capture or not valid_target(capture["target"])))
-                or any(not _matches(capture[key], CAPTURE_LABEL) for key in capture.keys() & CAPTURE_LABELS)
-                or ("environment" in capture) != ("deployment_version" in capture)
-                or ("mappings_sha256" in capture and not _matches(capture["mappings_sha256"], SHA256))
-                or ("context_path" in capture and (not is_library_route_path(capture["context_path"])
-                                                   or "{" in capture["context_path"]))
+        if (not _capture_valid(capture, spring=True)
                 or (report["library_routes"] and "mappings_sha256" not in capture)
                 or type(report["bytecode_complete"]) is not bool):
             raise ValueError("Invalid build capture metadata.")
@@ -111,13 +189,7 @@ def _parse(text: str) -> dict:
         raise ValueError("Invalid library mapping list.")
     if not all(_route(route, archives) for route in routes):
         raise ValueError("Invalid library mapping or unknown runtime archive.")
-    registered = report.get("registered_routes", [])
-    if (not isinstance(registered, list) or len(registered) > MAX_LIBRARY_ROUTES
-            or ("registered_routes" in report and "mappings_sha256" not in report["capture"])
-            or not all(isinstance(route, dict) and route.keys() == {"method", "path"}
-                       and route["method"] in LIBRARY_HTTP_METHODS and is_library_route_path(route["path"])
-                       for route in registered)):
-        raise ValueError("Invalid registered route list.")
+    _runtime_routes(report, report.get("capture", {}), spring=True)
     candidates = report.get("library_candidates", [])
     if (not isinstance(candidates, list) or len(candidates) > MAX_LIBRARY_ROUTES
             or not all(_route(route, archives, candidate=True) for route in candidates)):
@@ -131,7 +203,7 @@ def _revision_match(revision: str | None, commit: str | None) -> str:
     return "match" if revision == commit.lower() else "different"
 
 
-def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[dict]:
+def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True) -> list[dict]:
     paths = sorted(path for path in snapshot.files if PurePosixPath(path).name == BUILD_EVIDENCE_FILE)
     if len(paths) > MAX_REPORTS:
         analysis.inventory_issues.append({
@@ -145,6 +217,12 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
     for path in paths[:MAX_REPORTS]:
         try:
             report = _parse(snapshot.files[path])
+            if report["schema_version"] == 3:
+                if (not path.startswith(".sade-ci/") or report["source"]["repo"].lower() != snapshot.repo.lower()
+                        or bool(DEPLOY_PATH.match(path)) != ("environment" in report.get("capture", {}))):
+                    raise ValueError("Generic evidence must describe this source and match its CI/CD artifact type.")
+            elif not include_spring:
+                continue
             if path.startswith(".sade-ci/") and (path in snapshot.blob_shas or
                     _revision_match(report["build"].get("revision"), snapshot.commit) != "match"):
                 raise ValueError("Workflow report does not match the selected revision.")
@@ -185,11 +263,37 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
         return [(path, report) for path, report in reports
                 if not DEPLOY_PATH.match(path) or newest[target(report)][1] == path]
 
-    selections = {}
+    selections, comparisons, unverified_services = {}, {}, set()
     for service, reports in by_service.items():
         by_service[service] = reports = newest_deploys(reports)
-        selections[service] = [(path, report) for path, report in reports
-                               if _revision_match(report["build"].get("revision"), snapshot.commit) == "match"]
+        ci_builds = {(report["build"]["sha256"], report["build"].get("build_id")) for path, report in reports
+                     if path.startswith(".sade-ci/") and not DEPLOY_PATH.match(path)
+                     and "environment" not in report.get("capture", {})}
+        selected = selections[service] = []
+        for path, report in reports:
+            if _revision_match(report["build"].get("revision"), snapshot.commit) != "match":
+                continue
+            # Legacy standalone mapping snapshots can still describe registration. A CI-backed
+            # capture or a report with deployment metadata must verify the actual build first.
+            if DEPLOY_PATH.match(path) and (ci_builds or report["schema_version"] == 3 or "gateway_routes" in report
+                                           or DEPLOYMENT_METADATA & report.get("capture", {}).keys()):
+                generic = report["schema_version"] == 3
+                candidates = {(digest, build_id if generic else None) for digest, build_id in ci_builds
+                              if not generic or build_id is not None}
+                identity = (report["build"]["sha256"], report["build"].get("build_id"))
+                match = "unknown"
+                if len(candidates) == 1:
+                    match = "match" if identity in candidates else "different"
+                comparisons[path] = match
+                if match != "match":
+                    unverified_services.add(service)
+                    analysis.inventory_issues.append({
+                        "code": "DEPLOYMENT_BUILD_MISMATCH" if match == "different" else "DEPLOYMENT_BUILD_UNVERIFIED",
+                        "at": "/build_evidence",
+                        "detail": f"The deployment artifact in {path} could not be matched to one CI build for {service}.",
+                    })
+                    continue
+            selected.append((path, report))
     environments = {report["capture"]["environment"] for selected in selections.values() for _, report in selected
                     if report.get("capture", {}).get("mappings_sha256") and report["capture"].get("environment")}
 
@@ -209,14 +313,19 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
         for path, report in reports:
             build = report["build"]
             match = _revision_match(build.get("revision"), snapshot.commit)
-            evidence.append({
+            item = {
                 "file": path, "service": service, "build": build,
                 "dependencies": report["dependencies"], "revision_match": match,
-                **{key: report[key] for key in ("library_candidates", "bytecode_complete", "library_routes")
+                **{key: report[key] for key in ("library_candidates", "bytecode_complete", "library_routes", "gateway_routes")
                    if key in report},
                 **({"capture": {k: v for k, v in report["capture"].items() if k != "database_connections"}}
                    if "capture" in report else {}),
-            })
+            }
+            if path in comparisons:
+                item["ci_build_match"] = comparisons[path]
+                if "registered_routes" in report:
+                    item["registered_routes"] = report["registered_routes"]
+            evidence.append(item)
             if match != "match" and report["library_routes"]:
                 analysis.inventory_issues.append({
                     "code": "BUILD_EVIDENCE_REVISION_UNVERIFIED", "at": f"/build_evidence/{len(evidence) - 1}",
@@ -225,18 +334,22 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis) -> list[d
                 })
         for _, report in selected:
             capture = report.get("capture") or {}
-            if capture.get("environment") and capture.get("mappings_sha256"):
+            if capture.get("environment") and (capture.get("mappings_sha256") or "registered_routes" in report):
                 routes = report.get("registered_routes")
                 deployments.append({
                     "service": service, "environment": capture["environment"],
                     "deployment_version": capture["deployment_version"], "build_sha256": report["build"]["sha256"],
                     "target": capture.get("target"),
+                    "observed_at": capture.get("observed_at"),
+                    "gateway_routes": {(route["host"].lower(), route["method"], make_path_key(route["path"], "declared"))
+                                       for route in report.get("gateway_routes", ())},
                     "routes": None if routes is None else {(route["method"], make_path_key(route["path"], "declared"))
                                                            for route in routes}})
-        if selected:
-            apply_library_routes(analysis, selected, environments=environments,
-                                 revision_match=_revision_match(selected[0][1]["build"].get("revision"), snapshot.commit))
+        spring_reports = [(path, report) for path, report in selected if report["schema_version"] != 3]
+        if spring_reports:
+            apply_library_routes(analysis, spring_reports, environments=environments,
+                                 revision_match=_revision_match(spring_reports[0][1]["build"].get("revision"), snapshot.commit))
     mark_unconfirmed_environments(analysis, {service for service, selected in selections.items() if selected},
                                   environments)
-    link_deployments(analysis, deployments)
+    link_deployments(analysis, deployments, unverified_services=unverified_services)
     return evidence

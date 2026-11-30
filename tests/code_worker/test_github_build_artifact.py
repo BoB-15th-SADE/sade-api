@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 from zipfile import ZipFile
 
 import httpx
@@ -92,6 +93,51 @@ def test_each_deployment_artifact_for_the_commit_is_read_in_its_own_folder():
     assert result.files == {"pom.xml": "source", ".sade-ci/deploy-12/sade-build-evidence.json": '{"env": "prod"}',
                             ".sade-ci/deploy-11/sade-build-evidence.json": '{"env": "dev"}'}
     assert not result.issues
+
+
+def test_linked_deployment_repo_uses_its_credential_and_binds_the_report_to_the_source():
+    commit, cd_commit = "a" * 40, "b" * 40
+    name = f"sade-deploy-evidence-{commit}"
+    report = {"schema_version": 3, "source": {"repo": "team/shop", "commit": commit}, "service": "shop",
+              "build": {"build_id": "42-1", "sha256": "c" * 64},
+              "capture": {"environment": "prod", "deployment_version": "v3"}}
+    payloads = {
+        1: _zip({"sade-build-evidence.json": json.dumps(report)}),
+        2: _zip({"sade-build-evidence.json": json.dumps({**report, "source": {"repo": "team/other", "commit": commit}})}),
+        3: _zip({"sade-build-evidence.json": json.dumps(report)}),
+    }
+
+    def row(identifier, head_repo):
+        data = payloads[identifier]
+        return {"id": identifier, "name": name, "expired": False, "size_in_bytes": len(data),
+                "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+                "workflow_run": {"head_sha": cd_commit, "repository_id": 4, "head_repository_id": head_repo}}
+
+    def request(req):
+        path = req.url.path
+        if req.url.host != "api.github.com":
+            assert "authorization" not in req.headers
+            return httpx.Response(200, content=payloads[int(path.rsplit('/', 1)[1])])
+        if path == "/repos/team/shop/actions/artifacts":
+            assert req.headers["authorization"] == "Bearer code-token"
+            assert req.url.params["name"] == "sade-code-evidence"
+            return httpx.Response(200, json={"artifacts": []})
+        assert path.startswith("/repos/operations/deploy/actions/artifacts")
+        assert req.headers["authorization"] == "Bearer deploy-token"
+        if path.endswith("/artifacts"):
+            assert req.url.params["name"] == name
+            return httpx.Response(200, json={"artifacts": [row(1, 4), row(2, 4), row(3, 5)]})
+        identifier = path.split('/')[-2]
+        assert identifier != "3"
+        return httpx.Response(302, headers={"location": f"https://actions.githubusercontent.com/{identifier}"})
+
+    snapshot = SourceSnapshot("team/shop", "https://github.com/team/shop", commit, None, {})
+    with httpx.Client(transport=httpx.MockTransport(request)) as client:
+        source = GitHubSourceReader("https://api.github.com", "code-token", client=client)
+        deployment = GitHubSourceReader("https://api.github.com", "deploy-token", client=client)
+        result = add_build_artifact(source, snapshot, deployment_repo="operations/deploy", deployment_reader=deployment)
+    assert result.files == {".sade-ci/deploy-1/external/sade-build-evidence.json": json.dumps(report)}
+    assert [issue["code"] for issue in result.issues] == ["DEPLOY_ARTIFACT_UNAVAILABLE"]
 
 
 def _deploy_run(archives, *, scan_root=None, pages=1, extra_rows=0):

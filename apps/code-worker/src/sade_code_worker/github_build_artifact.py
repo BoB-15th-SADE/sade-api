@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import re
 from dataclasses import replace
 from pathlib import PurePosixPath
@@ -31,9 +32,10 @@ _PATH = re.compile(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 _STORAGE = re.compile(r"(?:[a-z0-9-]+\.)*actions\.githubusercontent\.com|"
                       r"productionresultssa[0-9]+\.blob\.core\.windows\.net|objects\.githubusercontent\.com")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-def _candidate(row: object, commit: str, name: str = ARTIFACT_NAME) -> bool:
+def _candidate(row: object, commit: str | None, name: str = ARTIFACT_NAME) -> bool:
     if not isinstance(row, dict) or row.get("name") != name or row.get("expired") is not False:
         return False
     size, identifier, digest = (row.get(key) for key in ("size_in_bytes", "id", "digest"))
@@ -41,7 +43,8 @@ def _candidate(row: object, commit: str, name: str = ARTIFACT_NAME) -> bool:
     return (type(size) is int and 0 < size <= MAX_ARTIFACT_BYTES
             and type(identifier) is int and identifier > 0
             and isinstance(digest, str) and _DIGEST.fullmatch(digest) is not None
-            and isinstance(run, dict) and run.get("head_sha") == commit
+            and isinstance(run, dict) and isinstance(run.get("head_sha"), str) and _COMMIT.fullmatch(run["head_sha"])
+            and (commit is None or run["head_sha"] == commit)
             and type(run.get("repository_id")) is int and run["repository_id"] == run.get("head_repository_id"))
 
 
@@ -81,7 +84,7 @@ def _read_zip(payload: bytes, scan_root: str | None, prefix: str = ".sade-ci/",
     return files
 
 
-def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str, name: str, limit: int) -> list[dict]:
+def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | None, name: str, limit: int) -> list[dict]:
     """The newest matching artifacts first."""
     found = []
     for page in range(1, MAX_INDEX_PAGES + 1):
@@ -124,23 +127,39 @@ def _download(reader: "GitHubSourceReader", prefix: str, item: dict) -> bytes:
 _READ_ERRORS = (httpx.HTTPError, ValueError, AttributeError, TypeError, BadZipFile, RuntimeError)
 
 
-def _read(reader, prefix, snapshot, name, limit, place) -> tuple[dict[str, str], bool]:
+def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
+    try:
+        report = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    if not isinstance(report, dict) or type(report.get("schema_version")) is not int or report["schema_version"] != 3:
+        return False
+    source = report.get("source")
+    return (isinstance(source, dict) and isinstance(source.get("repo"), str)
+            and source["repo"].lower() == snapshot.repo.lower() and source.get("commit") == snapshot.commit)
+
+
+def _read(reader, prefix, snapshot, name, limit, place, *, external=False) -> tuple[dict[str, str], bool]:
     """-> (files, failed). Missing access or no artifact is not a failure; one unreadable artifact drops only itself."""
     try:
-        items = _find_artifacts(reader, prefix, snapshot.commit, name, limit)
+        items = _find_artifacts(reader, prefix, None if external else snapshot.commit, name, limit)
     except httpx.HTTPStatusError as exc:
-        return {}, exc.response.status_code not in {401, 403, 404}
+        return {}, external or exc.response.status_code not in {401, 403, 404}
     except _READ_ERRORS:
         return {}, True
     files, failed = {}, False
     for item in items:
         try:
             read = _read_zip(_download(reader, prefix, item), snapshot.scan_root, *place(item))
+            if external:
+                bound = {path: report for path, report in read.items() if _matches_external_source(report, snapshot)}
+                failed = failed or len(bound) != len(read)
+                read = bound
             # A committed file cannot impersonate a workflow artifact's virtual path.
             if snapshot.files.keys() & read.keys() or files.keys() & read.keys():
                 raise ValueError("Code evidence artifact overlaps another path")
         except httpx.HTTPStatusError as exc:
-            failed = failed or exc.response.status_code not in {401, 403, 404}
+            failed = failed or external or exc.response.status_code not in {401, 403, 404}
             continue
         except _READ_ERRORS:
             failed = True
@@ -149,13 +168,22 @@ def _read(reader, prefix, snapshot, name, limit, place) -> tuple[dict[str, str],
     return files, failed
 
 
-def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot) -> SourceSnapshot:
+def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *, deployment_repo: str | None = None,
+                       deployment_reader: "GitHubSourceReader | None" = None) -> SourceSnapshot:
     if not reader.token or reader.base != "https://api.github.com":
         return snapshot
     prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
     build, build_failed = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",))
-    deploy, deploy_failed = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, MAX_DEPLOY_ARTIFACTS,
-                                  lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}))
+    if deployment_repo is None:
+        deploy, deploy_failed = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, MAX_DEPLOY_ARTIFACTS,
+                                      lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}))
+    elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
+        deploy, deploy_failed = {}, True
+    else:
+        deployment_prefix = deployment_reader._repo_path(deployment_repo) + "/actions/artifacts"
+        deploy, deploy_failed = _read(deployment_reader, deployment_prefix, snapshot,
+            f"{DEPLOY_ARTIFACT_NAME}-{snapshot.commit}", MAX_DEPLOY_ARTIFACTS,
+            lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), external=True)
     issues = []
     if build_failed:
         issues.append({"code": "BUILD_ARTIFACT_UNAVAILABLE", "at": "/repo",
