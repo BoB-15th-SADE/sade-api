@@ -1,5 +1,5 @@
 import { priorityWords } from './priority-words';
-import type { ApiPriority, PriorityStatus } from '../api/types';
+import { MATRIX_PRIORITY_VERSION, type ApiPriority, type PriorityStatus } from '../api/types';
 import { useT } from '../i18n/i18n';
 import { Badge } from './ui/badge';
 
@@ -45,8 +45,10 @@ export function matrixLabel(priority: ApiPriority, t: ReturnType<typeof useT>) {
 
 export function priorityReason(priority: ApiPriority, code: ApiPriority['matched_rules'][number], t: ReturnType<typeof useT>) {
   if (code === 'V4_MATRIX') return matrixLabel(priority, t);
-  const reason = t(PRIORITY_REASON[code]);
-  if (priority.rule_version === 'api-priority-v4' && (code.startsWith('P2_') || code.startsWith('P3_'))) {
+  const text = PRIORITY_REASON[code];
+  if (typeof text !== 'string') return code;
+  const reason = t(text);
+  if (priority.rule_version === MATRIX_PRIORITY_VERSION && (code.startsWith('P2_') || code.startsWith('P3_'))) {
     return t('{grade} floor ({reason})', { grade: code.slice(0, 2), reason });
   }
   return reason;
@@ -55,7 +57,7 @@ export function priorityReason(priority: ApiPriority, code: ApiPriority['matched
 // Put a decisive floor ahead of a lower matrix cell in compact summaries.
 export function reasonOrder(priority?: ApiPriority | null) {
   const rules = priority?.matched_rules ?? [];
-  if (priority?.rule_version !== 'api-priority-v4' || !priority.assessment || !priority.grade || priority.assessment.matrix_rank === priority.grade) return rules;
+  if (priority?.rule_version !== MATRIX_PRIORITY_VERSION || !priority.assessment || !priority.grade || priority.assessment.matrix_rank === priority.grade) return rules;
   return [...rules.filter(r => r.startsWith(priority.grade + '_')), ...rules.filter(r => !r.startsWith(priority.grade + '_'))];
 }
 

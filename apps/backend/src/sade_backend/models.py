@@ -569,6 +569,10 @@ class PriorityAssessmentV5(PriorityAssessment):
     sort: PrioritySortV5
 
 
+PRIORITY_V4 = "api-priority-v4"
+PRIORITY_V5 = "api-priority-v5"
+
+
 class ApiPriority(PriorityModel):
     """Stored run-pinned management priority, not a vulnerability severity or a backend calculation."""
     grade: PriorityGrade | None
@@ -597,7 +601,7 @@ class ApiPriority(PriorityModel):
             valid = self.grade is not None and not self.provisional and bool(self.matched_rules)
         if (self.signals.U is True or self.signals.O is True) and self.signals.S is not True:
             raise ValueError("inconsistent stored priority signals")
-        if self.rule_version == "api-priority-v5":
+        if self.rule_version == PRIORITY_V5:
             a = self.assessment
             if (not isinstance(a, PriorityAssessmentV5) or self.provisional or not valid
                     or self.evidence_version != "priority-evidence-v2"
@@ -606,7 +610,7 @@ class ApiPriority(PriorityModel):
                     or not set(a.evidence) <= {e.id for e in self.evidence}):
                 raise ValueError("invalid ladder priority assessment")
             return self
-        if self.rule_version == "api-priority-v4":
+        if self.rule_version == PRIORITY_V4:
             if (type(self.assessment) is not PriorityAssessment or self.grade in ("P4", "P5") or self.provisional or not valid
                     or self.evidence_version != "priority-evidence-v1"
                     or self.assessment.unknowns != self.missing_inputs

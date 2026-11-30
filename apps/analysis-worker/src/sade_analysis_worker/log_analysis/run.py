@@ -264,9 +264,10 @@ def inventory_sql(scope: str = "true", include_priority: bool = False, routes: b
         base = _base_sql(fields + f"""
             {deployment} AS deployment_label, {access_event} AS access_context,
             JSONExtractString(access_context, 'environment') AS access_label,
-            if(observer = 1 AND NOT answered AND l.`service.name` = api_service AND (
+            JSONExtractString(access_context, 'service') AS access_service,
+            if(observer = 1 AND NOT answered AND l.`service.name` != '' AND svc = api_service AND (
                 access_context = '' OR (JSONExtractString(access_context, 'role') = 'app'
-                AND JSONExtractString(access_context, 'service') = api_service AND access_label != ''
+                AND (access_service = api_service OR access_service = l.`service.name`) AND access_label != ''
                 AND (deployment_label = '' OR deployment_label = access_label))),
                 if(access_context = '', deployment_label, access_label), '') AS priority_environment,""")
         evidence = ", groupArray((priority_metadata, event_id, log_source, toString(ts), ip, priority_environment)) AS priority_events"

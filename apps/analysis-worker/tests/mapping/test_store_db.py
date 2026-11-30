@@ -145,6 +145,29 @@ def runs(conn):
     return conn.execute("SELECT run_id, status, is_latest FROM result.run ORDER BY started_at").fetchall()
 
 
+def test_stricter_code_auth_publishes_auditable_management_gap(clean):
+    from sade_analysis_worker.mapping import MappingInputs, SpecUpload
+    from .test_priority import declaration, declared_api
+    from .test_rules import inventory, spec
+
+    run_id = "run-stricter-code"
+    api = declared_api("GET", [declaration("PreAuthorize", ["isAuthenticated()"])])
+    official = spec({"/items": {"get": {"security": [], "responses": {}}}})
+    result, flow = build_results(MappingInputs(run_id, settings_version=2, code_inventory=inventory(api),
+                                               spec_uploads=[SpecUpload("shop", official)]))
+    start_run(clean, run_id, {}, 2, None, priority_rule_version=RULE_VERSION)
+    save_results(clean, run_id, result, flow)
+    payload, = clean.execute("SELECT payload FROM result.inventory WHERE run_id = %s", (run_id,)).fetchone()
+    priority = payload["sade.priority"]
+    assert priority["grade"] == "P3" and priority["matched_rules"] == ["P3_MAINTENANCE"]
+    assert priority["signals"]["D"] is True and priority["signals"]["H"] is False
+    refs = next(r["evidence_ids"] for r in priority["reasons"] if r["code"] == "P3_MAINTENANCE")
+    linked = [e for e in priority["evidence"] if e["id"] in refs]
+    assert any(e["signal"] == "D" and e["value"] is True for e in linked)
+    assert {(e["source"], e["value"]) for e in linked if e["signal"] == "anonymous_allowed"} == {
+        ("spec", True), ("code", False)}
+
+
 def count(conn, table, run_id):
     query = sql.SQL("SELECT count(*) FROM {} WHERE run_id = %s").format(sql.Identifier("result", table))
     return conn.execute(query, (run_id,)).fetchone()[0]

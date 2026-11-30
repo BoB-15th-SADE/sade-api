@@ -356,7 +356,7 @@ def test_ladder_priority_filters_and_ties_match_detail_and_exports(client, conn)
     ]
     payloads = []
     for index, (grade, count, last_event, basis, calls, deps, last_call) in enumerate(cases):
-        p = api("user-service", "GET", f"/ladder/{len(cases)-index:02d}", status="documented", sources="code")
+        p = api("user-service", "GET", f"/ladder/{len(cases)-index:02d}", status="documented", sources="code", calls=120)
         rules = {"P1":["P1_EXTERNAL_HTTP_SENSITIVE"], "P3":["P3_EXTERNAL_HTTP"] if basis == "observation"
                  else ["P3_MAINTENANCE"], "P5":["P5_CHECKS_COMPLETE"], None:[]}[grade]
         q = stored_priority(None, "unassessed")
@@ -391,6 +391,7 @@ def test_ladder_priority_filters_and_ties_match_detail_and_exports(client, conn)
         filtered = request(client, "/apis", run, priority_grade="P5")
         assert filtered["total"] == 1 and filtered["items"][0]["path_template"] == expected[-2]
         p5 = filtered["items"][0]
+        assert p5["usage"]["calls"] == 120 and p5["priority"]["assessment"]["sort"]["calls"] is None
         assert request(client, "/apis/"+p5["api_ref"], run)["priority"] == p5["priority"]
         assert request(client, "/overview/assets", run)["counts"]["by_priority"] == {
             "P1":4, "P2":0, "P3":9, "P4":0, "P5":1, "unassessed":1}
@@ -400,6 +401,7 @@ def test_ladder_priority_filters_and_ties_match_detail_and_exports(client, conn)
             if fmt == "csv":
                 records=list(csv.DictReader(io.StringIO(reply.text.lstrip("﻿"))))
                 assert [r["API"] for r in records] == expected
+                assert records[-2]["Calls"] == "120"
                 assert records[-2]["Priority"] == "P5" and records[-2]["Priority Reasons"] == "P5_CHECKS_COMPLETE"
             else:
                 with zipfile.ZipFile(io.BytesIO(reply.content)) as book:
@@ -407,6 +409,11 @@ def test_ladder_priority_filters_and_ties_match_detail_and_exports(client, conn)
                         root = ET.fromstring(book.read(f"xl/worksheets/{sheet}.xml"))
                         cells = [root.find(f".//{{*}}c[@r='B{n}']/{{*}}is/{{*}}t").text for n in range(2,len(expected)+2)]
                         assert cells == [prefix+path for path in expected]
+                        # The inventory and priority sheets show the same calls as GET /apis.
+                        header = "Calls" if sheet == "sheet1" else "Calls (not in grade)"
+                        ref = next(c.get("r") for c in root.findall(".//{*}row[@r='1']/{*}c")
+                                   if c.findtext("{*}is/{*}t") == header)
+                        assert root.findtext(f".//{{*}}c[@r='{ref[:-1]}{len(expected)}']/{{*}}v") == "120"
         empty = client.get("/api/v1/apis/export",params={"run_id":run,"format":"xlsx","q":"no-such-api"})
         with zipfile.ZipFile(io.BytesIO(empty.content)) as book:
             summary = book.read("xl/worksheets/sheet3.xml").decode()

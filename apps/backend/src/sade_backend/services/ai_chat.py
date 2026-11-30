@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 from sade_backend import db
 from sade_backend.models import ApiDetail, PRIORITY_GRADES
 from sade_backend.problems import ProblemException
-from sade_backend.services.inventory_priority import RULE_WORDS, sort_key
+from sade_backend.services.inventory_priority import reason_labels, sort_key
 from sade_backend.services import ai_assessments, ai_models as m, ai_providers, flow, framework_checks, impact, results
 
 MAX_APIS = 16
@@ -17,22 +17,6 @@ MAX_CHECKS = 16
 # What the user is looking at (API detail page or the inventory panel): its fields and call relations.
 MAX_FIELDS = 60
 MAX_STEPS = 12
-
-PRIORITY_REVIEW_REASONS = {
-    "V4_MATRIX": "데이터·변경 영향과 외부 도달성",
-    "P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE": "외부 익명 접근 및 DB 쓰기 또는 민감 응답",
-    "P1_EXTERNAL_HTTP_SENSITIVE": "외부 HTTP에서 민감정보 전송 관측",
-    "P1_URL_LONG_CREDENTIAL": "URL에서 장기 사용 자격 증명 관측",
-    "P2_SENSITIVE_EXTERNAL": "외부 접근 및 민감 필드",
-    "P2_URL_CREDENTIAL": "URL에서 자격 증명 관련 기록 관측",
-    "P2_PUBLIC_ANON_WRITE": "인증 없이 데이터를 변경할 수 있는 공개 API",
-    "P2_AUTH_CONFLICT": "인증 근거 불일치 및 민감정보 또는 외부 접근",
-    "P3_SENSITIVE": "민감 필드 분류",
-    "P3_EXTERNAL": "외부 접근 기록",
-    "P3_AUTH_CONFLICT": "인증 선언 불일치",
-    "P3_MAINTENANCE": "API 목록 및 관리 상태 확인 필요",
-    "P4_EVALUATED_NEGATIVE": "상위 우선순위 조건에 해당하지 않음",
-}
 
 SYSTEM = """You are SADE's read-only API security assistant. Answer the latest question in the requested language.
 Start with the direct answer. Use real newlines between points, up to three short bullets, and a concise
@@ -106,8 +90,7 @@ def _priority_candidate(api: ApiDetail) -> dict:
     return {
         **_api_label(api), "grade": api.priority.grade, "status": api.priority.status,
         "reasons": (api.priority.matched_rules if api.priority.assessment else [r.code for r in api.priority.reasons])[:4],
-        "review_reason": (RULE_WORDS["ko"] if api.priority.rule_version == "api-priority-v5" else PRIORITY_REVIEW_REASONS).get(next(iter(api.priority.matched_rules), ""),
-                                                     "관리 우선순위 평가 결과"),
+        "review_reason": next(iter(reason_labels(api.priority, "ko")), "관리 우선순위 평가 결과"),
         "external": api.external, "authentication": api.access.auth.model_dump(),
         "sensitive_labels": api.sensitive_labels, "spec_status": api.status,
     }

@@ -11,6 +11,7 @@ SUMMARY_VERSION = "priority-evidence-v2"
 FACTS = ("sensitive", "url_credential", "observed_http", "external_http_sensitive", "confirmed_url_credential")
 SUMMARY_FACTS = (*FACTS, "external_http")
 COVERAGE = ("request_body", "response_body", "path", "query")
+SENSITIVE_INPUTS = {"request": ("request_body", "path", "query"), "response": ("response_body",)}
 STATES = {"complete", "partial", "not_available", "unsupported", "unknown"}
 TYPE_CATEGORIES = {item["id"]: item["category"] for item in sensitive_types.builtin()["types"]}
 
@@ -92,7 +93,7 @@ def event(raw):
     sensitive, url_credentials, http, joint, confirmed = [], [], [], [], []
     for obs in clean:
         marks = obs["sensitive"]
-        relevant = ["response_body"] if obs["direction"] == "response" else ["request_body", "path", "query"]
+        relevant = SENSITIVE_INPUTS.get(obs["direction"], SENSITIVE_INPUTS["request"])
         has_sensitive = True if marks else False if all(coverage[k] == "complete" for k in relevant) else None
         sensitive.append(has_sensitive)
         transport, external = _transport(obs)
@@ -171,7 +172,10 @@ def attach(inventory, rows, prefixes, rules, ips):
                     raise ValueError
             except ValueError:
                 missing_ips[key] = missing_ips.get(key, 0) + 1
-            facts, observations, _coverage = event(metadata)
+            facts, observations, coverage = event(metadata)
+            if any(coverage[part] in ("partial", "unsupported")
+                   for obs in observations for part in SENSITIVE_INPUTS.get(obs["direction"], ())):
+                summary.setdefault("partial_sensitive_environments", set()).add(environment)
             facts["external_http"] = _or(_and(*_transport(obs)) for obs in observations)
             # The union is counted once per deduplicated event, before sampling observations.
             qualifies = _or([facts["confirmed_url_credential"], facts["external_http_sensitive"]])
@@ -201,6 +205,8 @@ def attach(inventory, rows, prefixes, rules, ips):
     for key, summary in summaries.items():
         if not summary["event_count"]:
             summary["o_events"]["count"] = None
+        if "partial_sensitive_environments" in summary:
+            summary["partial_sensitive_environments"] = sorted(summary["partial_sensitive_environments"], key=lambda env: env or "")
         for name in ("input_refs", "observation_points"):
             summary["scope"][name].sort()
         apis[key]["sade.priority_evidence"] = summary
@@ -224,6 +230,8 @@ def validate(summary, window):
     version = summary.get("schema_version")
     if version not in (VERSION, SUMMARY_VERSION) or type(count) is not int or count < 0:
         raise ValueError("Invalid priority evidence count/version")
+    if version != SUMMARY_VERSION and "partial_sensitive_environments" in summary:
+        raise ValueError("Invalid partial sensitive inspection version")
     if not isinstance(summary.get("scope"), dict) or summary["scope"].get("window") != window:
         raise ValueError("Priority evidence scope mismatch")
     if not isinstance(summary.get("facts"), dict) or set(summary["facts"]) != set(SUMMARY_FACTS if version == SUMMARY_VERSION else FACTS):
@@ -233,6 +241,13 @@ def validate(summary, window):
             raise ValueError("Invalid priority fact counters")
     if version == SUMMARY_VERSION:
         facts = summary["facts"]
+        if "partial_sensitive_environments" in summary:
+            environments = summary["partial_sensitive_environments"]
+            if (not isinstance(environments, list) or not environments
+                    or len(environments) > facts["sensitive"]["unknown_count"] + facts["sensitive"]["true_count"]
+                    or any(env is not None and (not isinstance(env, str) or not ENVIRONMENT.fullmatch(env)) for env in environments)
+                    or len(set(environments)) != len(environments)):
+                raise ValueError("Invalid partial sensitive inspection")
         totals = summary.get("o_events")
         if not isinstance(totals, dict) or set(totals) != {"count", "last_seen_at"}:
             raise ValueError("Invalid O event summary")

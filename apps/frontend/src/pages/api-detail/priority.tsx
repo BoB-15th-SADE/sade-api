@@ -1,8 +1,8 @@
 // Management priority (demo 11-15): Overview shows only the grade, why, and which sources were used;
 // the Management tab lays out every judgement in tables. No "provisional" wording: the grade is what the
 // confirmed evidence supports now, and items that could not be checked are listed plainly.
-import type { ApiDetail, ApiPriority } from '../../api/types';
-import { matrixLabel, priorityReason, PriorityBadge, PRIORITY_REASON } from '../../components/priority';
+import { MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION, type ApiDetail, type ApiPriority } from '../../api/types';
+import { priorityReason, PriorityBadge, reasonOrder } from '../../components/priority';
 import { StoredPriorityDetails } from './priority-stored';
 import { KeyValue, KeyValueList, Section, SectionBody } from '../../components/section';
 import { useT } from '../../i18n/i18n';
@@ -148,15 +148,21 @@ function Types({ types }: { types: string[] }) {
 // Overview: grade, why, data used. Everything else is in the Management tab.
 export function PrioritySummary({ priority, onDetails }: { priority?: ApiPriority | null; onDetails: () => void }) {
   const t = useT();
-  if (priority?.rule_version === 'api-priority-v4' || priority?.rule_version === 'api-priority-v5') return <Section title={t('Management Priority')}
-    aside={<Button variant="outline" size="xs" onClick={onDetails}>{t('View details')}</Button>}>
-    <KeyValueList lined>
-      <KeyValue label={t('Grade')}><PriorityBadge priority={priority} /></KeyValue>
-      {priority.rule_version === 'api-priority-v5'
-        ? <KeyValue label={t('Why this grade')}>{priority.matched_rules.map(r => priorityReason(priority, r, t)).join(', ') || t('Not enough data to judge')}</KeyValue>
-        : <KeyValue label={t('Impact × reachability')}>{matrixLabel(priority, t)}</KeyValue>}
-    </KeyValueList>
-  </Section>;
+  if (priority?.rule_version === MATRIX_PRIORITY_VERSION || priority?.rule_version === LADDER_PRIORITY_VERSION) {
+    const reasons = reasonOrder(priority).filter(rule => {
+      if (priority.rule_version === LADDER_PRIORITY_VERSION) return true;
+      if (!priority.grade) return false;
+      if (rule === 'V4_MATRIX') return priority.assessment?.matrix_rank === priority.grade;
+      return rule.startsWith(priority.grade + '_');
+    });
+    return <Section title={t('Management Priority')}
+      aside={<Button variant="outline" size="xs" onClick={onDetails}>{t('View details')}</Button>}>
+      <KeyValueList lined>
+        <KeyValue label={t('Grade')}><PriorityBadge priority={priority} /></KeyValue>
+        <KeyValue label={t('Why this grade')}>{reasons.map(rule => priorityReason(priority, rule, t)).join(', ') || t('Not enough data to judge')}</KeyValue>
+      </KeyValueList>
+    </Section>;
+  }
   const legacy = !priority || priority.missing_inputs.includes('legacy_priority_missing');
   const why = priority ? SUMMARY.filter(k => valueOf(priority, k) === true).map(k => ({ key: k, ...describe(priority, k, t) })) : [];
   const lacking = priority ? [
@@ -235,7 +241,7 @@ function raisingKeys(p: ApiPriority): Set<string> {
 // that data. The grade ladder and the items that do not apply are folded, for whoever wants the full reasoning.
 export function PriorityManagement({ priority }: { priority?: ApiPriority | null; usage?: ApiDetail['usage'] | null; runId: string | null }) {
   const t = useT();
-  if (priority?.rule_version === 'api-priority-v4' || priority?.rule_version === 'api-priority-v5') return <StoredPriorityDetails priority={priority} />;
+  if (priority?.rule_version === MATRIX_PRIORITY_VERSION || priority?.rule_version === LADDER_PRIORITY_VERSION) return <StoredPriorityDetails priority={priority} />;
   if (!priority || priority.missing_inputs.includes('legacy_priority_missing'))
     return <Section title={t('Management Priority')}><SectionBody><p role="status" className="m-0">{t('This result has no priority assessment. Reanalysis is required.')}</p></SectionBody></Section>;
   const p = priority;
@@ -247,7 +253,7 @@ export function PriorityManagement({ priority }: { priority?: ApiPriority | null
   const unknown = ITEMS.filter(i => valueOf(p, i.key) === null)
     .sort((a, b) => Number(fixable(b)) - Number(fixable(a)) || Number(raising.has(b.key)) - Number(raising.has(a.key)));
   const absent = ITEMS.filter(i => valueOf(p, i.key) === false);
-  const reasons = p.matched_rules.map(r => t(PRIORITY_REASON[r])).join(', ');
+  const reasons = p.matched_rules.map(r => priorityReason(p, r, t)).join(', ');
   const row = 'flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line px-5 py-3 text-[14px] last:border-b-0';
 
   return <div className="grid grid-cols-1 gap-6">

@@ -131,6 +131,7 @@
   "External reach with high impact": "외부 도달 및 고영향",
   "External reach with medium impact": "외부 도달 및 중영향",
   "High impact with unconfirmed external reach": "고영향 및 외부 도달 미확인",
+  "Sensitive data inspection was incomplete for this log input": "이 로그의 민감정보 검사를 완료하지 못함",
   "Plaintext on an observed external segment": "동일 관측에서 외부 평문 전송 확인",
   "Check code authentication on this external API": "외부 API의 코드상 익명 허용 여부 확인",
   "Check for an API-linked write": "해당 API의 쓰기 경로 확인",

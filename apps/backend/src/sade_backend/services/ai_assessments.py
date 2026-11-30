@@ -10,6 +10,7 @@ from pathlib import Path
 
 from sade_common.secrets import decrypt, encrypt
 from sade_backend import db
+from sade_backend.models import PRIORITY_V5
 from sade_backend.problems import ProblemException
 from sade_backend.services import results
 from sade_backend.services import ai_models as m, ai_providers as providers
@@ -148,7 +149,7 @@ def evidence_projection(apis: list[dict]) -> list[dict]:
             'priority':{'grade':a['priority']['grade'],'status':a['priority']['status'],
                         'rule_version':a['priority']['rule_version'],'missing_inputs':a['priority']['missing_inputs']},
             'sources':a['sources'], 'spec_status':a['status'],
-            'exposure':{'external':a['external'],'scope':a['exposure'],'reachable':a['reachable'],
+            'exposure':{'external':a['external'],'scope':a['access_scope'],'reachable':a['reachable'],
                         'gateway_bypass':a['gateway_bypass']},
             'authentication_declarations':a['access'],
             'sensitive_field_labels':{'labels':a['sensitive_labels'],'state':a['sensitive_state']},
@@ -158,9 +159,8 @@ def evidence_projection(apis: list[dict]) -> list[dict]:
         if assessment:
             values['priority'].update({k: assessment[k] for k in (
                 'impact', 'reachability', 'matrix_rank', 'applied_rules', 'auth_conflict_direction')})
-            if a['priority']['rule_version'] == 'api-priority-v5':
+            if a['priority']['rule_version'] == PRIORITY_V5:
                 values['priority'].update({k: assessment[k] for k in ('data_level', 'sensitive_write', 'checks')})
-            values['exposure']['scope'] = assessment['reachability']
         facts=[{'id':f'E{index+1:03d}-{name}','field':name,'value':clean_tree(value)} for name,value in values.items()]
         projected.append({'api_key':a['api_key'],'api_ref':a['api_ref'],'service':clean(a['service']),
             'method':a['method'],'path':clean(a['path_template'].split('?')[0]),

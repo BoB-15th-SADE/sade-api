@@ -15,7 +15,8 @@ import { readInventoryParams } from './inventory/params';
 import { exportQuery } from './inventory/export';
 import { inventoryCsv } from '../mocks/inventoryCsv';
 import { inventoryXlsx } from '../mocks/inventoryXlsx';
-import { byGrade } from '../mocks/inventoryPriority';
+import { formatDate } from '../components/values';
+import { byGrade, priorityCells } from '../mocks/inventoryPriority';
 
 it('reads the v4 matrix, floor, evidence and unknowns from the selected run', async () => {
   publishNewRun('v4');
@@ -71,6 +72,36 @@ it('renders the stored P4 follow-up and a missing P1 observation count without s
   expect(screen.getByText('Distinct delivery events').nextElementSibling).toHaveTextContent('Unconfirmed');
 });
 
+it('shows the decisive v4 rule in the summary and localizes saved workbook facts', () => {
+  const p = structuredClone(ORDER_PRIORITY_V4);
+  p.grade = 'P1';
+  p.matched_rules = ['V4_MATRIX', 'P1_URL_LONG_CREDENTIAL'];
+  p.assessment!.unknowns = ['db_write_unconfirmed'];
+  const row = { ...API_DETAILS[0]!, priority: p };
+  render(<Providers client={testQueryClient()} lang="ko"><PrioritySummary priority={p} onDetails={vi.fn()} /></Providers>);
+  expect(screen.getByText('URL, 장기 자격증명')).toBeInTheDocument();
+  expect(screen.queryByText(/→ P3/)).toBeNull();
+  const cells = priorityCells(row, 'ko');
+  expect(cells[3]).toBe('URL, 장기 자격증명, 중간 × 미확인 → P3');
+  expect(cells[5]).toBe('API에 연결된 DB 쓰기');
+});
+
+it('renders observation times in local time and keeps an unfamiliar stored rule readable', () => {
+  const p = structuredClone(mockPriorityV5('order-service:POST:/api/orders'));
+  if (!p.assessment || !('checks' in p.assessment)) throw new Error('Missing ladder fixture');
+  p.grade = 'P1';
+  p.matched_rules = p.assessment.applied_rules = ['P1_NEW_RULE' as (typeof p.assessment.applied_rules)[number]];
+  const seen = '2026-01-02T01:45:00Z', from = '2026-01-01T00:00:00Z', to = '2026-01-03T00:00:00Z';
+  p.assessment.sort.o_last_seen_at = seen;
+  p.quality.log_window = { from, to };
+  render(<Providers client={testQueryClient()} lang="ko"><PriorityManagement priority={p} runId="run" /></Providers>);
+  expect(screen.getByText('P1_NEW_RULE')).toBeVisible();
+  for (const instant of [seen, from, to]) {
+    const el = document.querySelector(`time[datetime="${instant}"]`);
+    expect(el).toHaveTextContent(formatDate(instant));
+  }
+});
+
 it('keeps missing v4 grades separate from P4 in screen and exports', () => {
   const a = { ...API_DETAILS[0]!, priority: UNASSESSED_V4 };
   const b = { ...API_DETAILS[1]!, priority: ORDER_PRIORITY_V4 };
@@ -79,8 +110,8 @@ it('keeps missing v4 grades separate from P4 in screen and exports', () => {
   expect(screen.queryByText('P4')).toBeNull();
   expect(inventoryCsv([a], 'en', 0)).toContain('—,unassessed');
   const workbook = new TextDecoder().decode(inventoryXlsx([a, b], 'en', 0));
-  expect(workbook).toContain('medium × unknown → P3');
-  expect(workbook).toContain('Disabled for v4 runs');
+  expect(workbook).toContain('Medium impact × Unconfirmed → P3');
+  expect(workbook).toContain('Not assigned in v4 runs');
   expect(workbook).not.toContain('the grade is final');
 });
 

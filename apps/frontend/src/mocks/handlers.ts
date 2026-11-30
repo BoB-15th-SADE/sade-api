@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw/http';
 import { decodeApiRef, encodeApiRef } from '../api/client';
 import {
   ACCESS_SCOPES,
-  API_STATUSES,
+  API_STATUSES, MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION,
   AUTH_SUMMARIES,
   EXTERNALS,
   EXPOSURES,
@@ -127,8 +127,8 @@ export function markAnalysisFailed(failure: NonNullable<StatusResponse['analysis
 const latestRun = () => mockState.runs.at(-1)!;
 
 function priorityInRun(api: ApiDetail, run: MockState['runs'][number]) {
-  if (run.priority_rule_version === 'api-priority-v5') return { ...api, priority: mockPriorityV5(api.api_key) };
-  return run.priority_rule_version === 'api-priority-v4' ? { ...api, priority: mockPriorityV4(api.api_key) } : api;
+  if (run.priority_rule_version === LADDER_PRIORITY_VERSION) return { ...api, priority: mockPriorityV5(api.api_key) };
+  return run.priority_rule_version === MATRIX_PRIORITY_VERSION ? { ...api, priority: mockPriorityV4(api.api_key) } : api;
 }
 
 function problem(status: number, title: string, detail: string, extra: Partial<Problem> = {}) {

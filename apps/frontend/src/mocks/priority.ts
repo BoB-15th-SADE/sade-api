@@ -1,4 +1,4 @@
-import type { ApiPriority } from '../api/types';
+import { MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION, type ApiPriority } from '../api/types';
 
 // Frozen legacy response example; mock fixtures do not calculate grades.
 export const LEGACY_PRIORITY: ApiPriority = {
@@ -60,7 +60,7 @@ export const LEGACY_PRIORITY: ApiPriority = {
 
 // Stored sample results served alongside the historical snapshot in mock mode.
 export const UNASSESSED_V4: ApiPriority = {
-  ...LEGACY_PRIORITY, rule_version: 'api-priority-v4', evidence_version: 'priority-evidence-v1',
+  ...LEGACY_PRIORITY, rule_version: MATRIX_PRIORITY_VERSION, evidence_version: 'priority-evidence-v1',
   missing_inputs: ['sensitive_field_coverage', 'external_access_unconfirmed'], reasons: [],
   assessment: {
     impact: 'unknown', reachability: 'unknown', matrix_rank: null, applied_rules: [],
@@ -121,7 +121,7 @@ const ladderBase: LadderAssessment = {
 };
 
 const emptyV5: ApiPriority = {
-  ...UNASSESSED_V4, rule_version: 'api-priority-v5', evidence_version: 'priority-evidence-v2', assessment: ladderBase,
+  ...UNASSESSED_V4, rule_version: LADDER_PRIORITY_VERSION, evidence_version: 'priority-evidence-v2', assessment: ladderBase,
 };
 
 // Static examples from a single demonstration run, with the decision and the supporting ledger stored together.
@@ -137,7 +137,7 @@ export function mockPriorityV5(key: string): ApiPriority {
       }),
       sort: { ...ladderBase.sort, ...old.sort, evidence_basis: 'inference' },
     };
-    return { ...ORDER_PRIORITY_V4, rule_version: 'api-priority-v5', evidence_version: 'priority-evidence-v2', assessment: decided,
+    return { ...ORDER_PRIORITY_V4, rule_version: LADDER_PRIORITY_VERSION, evidence_version: 'priority-evidence-v2', assessment: decided,
       matched_rules: decided.applied_rules, reasons: ORDER_PRIORITY_V4.reasons.filter(r => r.code !== 'V4_MATRIX') };
   }
   if (key !== 'order-service:GET:/api/products') return emptyV5;

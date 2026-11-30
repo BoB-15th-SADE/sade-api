@@ -1,8 +1,9 @@
 import { priorityWords } from '../../components/priority-words';
-import type { ApiPriority } from '../../api/types';
+import { LADDER_PRIORITY_VERSION, type ApiPriority } from '../../api/types';
 import { matrixLabel, PriorityBadge, priorityReason } from '../../components/priority';
 import { KeyValue, KeyValueList, Section, SectionBody } from '../../components/section';
 import { useT } from '../../i18n/i18n';
+import { Time } from '../../components/values';
 
 const sourceNames = { code: 'Code', spec: 'Spec', log: 'Log', mapping: 'Mapper' } as const;
 const dataLevels = { high: 'High sensitivity', medium: 'Medium sensitivity', none: 'No sensitive data', unknown: 'Unconfirmed' } as const;
@@ -12,7 +13,7 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
   const t = useT();
   const data = priority.assessment;
   const ladder = data && 'checks' in data ? data : null;
-  if (!data || (priority.rule_version === 'api-priority-v5') !== !!ladder) return <Section title={t('Decision')}><SectionBody>{t('Stored assessment data is invalid. Reanalysis is required.')}</SectionBody></Section>;
+  if (!data || (priority.rule_version === LADDER_PRIORITY_VERSION) !== !!ladder) return <Section title={t('Decision')}><SectionBody>{t('Stored assessment data is invalid. Reanalysis is required.')}</SectionBody></Section>;
   const yesNo = (value: boolean | null) => t(value === null ? 'Unconfirmed' : value ? 'Yes' : 'No');
   const anonymous = (value: boolean | null) => t(value === null ? 'Unconfirmed' : value ? 'Anonymous allowed' : 'Anonymous access not allowed');
   const additional = data.applied_rules.filter(rule => rule !== 'V4_MATRIX');
@@ -34,7 +35,7 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
           <KeyValue label={t('Sensitive request field traced to a DB write')}>{yesNo(ladder.sensitive_write)}</KeyValue>
           {priority.grade === 'P1' && <>
             <KeyValue label={t('Distinct delivery events')}>{ladder.sort.o_event_count ?? t('Unconfirmed')}</KeyValue>
-            <KeyValue label={t('Latest delivery event')}>{ladder.sort.o_last_seen_at ?? t('Unconfirmed')}</KeyValue>
+            <KeyValue label={t('Latest delivery event')}>{ladder.sort.o_last_seen_at ? <Time value={ladder.sort.o_last_seen_at} why="Unconfirmed" /> : t('Unconfirmed')}</KeyValue>
           </>}
         </> : <KeyValue label={t('Impact × reachability')}><span>{matrixLabel(priority, t)}</span>{ruleRefs('V4_MATRIX')}</KeyValue>}
         {additional.length > 0 && <KeyValue label={t(ladder && priority.grade === 'P4' ? 'Follow-up checks' : 'Applied priority rules')}>
@@ -74,7 +75,7 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
       <KeyValueList lined>
         <KeyValue label={t('Environment')}>{data.environment ?? t('Unconfirmed')}</KeyValue>
         <KeyValue label={t('Deployment version')}>{data.deployment_version ?? t('Unconfirmed')}</KeyValue>
-        <KeyValue label={t('Observation window')}>{window.from || window.to ? `${window.from ?? '—'} ~ ${window.to ?? '—'}` : t('Unconfirmed')}</KeyValue>
+        <KeyValue label={t('Observation window')}>{window.from || window.to ? <><Time value={window.from} why="Unconfirmed" /> ~ <Time value={window.to} why="Unconfirmed" /></> : t('Unconfirmed')}</KeyValue>
         <KeyValue label={t('Could not check')}>{data.unknowns.length ? data.unknowns.map(k => t(priorityWords[k] ?? k)).join(', ') : '—'}</KeyValue>
       </KeyValueList>
     </Section>

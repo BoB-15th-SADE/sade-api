@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sade_common.tables.code_sensitive import JUDGMENT_FINGERPRINT_SQL, digest
 
 from sade_backend.cursor import InvalidCursor
-from sade_backend.models import API_STATUSES, SOURCE_NAMES, PRIORITY_GRADES, PRIORITY_STATUSES, read_priority
+from sade_backend.models import API_STATUSES, SOURCE_NAMES, PRIORITY_GRADES, PRIORITY_STATUSES, PRIORITY_V4, PRIORITY_V5, read_priority
 from sade_backend.problems import ProblemException
 
 
@@ -194,9 +194,9 @@ def sort_keys(sort: str, priority_version: str | None = None) -> tuple[SortKey, 
     keys = _SORTS[name]
     if sort.startswith("-"):
         keys = tuple(k if k.fixed else SortKey(k.expr, k.kind, not k.desc) for k in keys)
-    if name == "priority" and priority_version == "api-priority-v5":
+    if name == "priority" and priority_version == PRIORITY_V5:
         return (*keys, *_V5_TIES, SortKey('api_key COLLATE "C"', str))
-    if name == "priority" and priority_version == "api-priority-v4":
+    if name == "priority" and priority_version == PRIORITY_V4:
         return (*keys, *_V4_TIES, SortKey('api_key COLLATE "C"', str))
     return (*keys, _API_KEY)
 

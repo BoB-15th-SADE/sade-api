@@ -187,7 +187,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
         _differences(payload),
         # The screen writes 0 when no call was seen, also when the service sent no logs.
-        assessment.sort.calls if priority.rule_version == "api-priority-v5" else usage.get("calls") or 0,
+        usage.get("calls") or 0,
         _time(usage.get("first_seen"), utc_offset),
         _time(usage.get("last_seen"), utc_offset),
         _status_codes(usage),

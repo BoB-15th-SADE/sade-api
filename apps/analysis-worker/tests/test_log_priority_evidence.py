@@ -112,6 +112,25 @@ def summary_for(events):
     return doc["sade.apis"][0]
 
 
+def test_partial_sensitive_inspection_is_directional_and_precedes_example_sampling():
+    message = metadata(observation(direction="response", sensitive=False, scheme="https"), complete=True)
+    message["coverage"]["request_body"] = "partial"
+    events = [(json.dumps(message), f"row-{i}", "csv", WINDOW["from"], "") for i in range(20)]
+    clean = summary_for(events)["sade.priority_evidence"]
+    assert "partial_sensitive_environments" not in clean
+    message["coverage"]["response_body"] = "partial"
+    events.append((json.dumps(message), "row-20", "csv", WINDOW["to"], ""))
+    partial = summary_for(events)["sade.priority_evidence"]
+    assert partial["partial_sensitive_environments"] == [None] and partial["examples_truncated"]
+    for invalid in (True, [], ["stage", "stage"], ["e" * 201], [5]):
+        with pytest.raises(ValueError, match="partial sensitive inspection"):
+            pe.validate({**partial, "partial_sensitive_environments": invalid}, WINDOW)
+    negative = metadata(observation(direction="response", sensitive=False, scheme="https"), complete=True)
+    complete = summary_for([(json.dumps(negative), "done", "csv", WINDOW["to"], "")])["sade.priority_evidence"]
+    with pytest.raises(ValueError, match="partial sensitive inspection"):
+        pe.validate({**complete, "partial_sensitive_environments": [None]}, WINDOW)
+
+
 def test_whole_event_facts_examples_cap_legacy_and_no_cross_event_combination():
     events = [(json.dumps(metadata(observation(scheme="https"))), "sensitive-A", "csv", WINDOW["from"], "198.51.100.1"),
               (json.dumps(metadata(observation(sensitive=False))), "http-B", "kafka", WINDOW["to"], "")]

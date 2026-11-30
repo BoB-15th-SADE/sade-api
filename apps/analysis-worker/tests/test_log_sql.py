@@ -229,18 +229,23 @@ def test_priority_metadata_final_counts_coverage_full_ips_and_no_cross_request_j
                 "sensitive": [{"type_id": "email", "location": "body", "detection": "value", "value_present": True,
                                "credential_kind": "not_credential", "context_confirmed": None}] if sensitive else []}]})
 
-    # One API and window, seven distinct physical events. Unknown or conflicting contexts
+    # One API and window, with distinct physical events. Unknown or conflicting contexts
     # cannot borrow the environment of either positive event.
     service = "env-app"
     app = json.dumps({"environment": "prod", "service": service, "role": "app", "route_matched": True})
     wrong_service = json.dumps({"environment": "prod", "service": "other", "role": "app"})
     gateway = json.dumps({"environment": "prod", "service": service, "role": "gateway"})
-    contexts = [("", app, "prod"), ("dev", "", "dev"), ("", "", None), ("dev", app, None),
-                ("", wrong_service, None), ("prod", gateway, None), ("invalid / env", "", None)]
+    pod = service + "-7d9f8b6c4-x2kqp"
+    pod_context = json.dumps({"environment": "prod", "service": pod, "role": "app"})
+    contexts = [(service, "", app, "prod"), (service, "dev", "", "dev"), (service, "", "", None),
+                (service, "dev", app, None), (service, "", wrong_service, None),
+                (service, "prod", gateway, None), (service, "invalid / env", "", None),
+                (pod, "dev", "", "dev"), (pod, "", app, "prod"), (pod, "", pod_context, "prod"),
+                (pod, "prod", wrong_service, None)]
     env_rows, expected = [], {}
-    for i, (label, access, wanted) in enumerate(contexts):
+    for i, (writer, label, access, wanted) in enumerate(contexts):
         event_id = f"00000000-0000-0000-0000-{i+1:012d}"
-        env_rows.append(_row(**{"service.name": service, "http.request.method": "POST", "url.path": "/e",
+        env_rows.append(_row(**{"service.name": writer, "http.request.method": "POST", "url.path": "/e",
             "event_id": event_id, "content_hash": f"env-{i}", "sade.priority_evidence": meta(True, "https"),
             "deployment.environment.name": label, "sade.access_event": access}))
         expected[event_id] = wanted

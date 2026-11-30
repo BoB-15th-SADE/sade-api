@@ -3,6 +3,11 @@ from copy import deepcopy
 
 RULE_VERSION = "api-priority-v5"
 EVIDENCE_VERSION = "priority-evidence-v2"
+AMBIGUOUS_OFFICIAL_SCOPE = "ambiguous_official_scope"
+METHOD_APP_REACH_UNCONFIRMED = "method_app_reach_unconfirmed"
+ONE_SIDED_AUTH_COMPARISON = "one_sided_auth_comparison"
+PAIRED_AUTH_UNRESOLVED = "paired_auth_unresolved"
+PAIRED_FIELDS_UNRESOLVED = "paired_fields_unresolved"
 
 
 def assess_ladder(facts):
@@ -56,7 +61,7 @@ def assess_ladder(facts):
         hit("P3_AUTH_CONFLICT", comparison)
     gaps = refs("OFFICIAL_REGISTRATION_COMPARISON", "OFFICIAL_FIELD_COMPARISON", "APP_REACHED_UNREGISTERED_API")
     if a["auth_conflict_direction"] == "code_stricter":
-        gaps = gaps + comparison
+        gaps += reasons.get("STRICTER_CODE_AUTH_ALIGNMENT", comparison)
     if gaps:
         hit("P3_MAINTENANCE", gaps)
     if http := refs("LOG_EXTERNAL_HTTP"):
@@ -69,16 +74,16 @@ def assess_ladder(facts):
     if external and auth is True and write is None:
         hit("P4_CHECK_WRITE", scope + anon)
     if external and impact == "unknown":
-        hit("P4_CHECK_DATA", scope)
+        hit("P4_CHECK_DATA", scope + refs("LOG_PARTIAL_SENSITIVE_INSPECTION", value=None))
     if not external and (impact == "medium" or auth is True and (write is True or a["sensitive_response"])):
         hit("P4_CHECK_REACHABILITY", data + (anon + writes + response if auth is True else []))
     auth_check = checks["authentication_comparison"]["reason"]
-    if auth_check == "one_sided_auth_comparison" or (auth_check == "paired_auth_unresolved" and impact != "unknown"):
+    if auth_check == ONE_SIDED_AUTH_COMPARISON or (auth_check == PAIRED_AUTH_UNRESOLVED and impact != "unknown"):
         hit("P4_CHECK_AUTH_COMPARISON", refs("CODE_AUTH_DECLARATION", "SPEC_EFFECTIVE_SECURITY") +
             refs("CODE_AUTH_DECLARATION", "SPEC_EFFECTIVE_SECURITY", "OFFICIAL_REGISTRATION_COMPARISON", value=False))
-    if checks["management_fields"]["reason"] == "paired_fields_unresolved":
+    if checks["management_fields"]["reason"] == PAIRED_FIELDS_UNRESOLVED:
         hit("P4_CHECK_FIELD_COMPARISON", refs("OFFICIAL_REGISTRATION_COMPARISON", value=False))
-    if checks["management_registration"]["reason"] == "method_app_reach_unconfirmed":
+    if checks["management_registration"]["reason"] == METHOD_APP_REACH_UNCONFIRMED:
         hit("P4_CHECK_METHOD_REACH", reasons.get("OFFICIAL_PATH_METHOD_DIFFERENCE", []))
     if hits:
         return "P4", hits
@@ -87,7 +92,7 @@ def assess_ladder(facts):
     # declaration alone, cannot clear any of the upper tiers. A required login closes the
     # anonymous-write branch; otherwise require a negative write check in the analyzed scope.
     bounded = auth is False or write is False
-    if impact == "low" and bounded and checks["management_registration"]["reason"] != "ambiguous_official_scope":
+    if impact == "low" and bounded and checks["management_registration"]["reason"] != AMBIGUOUS_OFFICIAL_SCOPE:
         proof = data + refs("CODE_AUTH_DECLARATION", "API_DB_WRITE_ABSENT_IN_SCOPE", value=False)
         proof += refs("OFFICIAL_REGISTRATION_COMPARISON", "OFFICIAL_FIELD_COMPARISON", value=False)
         hit("P5_CHECKS_COMPLETE", proof)

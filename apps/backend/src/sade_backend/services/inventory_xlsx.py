@@ -112,8 +112,8 @@ def _summary_sheet(payloads: list[Mapping[str, Any]], lang: Lang, priority_versi
              "highest": "Unknown inputs are recorded for this run." if lang == "en" else "분석 시점의 미확인 입력입니다.",
              "calls": "Comparable call counts order APIs within a grade." if lang == "en" else "같은 등급에서는 관측 기간이 같은 호출 수를 정렬에 사용합니다."}
     if s["v5"]:
-        w["calls"] = ("P1 uses distinct events and their latest observation. P2–P5 use evidence, calls, dependencies and recency."
-                      if lang == "en" else "P1은 고유 이벤트 수와 최근 관측, P2~P5는 판정 근거·호출량·의존 수·최근 호출로 정렬합니다.")
+        w["calls"] = ("P1 uses distinct events and their latest observation. P2-P5 use evidence, calls, dependencies and recency."
+                      if lang == "en" else "P1은 고유 이벤트 수와 최근 관측, P2~P5는 판정 근거, 호출량, 의존 수, 최근 호출로 정렬합니다.")
     lines: list[list[tuple[str | int | None, int]]] = [
         [(w["title"], _TITLE)],
         [],

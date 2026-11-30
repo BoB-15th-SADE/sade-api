@@ -11,6 +11,7 @@ import re
 
 from .priority_v4 import comparable_sort_usage, evaluate_priority_v4, static_relations, type_impacts
 from .priority_v5 import RULE_VERSION, evaluate_priority_v5
+from . import priority_v5 as ladder_rules
 EVIDENCE_VERSION = "priority-evidence-v1"
 SIGNALS = ("S", "E", "H", "U", "M", "O", "D")
 CONTEXT = ("public_access", "anonymous_allowed", "W", "T", "F")
@@ -378,7 +379,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
                     registration_proof = [add("D", True, "log", "observation", p["input_ref"], p["pointer"],
                                               "APP_REACHED_UNREGISTERED_API") for p in reached]
             elif different_method:
-                registration_question = "method_app_reach_unconfirmed"
+                registration_question = ladder_rules.METHOD_APP_REACH_UNCONFIRMED
                 ref = official_scope[0]
                 add("D", None, "spec", "declaration", ref.input_ref or "spec:" + ref.service, "/paths",
                     "OFFICIAL_PATH_METHOD_DIFFERENCE")
@@ -391,6 +392,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
 
     log_values = {k: [] for k in ("S", "U", "T", "O")}
     log_states = []
+    partial_inspections = []
     o_counts = []
     for row, row_ambiguous in entry.priority_logs:
         ref_id = inputs.log_input_ref or "log:" + str((inputs.log_inventory or {}).get("sade.job_id") or "unknown")
@@ -416,6 +418,10 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             keys = {"schema_version", "event_count", "facts", "examples", "examples_truncated", "scope"}
             if new_log:
                 keys.add("o_events")
+                if "partial_sensitive_environments" in summary:
+                    keys.add("partial_sensitive_environments")
+                    partial_inspections.append((summary["partial_sensitive_environments"], ref_id,
+                                                prefix + "/sade.priority_evidence/partial_sensitive_environments"))
             if (set(summary) != keys
                     or not isinstance(summary["examples"], list) or len(summary["examples"]) > 20
                     or type(summary["examples_truncated"]) is not bool
@@ -425,9 +431,6 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             for obs in summary["examples"]:
                 if not isinstance(obs, dict) or set(obs) - {"environment"} != {"point_id", "point_kind", "direction", "scheme", "scheme_basis", "external", "sensitive", "event_id", "input_ref"}:
                     raise ValueError("Invalid priority example provenance")
-                if "environment" in obs and (not isinstance(obs["environment"], str) or
-                        not obs["environment"].strip() or len(obs["environment"]) > 128):
-                    raise ValueError("Invalid priority sample environment")
                 _facts, observations, _coverage = event(dict(schema_version=EVIDENCE_VERSION,
                     coverage=dict.fromkeys(COVERAGE, "unknown"), observations=[{k: v for k, v in obs.items() if k not in ("event_id", "input_ref", "environment")}]))
                 if not observations or not isinstance(obs["event_id"], str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", obs["event_id"]) or obs["input_ref"] not in summary["scope"]["input_refs"]:
@@ -558,6 +561,10 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     labels = {e["type_id"] for e in typed}
     impacts = {type_impacts().get(label, "unknown") for label in labels}
     coverage_ok = bool(classification_complete) and all(classification_complete) and len(entry.codes) <= 1
+    for environments, ref_id, pointer in partial_inspections:
+        if environment is None or environment in environments or None in environments:
+            coverage_ok = False
+            add("S", None, "log", "observation", ref_id, pointer, "LOG_PARTIAL_SENSITIVE_INSPECTION")
     scoped_credential = any(e["signal"] == "U" and e["value"] is True
                             and (reach == "unknown" or same_environment(e)) for e in evidence)
     if value_flow or "high" in impacts or scoped_credential:
@@ -598,6 +605,8 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         if unclear_route:
             signals["H"] = None
         if conflict == "code_stricter":
+            compared = next(r["evidence_ids"] for r in reasons if r["code"] == "AUTH_DECLARATIONS_COMPARED")
+            add("D", True, "mapping", "inference", None, None, "STRICTER_CODE_AUTH_ALIGNMENT", related=compared)
             signals["D"] = True
     sort_calls, sort_last = (comparable_sort_usage(window, entry.usage.calls, entry.usage.last_seen)
                              if entry.has_log and not ambiguous else (None, None))
@@ -685,15 +694,15 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         check("management_registration", "confirmed" if registration_gap is not None else
               "unknown" if official_scope else "not_applicable",
               "official_registration_compared" if registration_gap is not None else
-              registration_question or ("ambiguous_official_scope" if official_scope else "no_official_spec_in_run"))
+              registration_question or (ladder_rules.AMBIGUOUS_OFFICIAL_SCOPE if official_scope else "no_official_spec_in_run"))
         pair = bool(entry.code and entry.spec and management_allowed and not unclear_route)
         check("management_fields", "confirmed" if field_mismatch is not None else "unknown",
-              "official_fields_compared" if field_mismatch is not None else "paired_fields_unresolved" if pair else "field_comparison")
+              "official_fields_compared" if field_mismatch is not None else ladder_rules.PAIRED_FIELDS_UNRESOLVED if pair else "field_comparison")
         declarations_compared = known_code_auth is not None and spec_auth is not None and not unclear_route
         check("authentication_comparison", "confirmed" if declarations_compared else "unknown" if official_scope else "not_applicable",
               "auth_declarations_compared" if declarations_compared else
-              "one_sided_auth_comparison" if pair and ((spec_auth is None) != (known_code_auth is None)) else
-              "paired_auth_unresolved" if pair else
+              ladder_rules.ONE_SIDED_AUTH_COMPARISON if pair and ((spec_auth is None) != (known_code_auth is None)) else
+              ladder_rules.PAIRED_AUTH_UNRESOLVED if pair else
               "no_official_spec_in_run" if not official_scope else "auth_comparison_unavailable")
         check("delivery", "confirmed" if signals["O"] is not None else "unknown",
               "observed_delivery_evaluated" if signals["O"] is not None else "operational_evidence_unavailable")

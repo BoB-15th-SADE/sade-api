@@ -2,12 +2,14 @@
 The possible-grade ladder below applies only to historical v1 results.
 """
 
+import json
 from datetime import datetime
+from pathlib import Path
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from sade_backend.models import ApiPriority, PRIORITY_GRADES, PriorityAssessmentV5, read_priority
+from sade_backend.models import ApiPriority, PRIORITY_GRADES, PRIORITY_V4, PRIORITY_V5, PriorityAssessmentV5, read_priority
 from sade_backend.services.inventory_csv import ACCESS_SCOPE_WORDS, DASH, STATUS_WORDS, Lang, _words
 
 # (English, Korean) per column, in sheet order.
@@ -50,39 +52,29 @@ GRADE_MEANING = _words(
     unassessed=("Not enough data to judge yet", "아직 판정할 자료가 부족함"),
 )
 
-# The ladder clause each stored rule stands for, in plain words.
-RULE_WORDS = _words(
-    P2_EXTERNAL_HIGH_IMPACT=("External reach with high impact", "외부 도달 및 고영향"),
-    P3_EXTERNAL_MEDIUM_IMPACT=("External reach with medium impact", "외부 도달 및 중영향"),
-    P3_HIGH_IMPACT_UNKNOWN_REACH=("High impact with unconfirmed external reach", "고영향 및 외부 도달 미확인"),
-    P3_EXTERNAL_HTTP=("Plaintext on an observed external segment", "동일 관측에서 외부 평문 전송 확인"),
-    P4_CHECK_AUTH=("Check code authentication on this external API", "외부 API의 코드상 익명 허용 여부 확인"),
-    P4_CHECK_WRITE=("Check for an API-linked write", "해당 API의 쓰기 경로 확인"),
-    P4_CHECK_DATA=("Check field sensitivity", "민감 필드 검사 범위 확인"),
-    P4_CHECK_REACHABILITY=("Check external reachability", "외부 도달성 확인"),
-    P4_CHECK_METHOD_REACH=("Confirm app reach for the method outside the specification", "공식 명세 밖 메서드의 앱 도달 확인"),
-    P4_CHECK_AUTH_COMPARISON=("Compare code and official authentication", "코드와 공식 명세의 인증 선언 비교"),
-    P4_CHECK_FIELD_COMPARISON=("Check official field comparison", "공식 명세 필드 비교 결과 확인"),
-    P5_CHECKS_COMPLETE=("Applicable checks completed without a higher-grade reason", "적용 범위 점검 완료"),
-    V4_MATRIX=("Impact and reachability matrix", "영향·도달성 매트릭스"),
-    P2_EXTERNAL_ANONYMOUS_CHANGE_OR_RESPONSE=("External anonymous access with a DB write or sensitive response",
-                                               "외부 도달·코드의 익명 허용과 DB 쓰기 또는 민감 응답"),
-    P1_EXTERNAL_HTTP_SENSITIVE=("Sensitive data sent over external HTTP (seen in logs)",
-                                "외부 HTTP 구간으로 민감정보가 전달됨 (로그로 확인)"),
-    P1_URL_LONG_CREDENTIAL=("A password or long-lived credential sent in the URL (seen in logs)",
-                            "URL에 비밀번호/장기 자격증명이 실려 전달됨 (로그로 확인)"),
-    P2_SENSITIVE_EXTERNAL=("Handles sensitive data and is reached from outside", "민감정보를 다루고 외부에서 접근됨"),
-    P2_URL_CREDENTIAL=("A credential goes in the URL path or query", "URL 경로/쿼리에 자격증명이 들어감"),
-    P2_PUBLIC_ANON_WRITE=("Anyone can change data without signing in", "로그인 없이 누구나 데이터를 바꿀 수 있음"),
-    P2_AUTH_CONFLICT=("Code and spec disagree on auth, with sensitive data or external access",
-                      "코드와 명세의 인증 선언이 다르고, 민감정보나 외부 접근이 있음"),
-    P3_SENSITIVE=("Handles sensitive data", "민감정보를 다룸"),
-    P3_EXTERNAL=("Reached from outside", "외부에서 접근됨"),
-    P3_AUTH_CONFLICT=("Code and spec disagree on auth", "코드와 명세의 인증 선언이 다름"),
-    P3_MAINTENANCE=("Not in the spec, a Shadow API, or fields differ from the spec",
-                    "명세에 없거나(Shadow 포함) 명세와 필드가 다름"),
-    P4_EVALUATED_NEGATIVE=("Every condition checked and none found", "모든 조건을 확인했고 해당 없음"),
-)
+# These labels also ground chat. The frontend checks parity when it builds its localized view.
+_LABELS = json.loads(Path(__file__).with_name("priority_labels.json").read_text(encoding="utf-8"))
+RULE_WORDS = _words(**_LABELS["rules"])
+INPUT_WORDS = _words(**_LABELS["inputs"])
+MATRIX_WORDS = _words(**_LABELS["matrix"])
+
+
+def reason_labels(priority: ApiPriority, lang: Lang) -> list[str]:
+    """Stored explanations, with the decisive rule first when a v4 floor upgraded the grade."""
+    rules = priority.matched_rules
+    assessment = priority.assessment
+    if priority.rule_version == PRIORITY_V4 and assessment and priority.grade != assessment.matrix_rank:
+        rules = sorted(rules, key=lambda rule: not rule.startswith(f"{priority.grade}_"))
+
+    def label(rule: str) -> str:
+        if rule == "V4_MATRIX" and assessment:
+            terms = MATRIX_WORDS[lang]
+            return f"{terms[assessment.impact]} × {terms[assessment.reachability]} → {assessment.matrix_rank or DASH}"
+        return RULE_WORDS[lang].get(rule, rule)
+
+    return [label(rule) for rule in rules]
+
+
 # The data that would tell each unknown item: a short name for the rows, and the Management tab's "add data" words
 # once in the summary.
 NEED_TAGS = _words(
@@ -137,7 +129,7 @@ def raisers(priority: ApiPriority) -> tuple[int | None, list[str]]:
 def needs(priority: ApiPriority, lang: Lang) -> list[str]:
     """The short names of the data to add, once each, in ladder order."""
     if priority.assessment:
-        return priority.assessment.unknowns
+        return [INPUT_WORDS[lang].get(tag, tag) for tag in priority.assessment.unknowns]
     out: list[str] = []
     for key in raisers(priority)[1]:
         if NEED_TAGS[lang][key] not in out:
@@ -185,11 +177,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | No
     sources = payload.get("sade.sources") or {}
     usage = payload.get("sade.usage") or {}
     legacy = priority.rule_version is None
-    why = JOIN.join(RULE_WORDS[lang].get(rule, rule) for rule in priority.matched_rules)
-    if priority.assessment and "V4_MATRIX" in priority.matched_rules:
-        a = priority.assessment
-        cell = f"{a.impact} × {a.reachability} → {a.matrix_rank or DASH}"
-        why = why.replace(RULE_WORDS[lang]["V4_MATRIX"], cell)
+    why = JOIN.join(reason_labels(priority, lang))
     best, _ = raisers(priority)
     return [
         priority.grade or (DASH if priority.assessment else UNASSESSED[lang]),
@@ -202,7 +190,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | No
         ACCESS_SCOPE_WORDS[lang].get(payload.get("sade.access_scope"), DASH),
         ", ".join(payload.get("sade.sensitive_labels") or []),
         STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
-        priority.assessment.sort.calls if isinstance(priority.assessment, PriorityAssessmentV5) else usage.get("calls") or 0,
+        usage.get("calls") or 0,
     ]
 
 
@@ -225,30 +213,30 @@ SUMMARY_WORDS = _words(
 
 def summary(payloads: Iterable[Mapping[str, Any]], lang: Lang = "en", priority_version: str | None = None) -> dict[str, Any]:
     """Counts per grade, and per missing data the number of APIs it could change, most first."""
-    v4 = priority_version == "api-priority-v4"
-    v5 = priority_version == "api-priority-v5"
+    v4 = priority_version == PRIORITY_V4
+    v5 = priority_version == PRIORITY_V5
     grades: Counter[str] = Counter()
     data: Counter[str] = Counter()
     for payload in payloads:
         priority = read_priority(payload.get("sade.priority"))
-        v4 |= priority.rule_version == "api-priority-v4"
-        v5 |= priority.rule_version == "api-priority-v5"
+        v4 |= priority.rule_version == PRIORITY_V4
+        v5 |= priority.rule_version == PRIORITY_V5
         grades[priority.grade or "unassessed"] += 1
         data.update(needs(priority, lang))
     meanings = GRADE_MEANING[lang]
     if v4:
         meanings = _words(
             P1=("Delivery problem observed in this run", "현재 분석에서 전달 문제 관측"),
-            P2=("Impact and reachability, or a P2 floor", "영향·도달성 조합 또는 P2 하한"),
-            P3=("Impact and reachability, or a P3 floor", "영향·도달성 조합 또는 P3 하한"),
-            P4=("Disabled for v4 runs", "v4 비활성"),
+            P2=("Impact and reachability, or a P2 floor", "영향과 도달성 조합 또는 P2 하한"),
+            P3=("Impact and reachability, or a P3 floor", "영향과 도달성 조합 또는 P3 하한"),
+            P4=("Not assigned in v4 runs", "이전 v4 분석에서 부여하지 않는 등급"),
             unassessed=("No grade assigned", "등급 없음"),
         )[lang]
     if v5:
         meanings = _words(
             P1=("Delivery issue observed in this run", "해당 분석에서 전송 문제 관측"),
             P2=("URL credential or confirmed external impact", "URL 자격증명 또는 확인된 외부 영향"),
-            P3=("Impact, authentication, management gap or observed external HTTP", "영향·인증 충돌·관리 공백 또는 외부 평문 관측"),
+            P3=("Impact, authentication, management gap or observed external HTTP", "영향, 인증 충돌, 관리 공백 또는 외부 평문 관측"),
             P4=("An identified check could change the grade", "상위 등급을 결정할 구체적인 확인 항목 있음"),
             P5=("Applicable checks completed", "적용 범위 점검 완료"),
             unassessed=("Insufficient evidence to start assessment", "판정을 시작할 근거 부족"),
