@@ -1,0 +1,61 @@
+# Send CI and deployment evidence to SADE
+
+Keep your existing build and deployment jobs. Have them produce `sade-build-evidence.json` records and upload those files as GitHub Actions artifacts. The version 3 format works with any build artifact whose SHA-256 you can measure, such as a binary, an archive, or an OCI image manifest. Each report describes one service. SADE accepts the existing Spring Boot reports alongside this format.
+
+## CI
+
+After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.
+
+```json
+{
+  "schema_version": 3,
+  "source": {"repo": "example/orders", "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+  "service": "orders",
+  "build": {
+    "build_id": "123456-1",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "dependencies": [{"name": "express", "version": "4.21.2"}]
+}
+```
+
+`sha256` is 64 lowercase hexadecimal digits without a prefix. An optional dependency `sha256` uses the same format. If you also collect JVM compiler symbols, include the existing `sade-ci-input.json` in the CI artifact. Compiler symbol capture requires the corresponding language adapter.
+
+## After deploying
+
+Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.
+
+For example, add these fields to the deployment report:
+
+```json
+{
+  "capture": {
+    "environment": "staging",
+    "deployment_version": "v1",
+    "observed_at": "2026-11-30T12:00:00Z"
+  },
+  "registered_routes": [{"method": "GET", "path": "/orders/{id}"}],
+  "gateway_routes": [{"host": "orders.example.com", "method": "GET", "path": "/api/orders/{id}"}]
+}
+```
+
+`registered_routes` describes routes registered by the running application. `gateway_routes` describes routes observed at the gateway. Send an empty array for a collected list that contained zero routes, or omit a list you did not collect. Upload the deployment record as `sade-deploy-evidence` from a run for the same source commit. Then request a scan of that commit. SADE compares the build ID and digest before linking the deployment to the CI build.
+
+## A separate GitHub deployment repository
+
+Register authenticated GitHub.com connections in SADE for the code and deployment repositories. A connection needs access to the repository it represents and permission to read its Actions artifacts. If one connection covers both repositories, reuse its ID. Configure one deployment repository for each source repository:
+
+```http
+PUT /api/v1/sources/code/{source_id}/deployment-repository
+Content-Type: application/json
+
+{
+  "repo": "example/orders",
+  "deployment_source_id": "00000000-0000-0000-0000-000000000000",
+  "deployment_repo": "operations/deployments"
+}
+```
+
+Use the actual connection IDs returned by SADE. Use `GET` on the same endpoint with the `repo` query parameter to inspect the link, or `DELETE` with `repo` to restore same-repository lookup.
+
+The deployment workflow uploads its version 3 `sade-build-evidence.json` as `sade-deploy-evidence-<full-source-commit-SHA>`. Set `source.repo` and `source.commit` to the application repository and build commit. The deployment workflow can run on its own repository commit. Then request a scan of the application commit using its source connection. SADE reads CI evidence from the application repository and CD evidence from the configured deployment repository. It checks the report's source identity and matches the build ID and artifact digest.

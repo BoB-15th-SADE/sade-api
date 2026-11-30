@@ -114,13 +114,21 @@ def test_the_cli_reads_the_deployed_applications_mappings_url(tmp_path, monkeypa
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("SADE_MAPPINGS_AUTHORIZATION", "Bearer deploy-token")
     out = tmp_path / REPORT
+    gateway = tmp_path / "gateway.json"
+    gateway.write_text('[{"host":"shop.example.com","method":"GET","path":"/shop/status"}]')
     try:
         main(["--jar", str(jar), "--service", "shop", "--revision", COMMIT, "--environment", "prod",
               "--deployment-version", "1.0", "--out", str(out),
+              "--image-digest", "sha256:" + "b" * 64, "--config-revision", "release-7",
+              "--observed-at", "2026-11-30T12:00:00Z", "--gateway-routes", str(gateway),
               "--mappings-url", f"http://127.0.0.1:{server.server_port}/actuator/mappings"])
     finally:
         server.shutdown()
     report = json.loads(out.read_text())
     assert report["capture"]["environment"] == "prod"
+    assert report["capture"]["image_digest"] == "sha256:" + "b" * 64
+    assert report["capture"]["config_revision"] == "release-7"
+    assert report["capture"]["observed_at"] == "2026-11-30T12:00:00Z"
+    assert report["gateway_routes"] == json.loads(gateway.read_text())
     assert [(route["method"], route["path"]) for route in report["library_routes"]] == [("GET", "/status")]
     assert seen["authorization"] == "Bearer deploy-token"
