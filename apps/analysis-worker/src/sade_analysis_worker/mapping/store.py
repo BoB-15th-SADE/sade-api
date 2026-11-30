@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable
 
 import psycopg
 from sade_common import mapping_jobs
+from sade_common.api_owners import automatic_assignment
 
 from .model import Json, OriginAddress
 from .priority import RULE_VERSION
@@ -201,21 +202,22 @@ def save_history(conn: psycopg.Connection, run_id: str, inventory: Json) -> None
 
 
 OWNER_UPSERT = (
-    "INSERT INTO ops.api_owners AS current (api_key,owners,source) VALUES (%s,%s,'codeowners')"
-    " ON CONFLICT (api_key) DO UPDATE SET owners=EXCLUDED.owners,"
+    "INSERT INTO ops.api_owners AS current (api_key,owners,source) VALUES (%s,%s,%s)"
+    " ON CONFLICT (api_key) DO UPDATE SET owners=EXCLUDED.owners,source=EXCLUDED.source,"
     " version=current.version+1,updated_at=now()"
-    " WHERE current.source='codeowners' AND current.owners IS DISTINCT FROM EXCLUDED.owners"
+    " WHERE current.source<>'manual' AND (current.owners IS DISTINCT FROM EXCLUDED.owners"
+    " OR current.source IS DISTINCT FROM EXCLUDED.source)"
 )
 
 
 def save_owners(conn: psycopg.Connection, inventory: Json) -> None:
-    """Refresh automatic owners only from code scans that supplied CODEOWNERS candidates."""
+    """Refresh automatic owners from code scans, preserving manual assignments."""
     rows = []
     for api in inventory["sade.apis"]:
         code = api.get("sade.code") or {}
-        candidates = code.get("owner_candidates")
-        if isinstance(candidates, list):
-            rows.append((api["sade.api_key"], list(dict.fromkeys(item["handle"] for item in candidates))))
+        assignment = automatic_assignment(code)
+        if assignment is not None:
+            rows.append((api["sade.api_key"], *assignment))
     if rows:
         with conn.cursor() as cur:
             cur.executemany(OWNER_UPSERT, rows)

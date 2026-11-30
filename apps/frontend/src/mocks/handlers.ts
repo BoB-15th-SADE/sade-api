@@ -615,20 +615,23 @@ export const handlers = [
     if (update.run_id !== latestRun().run_id) return problem(409, 'Run changed', 'Refresh the latest analysis');
     const current = mockState.owners.get(apiKey) ?? api.owner_assignment;
     if (update.base_version !== current.version) return problem(409, 'Owners changed', 'Refresh before saving');
-    if (update.mode !== 'manual' && update.mode !== 'codeowners') return problem(422, 'Invalid owners', 'Unknown owner mode');
+    if (update.mode !== 'manual' && update.mode !== 'automatic' && update.mode !== 'codeowners') return problem(422, 'Invalid owners', 'Unknown owner mode');
     if (!Array.isArray(update.owners) || update.owners.length > 20 || update.owners.some(owner =>
       typeof owner !== 'string' || !owner.trim() || /\s/.test(owner.trim()) || owner.length > 200)) {
       return problem(422, 'Invalid owners', 'Owner handles must be nonempty strings without spaces');
     }
     const requested = update.owners.map(owner => (owner as string).trim());
-    if (new Set(requested).size !== requested.length || update.mode === 'codeowners' && requested.length) {
+    if (new Set(requested).size !== requested.length || update.mode !== 'manual' && requested.length) {
       return problem(422, 'Invalid owners', 'Owner handles must be unique');
     }
     const candidates = api.code?.owner_candidates;
-    if (update.mode === 'codeowners' && !candidates) return problem(409, 'No CODEOWNERS evidence', 'Cannot restore automatic owners');
-    const owners = update.mode === 'codeowners'
-      ? [...new Set(candidates!.map(candidate => candidate.handle))] : requested;
-    const saved: ApiDetail['owner_assignment'] = { owners, source: update.mode,
+    if (update.mode !== 'manual' && !candidates) return problem(409, 'No automatic owner evidence', 'Cannot restore automatic owners');
+    const codeowners = [...new Set(candidates?.map(candidate => candidate.handle) ?? [])];
+    const lastLogin = api.code?.last_change?.author_login;
+    const owners = update.mode !== 'manual'
+      ? codeowners.length ? codeowners : lastLogin ? [`@${lastLogin}`] : [] : requested;
+    const source = update.mode === 'manual' ? 'manual' : codeowners.length ? 'codeowners' : lastLogin ? 'last_editor' : 'none';
+    const saved: ApiDetail['owner_assignment'] = { owners, source,
       version: current.version + 1, updated_at: new Date().toISOString() };
     mockState.owners.set(apiKey, saved);
     return HttpResponse.json(saved);

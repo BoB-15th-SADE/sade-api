@@ -190,7 +190,7 @@ export function useSaveApiOwners(runId: string, apiRef: string) {
   const queries = useQueryClient();
   return useMutation({
     mutationFn: async ({ mode, owners, baseVersion }: {
-      mode: 'codeowners' | 'manual'; owners: string[]; baseVersion: number;
+      mode: 'automatic' | 'codeowners' | 'manual'; owners: string[]; baseVersion: number;
     }) => (await request('PUT', `/apis/${encodeURIComponent(apiRef)}/owners`, {
       body: { run_id: runId, base_version: baseVersion, mode, owners },
     })).data,

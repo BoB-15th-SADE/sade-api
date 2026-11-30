@@ -1,6 +1,7 @@
 """Confirmed API owners, independent of immutable mapping run payloads."""
 
 import psycopg
+from sade_common.api_owners import automatic_assignment
 
 from sade_backend.problems import ProblemException
 
@@ -26,12 +27,12 @@ def update(conn: psycopg.Connection, api_key: str, *, run_id: str, base_version:
         raise ProblemException(404, "API is not in the latest completed run")
     if latest["run_id"] != run_id:
         raise ProblemException(409, "A newer analysis is available; refresh the API before changing its owner")
-    if mode == "codeowners":
+    if mode in ("automatic", "codeowners"):
         code = latest["payload"].get("sade.code") or {}
-        candidates = code.get("owner_candidates")
-        if not isinstance(candidates, list):
-            raise ProblemException(409, "This code scan has no CODEOWNERS evidence")
-        owners = list(dict.fromkeys(candidate["handle"] for candidate in candidates))
+        assignment = automatic_assignment(code)
+        if assignment is None:
+            raise ProblemException(409, "This code scan has no automatic owner evidence")
+        owners, mode = assignment
 
     current = read(conn, api_key)
     if current["version"] != base_version:

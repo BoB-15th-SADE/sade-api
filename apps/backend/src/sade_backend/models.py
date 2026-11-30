@@ -212,7 +212,7 @@ OwnerHandle = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 
 class OwnerAssignment(Model):
     owners: list[str]
-    source: Literal["codeowners", "manual", "none"]
+    source: Literal["codeowners", "last_editor", "manual", "none"]
     version: int = Field(ge=0)
     updated_at: datetime | None
 
@@ -220,15 +220,15 @@ class OwnerAssignment(Model):
 class OwnerUpdate(Model):
     run_id: str = Field(min_length=1, max_length=200)
     base_version: int = Field(ge=0)
-    mode: Literal["codeowners", "manual"]
+    mode: Literal["automatic", "codeowners", "manual"]
     owners: list[OwnerHandle] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
     def validate_owners(self):
         if len(self.owners) != len(set(self.owners)):
             raise ValueError("owner handles must be unique")
-        if self.mode == "codeowners" and self.owners:
-            raise ValueError("owners must be empty when restoring CODEOWNERS")
+        if self.mode in ("automatic", "codeowners") and self.owners:
+            raise ValueError("owners must be empty when restoring automatic assignment")
         return self
 
 
