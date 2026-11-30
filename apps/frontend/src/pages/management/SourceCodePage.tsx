@@ -201,7 +201,7 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
           </summary>
           <p className="mb-2 mt-2 text-muted-foreground">{t('Registered library routes')} {build.registered_count ?? t('Not collected')}, {t('Library route candidates')} {build.candidate_count ?? t('Not collected')}</p>
           {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 break-all">
-            <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'JAR matches' : build.ci_build_match === 'different' ? 'JAR differs' : 'JAR unverified')}</dd>
+            <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'Artifact matches' : build.ci_build_match === 'different' ? 'Artifact differs' : 'Artifact unverified')}</dd>
             {build.image_digest && <><dt>{t('Image digest')}</dt><dd className="font-mono">{build.image_digest}</dd></>}
             {build.config_revision && <><dt>{t('Configuration revision')}</dt><dd>{build.config_revision}</dd></>}
             {build.observed_at && <><dt>{t('Observed at')}</dt><dd><Time value={build.observed_at} why="Not available" /></dd></>}

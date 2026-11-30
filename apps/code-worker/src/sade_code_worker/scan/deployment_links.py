@@ -74,7 +74,7 @@ def link_deployments(analysis, deployments: list[dict], *, unverified_services: 
                                        forward.get("env") or url.get("env"), forward.get("upstream"))
             if deployment is None or deployment["routes"] is None:
                 url["route_status"] = "configuration"
-                url["route_status_reason"] = ("the deployment JAR could not be matched to CI"
+                url["route_status_reason"] = ("the deployed artifact could not be matched to CI"
                                               if service in unverified_services and not by_service.get(service)
                                               else reason or "the deployment capture lists no registered routes")
                 continue
