@@ -1,6 +1,6 @@
 // Whole-run API metrics; highlights only map those APIs to services visible in this graph.
 import type { ApiListItem, AssetOverview, FlowNode, ServiceItem, StatusResponse } from '../api/types';
-import type { PathSet } from './exposure';
+import type { PathSet } from './trace';
 import { serviceName } from './panels';
 
 export const SUMMARY_ROWS = ['discovered', 'external', 'partner', 'sensitive', 'bypass'] as const;

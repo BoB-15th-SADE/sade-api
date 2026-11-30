@@ -3743,6 +3743,230 @@
         "title": "CustomRuleIn",
         "type": "object"
       },
+      "DataFlowRow": {
+        "description": "One place a data type shows up. certain=false: inferred (a table the API writes, a label an outside call may\ncarry), not traced to that place. target: the called API, table or outside host; null for collect and respond.",
+        "properties": {
+          "api_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Ref"
+          },
+          "certain": {
+            "title": "Certain",
+            "type": "boolean"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request",
+                  "response"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "edge_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Edge Ids",
+            "type": "array"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "kind": {
+            "enum": [
+              "collect",
+              "respond",
+              "transfer",
+              "store",
+              "external",
+              "log"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Node Ids",
+            "type": "array"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "required": [
+          "kind",
+          "certain",
+          "service",
+          "method",
+          "path",
+          "api_ref",
+          "field",
+          "direction",
+          "target",
+          "file",
+          "line",
+          "node_ids",
+          "edge_ids"
+        ],
+        "title": "DataFlowRow",
+        "type": "object"
+      },
+      "DataFlowType": {
+        "description": "category and sensitivity come from the built-in data type (Data Types); null for a label it does not know.",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "enum": [
+                  "personal",
+                  "financial",
+                  "credential"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DataFlowRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "sensitivity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "high",
+                  "critical"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sensitivity"
+          }
+        },
+        "required": [
+          "label",
+          "category",
+          "sensitivity",
+          "rows"
+        ],
+        "title": "DataFlowType",
+        "type": "object"
+      },
+      "DataFlows": {
+        "properties": {
+          "flow_available": {
+            "title": "Flow Available",
+            "type": "boolean"
+          },
+          "types": {
+            "items": {
+              "$ref": "#/components/schemas/DataFlowType"
+            },
+            "title": "Types",
+            "type": "array"
+          }
+        },
+        "required": [
+          "flow_available",
+          "types"
+        ],
+        "title": "DataFlows",
+        "type": "object"
+      },
       "DataTypeCount": {
         "additionalProperties": false,
         "properties": {
@@ -6512,6 +6736,99 @@
         "title": "Mismatch",
         "type": "object"
       },
+      "MissedField": {
+        "properties": {
+          "api_ref": {
+            "title": "Api Ref",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "request",
+              "response"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "title": "Method",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "api_ref",
+          "service",
+          "method",
+          "path",
+          "direction",
+          "field",
+          "name",
+          "label",
+          "reason"
+        ],
+        "title": "MissedField",
+        "type": "object"
+      },
+      "MissedFields": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MissedField"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "checked",
+          "truncated",
+          "provider",
+          "model"
+        ],
+        "title": "MissedFields",
+        "type": "object"
+      },
       "OpenApiDocumentView": {
         "additionalProperties": true,
         "description": "Unmodified standard OpenAPI document, including customer extensions.",
@@ -7973,6 +8290,61 @@
           "line": {
             "title": "Line",
             "type": "integer"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           }
         },
         "required": [
@@ -8691,6 +9063,83 @@
           "handler"
         ],
         "title": "RequestVersion",
+        "type": "object"
+      },
+      "Review": {
+        "properties": {
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "findings",
+          "provider",
+          "model"
+        ],
+        "title": "Review",
+        "type": "object"
+      },
+      "ReviewFinding": {
+        "properties": {
+          "fix": {
+            "title": "Fix",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "risk": {
+            "title": "Risk",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "risk",
+          "fix",
+          "places"
+        ],
+        "title": "ReviewFinding",
+        "type": "object"
+      },
+      "ReviewInput": {
+        "properties": {
+          "label": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "ReviewInput",
         "type": "object"
       },
       "ReviewView": {
@@ -15685,6 +16134,72 @@
         ]
       }
     },
+    "/api/v1/flow/data-flows": {
+      "get": {
+        "description": "Per sensitive data type: the APIs that receive or return it, the calls, tables, outside hosts and logs it reaches.",
+        "operationId": "flow_data_flows_api_v1_flow_data_flows_get",
+        "parameters": [
+          {
+            "description": "Result run to read. Default: latest completed run",
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Result run to read. Default: latest completed run",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataFlows"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Flow Data Flows",
+        "tags": [
+          "results"
+        ]
+      }
+    },
     "/api/v1/flow/explore": {
       "get": {
         "description": "Nodes reached from `focus` along edge direction within `depth` steps, and the edges walked.\n\n`both` joins the upstream and the downstream walk; siblings do not come in.",
@@ -16708,6 +17223,214 @@
         "summary": "Put Policy",
         "tags": [
           "policy"
+        ]
+      }
+    },
+    "/api/v1/red-agent/missed-fields": {
+      "post": {
+        "description": "Fields no Data Types rule marked that the model reads as a sensitive type. Nothing is saved.",
+        "operationId": "missed_fields_api_v1_red_agent_missed_fields_post",
+        "parameters": [
+          {
+            "description": "Result run to read. Default: latest completed run",
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Result run to read. Default: latest completed run",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MissedFields"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Missed Fields",
+        "tags": [
+          "red-agent"
+        ]
+      }
+    },
+    "/api/v1/red-agent/review": {
+      "post": {
+        "description": "Risks and fixes for one data type's flow, read from the places the rules found. Nothing is saved.",
+        "operationId": "review_api_v1_red_agent_review_post",
+        "parameters": [
+          {
+            "description": "Result run to read. Default: latest completed run",
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Result run to read. Default: latest completed run",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Too Many Requests"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Review",
+        "tags": [
+          "red-agent"
         ]
       }
     },

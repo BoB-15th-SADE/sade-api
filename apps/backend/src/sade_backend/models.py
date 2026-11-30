@@ -275,6 +275,13 @@ class PrivacySink(Model):
     line: int
     call: str | None = None
     function: str | None = None
+    # http: the called method, path and, for a call to a known service, its name (null: an outside or unknown host).
+    method: str | None = None
+    path: str | None = None
+    target: str | None = None
+    # database: the table written or read.
+    table: str | None = None
+    operation: str | None = None
 
 
 class PrivacyTrace(Model):
@@ -1182,6 +1189,44 @@ class ReachTable(Model):
 class TableReachResponse(Model):
     node: str
     tables: list[ReachTable]
+
+
+# GET /flow/data-flows: where each sensitive data type goes (collect, respond, transfer, store, external, log)
+
+DataFlowKind = Literal["collect", "respond", "transfer", "store", "external", "log"]
+
+
+class DataFlowRow(Model):
+    """One place a data type shows up. certain=false: inferred (a table the API writes, a label an outside call may
+    carry), not traced to that place. target: the called API, table or outside host; null for collect and respond."""
+
+    kind: DataFlowKind
+    certain: bool
+    service: str
+    method: str | None
+    path: str | None
+    api_ref: str | None
+    field: str | None
+    direction: Literal["request", "response"] | None
+    target: str | None
+    file: str | None
+    line: int | None
+    node_ids: list[str]
+    edge_ids: list[str]
+
+
+class DataFlowType(Model):
+    """category and sensitivity come from the built-in data type (Data Types); null for a label it does not know."""
+
+    label: str
+    category: Literal["personal", "financial", "credential"] | None
+    sensitivity: Literal["high", "critical"] | None
+    rows: list[DataFlowRow]
+
+
+class DataFlows(Model):
+    flow_available: bool
+    types: list[DataFlowType]
 
 
 # GET, PATCH /settings (api.md 3-2장)
