@@ -42,7 +42,7 @@ import { ImpactSummary } from './impact-panel';
 import { ApiAnswers } from './api-answers';
 import { ApiFlowList, useApiFlowRows } from './api-list';
 import { UnresolvedDatabasePanel } from './unresolved-database';
-import { DataPicker, DataTable, dataLights, dataTypeName } from './data-flows';
+import { DataPicker, DataRail, DataTable, dataLights } from './data-flows';
 import { ApiFlow } from './api-flow';
 
 const DIRECTION_LABEL = { upstream: 'Upstream', downstream: 'Downstream', both: 'Both Ways' } as const;
@@ -148,7 +148,8 @@ function ToolbarControls({ params, update, explore, external, dataTypes, apiMode
           </Button>
         </div>
       )}
-      <DataPicker types={dataTypes} value={params.data} disabled={apiMode} onChange={label => update({ data: label, trace: null })} />
+      {/* The whole map lists the types on its left; around one service they stay here. */}
+      {explore && <DataPicker types={dataTypes} value={params.data} disabled={apiMode} onChange={label => update({ data: label, trace: null })} />}
       <Segmented<SourceName>
         label="Layers"
         isOn={s => layersOn.has(s)}
@@ -410,27 +411,12 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   } else if (explore) panel = requestsPanel;
   else if (apiMode) panel = apiPanel;
 
-  return (
+  // Beside the whole map, the sensitive data types are listed on the left; picking one opens its views.
+  const rail = !explore && !apiMode;
+  const body = (
     <>
-      {/* The impact graph comes from the server whole: layers, exposure paths and external folding do not change it. */}
-      {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
-        setSelection(null);
-        update({ externals: expanded ? null : 'expanded' });
-      } } : undefined} />}
-      {summary && <SummaryBar items={summary} picked={picked?.row ?? null} onPick={pickSummary} />}
-      {lazyRow && filtered.isError && <ErrorState error={filtered.error} what="matching API services" onRetry={() => void filtered.refetch()} />}
-      {truncated && <Band tone="amber"><Hint hint={t('There are too many nodes or connections, so only part of the graph is shown.')}><span>{t('Graph truncated')}</span></Hint></Band>}
-      {params.data && !apiMode && dataFlows.isSuccess && !dataType && (
-        <Band tone="amber">{t('This data type does not appear in this run.')}</Band>
-      )}
-      {highlight && highlight.missing.length > 0 && (
-        <Band tone="info">
-          {t('Part of this request path is outside the graph: {nodes}', { nodes: highlight.missing.map(labelOf).join(', ') })}
-        </Band>
-      )}
       {dataType && !trace && !apiMode && !explore && (
         <div className="flex items-center gap-3 border-b border-line px-5 py-2">
-          <strong className="text-[15px]">{t(dataTypeName(dataType.label))}</strong>
           <div role="tablist" aria-label={t('Data view')} className="flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
             {([['api', 'API flow'], ['service', 'Service flow'], ['table', 'Table']] as const).map(([v, name]) => (
               <button key={v} role="tab" type="button" aria-selected={dataView === v} onClick={() => { setSelection(null); setDataView(v); }}
@@ -449,7 +435,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       ) : (
         <div
           className={cn(
-            'grid min-h-[440px]', apiMode && !panel ? 'h-[52dvh]' : dataType && !trace && !explore ? 'h-[calc(100dvh-292px)]' : 'h-[calc(100dvh-236px)]',
+            'grid', !apiMode ? 'min-h-[300px] flex-1' : panel ? 'h-[calc(100dvh-236px)] min-h-[440px]' : 'h-[52dvh] min-h-[440px]',
             panel && onService ? 'grid-cols-[minmax(0,1fr)_min(var(--panel-w),62%)] max-[1000px]:grid-cols-1' : 'grid-cols-1',
           )}
           style={{ '--panel-w': `${panelWidth}px` } as CSSProperties}
@@ -487,6 +473,32 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
           )}
         </div>
       )}
+    </>
+  );
+  return (
+    <>
+      {/* The impact graph comes from the server whole: layers, exposure paths and external folding do not change it. */}
+      {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
+        setSelection(null);
+        update({ externals: expanded ? null : 'expanded' });
+      } } : undefined} />}
+      {summary && <SummaryBar items={summary} picked={picked?.row ?? null} onPick={pickSummary} />}
+      {lazyRow && filtered.isError && <ErrorState error={filtered.error} what="matching API services" onRetry={() => void filtered.refetch()} />}
+      {truncated && <Band tone="amber"><Hint hint={t('There are too many nodes or connections, so only part of the graph is shown.')}><span>{t('Graph truncated')}</span></Hint></Band>}
+      {params.data && !apiMode && dataFlows.isSuccess && !dataType && (
+        <Band tone="amber">{t('This data type does not appear in this run.')}</Band>
+      )}
+      {highlight && highlight.missing.length > 0 && (
+        <Band tone="info">
+          {t('Part of this request path is outside the graph: {nodes}', { nodes: highlight.missing.map(labelOf).join(', ') })}
+        </Band>
+      )}
+      {rail ? (
+        <div className="flex min-h-0 flex-1">
+          <DataRail types={dataFlows.data?.types} failed={dataFlows.isError} value={params.data} onChange={label => update({ data: label, trace: null })} />
+          <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+        </div>
+      ) : body}
     </>
   );
 }
@@ -660,7 +672,8 @@ export default function FlowsPage() {
         actions={<Button variant="outline" onClick={() => setNamesOpen(true)}>{t('Service names')}</Button>}
       />
       {namesOpen && <ServiceNamesDialog onClose={() => setNamesOpen(false)} />}
-      <Section className="overflow-hidden">
+      {/* The map fits the screen; the API views keep their own heights and the page scrolls. */}
+      <Section className={cn('overflow-hidden', params.mode !== 'api' && params.api === null && 'min-h-[480px]')} fill={params.mode !== 'api' && params.api === null}>
         {linkedRun !== null && (!linkedRun.length || linkedRun.length > 200)
           ? <ErrorState error={new ApiError('problem', { type: 'about:blank', title: 'Invalid analysis link', status: 422 })} what="flows" flush />
           : resolvedRun !== null ? content(resolvedRun) : <RunGate what="flows">{content}</RunGate>}

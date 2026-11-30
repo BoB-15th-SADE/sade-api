@@ -29,10 +29,11 @@ const dimmed = (el: HTMLElement) => el.className.includes('opacity-25');
 const lineEls = () => [...document.querySelectorAll<SVGGElement>('.react-flow__edge')];
 const nodeDimmed = (id: string) => dimmed(nodeEl(id));
 const panel = () => within(screen.getByRole('complementary', { name: 'Details' }));
-// The data picker turns on once the run's data types have loaded.
+// The whole map lists the data types on its left once they have loaded; picking the open one again turns it off.
+const dataRail = () => within(screen.getByRole('navigation', { name: 'Sensitive data' }));
 const chooseData = async (option: string | RegExp) => {
-  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Sensitive data flow' })).toBeEnabled());
-  await choose('Sensitive data flow', option);
+  const button = await waitFor(() => (option === 'Sensitive data: off' ? dataRail().getByRole('button', { pressed: true }) : dataRail().getByRole('button', { name: option })));
+  fireEvent.click(button);
 };
 const summaryBar = async () => within(await screen.findByRole('list', { name: 'Summary' }));
 async function openApi(path: string) {
@@ -393,7 +394,7 @@ describe('Flows summary', () => {
     expect(row('Sensitive APIs')).toHaveAttribute('aria-pressed', 'false');
     // Picking a row turns the data flow off again.
     fireEvent.click(row('External Access APIs'));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Sensitive data flow' })).toHaveTextContent('Sensitive data: off'));
+    await waitFor(() => expect(dataRail().queryByRole('button', { pressed: true })).toBeNull());
     expect(row('External Access APIs')).toHaveAttribute('aria-pressed', 'true');
   }, 20_000);
 

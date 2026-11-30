@@ -46,6 +46,34 @@ export function DataPicker({ types, value, disabled, onChange }: {
   );
 }
 
+// The types on the left of the whole map, most lines first. Picking the open one again goes back to the map.
+export function DataRail({ types, failed, value, onChange }: {
+  types: DataFlowType[] | undefined;
+  failed: boolean;
+  value: string | null;
+  onChange: (label: string | null) => void;
+}) {
+  const t = useT();
+  const list = useMemo(() => (types ?? []).map(type => ({ type, count: linesOf(type).length }))
+    .sort((a, b) => b.count - a.count || dataTypeName(a.type.label).localeCompare(dataTypeName(b.type.label))), [types]);
+  return (
+    <nav aria-label={t('Sensitive data')} className="flex w-52 flex-none flex-col gap-0.5 overflow-y-auto border-r border-line bg-card p-2">
+      <span className="px-2.5 pt-1 pb-1.5 text-[12.5px] font-medium text-muted-foreground">{t('Sensitive data')}</span>
+      {failed ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('Could not load')}</span>
+        : !types ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('Loading…')}</span>
+          : !list.length ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('No sensitive data detected')}</span>
+            : list.map(({ type, count }) => (
+              <button key={type.label} type="button" aria-pressed={value === type.label} onClick={() => onChange(value === type.label ? null : type.label)}
+                className={cn('flex h-8 flex-none items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] hover:bg-hover',
+                  value === type.label ? 'bg-sel font-medium text-foreground' : 'text-muted-foreground')}>
+                <span className="truncate">{t(dataTypeName(type.label))}</span>
+                <span className="tabular-nums">{count}</span>
+              </button>
+            ))}
+    </nav>
+  );
+}
+
 interface Api { method: string; path: string; part: string | null; file: string | null; line: number | null }
 interface Goes { icon: IconName; text: string; note?: string }
 interface Stored { target: string; file: string | null; line: number | null }

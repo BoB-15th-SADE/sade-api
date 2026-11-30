@@ -11,7 +11,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import type { DataFlowRow, DataFlowTable, DataFlowType, SourceName } from '../../api/types';
 import { Icon, type IconName } from '../../components/Icon';
-import { Method, SOURCE_DOT } from '../../components/values';
+import { Method } from '../../components/values';
 import { askSadeAi } from '../assessments/ask';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -48,6 +48,7 @@ const READABLE = 0.8;
 const NODE_W = 220;
 const COL = 360;
 const ROW = 96;
+const NODE_H = 80;
 export const PART_NAME: Record<string, string> = { body: 'body', header: 'Header', query: 'Query', path: 'Path', cookie: 'Cookie' };
 export const placeOf = (direction: 'request' | 'response' | null, part: string | null) =>
   part === 'body' || !part ? (direction === 'response' ? 'Response body' : 'Request body') : PART_NAME[part] ?? part;
@@ -120,7 +121,7 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
 
   const nodes: FlowNode[] = [];
   const add = (id: string, col: number, data: { kind: Kind; title: string; method?: string; sub?: string }) =>
-    nodes.push({ id, type: 'flow', position: { x: col * COL, y: 0 }, data: { ...data, dim: false, picked: false } });
+    nodes.push({ id, type: 'flow', position: { x: col * COL, y: 0 }, width: NODE_W, height: NODE_H, data: { ...data, dim: false, picked: false } });
   add('clients', 0, { kind: 'clients', title: 'Clients' });
 
   const lines = new Map<string, { source: string; target: string; back: boolean; evidence: Set<Evidence> }>();
@@ -166,7 +167,7 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
   }
 
   const band = (id: string, title: string, from: number, to: number) => nodes.push({
-    id, type: 'flow', position: { x: from * COL - 16, y: -64 }, selectable: false, focusable: false,
+    id, type: 'flow', position: { x: from * COL - 16, y: -64 }, width: (to - from) * COL + NODE_W + 32, height: 28, selectable: false, focusable: false,
     data: { kind: 'band', title, width: (to - from) * COL + NODE_W + 32, dim: false, picked: false },
   });
   band('band:clients', 'Clients', 0, 0);
@@ -174,7 +175,7 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
   if (ends.size) band('band:ends', 'Destinations', destCol, destCol);
 
   const edges: Edge[] = [...lines.entries()].map(([id, l]) => {
-    const tone = l.evidence.size ? SOURCE_DOT[strongest(l.evidence)] : 'var(--color-line)';
+    const tone = l.evidence.size ? `var(--sade-flow-${strongest(l.evidence)})` : 'var(--color-line)';
     const arrow = { type: MarkerType.ArrowClosed, width: 14, height: 14, color: tone };
     return { id, source: l.source, target: l.target, ...(l.back ? { markerStart: arrow } : { markerEnd: arrow }),
       style: { stroke: tone, strokeWidth: 1.4, ...(l.evidence.size && strongest(l.evidence) === 'log' ? { strokeDasharray: '4 3' } : {}) } };
@@ -217,7 +218,7 @@ function Tag({ icon, children, className }: { icon?: IconName; children: ReactNo
 export function TableTag({ table, at = null }: { table: DataFlowTable; at?: string | null }) {
   return (
     <span title={[at, table.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
-      <Tag icon="database" className={at !== null ? 'border-[#9cc8f0]/70' : undefined}>
+      <Tag icon="database" className={at !== null ? 'border-(--sade-flow-code)' : undefined}>
         <span className="text-foreground">{table.name}</span>{table.operations.map(op => <span key={op} className="font-medium">{op}</span>)}
       </Tag>
     </span>
@@ -286,16 +287,27 @@ function Canvas({ type, runId }: { type: DataFlowType; runId: string }) {
   const [picked, setPicked] = useState<string | null>(null);
   const flow = useReactFlow();
   const box = useRef<HTMLDivElement>(null);
-  // Readable size, centered when it fits; a graph too tall or wide starts from its top left.
+  // Readable size, centered when it fits; a graph too tall or wide starts from its top left. Again when the box
+  // changes size, until a node is picked.
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
   useEffect(() => {
-    requestAnimationFrame(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => {
+      if (pickedRef.current) return;
       const b = flow.getNodesBounds(laid.nodes);
-      const w = box.current?.clientWidth ?? 1000, h = box.current?.clientHeight ?? 600;
+      const w = el.clientWidth, h = el.clientHeight;
+      if (!w || !h) return;
       const zoom = Math.min(1, Math.max(READABLE, (w - 48) / b.width));
       const x = b.width * zoom + 48 <= w ? (w - b.width * zoom) / 2 - b.x * zoom : 24 - b.x * zoom;
       const y = b.height * zoom + 48 <= h ? (h - b.height * zoom) / 2 - b.y * zoom : 24 - b.y * zoom;
       void flow.setViewport({ x, y, zoom });
-    });
+    };
+    const frame = requestAnimationFrame(fit);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => requestAnimationFrame(fit));
+    observer?.observe(el);
+    return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
   }, [laid, flow]);
   // The picked node's whole path, both ways.
   const lit = useMemo(() => {

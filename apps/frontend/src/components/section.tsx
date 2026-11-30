@@ -5,7 +5,9 @@ import { cn } from '@/lib/utils';
 
 const InBox = createContext(false);
 
-export function Section({ title, aside, children, className }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string }) {
+// `fill`: the block takes the rest of the page height, so a screen with a map or a long list fits without the page
+// scrolling. Give it a min height for small screens.
+export function Section({ title, aside, children, className, fill = false }: { title?: ReactNode; aside?: ReactNode; children: ReactNode; className?: string; fill?: boolean }) {
   const nested = useContext(InBox);
   if (nested)
     return (
@@ -20,14 +22,14 @@ export function Section({ title, aside, children, className }: { title?: ReactNo
       </section>
     );
   return (
-    <section className={cn('min-w-0', className)}>
+    <section className={cn('min-w-0', fill && 'flex grow basis-0 flex-col', className)}>
       {title && (
         <div className="mb-2 flex min-h-7 items-center justify-between gap-3">
           <h2 className="text-[16px] font-bold">{title}</h2>
           {aside}
         </div>
       )}
-      <div className="min-w-0 border border-line bg-card"><InBox.Provider value>{children}</InBox.Provider></div>
+      <div className={cn('min-w-0 border border-line bg-card', fill && 'flex min-h-0 flex-1 flex-col')}><InBox.Provider value>{children}</InBox.Provider></div>
     </section>
   );
 }
