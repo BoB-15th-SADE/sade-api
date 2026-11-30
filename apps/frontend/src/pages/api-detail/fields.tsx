@@ -13,7 +13,7 @@ import { CENTERED_TABLE, LEFT_CELL, SENSITIVE_EMPTY } from '../inventory/display
 import { LabelTag } from '../inventory/look';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { fieldName } from './findings';
-import { analysisState } from '../../api/analysis';
+import { analysisCovered } from '../../api/analysis';
 import { evidenceLocation } from './evidence';
 
 const mono = 'font-mono';
@@ -169,8 +169,8 @@ function ResponseEvidence({ entries }: { entries: NonNullable<ApiDetail['respons
 }
 
 export function FieldsTab({ api }: { api: ApiDetail }) {
-  // An empty field is "none found" only when classification finished.
-  const fieldState = analysisState(api) === 'completed' ? api.sensitive_state : 'not_analyzed';
+  // An empty field is "none found" once classification looked at this API.
+  const fieldState = analysisCovered(api) ? api.sensitive_state : 'not_analyzed';
   const evidence = api.response_evidence;
   if (!api.fields.length && !evidence?.length) {
     return api.sources.code || api.sources.spec ? (

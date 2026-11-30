@@ -8,7 +8,7 @@ import { AuthTag, Hint, NoValue, SensitiveEmpty, Tag, Text, Time, USAGE_EMPTY, a
 import { useT } from '../../i18n/i18n';
 import { useInventoryT } from '../inventory/words';
 import { ACCESS_SCOPE, ANALYSIS_LOOK, AUTH, CENTERED_TABLE, GATEWAY, LEFT_CELL, BASE_URL_FROM, EXPOSURE_FROM, EXTERNAL_PATH_FROM, SENSITIVE_EMPTY, STATUS, sensitiveLook } from '../inventory/display';
-import { analysisState } from '../../api/analysis';
+import { analysisCovered, analysisState } from '../../api/analysis';
 import { AnalysisStatus, LabelTag, LookText, SourceBadges } from '../inventory/look';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
@@ -214,7 +214,7 @@ export function SensitiveSummary({ api, onEvidence }: { api: ApiDetail; onEviden
         <KeyValue label={t('Sensitive Data')}>
           {'labels' in sensitivity ? (
             <SensitiveValue api={api} />
-          ) : analysisState(api) === 'completed' ? (
+          ) : analysisCovered(api) ? (
             <SensitiveEmpty state="analyzed" />
           ) : (
             <NoValue why={ANALYSIS_LOOK[analysisState(api)].hint ?? SENSITIVE_EMPTY[api.sensitive_state].hint!} />
