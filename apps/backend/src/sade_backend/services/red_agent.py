@@ -82,7 +82,9 @@ def _call(row: dict, credential: dict, system: str, payload: dict, schema):
                                           ai_assessments.clean_tree(payload), schema, base_url=row["base_url"],
                                           auth_method=row["auth_method"], max_output_tokens=4096)
     except ai_providers.ProviderError as exc:
-        raise ProblemException(429 if exc.code == "quota_exceeded" else 503, ai_providers.ERRORS[exc.code]) from None
+        status = {"quota_exceeded": 429, "authentication_failed": 400, "missing_credentials": 409,
+                  "invalid_request": 422}.get(exc.code, 503)
+        raise ProblemException(status, ai_providers.ERRORS[exc.code]) from None
     return answer
 
 

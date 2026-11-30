@@ -282,6 +282,8 @@ class PrivacySink(Model):
     # database: the table written or read.
     table: str | None = None
     operation: str | None = None
+    # database: the call was taken for a database call by its name alone; the table is not known.
+    guessed: bool = False
 
 
 class PrivacyTrace(Model):

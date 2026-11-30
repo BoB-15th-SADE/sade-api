@@ -1,8 +1,6 @@
 {
  "keep": [
   "AI Configuration",
-  "Between services",
-  "Shared",
   "More APIs",
   "Outside call",
   "SADE AI",
@@ -2727,7 +2725,7 @@
   "Account number": "계좌번호",
   "Card number": "카드번호",
   "Password": "비밀번호",
-  "Access token": "액세스 토큰",
+  "Access Token": "액세스 토큰",
   "Refresh token": "리프레시 토큰",
   "Session cookie": "세션 쿠키",
   "Secret": "비밀값",
@@ -2735,7 +2733,6 @@
   "Missed fields": "놓친 민감 필드",
   "Added": "추가됨",
   "Checking fields…": "필드 점검 중…",
-  "API touches": "API가 접근하는 곳",
   "{found} of {checked} fields": "필드 {checked}개 중 {found}개",
   "(first {n} only)": "(앞 {n}개만)",
   "free-only mode": "무료 전용 모드",

@@ -76,14 +76,15 @@ export function AssessmentAssistant() {
   const [asked, setAsked] = useState<{ apiRef: string; pathname: string } | null>(null);
   useEffect(() => {
     const onAsk = (e: Event) => {
-      setAsked({ apiRef: (e as CustomEvent<{ apiRef: string }>).detail.apiRef, pathname: window.location.pathname });
+      // The router's path: with a hash router window.location.pathname is the same on every screen.
+      setAsked({ apiRef: (e as CustomEvent<{ apiRef: string }>).detail.apiRef, pathname });
       setOpen(true);
     };
     window.addEventListener(ASK_EVENT, onAsk);
     return () => window.removeEventListener(ASK_EVENT, onAsk);
   });
   const addressApi = useScreenApi();
-  const screenApi = asked && asked.pathname === window.location.pathname ? asked.apiRef : addressApi;
+  const screenApi = asked && asked.pathname === pathname ? asked.apiRef : addressApi;
   const page = pathname.startsWith('/apis/') ? '/apis' : pathname;
   return <AssistantPanel key={runId ?? ''} runId={runId} screenApi={screenApi} page={page} open={open} onOpenChange={setOpen} />;
 }

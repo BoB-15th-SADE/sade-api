@@ -1,19 +1,19 @@
 // Sensitive data on the Flows screen: the list of data types, and the Table of one type, one row per API. A type's
 // count is its APIs, the same APIs the API flow draws.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState } from 'react';
 import type { DataFlowType } from '../../api/types';
-import { Icon, type IconName } from '../../components/Icon';
+import { Icon } from '../../components/Icon';
 import { Method } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { apisOf, DestinationTag, destinationsOf, fileLine, placeOf } from './api-flow';
+import { apiCount, apisOf, DestinationTag, destinationsOf, FieldTag, fileLine } from './api-flow';
 
 export const DATA_TYPE_NAME: Record<string, string> = {
   name: 'Name', email: 'Email', phone: 'Phone number', address: 'Address', rrn: 'Resident registration number',
   foreign_id: 'Foreign registration number', ci: 'CI', di: 'DI', driver_license: "Driver's license number",
   passport: 'Passport number', birth_date: 'Date of birth', account_number: 'Account number', card_number: 'Card number',
-  password: 'Password', access_token: 'Access token', refresh_token: 'Refresh token', api_key: 'API key',
+  password: 'Password', access_token: 'Access Token', refresh_token: 'Refresh token', api_key: 'API key',
   session_cookie: 'Session cookie', secret: 'Secret',
 };
 const PAGE = 20;
@@ -37,7 +37,7 @@ export function DataPicker({ types, value, disabled, onChange }: {
         <SelectItem value="off">{t('Sensitive data: off')}</SelectItem>
         {(types ?? []).map(type => (
           <SelectItem key={type.label} value={type.label}>
-            {t(dataTypeName(type.label))} <span className="text-muted-foreground">{apisOf(type).size}</span>
+            {t(dataTypeName(type.label))} <span className="text-muted-foreground">{apiCount(type)}</span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -53,7 +53,7 @@ export function DataRail({ types, failed, value, onChange }: {
   onChange: (label: string | null) => void;
 }) {
   const t = useT();
-  const list = useMemo(() => (types ?? []).map(type => ({ type, count: apisOf(type).size }))
+  const list = useMemo(() => (types ?? []).map(type => ({ type, count: apiCount(type) }))
     .sort((a, b) => b.count - a.count || dataTypeName(a.type.label).localeCompare(dataTypeName(b.type.label))), [types]);
   return (
     <nav aria-label={t('Sensitive data')} className="flex w-52 flex-none flex-col border-r border-line bg-card">
@@ -77,18 +77,10 @@ export function DataRail({ types, failed, value, onChange }: {
   );
 }
 
-function Tag({ icon, children }: { icon?: IconName; children: ReactNode }) {
-  return (
-    <span className="inline-flex h-6 items-center gap-1 rounded-full border border-line bg-sunk px-2 text-[12px] text-muted-foreground">
-      {icon && <Icon name={icon} className="size-3.5" />}{children}
-    </span>
-  );
-}
-
 // One row per API: the fields it takes or returns, and only the places code is seen taking the value.
 export function DataTable({ type }: { type: DataFlowType }) {
   const t = useT();
-  const rows = useMemo(() => [...apisOf(type).values()].map(api => ({ api, goes: destinationsOf(api) }))
+  const rows = useMemo(() => [...apisOf(type).values()].filter(api => api.fields.length).map(api => ({ api, goes: destinationsOf(api) }))
     .sort((a, b) => b.goes.length - a.goes.length || b.api.fields.length - a.api.fields.length || a.api.path.localeCompare(b.api.path) || a.api.method.localeCompare(b.api.method)), [type]);
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(rows.length / PAGE));
@@ -112,11 +104,13 @@ export function DataTable({ type }: { type: DataFlowType }) {
                   <span className="flex flex-wrap items-baseline gap-x-1.5">
                     <Method method={api.method} /><span className="font-mono [overflow-wrap:anywhere]">{api.path}</span>
                   </span>
-                  {fileLine(api.file, api.line) && <span className="mt-0.5 block font-mono text-[12px] text-muted-foreground">{fileLine(api.file, api.line)}</span>}
+                  <span className="mt-0.5 block text-[12px] text-muted-foreground">
+                    {api.service}{fileLine(api.file, api.line) && <span className="ml-2 font-mono">{fileLine(api.file, api.line)}</span>}
+                  </span>
                 </td>
                 <td className="px-2 py-2.5">
                   <span className="flex flex-wrap gap-1">
-                    {api.fields.map((f, i) => <Tag key={i} icon={f.direction === 'request' ? 'enter' : 'back'}><span className="font-mono text-foreground">{f.name}</span>{placeOf(f.direction, f.part)}</Tag>)}
+                    {api.fields.map((f, i) => <FieldTag key={i} icon name={f.name} direction={f.direction} part={f.part} />)}
                   </span>
                 </td>
                 <td className="px-2 py-2.5">

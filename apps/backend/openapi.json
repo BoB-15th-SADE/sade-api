@@ -8487,6 +8487,11 @@
             ],
             "title": "Function"
           },
+          "guessed": {
+            "default": false,
+            "title": "Guessed",
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "log",

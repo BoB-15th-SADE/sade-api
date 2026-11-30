@@ -34,6 +34,7 @@ type Evidence = DataFlowRow['evidence'][number];
 // nothing about this value by itself; `sinks` and `calls` are where code takes the value.
 export interface ApiInfo {
   key: string;
+  service: string;
   method: string;
   path: string;
   apiRef: string | null;
@@ -56,7 +57,11 @@ export const PART_NAME: Record<string, string> = { body: 'body', header: 'Header
 export const placeOf = (direction: 'request' | 'response' | null, part: string | null) =>
   part === 'body' || !part ? (direction === 'response' ? 'Response body' : 'Request body') : PART_NAME[part] ?? part;
 
-const keyOf = (method: string | null, path: string | null) => `${method ?? ''} ${(path ?? '').replace(/\{[^}]*\}/g, '{}')}`;
+// One API: its service, method and path with parameters unnamed, as the server keys APIs. A transfer's target is
+// written the same way ("payment-service POST /payments").
+const keyOf = (service: string | null, method: string | null, path: string | null) =>
+  `${service ?? ''} ${method ?? ''} ${(path ?? '').replace(/\{[^}]*\}/g, '{}')}`;
+export const UNKNOWN_TABLE = 'Unknown table';
 export const fileLine = (file: string | null, line: number | null) => (file ? `${file.split('/').pop()}${line ? `:${line}` : ''}` : null);
 const strongest = (evidence: Iterable<Evidence>): SourceName => {
   const all = new Set(evidence);
@@ -66,8 +71,8 @@ const strongest = (evidence: Iterable<Evidence>): SourceName => {
 export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
   const apis = new Map<string, ApiInfo>();
   const at = (row: DataFlowRow) => {
-    const key = keyOf(row.method, row.path);
-    const info = apis.get(key) ?? { key, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [] };
+    const key = keyOf(row.service, row.method, row.path);
+    const info = apis.get(key) ?? { key, service: row.service, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [] };
     apis.set(key, info);
     return info;
   };
@@ -80,7 +85,9 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
       if (!info.tables.length) info.tables = row.tables;
       info.file ??= row.file; info.line ??= row.line;
     } else if (row.kind === 'store' || row.kind === 'external' || row.kind === 'log') {
-      for (const target of (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean)) {
+      // A store with no table: code stores the value but which table is not known (a guessed call has no evidence).
+      const targets = (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean);
+      for (const target of targets.length ? targets : row.kind === 'store' ? [UNKNOWN_TABLE] : []) {
         info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence });
       }
     } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
@@ -90,18 +97,23 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
   return apis;
 }
 
+// How many APIs take or return the type: the same APIs Inventory lists for it.
+export const apiCount = (type: DataFlowType) => [...apisOf(type).values()].filter(a => a.fields.length).length;
+
 // Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
 // logs, and other APIs it sends it to. `at`: the code line, when known.
-export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null }
+// `guessed`: no evidence confirms it.
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean }
 export function destinationsOf(api: ApiInfo): Destination[] {
   const out: Destination[] = [];
   for (const s of api.sinks) {
     const name = s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
-    if (out.some(d => d.kind === s.kind && d.name === name)) continue;
+    const known = out.find(d => d.kind === s.kind && d.name === name);
+    if (known) { known.guessed &&= !s.evidence.length; continue; }
     const table = s.kind === 'table' ? api.tables.find(t => t.name === s.target) : undefined;
-    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line) });
+    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length });
   }
-  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null });
+  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false });
   return out;
 }
 
@@ -127,8 +139,9 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
   const calls: { caller: string; callee: string; back: boolean; evidence: Evidence[] }[] = [];
   for (const row of type.rows) {
     if (row.kind !== 'transfer' || !row.target) continue;
-    const [, method, path] = row.target.split(' ');
-    calls.push({ caller: keyOf(row.method, row.path), callee: keyOf(method ?? null, path ?? null), back: row.direction === 'response', evidence: row.evidence });
+    const [service, method, path] = row.target.split(' ');
+    calls.push({ caller: keyOf(row.service, row.method, row.path), callee: keyOf(service ?? null, method ?? null, path ?? null),
+      back: row.direction === 'response', evidence: row.evidence });
   }
   // An API is drawn alone when code takes the value somewhere from it or it calls or is called by another API.
   // The others only take or return the value; they are grouped by the start of their path.
@@ -172,10 +185,12 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
     for (const e of evidence) known.evidence.add(e);
     lines.set(id, known);
   };
-  // From Clients: a request carries the value in; an API that only returns it gets the arrow back at Clients.
+  // From Clients: a request carries the value in; an API that only returns it gets the arrow back at Clients. An API
+  // another API calls is reached through that call, not from Clients.
+  const callees = new Set(calls.map(c => c.callee));
   const fromClients = (id: string, members: ApiInfo[]) => {
     const fields = members.flatMap(a => a.fields);
-    if (fields.length) line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
+    if (fields.length && !callees.has(id)) line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
   };
 
   const ends = new Map<string, number>();
@@ -187,7 +202,8 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
       if (!ends.has(id)) {
         ends.set(id, nodes.length);
         add(id, destCol, { kind: sink.kind, title: sink.kind === 'log' ? (fileLine(sink.file, sink.line) ?? sink.target) : sink.target,
-          sub: sink.kind === 'table' ? (api.tables.find(t => t.name === sink.target)?.operations.join(', ') || 'write') : sink.kind === 'external' ? 'Outside call' : 'Log' });
+          sub: !sink.evidence.length ? 'Guessed' : sink.kind === 'table' ? api.tables.find(t => t.name === sink.target)?.operations.join(', ') || undefined
+            : sink.kind === 'external' ? 'Outside call' : 'Log' });
       }
       line(api.key, id, sink.evidence);
     }
@@ -222,7 +238,8 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
     const tone = l.evidence.size ? `var(--sade-flow-${strongest(l.evidence)})` : 'var(--color-line)';
     const arrow = { type: MarkerType.ArrowClosed, width: 14, height: 14, color: tone };
     return { id, source: l.source, target: l.target, ...(l.back ? { markerStart: arrow } : { markerEnd: arrow }),
-      style: { stroke: tone, strokeWidth: 1.4, ...(l.evidence.size && strongest(l.evidence) === 'log' ? { strokeDasharray: '4 3' } : {}) } };
+      // Dashed: seen only in logs, or a guess no evidence confirms.
+      style: { stroke: tone, strokeWidth: 1.4, ...(!l.evidence.size || strongest(l.evidence) === 'log' ? { strokeDasharray: '4 3' } : {}) } };
   });
   return { nodes, edges, groups };
 }
@@ -249,22 +266,35 @@ function FlowNodeView({ data }: NodeProps<FlowNode>) {
 }
 const NODE_TYPES = { flow: FlowNodeView };
 
-function Tag({ icon, children, className }: { icon?: IconName; children: ReactNode; className?: string }) {
+// A tag grows with its words: parts move to a second line whole, and a long name breaks anywhere.
+export function Tag({ icon, children, className }: { icon?: IconName; children: ReactNode; className?: string }) {
   return (
-    <span className={cn('inline-flex h-6 items-center gap-1 rounded-full border border-line bg-sunk px-2 text-[12px] text-muted-foreground', className)}>
-      {icon && <Icon name={icon} className="size-3.5" />}{children}
+    <span className={cn('inline-flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-xl border border-line bg-sunk px-2 py-0.5 text-[12px] leading-tight text-muted-foreground', className)}>
+      {icon && <Icon name={icon} className="size-3.5 flex-none" />}{children}
     </span>
+  );
+}
+
+// A field and where it sits in the request or response.
+export function FieldTag({ name, direction, part, icon = false }: { name: string; direction: 'request' | 'response'; part: string | null; icon?: boolean }) {
+  return (
+    <Tag icon={icon ? (direction === 'request' ? 'enter' : 'back') : undefined}>
+      <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{name}</span>
+      <span className="whitespace-nowrap">{placeOf(direction, part)}</span>
+    </Tag>
   );
 }
 
 const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph' };
 
-// One place the value goes; the code line and the raw call names show on hover.
+// One place the value goes; the code line and the raw call names show on hover. A guess is dashed and says so.
 export function DestinationTag({ to }: { to: Destination }) {
   return (
-    <span title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
-      <Tag icon={DESTINATION_ICON[to.kind]}>
-        <span className="text-foreground">{to.name}</span>{to.operations.map(op => <span key={op} className="font-medium">{op}</span>)}
+    <span className="max-w-full" title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
+      <Tag icon={DESTINATION_ICON[to.kind]} className={to.guessed ? 'border-dashed' : undefined}>
+        <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{to.name}</span>
+        {to.operations.map(op => <span key={op} className="whitespace-nowrap font-medium">{op}</span>)}
+        {to.guessed && <span className="whitespace-nowrap">Guessed</span>}
       </Tag>
     </span>
   );
@@ -293,7 +323,7 @@ function Detail({ id, apis, groups, runId, onClose }: { id: string; apis: Map<st
       {api ? (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-1">
-            {api.fields.map((f, i) => <Tag key={i}><span className="font-mono text-foreground">{f.name}</span>{placeOf(f.direction, f.part)}</Tag>)}
+            {api.fields.map((f, i) => <FieldTag key={i} name={f.name} direction={f.direction} part={f.part} />)}
           </div>
           {destinationsOf(api).length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -314,7 +344,7 @@ function Detail({ id, apis, groups, runId, onClose }: { id: string; apis: Map<st
                   : <span className="font-mono [overflow-wrap:anywhere]">{a.path}</span>}
               </span>
               <span className="flex flex-wrap gap-1">
-                {a.fields.map((f, i) => <Tag key={i}><span className="font-mono text-foreground">{f.name}</span>{placeOf(f.direction, f.part)}</Tag>)}
+                {a.fields.map((f, i) => <FieldTag key={i} name={f.name} direction={f.direction} part={f.part} />)}
               </span>
             </li>
           ))}

@@ -7,7 +7,7 @@ import { KeyValue, KeyValueList, Section } from '../../components/section';
 import { NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
 import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
-import { analysisCovered, analysisState } from '../../api/analysis';
+import { analysisState } from '../../api/analysis';
 import { LookText, SourceBadges } from '../inventory/look';
 import { PriorityBadge, PRIORITY_REASON } from '../../components/priority';
 import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
@@ -61,7 +61,7 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
         </p> : null}
         {!!api.access_scope_evidence?.length && <AccessScopeEvidenceList entries={api.access_scope_evidence} />}
       </Fact>
-      <Fact label="Sensitive Data">{api.sensitive_labels.length || analysisCovered(api) ? <SensitiveValue api={api} />
+      <Fact label="Sensitive Data">{api.sensitive_labels.length || analysisState(api) === 'completed' ? <SensitiveValue api={api} />
         : <NoValue why={ANALYSIS_LOOK[analysisState(api)].hint ?? 'Not analysed yet'} />}</Fact>
       <Fact label="Calls">
         <span className="tabular-nums">{api.usage.reason === 'ok' ? t('{n} calls', { n: api.usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY[api.usage.reason].label)}</span>

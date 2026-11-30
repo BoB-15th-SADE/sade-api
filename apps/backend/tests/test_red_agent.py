@@ -75,12 +75,13 @@ def test_the_resource_of_an_api_drops_parameters_and_common_prefixes():
     assert red_agent._resource("/uploads/news/{name}") == "uploads/news"
 
 
-def test_a_provider_error_becomes_a_problem(monkeypatch):
+@pytest.mark.parametrize("code, status", [("quota_exceeded", 429), ("authentication_failed", 400), ("invalid_output", 503)])
+def test_a_provider_error_becomes_a_problem(monkeypatch, code, status):
     monkeypatch.setattr(red_agent, "_model", lambda conn: (ROW, {"api_key": "k"}))
 
-    def quota(*a, **k):
-        raise ai_providers.ProviderError("quota_exceeded")
-    monkeypatch.setattr(ai_providers, "generate", quota)
+    def failing(*a, **k):
+        raise ai_providers.ProviderError(code)
+    monkeypatch.setattr(ai_providers, "generate", failing)
     with pytest.raises(ProblemException) as err:
         red_agent.missed_fields(None, _apis())
-    assert err.value.status_code == 429
+    assert err.value.status_code == status

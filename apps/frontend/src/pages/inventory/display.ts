@@ -8,7 +8,7 @@
 // Documented) reads as quiet grey text, the values to watch as badges, and not knowing as the dash.
 import type { AccessScope, ApiListItem, ApiStatus, AuthSummary, BaseUrl, External, ExposureSource, ExternalPath, SensitiveState } from '../../api/types';
 import { DASH } from '@/lib/dash';
-import { analysisCovered, analysisState, type AnalysisState } from '../../api/analysis';
+import { analysisState, type AnalysisState } from '../../api/analysis';
 
 // note: a side remark next to other values, coloured text with no box (sensitive analysis partial or failed).
 export type Tone = 'public' | 'danger' | 'caution' | 'note' | 'quiet';
@@ -86,7 +86,7 @@ export const ANALYSIS_LOOK: Record<AnalysisState, Look> = {
 export function sensitiveLook(a: Pick<ApiListItem, 'sensitive_labels' | 'sensitive_state'> & Partial<Pick<ApiListItem, 'sensitive_analysis' | 'sources'>>): { labels: Clipped<string> } | { empty: Look } {
   if (a.sensitive_labels.length) return { labels: clip(a.sensitive_labels, SENSITIVE_SHOWN) };
   const state = analysisState(a);
-  if (analysisCovered(a)) return { empty: SENSITIVE_EMPTY.analyzed };
+  if (state === 'completed') return { empty: SENSITIVE_EMPTY.analyzed };
   if (state === 'not_analyzed') return { empty: SENSITIVE_EMPTY.not_analyzed };
   return { empty: ANALYSIS_LOOK[state] };
 }

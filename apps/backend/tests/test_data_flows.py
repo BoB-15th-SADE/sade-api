@@ -62,12 +62,21 @@ def test_a_table_is_a_store_only_when_code_traces_the_value_into_it():
          "sink": {"kind": "database", "file": "UserController.java", "line": 52, "table": "users", "operation": "write"},
          "via": []},
         {"source": {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]},
-         "sink": {"kind": "log", "file": "UserService.java", "line": 9, "call": "log.info"}, "via": []}]})
+         "sink": {"kind": "log", "file": "UserService.java", "line": 9, "call": "log.info"}, "via": []},
+        # Looking a row up by the email stores nothing.
+        {"source": {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]},
+         "sink": {"kind": "database", "file": "UserService.java", "line": 30, "table": "users", "operation": "read"},
+         "via": []},
+        # A call taken for a database call by its name: stored somewhere, table unknown, not confirmed.
+        {"source": {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]},
+         "sink": {"kind": "database", "file": "UserService.java", "line": 70, "call": "save", "guessed": True},
+         "via": []}]})
 
     result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
 
     stored = [r for r in _rows(result, "email", "store") if r.path == "/api/users"]
-    assert [(r.field, r.target, r.line, r.evidence) for r in stored] == [("email", "users", 52, ["code"])]
+    assert [(r.field, r.target, r.line, r.evidence) for r in stored] == [
+        ("email", None, 70, []), ("email", "users", 52, ["code"])]
     # The password is received too, but no trace reaches a table: no store row, only the API's own tables.
     assert _rows(result, "password", "store") == []
     received = [r for r in _rows(result, "password", "collect") if r.path == "/api/users"]
@@ -77,21 +86,33 @@ def test_a_table_is_a_store_only_when_code_traces_the_value_into_it():
     assert [(r.field, r.target, r.file) for r in logged] == [("email", "log.info", "UserService.java")]
 
 
-def test_a_traced_call_to_no_known_service_is_shared_outside():
+def test_a_traced_call_to_a_resolved_host_that_is_no_service_of_ours_is_shared_outside():
+    # The code worker names the call's resolved target: a service of ours or an outside host. No target: the address
+    # is unknown (an environment variable), and may be ours.
     apis = _apis()
     refund = next(a for a in apis if a.api_key == "payment-service:POST:/api/payments/{}/refund")
+    source = {"field": "refundAccount", "file": "PaymentController.java", "line": 30, "types": ["account_number"]}
     refund.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
-        {"source": {"field": "refundAccount", "file": "PaymentController.java", "line": 30, "types": ["account_number"]},
-         "sink": {"kind": "http", "file": "RefundService.java", "line": 61, "method": "POST", "path": "/v1/refunds"},
-         "via": []},
-        {"source": {"field": "refundAccount", "file": "PaymentController.java", "line": 30, "types": ["account_number"]},
-         "sink": {"kind": "http", "file": "OrderClient.java", "line": 12, "method": "POST", "path": "/api/orders",
-                  "target": "order-service"}, "via": []}]})
+        {"source": source, "sink": {"kind": "http", "file": "RefundService.java", "line": 61, "method": "POST",
+                                    "path": "/v1/refunds", "target": "api.mailgun.example"}, "via": []},
+        {"source": source, "sink": {"kind": "http", "file": "UserClient.java", "line": 8, "method": "POST",
+                                    "path": "${USER_SERVICE_URL}/users"}, "via": []},
+        {"source": source, "sink": {"kind": "http", "file": "OrderClient.java", "line": 12, "method": "POST",
+                                    "path": "/api/orders", "target": "order-service"}, "via": []}]})
 
     outside = _rows(data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis), "account_number", "external")
 
-    # The call to order-service is a known service, not outside.
-    assert [(r.target, r.line, r.evidence) for r in outside] == [("POST /v1/refunds", 61, ["code"])]
+    assert [(r.target, r.line, r.evidence) for r in outside] == [("api.mailgun.example", 61, ["code"])]
+
+
+def test_a_call_between_services_no_one_confirmed_has_no_evidence():
+    payload = fake_flow()
+    edge = next(e for e in payload["edges"] if e["id"] == "svc:user-service->svc:order-service#http")
+    edge.update(code="candidate", observed=False)
+
+    phone = _rows(data_flows.analyze(flows.Graph.from_payload(payload), _apis()), "phone", "transfer")
+
+    assert [r.evidence for r in phone] == [[]]
 
 
 def test_database_calls_read_as_common_operations():
@@ -100,9 +121,15 @@ def test_database_calls_read_as_common_operations():
         ("existsByEmail", "read"): "select", ("get", "read"): "select", ("ttl", "read"): "select",
         ("insert", "write"): "insert", ("create", "write"): "insert",
         ("update", "write"): "update", ("incrby", "write"): "update", ("expire", "write"): "update", ("set", "write"): "update",
-        ("save", "write"): "upsert", ("saveAll", "write"): "upsert", ("findOneAndUpdate", "write"): "upsert",
+        ("save", "write"): "upsert", ("saveAll", "write"): "upsert",
         ("delete", "write"): "delete", ("deleteById", "write"): "delete", ("del", "write"): "delete",
-        ("execute", "read"): "read", ("then", "write"): "write", (None, "read_write"): "write", (None, None): None,
+        # A find-and-change call by what it changes; populate only reads.
+        ("findOneAndUpdate", "write"): "update", ("findByIdAndUpdate", "write"): "update",
+        ("findOneAndDelete", "write"): "delete", ("findByNameAndEmail", "read"): "select", ("populate", "read"): "select",
+        # Raw queries and query-builder steps say nothing by their name.
+        ("query", "write"): "write", ("execute", "read"): "read", ("createQueryBuilder", "write"): "write",
+        ("addSelect", "read"): "read",
+        ("then", "write"): "write", (None, "read_write"): "write", (None, None): None,
     }
     assert {k: data_flows.operation(*k) for k in cases} == cases
 

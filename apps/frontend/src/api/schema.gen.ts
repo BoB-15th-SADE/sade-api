@@ -3259,6 +3259,11 @@ export interface components {
       /** Function */
       function?: string | null;
       /**
+       * Guessed
+       * @default false
+       */
+      guessed?: boolean;
+      /**
        * Kind
        * @enum {string}
        */

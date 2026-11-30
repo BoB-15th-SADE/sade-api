@@ -203,6 +203,29 @@ describe('Flows page', () => {
     expect(detail.getAllByText('Response body')).toHaveLength(3);
   });
 
+  it('keeps APIs of different services apart, counts only APIs that carry the value, and marks a guessed store', async () => {
+    const base = { evidence: ['code'], api_ref: null, field: 'phone', part: 'body', target: null, tables: [], outside: [], file: null, line: null,
+      node_ids: [ORDER], edge_ids: [] };
+    const rows = [
+      { ...base, kind: 'respond', service: 'user-service', method: 'GET', path: '/api/users/{id}', direction: 'response' },
+      { ...base, kind: 'respond', service: 'admin-service', method: 'GET', path: '/api/users/{userId}', direction: 'response' },
+      { ...base, kind: 'collect', service: 'user-service', method: 'POST', path: '/api/users', direction: 'request' },
+      { ...base, kind: 'store', service: 'user-service', method: 'POST', path: '/api/users', direction: null, target: 'users' },
+      { ...base, kind: 'store', service: 'user-service', method: 'POST', path: '/api/users', direction: null, evidence: [], line: 70 },
+      // An API that only passes the value on in a call carries no field of its own: not counted.
+      { ...base, kind: 'transfer', service: 'order-service', method: 'POST', path: '/api/orders', field: null, direction: 'request', target: 'user-service POST /api/users' },
+    ];
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'phone', category: 'personal', rows }] })));
+    renderApp('/flows?data=phone');
+    await waitFor(() => expect(dataRail().getByRole('button', { name: /^Phone number/ })).toHaveTextContent(/3$/));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
+    const table = within(await screen.findByRole('table'));
+    expect(table.getAllByText('/api/users/{id}')).toHaveLength(1);
+    expect(table.getAllByText('/api/users/{userId}')).toHaveLength(1);
+    const post = table.getByText('/api/users').closest('tr')!;
+    for (const text of ['users', 'Unknown table', 'Guessed']) expect(post).toHaveTextContent(text);
+  });
+
   it('lists a data type as a table, one API a row, with only the places code takes the value', async () => {
     renderApp('/flows?data=card_number');
     fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
