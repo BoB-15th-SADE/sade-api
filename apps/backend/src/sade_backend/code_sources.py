@@ -17,7 +17,7 @@ from sade_backend.management_models import (CodeInventoriesView, ConnectionsView
 from sade_backend import problems
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
-from sade_common import db, jobs, mapping_jobs, routing_declaration, make_path_key
+from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, make_path_key
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
@@ -36,6 +36,12 @@ class ConnectionInput(BaseModel):
     provider: str = "github"
     base_url: str = Field(min_length=1)
     token: str = ""
+
+
+class DeploymentRepositoryInput(BaseModel):
+    repo: str = Field(max_length=201)
+    deployment_source_id: UUID
+    deployment_repo: str = Field(max_length=201)
 
 
 class ScanBuildInput(BaseModel):
@@ -233,6 +239,43 @@ def _repository_access(conn, source_id: UUID, repo: str) -> tuple[str, str]:
         if public_repo.get("private") is not False:
             raise HTTPException(400, "Repository is not public")
     return credential[0], token
+
+
+@router.get("/sources/code/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput | None)
+def get_deployment_repository(source_id: UUID, repo: str = Query(max_length=201)):
+    _check_repository(repo, "main")
+    with db.connect() as conn:
+        row = deployment_sources.lookup(conn, source_id, repo)
+    return {"repo": repo.lower(), "deployment_source_id": row[0], "deployment_repo": row[1]} if row else None
+
+
+@router.put("/sources/code/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput)
+def set_deployment_repository(source_id: UUID, body: DeploymentRepositoryInput):
+    repo, deployment_repo = body.repo.lower(), body.deployment_repo.lower()
+    _check_repository(repo, "main")
+    _check_repository(deployment_repo, "main")
+    if repo == deployment_repo:
+        raise HTTPException(422, "Use a separate deployment repository, or remove the link for same-repository evidence")
+    with db.connect() as conn, conn.transaction():
+        for connection_id, repository in ((source_id, repo), (body.deployment_source_id, deployment_repo)):
+            base_url, token = _repository_access(conn, connection_id, repository)
+            if github_api_url(base_url) != "https://api.github.com" or not token:
+                raise HTTPException(422, "Deployment links require authenticated GitHub.com connections")
+            _github_get("https://api.github.com", token, f"/repos/{repository}/actions/artifacts", {"per_page": 1})
+        conn.execute("""INSERT INTO ops.code_deployment_source (source_id, source_repo, deployment_source_id, deployment_repo)
+            VALUES (%s,%s,%s,%s) ON CONFLICT (source_id, source_repo) DO UPDATE SET
+            deployment_source_id=EXCLUDED.deployment_source_id, deployment_repo=EXCLUDED.deployment_repo""",
+            (source_id, repo, body.deployment_source_id, deployment_repo))
+    return body.model_copy(update={"repo": repo, "deployment_repo": deployment_repo})
+
+
+@router.delete("/sources/code/{source_id}/deployment-repository", status_code=204)
+def remove_deployment_repository(source_id: UUID, repo: str = Query(max_length=201)):
+    _check_repository(repo, "main")
+    with db.connect() as conn:
+        conn.execute("DELETE FROM ops.code_deployment_source WHERE source_id=%s AND source_repo=%s",
+                     (source_id, repo.lower()))
+    return Response(status_code=204)
 
 
 def _declaration_problems(text: str) -> list[str]:

@@ -486,6 +486,14 @@ export interface paths {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
   };
+  "/api/v1/sources/code/{source_id}/deployment-repository": {
+    /** Get Deployment Repository */
+    get: operations["get_deployment_repository_api_v1_sources_code__source_id__deployment_repository_get"];
+    /** Set Deployment Repository */
+    put: operations["set_deployment_repository_api_v1_sources_code__source_id__deployment_repository_put"];
+    /** Remove Deployment Repository */
+    delete: operations["remove_deployment_repository_api_v1_sources_code__source_id__deployment_repository_delete"];
+  };
   "/api/v1/sources/code/{source_id}/repos": {
     /** List Repos */
     get: operations["list_repos_api_v1_sources_code__source_id__repos_get"];
@@ -1857,6 +1865,18 @@ export interface components {
     DeleteCodeInventoriesInput: {
       /** Ids */
       ids: string[];
+    };
+    /** DeploymentRepositoryInput */
+    DeploymentRepositoryInput: {
+      /** Deployment Repo */
+      deployment_repo: string;
+      /**
+       * Deployment Source Id
+       * Format: uuid
+       */
+      deployment_source_id: string;
+      /** Repo */
+      repo: string;
     };
     /** DetectedVsClosed */
     DetectedVsClosed: {
@@ -6673,6 +6693,81 @@ export interface operations {
   /** Delete Connection */
   delete_connection_api_v1_sources_code__source_id__delete: {
     parameters: {
+      path: {
+        source_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      204: {
+        content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Get Deployment Repository */
+  get_deployment_repository_api_v1_sources_code__source_id__deployment_repository_get: {
+    parameters: {
+      query: {
+        repo: string;
+      };
+      path: {
+        source_id: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeploymentRepositoryInput"] | null;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Set Deployment Repository */
+  set_deployment_repository_api_v1_sources_code__source_id__deployment_repository_put: {
+    parameters: {
+      path: {
+        source_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["DeploymentRepositoryInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeploymentRepositoryInput"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /** Remove Deployment Repository */
+  remove_deployment_repository_api_v1_sources_code__source_id__deployment_repository_delete: {
+    parameters: {
+      query: {
+        repo: string;
+      };
       path: {
         source_id: string;
       };

@@ -40,3 +40,22 @@ For example, add these fields to the deployment report:
 ```
 
 `registered_routes` describes routes registered by the running application. `gateway_routes` describes routes observed at the gateway. Send an empty array for a collected list that contained zero routes, or omit a list you did not collect. Upload the deployment record as `sade-deploy-evidence` from a run for the same source commit. Then request a scan of that commit. SADE compares the build ID and digest before linking the deployment to the CI build.
+
+## A separate GitHub deployment repository
+
+Register authenticated GitHub.com connections in SADE for the code and deployment repositories. A connection needs access to the repository it represents and permission to read its Actions artifacts. If one connection covers both repositories, reuse its ID. Configure one deployment repository for each source repository:
+
+```http
+PUT /api/v1/sources/code/{source_id}/deployment-repository
+Content-Type: application/json
+
+{
+  "repo": "example/orders",
+  "deployment_source_id": "00000000-0000-0000-0000-000000000000",
+  "deployment_repo": "operations/deployments"
+}
+```
+
+Use the actual connection IDs returned by SADE. Use `GET` on the same endpoint with the `repo` query parameter to inspect the link, or `DELETE` with `repo` to restore same-repository lookup.
+
+The deployment workflow uploads its version 3 `sade-build-evidence.json` as `sade-deploy-evidence-<full-source-commit-SHA>`. Set `source.repo` and `source.commit` to the application repository and build commit. The deployment workflow can run on its own repository commit. Then request a scan of the application commit using its source connection. SADE reads CI evidence from the application repository and CD evidence from the configured deployment repository. It checks the report's source identity and matches the build ID and artifact digest.
