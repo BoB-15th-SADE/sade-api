@@ -215,6 +215,11 @@ class _Review:
                     return frozenset({Bag(LOCATIONS[key], frame.file.rel, line_of(node),
                                           fields=self.e.request_fields(frame.api, LOCATIONS[key]))})
                 return self.member(base, key, node, frame.file.rel)
+            if base and index is not None and index.type == "number":
+                # email[0]: a character of a personal value, followed as a fragment; an element of an array of
+                # objects (users[0].email) or of a request array keeps the member shape
+                return frozenset(replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
+                                 for item in base)
             if base:
                 self.unresolved.add("dynamic_property_access")
                 self.touched = self.touched or any(isinstance(item, Bag) for item in base)

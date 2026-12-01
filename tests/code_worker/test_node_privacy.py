@@ -480,3 +480,17 @@ def test_an_api_stopped_by_the_step_limit_before_reading_the_request_is_partial(
     taints, _ = _taint(files)
     assert (taints[("POST", "/long")]["status"], taints[("POST", "/long")]["unresolved"]) == ("partial", ["analysis_limit"])
     assert taints[("POST", "/short")]["status"] == "not_analyzed"
+
+
+def test_a_character_of_a_personal_value_is_followed_as_a_fragment():
+    files = dict(EXPRESS)
+    files["src/app.js"] = ("const express = require('express');\nconst app = express();\n"
+                           "app.post('/masked', (req, res) => {\n  const email = req.body.email;\n"
+                           "  console.log(email[0] + '***');\n  res.end();\n});\n"
+                           "app.post('/keyed', (req, res) => {\n  const email = req.body.email;\n"
+                           "  console.log(email[req.query.i]);\n  res.end();\n});\napp.listen(3000);\n")
+    taints, _ = _taint(files)
+    masked = taints[("POST", "/masked")]
+    assert masked["status"] == "complete" and [f.get("fragment") for f in masked["findings"]] == [True]
+    # a computed index is still not followed
+    assert "dynamic_property_access" in taints[("POST", "/keyed")]["unresolved"]
