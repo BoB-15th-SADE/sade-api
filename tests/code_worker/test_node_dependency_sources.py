@@ -62,7 +62,8 @@ app.listen(8080);""",
         return httpx.Response(200, json={"type": "file", "path": path, "encoding": "base64", "size": len(data),
                                          "sha": blob_sha(data), "content": base64.b64encode(data).decode()})
 
-    reader = GitHubSourceReader("https://api.github.com", "app-secret", client=httpx.Client(transport=httpx.MockTransport(app)),
+    reader = GitHubSourceReader("https://api.github.com", "app-secret", archive=False,
+                                client=httpx.Client(transport=httpx.MockTransport(app)),
                                 dependency_transport=httpx.MockTransport(library))
     snapshot = reader.read("a/shop", "a" * 40)
     assert sorted(fetched) == ["decl.ts", "package.json", "raw.json"]

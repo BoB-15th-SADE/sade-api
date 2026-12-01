@@ -16,6 +16,11 @@ x-python-app: &python-app
     SADE_LOG_RETENTION_DAYS: ${SADE_LOG_RETENTION_DAYS:-30}
     SADE_LOG_DAILY_RETENTION_DAYS: ${SADE_LOG_DAILY_RETENTION_DAYS:-400}
     SADE_SECRET_KEY: ${SADE_SECRET_KEY:?Set SADE_SECRET_KEY in .env}
+    # Code scan read limits and the one-archive download (code-worker); see .env.example.
+    SADE_SCAN_MAX_FILES: ${SADE_SCAN_MAX_FILES:-20000}
+    SADE_SCAN_MAX_BYTES: ${SADE_SCAN_MAX_BYTES:-100000000}
+    SADE_SCAN_MAX_ARCHIVE_BYTES: ${SADE_SCAN_MAX_ARCHIVE_BYTES:-1000000000}
+    SADE_SCAN_ARCHIVE: ${SADE_SCAN_ARCHIVE:-1}
   depends_on:
     migrate:
       condition: service_completed_successfully

@@ -5,8 +5,11 @@ import threading
 from collections.abc import Callable
 from uuid import uuid4
 
+import time
+
 import httpx
 import psycopg
+from psycopg.types.json import Jsonb
 
 from sade_common import db, deployment_sources, jobs
 from sade_common import mapping_jobs
@@ -45,6 +48,13 @@ def _set_stage(conn: psycopg.Connection, job_id: str, token: str,
         raise jobs.LostLease(job_id)
 
 
+def _set_detail(conn: psycopg.Connection, job_id: str, token: str, detail: dict) -> None:
+    """What the source step found, for the progress screen: the scanned commit, files chosen and read so far, and
+    after reading, the read method and the files that could not be read."""
+    conn.execute("UPDATE ops.jobs SET detail=%s WHERE id=%s AND lease_token=%s AND status='running'",
+                 (Jsonb(detail), job_id, token))
+
+
 def run_code_scan(conn: psycopg.Connection, job: dict,
                   *, reader_factory: Callable[[str, str], GitHubSourceReader] = GitHubSourceReader,
                   heartbeat_conn: psycopg.Connection | None = None) -> None:
@@ -77,10 +87,30 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
             resolved = reader.resolve_branch(payload["repo"], payload["branch"])
             commit = jobs.pin_commit(conn, job_id, token, resolved)
         report(20, "source")
+        detail: dict = {}
+        counting: dict = {}
+        if isinstance(reader, GitHubSourceReader):
+            try:
+                detail["commit"] = reader.commit_info(payload["repo"], commit)
+            except (httpx.HTTPError, ValueError):
+                detail["commit"] = {"sha": commit.lower()}   # the commit is pinned either way; its details are extra
+            _set_detail(heartbeat_conn, job_id, token, detail)
+            last = [0.0]
+
+            def count(identified: int, read: int) -> None:
+                # at most once a second; the final counts are written with the read report below
+                if time.monotonic() - last[0] < 1:
+                    return
+                last[0] = time.monotonic()
+                _set_detail(heartbeat_conn, job_id, token, {**detail, "files": {"identified": identified, "read": read}})
+            counting = {"on_count": count}
         snapshot = reader.read(payload["repo"], commit, payload.get("scan_root"),
                                on_progress=lambda fraction: report(20 + int(35 * fraction), "source"),
+                               **counting,
                                **({"declaration": payload["routing_declaration"]}
                                   if payload.get("routing_declaration") is not None else {}))
+        if isinstance(reader, GitHubSourceReader):
+            _set_detail(heartbeat_conn, job_id, token, {**detail, "fetch": snapshot.fetch})
         if payload.get("config"):
             # the external configuration repository (A8): same connection, its yml / properties at one commit
             from sade_code_worker.config_repository import attach_config_repository

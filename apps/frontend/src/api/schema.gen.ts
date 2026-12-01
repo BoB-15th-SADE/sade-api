@@ -3892,6 +3892,20 @@ export interface components {
       module?: string;
     };
     /**
+     * ScanCommitView
+     * @description The commit the scan read. committed_at, author and message are null when GitHub did not give them.
+     */
+    ScanCommitView: {
+      /** Author */
+      author?: string | null;
+      /** Committed At */
+      committed_at?: string | null;
+      /** Message */
+      message?: string | null;
+      /** Sha */
+      sha: string;
+    };
+    /**
      * ScanConfigInput
      * @description An external configuration repository (Spring Cloud Config git backend) read with the application.
      */
@@ -3921,6 +3935,36 @@ export interface components {
       scan_id: string;
       /** Scan Status */
       scan_status: string | null;
+    };
+    /**
+     * ScanFetchView
+     * @description After the source is read. method: one commit archive, or the API file by file. unread: chosen files that
+     * could not be read (over a read limit, Git LFS, not UTF-8), with up to 20 of their paths.
+     */
+    ScanFetchView: {
+      /** Identified */
+      identified: number;
+      /**
+       * Method
+       * @enum {string}
+       */
+      method: "archive" | "api";
+      /** Read */
+      read: number;
+      /** Unread */
+      unread: number;
+      /** Unread Examples */
+      unread_examples: string[];
+    };
+    /**
+     * ScanFilesView
+     * @description While the source is read: files chosen to read, and read so far.
+     */
+    ScanFilesView: {
+      /** Identified */
+      identified: number;
+      /** Read */
+      read: number;
     };
     /** ScanInput */
     ScanInput: {
@@ -3955,8 +3999,11 @@ export interface components {
     };
     /** ScanView */
     ScanView: {
+      /** Api Count */
+      api_count?: number | null;
       /** Branch */
       branch: string | null;
+      commit?: components["schemas"]["ScanCommitView"] | null;
       /**
        * Created At
        * Format: date-time
@@ -3964,6 +4011,8 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      fetch?: components["schemas"]["ScanFetchView"] | null;
+      files?: components["schemas"]["ScanFilesView"] | null;
       /** Inventory Available */
       inventory_available: boolean;
       /** Job Id */
