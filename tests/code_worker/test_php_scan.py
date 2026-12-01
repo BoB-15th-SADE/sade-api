@@ -55,8 +55,8 @@ def test_php_file_selection():
     php_sources.plan(paths, "svc", lambda path: read.append(path) or "x")
     assert read == ["svc/composer.json", "svc/src/C.php"]
     read = []
-    php_sources.plan(["app/A.php", "index.php"], None, lambda path: read.append(path) or "x")
-    assert read == []                                   # no composer.json: not read
+    php_sources.plan(["app/A.php", "index.php", "vendor/v.php"], None, lambda path: read.append(path) or "x")
+    assert read == ["app/A.php", "index.php"]           # no composer.json: read as PHP without a framework
 
 
 def test_archive_reader_keeps_php_files_apart():
@@ -210,3 +210,54 @@ def test_a_service_is_also_found_by_its_name_without_compose():
     linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
     assert flow["nodes"][linked["to"]]["name"] == "inventory"
     assert linked["target_api"] == {"method": "GET", "path": "/items/{id}"}
+
+
+PLAIN = {
+    "docker-compose.yml": """services:
+  web:
+    build: ./site
+    volumes:
+      - ./site/www:/var/www/html
+    depends_on: [db]
+  db:
+    image: mysql:8
+    environment:
+      MYSQL_DATABASE: shop
+""",
+    "site/www/includes/db.php": "<?php\n$conn = new mysqli('db', 'u', 'p', 'shop');\n",
+    "site/www/header.php": "<?php echo 'menu';\n",
+    "site/www/login.php": """<?php
+require_once 'includes/db.php';
+include 'header.php';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $sql = "SELECT * FROM users WHERE email = '{$_POST['email']}'";
+    $result = mysqli_query($conn, $sql);
+}
+$next = $_GET['next'] ?? '/';
+""",
+    "site/www/upload.php": "<?php\nmove_uploaded_file($_FILES['avatar']['tmp_name'], 'uploads/a');\n"
+                           "$conn->query(\"INSERT INTO files (name) VALUES ('x')\");\n",
+    "site/www/uploads/shell.php": "<?php system($_GET['c']);\n",
+}
+
+
+def test_php_without_a_framework_is_mapped_by_file_path():
+    artifacts = scan_snapshot(snapshot(PLAIN, frozenset(p for p in PLAIN if p.endswith(".php"))), "scan-1")
+    validate_artifacts(artifacts)
+    inventory, flow = artifacts["code_inventory.json"], artifacts["code_flow.json"]
+    rows = {(api["service"]["name"], api["method"], api["path"]): api for api in inventory["apis"]}
+    # included-only files (db.php, header.php) and uploaded files are not APIs; paths come from the mounted root
+    assert sorted(rows) == [("web", "GET", "/login.php"), ("web", "GET", "/upload.php"),
+                            ("web", "POST", "/login.php"), ("web", "POST", "/upload.php")]
+    login = rows[("web", "POST", "/login.php")]
+    assert login["code"]["framework"] == "php"
+    assert [p["name"] for p in login["fields"]["request"]["parameters"]] == ["next"]
+    assert list(login["fields"]["request"]["body"]["content"][0]["schema"]["properties"]) == ["email"]
+    upload = rows[("web", "POST", "/upload.php")]["fields"]["request"]["body"]["content"][0]
+    assert upload["media_type"] == "multipart/form-data"
+    db = [edge for edge in flow["edges"] if edge["kind"] == "database_access"]
+    assert sorted((edge["database"]["tables"][0]["name"], edge["database"]["operation"]) for edge in db) == \
+        [("files", "write"), ("users", "read")]
+    assert all(flow["nodes"][edge["to"]] | {"evidence": None} == {"kind": "database", "system": "mysql", "name": "shop",
+                                                                   "host": "db", "port": None, "evidence": None}
+               for edge in db)

@@ -256,14 +256,10 @@ class C { public function run() { DB::connection('analytics')->table('hits')->in
     assert len(details) == 2 and all("analytics" in d for d in details)
 
 
-def test_php_without_composer_json_is_reported():
+def test_php_without_composer_json_is_read():
     read = []
     issues = php_sources.plan(["index.php", "lib/db.php", "README.md"], None, lambda path: read.append(path) or "x")
-    assert read == [] and issues[0]["code"] == "FRAMEWORK_UNSUPPORTED" and "2 PHP file(s)" in issues[0]["detail"]
-    files = {"index.php": "<?php echo 1;"}
-    artifacts = scan_snapshot(SourceSnapshot("a/b", "https://github.com/a/b", "a" * 40, None, files,
-                                             php_issues=issues), "scan-1")
-    assert any("without a composer.json" in i["detail"] for i in artifacts["code_inventory.json"]["scan"]["issues"])
+    assert read == ["index.php", "lib/db.php"] and issues == []
 
 
 def test_call_coverage_measures_php(tmp_path):
