@@ -143,8 +143,13 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 private boolean inTrackedMethod() {
                     for (TreePath p = getCurrentPath(); p != null; p = p.getParentPath()) {
                         if (p.getLeaf() instanceof MethodTree method) {
-                            return sourcePositions.getStartPosition(unit, method) >= 0
-                                    && (!scoped || method.getReturnType() != null);
+                            long start = sourcePositions.getStartPosition(unit, method);
+                            if (start < 0 || !scoped) {
+                                return start >= 0;
+                            }
+                            // Generated methods can reuse the annotation's position for both declaration and body.
+                            return method.getReturnType() != null && method.getBody() != null
+                                    && sourcePositions.getStartPosition(unit, method.getBody()) > start;
                         }
                     }
                     return !scoped;
