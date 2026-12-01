@@ -14,6 +14,7 @@
 <img src="https://img.shields.io/badge/Express-404D59?style=flat-square&logo=express&logoColor=white">
 <img src="https://img.shields.io/badge/NestJS-E0234E?style=flat-square&logo=nestjs&logoColor=white">
 <img src="https://img.shields.io/badge/Fastify-202020?style=flat-square&logo=fastify&logoColor=white">
+<img src="https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs&logoColor=white">
 <img src="https://img.shields.io/badge/PHP-777BB4?style=flat-square&logo=php&logoColor=white">
 <img src="https://img.shields.io/badge/OpenAPI_3-6BA539?style=flat-square&logo=openapiinitiative&logoColor=white">
 </p>
@@ -74,7 +75,7 @@ https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결�
 
 | 자료 | 지원 범위 |
 |---|---|
-| 소스 코드 | GitHub 저장소, zip 파일 또는 폴더 업로드 (Spring Boot, Node.js Express, NestJS, Fastify, PHP Laravel, Symfony, Slim, 프레임워크 없는 PHP) |
+| 소스 코드 | GitHub 저장소, zip 파일 또는 폴더 업로드 (Spring Boot, Node.js Express, NestJS, Fastify, Next.js API 라우트, PHP Laravel, Symfony, Slim, 프레임워크 없는 PHP) |
 | API 명세 | OpenAPI 3.0, 3.1 |
 | 로그 | CSV, syslog, Kafka |
 

@@ -68,7 +68,7 @@
         //   log: 로그에 인증 헤더를 남기지 않기로 해서(11-04 로그팀) 항상 unknown
         "scope": "<string | null>"                // v1.6: 쓰지 않음, 늘 null. 목록의 Access Scope는 sade.access_scope를 사용한다.
       },
-      "sade.auth_evidence": {                        // 선택. REST auth_evidence. Fastify 정적 분석 근거
+      "sade.auth_evidence": {                        // 선택. REST auth_evidence. Fastify, Next.js 정적 분석 근거
         "mode": "<'required' | 'optional' | 'anonymous' | 'unknown'>",
         "conditions": ["<string>"],
         "declarations": [{"name": "<string>", "values": ["<string>"], "source": {"file": "<string>", "line": "<int>"}}],

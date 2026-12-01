@@ -1,7 +1,7 @@
 """Which Node.js backends a snapshot holds, per package (monorepo workspaces and Nest projects each count).
 
 A package is a Node.js backend when its package.json `dependencies` (not devDependencies) name a server framework,
-or when its own sources call http(s).createServer. Frameworks CodeScan does not read (Fastify, Koa, hapi, GraphQL,
+when its own sources call http(s).createServer, or when it is a Next.js app with API routes (app/**/route.*, pages/api). Frameworks CodeScan does not read (Fastify, Koa, hapi, GraphQL,
 Nest microservices ...) are detected too, so their absence of APIs is reported as FRAMEWORK_UNSUPPORTED instead of
 looking like "no APIs".
 """
@@ -14,7 +14,8 @@ from pathlib import PurePosixPath
 
 from sade_code_worker import node_sources
 
-SUPPORTED = {"express": "express", "routing-controllers": "express", "@nestjs/core": "nestjs", "@nestjs/common": "nestjs", "fastify": "fastify"}
+SUPPORTED = {"express": "express", "routing-controllers": "express", "@nestjs/core": "nestjs", "@nestjs/common": "nestjs", "fastify": "fastify",
+             "next": "nextjs"}
 UNSUPPORTED = {
     "koa": "Koa", "@koa/router": "Koa", "koa-router": "Koa", "@hapi/hapi": "hapi",
     "hapi": "hapi", "restify": "restify", "hono": "Hono", "polka": "Polka", "micro": "micro", "elysia": "Elysia",
@@ -24,7 +25,6 @@ UNSUPPORTED = {
     "apollo-server-express": "GraphQL (Apollo)", "graphql-yoga": "GraphQL (Yoga)", "@nestjs/graphql": "NestJS GraphQL",
     "@nestjs/microservices": "NestJS microservices (@MessagePattern / @EventPattern)",
     "@nestjs/websockets": "NestJS WebSocket gateways",
-    "next": "Next.js",
 }
 HTTP_IMPORT = re.compile(r"""(?:require\(\s*|from\s+)['"](?:node:)?https?['"]""")
 CREATE_SERVER = re.compile(r"\bcreateServer\s*\(")
@@ -69,7 +69,7 @@ def node_packages(files: dict[str, str], scan_root: str | None = None) -> list[N
     for directory in node_sources.next_dirs(manifests) - chosen:
         prefix = "" if directory == "." else directory + "/"
         if any(path.startswith(prefix) and node_sources.NEXT_ROUTE.search(path[len(prefix):]) for path in files):
-            chosen.add(directory)            # API routes of a Next.js app: reported as not supported
+            chosen.add(directory)            # a Next.js app with API routes (a Next.js site without them serves no API)
     packages: dict[str, NodePackage] = {}
     for path, text in sorted(manifests.items()):
         directory = posixpath.dirname(path) or "."

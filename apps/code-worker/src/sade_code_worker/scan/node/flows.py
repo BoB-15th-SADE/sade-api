@@ -403,7 +403,8 @@ class FlowTracer:
                                                 "Between", "MoreThan", "LessThan", "Equal", "getRepository"}:
                 return None
             if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where",
-                                                 "setOptions", "setQuery", "setUpdate"}:
+                                                 "setOptions", "setQuery", "setUpdate",
+                                                 "connect", "createConnection", "disconnect", "set"}:
                 return None
             if system == "mongoose" and last == "exec" and MONGOOSE_QUERY_WRITES.intersection(names[:-1]):
                 # The inner mutation is visited separately. exec() does not also issue a read.
@@ -495,13 +496,19 @@ class FlowTracer:
         binding = self.ix.lookup(file, file.root, name) or self.ix.top_decl(file, name)
         return self.ev.binding_value(binding, name, Ctx(file, {})) if binding is not None else None
 
-    def _mongoose_model(self, value):
+    def _mongoose_model(self, value, depth=0):
         base = value.base if isinstance(value, MemberV) else value
         while isinstance(base, MemberV):
-            base = base.base
-        if isinstance(base, CallV) and base.args:
-            name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
-            return name
+            base = self.ev.deref(base.base)
+        if isinstance(base, CallV):
+            callee = self.ev.deref(base.callee)
+            if base.args and not base.new and (isinstance(callee, ExtV) and callee.path[-1:] == ("model",)
+                                               or isinstance(callee, MemberV) and callee.prop == "model"):
+                name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
+                return name
+            # a query or document of the model: Model.find().populate(…), (await Model.findById(id)).save(),
+            # new Model({…}).save()
+            return self._mongoose_model(callee, depth + 1) if depth < 8 and isinstance(callee, (MemberV, CallV)) else None
         if isinstance(base, InstV) and "__type_node__" in base.fields:
             node, file = base.fields["__type_node__"], base.fields["__type_file__"]
             arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)

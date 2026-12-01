@@ -251,11 +251,28 @@ class NodeIndex:
 
     # ---------- discovery ----------
     def _skip_dir(self, name, path=None):
+        if path is not None and name not in ('node_modules', '.git', '.next') and self._next_route_folder(path): return False
         if name.startswith('.') and name not in ('.',): return True
         if name in self.excluded: return True
         if not self.include_tests and name in TEST_DIRS:
             # code-worker: a folder with its own package.json is a workspace package (libs/spec), not a test folder
             return not (path is not None and (path / 'package.json').is_file())
+        return False
+
+    def _next_route_folder(self, path):
+        """A folder inside a Next.js app's route tree (app/..., pages/api/...): its name is a URL segment
+        (app/api/public, app/api/test), not a build, asset or test folder."""
+        try:
+            parts = path.relative_to(self.root).parts
+        except ValueError:
+            return False
+        for i, part in enumerate(parts[:-1]):
+            if part == 'app' or (part == 'pages' and parts[i + 1] == 'api'):
+                owner = list(parts[:i])
+                if owner and owner[-1] == 'src': owner.pop()
+                data = self.packages.get('/'.join(owner) or '.')
+                if isinstance(data, dict) and any('next' in (data.get(k) or {}) for k in ('dependencies', 'devDependencies')):
+                    return True
         return False
 
     def _read(self, path):
@@ -481,7 +498,8 @@ class NodeIndex:
 
     # ---------- tsconfig ----------
     def _load_tsconfigs(self):
-        for rel in sorted(self.manifest):
+        # tsconfig.json before jsconfig.json: with both in one folder, TypeScript and Next.js read the tsconfig
+        for rel in sorted(self.manifest, key=lambda r: (Path(r).name != 'tsconfig.json', r)):
             name = Path(rel).name
             if name not in ('tsconfig.json', 'jsconfig.json'): continue
             d = Path(rel).parent.as_posix()

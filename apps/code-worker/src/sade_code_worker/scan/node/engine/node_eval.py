@@ -1217,6 +1217,10 @@ class Evaluator:
             # the right side is the only value the source states (an object, not a literal default)
             if isinstance(right, (InstV, CallV)) and re.match(r'(?:global|globalThis|this)\b', ltext):
                 return right
+            # code-worker: `mongoose.models.User || mongoose.model('User', schema)`: Mongoose's registry holding the model
+            # the right side defines (kept across Next.js hot reloads), so the same value
+            if isinstance(right, CallV) and re.search(r'\bmodels\s*(?:\?\.|\.|\[)', ltext):
+                return right
             return Unknown('logical expression', node)
         if op == '&&' and isinstance(left, Const):
             if left.value in (None, '', False, 0): return left

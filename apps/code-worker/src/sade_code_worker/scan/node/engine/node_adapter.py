@@ -48,20 +48,40 @@ FRAMEWORK_NOTES = {'routing-controllers': ' No createExpressServer / useExpressS
 
 def next_matcher_regex(pattern):
     """Next.js middleware matcher (path-to-regexp: /api/:path*, /about/:slug, /dashboard) -> regex over route paths whose
-    parameters are written as 'x'; None for patterns with regular-expression groups (not evaluated)."""
-    if not pattern.startswith('/') or re.search(r'[()\[\]{}|^$\\]', pattern): return None
+    parameters are written as 'x'. An unnamed group `(...)` is a regular expression, as path-to-regexp reads it (the
+    usual '/((?!api|_next/static|favicon.ico).*)' leaves those paths out); None for what is not read (braces, a named
+    parameter with its own pattern, a group that is not a valid regular expression)."""
+    if not pattern.startswith('/'): return None
     out, i = ['^'], 0
     while i < len(pattern):
         m = re.match(r'/:([A-Za-z_]\w*)([*+?]?)', pattern[i:])
         if m:
+            if pattern[i + len(m.group(0)):i + len(m.group(0)) + 1] == '(': return None
             out.append({'*': '(?:/[^/]+)*', '+': '(?:/[^/]+)+', '?': '(?:/[^/]+)?', '': '/[^/]+'}[m.group(2)])
             i += len(m.group(0))
             continue
-        if pattern[i] in '*+?:': return None
+        if pattern[i] == '(':
+            depth, j = 0, i
+            while j < len(pattern):
+                if pattern[j] == '\\': j += 2; continue
+                depth += {'(': 1, ')': -1}.get(pattern[j], 0)
+                if depth == 0: break
+                j += 1
+            if depth: return None
+            out.append('(?:' + pattern[i + 1:j] + ')')
+            i = j + 1
+            if i < len(pattern) and pattern[i] in '*+?':
+                out.append(pattern[i])
+                i += 1
+            continue
+        if pattern[i] in '*+?:)[]{}|^$\\': return None
         out.append(re.escape(pattern[i]))
         i += 1
     out.append('/?$')
-    return re.compile(''.join(out))
+    try:
+        return re.compile(''.join(out))
+    except re.error:
+        return None
 
 
 class NodeAdapter:
@@ -81,6 +101,7 @@ class NodeAdapter:
         self.wrapper_funcs = {}       # code-worker: operation id -> the route wrapper's own handler around it (Fastify)
         self.middleware_descs = {}    # code-worker: operation id -> (Express middleware descriptors, error handlers)
         self.unseen_paths = {}        # code-worker: operation id -> code on the request path the privacy trace cannot follow
+        self.next_middleware_funcs = {}   # code-worker: Next.js operation id -> (middleware file, its function or None) it runs through
         self._swagger_docs = None
 
     # ---------- services ----------
@@ -542,6 +563,7 @@ class NodeAdapter:
         v = self.ev.deref(v)
         path, wildcard, optional = self.next_path(route)
         wrappers, wrapper = [], None
+        allowed = self.wrapper_methods(f)
         if isinstance(v, CallV):
             for a in self.ev.args_of(v.node):
                 av = self.ev.deref(self.ev.ev(a, Ctx(f, {})))
@@ -570,6 +592,10 @@ class NodeAdapter:
             methods, own, branches, notes = self.pages_dispatch(v)
         except Exception as exc:          # dispatch reading is best effort: fall back to one methodless operation
             methods, own, branches, notes = [], {}, [], [{'code': 'ANALYSIS_ERROR', 'message': 'Method dispatch analysis failed: ' + type(exc).__name__}]
+        if not methods and allowed:
+            methods = list(dict.fromkeys(allowed))
+            notes.append({'code': 'METHODS_FROM_WRAPPER_ARGUMENT', 'message': 'Methods are the list passed to the route wrapper ' +
+                          (wrappers[0] if wrappers else '') + '; the handler itself does not check req.method.'})
         out = []
         for m in methods or ['*']:
             facts = HandlerFacts()
@@ -585,6 +611,8 @@ class NodeAdapter:
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, 'default'),
                               v.name or 'handler', facts)
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
+            self.handler_funcs[op['id']] = v          # code-worker: the handler, where flows and privacy start
+            if wrapper is not None: self.wrapper_funcs[op['id']] = wrapper
             op['diagnostics'] += [dict(n) for n in notes if n['code'] != 'METHOD_FROM_ELSE_BRANCH' or m == 'GET']
             if len(methods) > 1 and not own.get(m):
                 op['diagnostics'].append({'code': 'SHARED_HANDLER_BODY', 'message': 'One handler serves several methods; request/response facts are not split by method.'})
@@ -617,7 +645,7 @@ class NodeAdapter:
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
                     v = inner
             if isinstance(v, FuncV):
-                target = self.closure_target(v)
+                target = self.closure_target(v) or self.export_call_handler(f, m, v)
                 if target is not None:           # withAuth(fn) returns a closure that calls fn: fn is the handler
                     wrapper, v = v, target
                     wrappers.append((self.export_call_name(f, m) or wrapper.name or 'wrapper') + ' (wrapper closure)')
@@ -635,6 +663,8 @@ class NodeAdapter:
                 facts.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Handler analysis failed: ' + type(exc).__name__})
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, m), m, facts)
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
+            self.handler_funcs[op['id']] = v          # code-worker: the handler, where flows and privacy start
+            if wrapper is not None: self.wrapper_funcs[op['id']] = wrapper
             out.append(op)
         return out
 
@@ -719,11 +749,13 @@ class NodeAdapter:
         elif cfg is not None and not (isinstance(cfg, ObjV) and cfg.complete and not cfg.spreads):
             dynamic = 'config not static'
         if dynamic:
+            for op in ops: self.next_middleware_funcs[op['id']] = (f, None)   # may guard any route: its effect is unknown
             self._next_diagnostics.append({'code': 'NEXT_MIDDLEWARE_MATCHER_DYNAMIC', 'file': f.rel, 'line': 1,
                                            'message': 'Next.js middleware matcher is not a static path pattern (' + dynamic + '); the routes it '
                                                       'guards are not determined, so its responses and credentials are not applied.'})
             return
         hit = [op for op in ops if matchers is None or any(rx.match(re.sub(r'\{[^{}]+\}', 'x', op['path'])) for rx in matchers)]
+        for op in hit: self.next_middleware_funcs[op['id']] = (f, fn)    # code-worker: auth evidence and flows
         if not hit: return
         if not isinstance(fn, FuncV):
             for op in hit:
@@ -763,6 +795,41 @@ class NodeAdapter:
                 return None
             stack.extend(n.named_children)
         return None
+
+    def export_call_handler(self, f, name, closure):
+        """`export const POST = withAuth(async (req) => …)` whose wrapper closure is not followed to the function it calls
+        (several call sites, spread arguments): the function written in the export is the handler."""
+        node = self.export_node(f, name)
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            if n.type == 'variable_declarator' and text(n.child_by_field_name('name'), f.src) == name:
+                val = n.child_by_field_name('value')
+                while val is not None and val.type in ('as_expression', 'satisfies_expression', 'parenthesized_expression') and val.named_children:
+                    val = val.named_children[0]
+                if val is None or val.type != 'call_expression': return None
+                for a in self.ev.args_of(val):
+                    av = self.ev.deref(self.ev.ev(a, Ctx(f, {})))
+                    if isinstance(av, FuncV) and av.node is not None and av.node is not closure.node: return av
+                return None
+            stack.extend(n.named_children)
+        return None
+
+    def wrapper_methods(self, f):
+        """`export default withMethods(['PUT', 'PATCH'], handler)`: the method list a pages/api route wrapper is given."""
+        node = self.export_node(f, 'default')
+        stack = [node] if node is not f.root else []
+        while stack:
+            n = stack.pop()
+            if n.type == 'call_expression':
+                for a in self.ev.args_of(n):
+                    items = [c for c in a.named_children if c.type != 'comment'] if a.type == 'array' else []
+                    values = [string_value(c, f.src) for c in items]
+                    if items and all(x and x.upper() in NEXT_METHODS for x in values):
+                        return [x.upper() for x in values]
+                continue
+            stack.extend(n.named_children)
+        return []
 
     def export_node(self, f, name):
         """Statement in the route file that exports `name` (evidence for re-exported / wrapped handlers)."""
@@ -824,7 +891,21 @@ class NodeAdapter:
         body = v.node.child_by_field_name('body')
         if body is None: return
         req = next(iter(frame.req), None)
+        if req is None:        # `async (...args) => { const [req, { params }] = args; … }`
+            rest = re.match(r'\(\s*\.\.\.\s*([A-Za-z_$][\w$]*)', text(v.node.child_by_field_name('parameters') or v.node, src))
+            first = rest and re.search(r'(?:const|let|var)\s*\[\s*([A-Za-z_$][\w$]*)[^\]]*\]\s*=\s*' + re.escape(rest.group(1)) + r'\b',
+                                       text(body, src))
+            req = first.group(1) if first else None
         body_vars, form_vars = set(), set()
+        aliases = {}            # `const h = await headers()` / `const sp = req.nextUrl.searchParams` -> 'headers' | 'cookies' | 'searchParams'
+
+        def reader_of(n):
+            """'headers' | 'cookies' | 'searchParams' when `n` is that request reader (next/headers or the request's own)."""
+            t = re.sub(r'\s+', '', text(unwrap(n), src)) if unwrap(n) is not None else ''
+            for kind in ('headers', 'cookies', 'searchParams'):
+                if t in (kind + '()', kind) or (t.endswith('.' + kind) and req is not None and t.startswith(req + '.')):
+                    return kind
+            return aliases.get(t)
 
         def unwrap(n):
             while n is not None and n.type in ('await_expression', 'parenthesized_expression', 'as_expression', 'non_null_expression', 'satisfies_expression'):
@@ -854,13 +935,33 @@ class NodeAdapter:
                         for name, path, default, _ in pattern_names(pattern, src):
                             if len(path) == 1 and path[0] != '...': ha.body_field(facts, name, {}, False, ev)
                     ta = n.child_by_field_name('type')
-                    if ta is not None: ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
+                    cast = n.child_by_field_name('value')
+                    while cast is not None and cast.type in ('await_expression', 'parenthesized_expression') and cast.named_children:
+                        cast = cast.named_children[0]
+                    if ta is None and cast is not None and cast.type in ('as_expression', 'satisfies_expression') and len(cast.named_children) > 1:
+                        ta = cast.named_children[-1]          # `(await req.json()) as CreateNote`
+                    if ta is not None and text(ta, src).lstrip(':').strip() not in ('any', 'unknown'):
+                        ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
+                elif kind is None and pattern is not None and pattern.type == 'object_pattern' and \
+                        text(unwrap(n.child_by_field_name('value')) or n, src) in body_vars:
+                    ev = f.evidence(n, 'request-json-destructuring')         # const body = await req.json(); const { a } = body
+                    for name, path, default, _ in pattern_names(pattern, src):
+                        if len(path) == 1 and path[0] != '...': ha.body_field(facts, name, {}, False, ev)
+                elif kind is None and pattern is not None and pattern.type == 'identifier' and reader_of(n.child_by_field_name('value')):
+                    aliases[text(pattern, src)] = reader_of(n.child_by_field_name('value'))
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
                     form_vars.add(text(pattern, src))
                     facts.__dict__['multipart'] = True
+            if n.type == 'member_expression' and text(n.child_by_field_name('object'), src) in body_vars and \
+                    n.child_by_field_name('property') is not None and n.child_by_field_name('property').type == 'property_identifier' and \
+                    not (n.parent is not None and n.parent.type == 'call_expression' and n.parent.child_by_field_name('function') == n):
+                ha.body_field(facts, text(n.child_by_field_name('property'), src), {}, False, f.evidence(n, 'request-json-member'))
             if n.type == 'call_expression':
                 fn = n.child_by_field_name('function')
                 ft = text(fn, src)
+                if fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('property'), src) in ('get', 'getAll'):
+                    kind_of = reader_of(fn.child_by_field_name('object'))      # (await headers()).get / cookieStore.get / sp.get
+                    if kind_of: ft = kind_of + ('()' if kind_of != 'searchParams' else '') + '.' + text(fn.child_by_field_name('property'), src)
                 args = self.ev.args_of(n)
                 kind = req_call(n)
                 if re.search(r'searchParams\.(get|getAll)$', ft) and args:
