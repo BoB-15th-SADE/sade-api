@@ -1,11 +1,13 @@
 """Run one pinned CodeScan job under a heartbeat-backed lease."""
 
 import logging
+import os
+import re
 import threading
-from collections.abc import Callable
-from uuid import uuid4
-
 import time
+from collections.abc import Callable
+from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -17,6 +19,7 @@ from sade_code_worker.analysis.sensitive.worker import run_sensitive_classify
 from sade_code_worker.credential_provider import get_credential
 from sade_code_worker.github_build_artifact import add_build_artifact
 from sade_code_worker.github_source_reader import GitHubSourceReader
+from sade_code_worker.upload_source_reader import UploadSourceReader
 from sade_code_worker.result_publisher import publish
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.analysis.sensitive.saved_rules import read as read_saved_rules
@@ -46,6 +49,16 @@ def _set_stage(conn: psycopg.Connection, job_id: str, token: str,
     stage[0] = value
     if not jobs.heartbeat(conn, job_id, token, stage=value, progress=progress):
         raise jobs.LostLease(job_id)
+
+
+def upload_file(payload: dict) -> Path | None:
+    """The zip an upload scan reads, in the volume the backend writes to; None for a repository scan."""
+    upload_id = payload.get("upload_id")
+    if not upload_id:
+        return None
+    if not re.fullmatch(r"[0-9a-f-]{36}", str(upload_id)):
+        raise PermanentScanError("Invalid upload id")
+    return Path(os.environ.get("SADE_CODE_UPLOAD_DIR", "/var/lib/sade/code-uploads")) / f"{upload_id}.zip"
 
 
 def _set_detail(conn: psycopg.Connection, job_id: str, token: str, detail: dict) -> None:
@@ -80,20 +93,29 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
 
     try:
         _set_stage(heartbeat_conn, job_id, token, stage, "source", 10)
-        base_url, credential = get_credential(conn, payload["source_id"])
-        reader = reader_factory(base_url, credential)
-        commit = payload.get("commit")
-        if not commit:
-            resolved = reader.resolve_branch(payload["repo"], payload["branch"])
-            commit = jobs.pin_commit(conn, job_id, token, resolved)
+        upload = upload_file(payload)
+        if upload is not None:
+            # code uploaded from a computer (zip or folder): no connection, no commit
+            if not upload.is_file():
+                raise PermanentScanError("The uploaded code is no longer available")
+            reader = UploadSourceReader(upload)
+            commit = None
+        else:
+            base_url, credential = get_credential(conn, payload["source_id"])
+            reader = reader_factory(base_url, credential)
+            commit = payload.get("commit")
+            if not commit:
+                resolved = reader.resolve_branch(payload["repo"], payload["branch"])
+                commit = jobs.pin_commit(conn, job_id, token, resolved)
         report(20, "source")
         detail: dict = {}
         counting: dict = {}
-        if isinstance(reader, GitHubSourceReader):
-            try:
-                detail["commit"] = reader.commit_info(payload["repo"], commit)
-            except (httpx.HTTPError, ValueError):
-                detail["commit"] = {"sha": commit.lower()}   # the commit is pinned either way; its details are extra
+        if isinstance(reader, (GitHubSourceReader, UploadSourceReader)):
+            if isinstance(reader, GitHubSourceReader):
+                try:
+                    detail["commit"] = reader.commit_info(payload["repo"], commit)
+                except (httpx.HTTPError, ValueError):
+                    detail["commit"] = {"sha": commit.lower()}   # the commit is pinned either way; its details are extra
             _set_detail(heartbeat_conn, job_id, token, detail)
             last = [0.0]
 
@@ -109,8 +131,10 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                                **counting,
                                **({"declaration": payload["routing_declaration"]}
                                   if payload.get("routing_declaration") is not None else {}))
-        if isinstance(reader, GitHubSourceReader):
+        if isinstance(reader, (GitHubSourceReader, UploadSourceReader)):
             _set_detail(heartbeat_conn, job_id, token, {**detail, "fetch": snapshot.fetch})
+        if upload is not None:
+            upload.unlink(missing_ok=True)   # read into memory: the uploaded copy is not kept
         if payload.get("config"):
             # the external configuration repository (A8): same connection, its yml / properties at one commit
             from sade_code_worker.config_repository import attach_config_repository
