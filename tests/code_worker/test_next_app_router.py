@@ -20,6 +20,45 @@ def package(name):
     return json.dumps({"name": name, "dependencies": {"next": "15.5.8", "mongoose": "8"}})
 
 
+def test_pages_method_branches_keep_their_own_calls_and_source_locations():
+    result = scan({
+        "package.json": package("web"),
+        "next.config.js": "module.exports = {pageExtensions:['api.ts']}",
+        "src/pages/api/public/[[...items]]/index.api.ts": "export { default } from '../../../../handler';",
+        "src/pages/api/ignored.ts": "export default function ignored() {}",
+        "src/pages/home.api.ts": "export default function page() {}",
+        "src/handler.ts": """import mongoose from 'mongoose';
+const Item = mongoose.model('Item', new mongoose.Schema({name:String}));
+export default async function handle(req, res) {
+  const verb = req.method;
+  if (verb === 'GET') return res.json(await Item.find({}));
+  if (verb === 'POST') return res.json(await Item.create(req.body));
+  return res.status(405).end();
+}""",
+    })
+    apis = result["code_inventory.json"]["apis"]
+    assert {(a["method"], a["path"]) for a in apis} == {("GET", "/api/public/{items}"), ("POST", "/api/public/{items}")}
+    for api in apis:
+        assert api["code"]["next_route"] == {"router": "pages", "method_resolved": True, "handler_resolved": True,
+                                             "catch_all": "optional", "automatic_methods": []}
+        assert api["code"]["registration_chain"][-1]["file"] == "src/handler.ts"
+    assert {(e["entry_api"]["method"], e["database"]["operation"], e["evidence"][0]["line"])
+            for e in result["code_flow.json"]["edges"] if e.get("entry_api") and e["kind"] == "database_access"} == {
+        ("GET", "read", 5), ("POST", "write", 6)}
+
+
+def test_pages_root_precedence_and_methodless_routes():
+    result = scan({"package.json": package("web"),
+                   "pages/api/index.js": "export {default} from 'external-package';",
+                   "pages/api/guard.js": "export default (req,res)=>{if(req.method !== 'PUT') return res.status(405).end(); return res.end()}",
+                   "src/pages/api/shadow.js": "export default (req,res)=>res.end();",
+                   "app/api/app/route.js": "export function OPTIONS(){}"})
+    apis = {(a["method"], a["path"]): a for a in result["code_inventory.json"]["apis"]}
+    assert set(apis) == {("*", "/api"), ("PUT", "/api/guard"), ("OPTIONS", "/api/app")}
+    assert apis["*", "/api"]["code"]["next_route"]["method_resolved"] is False
+    assert apis["*", "/api"]["code"]["next_route"]["handler_resolved"] is False
+
+
 @pytest.mark.parametrize("dependency_group", ["dependencies", "peerDependencies", "devDependencies", "optionalDependencies"])
 def test_custom_module_route_and_named_value_reexport_through_reader(dependency_group):
     from sade_code_worker import node_sources

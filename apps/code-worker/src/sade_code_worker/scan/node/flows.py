@@ -547,7 +547,7 @@ class FlowTracer:
         return self.ids[key]
 
     def trace(self, entry: dict | None, start: FuncV, service: str, wrapper: FuncV | None = None,
-              hooks=(), absent_params=()) -> None:
+              hooks=(), absent_params=(), pages_scope=None) -> None:
         """wrapper: the route wrapper's own handler (route('name', h) registering `async (req) => { … h(…) }`); its
         branches that the endpoint's values decide (`if (e.level === 'x')`) are followed only when they hold.
         hooks: functions the route runs before its handler (Fastify onRequest / preHandler …), part of the same API."""
@@ -579,7 +579,10 @@ class FlowTracer:
             if body is None:
                 continue
             self.ev.begin_unit()
-            if fv is wrapper:
+            if pages_scope is not None and fv.file.rel == start.file.rel and fv.node == start.node:
+                owned, skip, partitioned = pages_scope
+                calls = (call for region in (owned if partitioned else [body]) for call in _calls(region, skip=skip))
+            elif fv is wrapper:
                 calls = _decided_calls(body, lambda node: self._truth(node, ctx), lambda a, b: self._same(a, b, ctx))
             elif fv is start and absent_params and not self.custom_route_params:
                 calls = _decided_calls(body, lambda node: self._absent_param_guard(node, fv, absent_params),
@@ -801,10 +804,12 @@ def _inline_callback(node):
     }
 
 
-def _calls(body, nested: bool = True):
+def _calls(body, nested: bool = True, skip=()):
     stack = [body]
     while stack:
         node = stack.pop()
+        if node.id in skip:
+            continue
         if node.type in ("call_expression", "new_expression"):
             yield node
         if node.type in FUNCTION_TYPES and (not nested or not _inline_callback(node)):

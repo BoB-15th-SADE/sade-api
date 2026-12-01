@@ -160,12 +160,19 @@ def _app_route(path: str, package: str) -> bool:
             and not any(p in ("node_modules", ".next", ".git") or p.startswith("_") for p in parts[:-1]))
 
 
-def app_router_dirs(paths: Iterable[str], manifests: dict[str, str]) -> set[str]:
-    """An App Router tree belongs to its nearest package, including in workspaces."""
+def _next_route(path: str, package: str) -> bool:
+    relative = path if package == "." else path[len(package) + 1:]
+    return _app_route(path, package) or (
+        relative.startswith(("pages/api/", "src/pages/api/")) and relative.endswith(SOURCE_EXT)
+        and not relative.endswith(".d.ts") and not _excluded(path))
+
+
+def next_router_dirs(paths: Iterable[str], manifests: dict[str, str]) -> set[str]:
+    """Each Next API tree belongs to its nearest package, including in workspaces."""
     roots = next_dirs(manifests, include_build_dependencies=True)
     owners = {_package_dir(path) for path in manifests if PurePosixPath(path).name == "package.json"}
-    return {owner for path in paths if "/route." in path
-            if (owner := _package_owner(path, owners)) in roots and _app_route(path, owner)}
+    return {owner for path in paths if "/route." in path or "pages/api/" in path
+            if (owner := _package_owner(path, owners)) in roots and _next_route(path, owner)}
 
 
 def next_dirs(manifests: dict[str, str], *, include_build_dependencies: bool = False) -> set[str]:
@@ -218,7 +225,7 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
         if not _within(path, scan_root):
             continue
         package = _package_owner(path, packages)
-        if app_dirs and package in app_dirs and _app_route(path, package):
+        if app_dirs and package in app_dirs and _next_route(path, package):
             routes.append(path)
             continue
         if _excluded(path):
@@ -296,7 +303,7 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
             return
         if isinstance(text, str):
             manifests[path] = text
-    apps = app_router_dirs(paths, manifests)
+    apps = next_router_dirs(paths, manifests)
     chosen, packages = backend_dirs(manifests, apps)
     nexts = next_dirs(manifests) - chosen
     allowed_data = {path for path in paths if path.endswith(DATA_EXT) and _within(path, scan_root) and not _excluded(path)}

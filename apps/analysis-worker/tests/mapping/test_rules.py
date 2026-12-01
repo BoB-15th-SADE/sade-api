@@ -301,6 +301,39 @@ def test_next_catch_all_matches_zero_or_many_segments_only_for_the_declared_rout
     assert found["web:GET:/docs/{}"]["sade.usage"]["calls"] == 5
 
 
+@pytest.mark.parametrize("path", ["/api/books/chapters", "/api/{}/chapters"])
+def test_next_nested_dynamic_route_beats_general_catch_all(path):
+    broad = code_api("web", "GET", "/api/{rest}")
+    nested = code_api("web", "GET", "/api/{category}/{rest}")
+    for row in (broad, nested):
+        row["code"]["next_route"] = {"catch_all": "required"}
+    mapped, _ = run(code_inventory=inventory(broad, nested),
+                      log_inventory=logs(log_api("web", "GET", path, 3)))
+    found = apis(mapped)
+    assert found["web:GET:/api/{}/{}"]["sade.usage"]["calls"] == 3
+    assert found["web:GET:/api/{}/{}"]["sade.usage"]["last_seen"] == "2026-11-01T02:00:00Z"
+
+
+def test_next_selects_path_before_method_and_leaves_automatic_methods_separate():
+    def route(method, path, **meta):
+        api = code_api("web", method, path)
+        api["code"]["next_route"] = {"router": "pages", **meta}
+        return api
+
+    mapped, _ = run(code_inventory=inventory(route("GET", "/api/{rest}", catch_all="required"),
+                        route("GET", "/api/{name}"), route("GET", "/api/help"), route("HEAD", "/api/help"),
+                        route("OPTIONS", "/api/help"), route("POST", "/api/post"), route("*", "/api/sdk", method_resolved=False)),
+                    log_inventory=logs(*(log_api("web", method, path, 1) for method, path in [
+                        ("GET", "/api/foo"), ("GET", "/api/foo/bar"), ("GET", "/api/help"), ("HEAD", "/api/help"),
+                        ("OPTIONS", "/api/help"), ("HEAD", "/api/foo"), ("GET", "/api/post"), ("GET", "/api/sdk")])))
+    found = apis(mapped)
+    for key in ("GET:/api/{}", "GET:/api/{...}", "GET:/api/help", "HEAD:/api/help", "OPTIONS:/api/help"):
+        assert found["web:" + key]["sade.usage"]["calls"] == 1
+    for key in ("HEAD:/api/foo", "GET:/api/post", "GET:/api/sdk"):
+        assert not found["web:" + key]["sade.sources"]["code"]
+    assert found["web:*:/api/sdk"]["sade.usage"]["calls"] == 0
+
+
 def test_3_plain_log_value_joins_the_declared_param():
     inv, _ = run(
         code_inventory=inventory(code_api("s", "GET", "/products/{slug}")),

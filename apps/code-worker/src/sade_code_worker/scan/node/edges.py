@@ -65,7 +65,8 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
             absent = ()
             if framework == "express" and re.fullmatch(r"/[\w./-]*", entry["path"]):
                 absent = params_by_handler[(service, func.file.rel, func.node.id)]
-            tracer.trace(entry, func, service, wrapper, hooks, absent)
+            scope = adapter.pages_flow_scopes.get((func.file.rel, func.node.id, entry["method"])) if framework == "nextjs" else None
+            tracer.trace(entry, func, service, wrapper, hooks, absent, scope)
     tracer.orphan_sites(files, service_of)
     # Function diagnostics refer to source locations shared by all API callers.
     seen_issues = set()

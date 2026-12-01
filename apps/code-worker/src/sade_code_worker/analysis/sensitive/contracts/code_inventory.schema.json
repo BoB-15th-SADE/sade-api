@@ -1131,7 +1131,9 @@
                 "properties": {
                   "automatic_methods": {"type": "array", "uniqueItems": true, "items": {"enum": ["HEAD", "OPTIONS"]}},
                   "handler_resolved": {"type": "boolean"},
-                  "catch_all": {"enum": ["optional", "required"]}
+                  "catch_all": {"enum": ["optional", "required"]},
+                  "router": {"enum": ["pages", "app"]},
+                  "method_resolved": {"type": "boolean"}
                 }
               },
               "registration_chain": {

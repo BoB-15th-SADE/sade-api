@@ -32,7 +32,7 @@ def last_param_takes_rest() -> bool:
 
 
 def declared_match(observed_key: str, declared_key: str, ignore_case: bool = False, tail: bool = False, *,
-                   next_catch_all: str | None = None) -> tuple[int, ...] | None:
+                   next_catch_all: str | None = None, next_file_route: bool = False) -> tuple[int, ...] | None:
     """How a log key meets a declared key: None when it does not, else the positions where a declared `{}` took a
     plain log segment (`iphone-15` for `{slug}`). An empty tuple is the 11-06 rule alone: log `{}` meets declared
     `{}` or a value-looking fixed segment, anything else is equal. With `tail`, a last declared `{}` also takes
@@ -70,7 +70,7 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
             continue
         return None
     taken.extend(range(len(declared), len(observed)))
-    if taken and not has_fixed_segment(declared):
+    if taken and not next_file_route and not has_fixed_segment(declared):
         return None
     return tuple(taken)
 

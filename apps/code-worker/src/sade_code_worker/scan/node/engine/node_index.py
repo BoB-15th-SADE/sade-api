@@ -237,7 +237,8 @@ def pattern_names(pattern, src, path=()):
 class NodeIndex:
     def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None, entry_files=(), next_app_roots=()):
         self.root = Path(root).resolve()
-        self.app_dirs = {self.root / pkg / part for pkg in next_app_roots for part in ("app", "src/app")}
+        self.route_dirs = {self.root / pkg / part for pkg in next_app_roots
+                           for part in ("app", "src/app", "pages/api", "src/pages/api")}
         self.include_tests = include_tests
         self.source_encoding = source_encoding    # --source-encoding: forced decoding of JS/TS sources
         self.entry_files = set(entry_files)
@@ -256,8 +257,8 @@ class NodeIndex:
 
     # ---------- discovery ----------
     def _skip_dir(self, name, path=None):
-        # Inside App Router these names are URL segments (e.g. /test or /assets).
-        if path and name not in ('node_modules', '.next', '.git') and any(parent in self.app_dirs for parent in path.parents):
+        # Inside a file-system router these names can be URL segments.
+        if path and name not in ('node_modules', '.next', '.git') and any(parent in self.route_dirs for parent in path.parents):
             return False
         if name.startswith('.') and name not in ('.',): return True
         if name in self.excluded: return True

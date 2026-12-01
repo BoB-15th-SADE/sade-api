@@ -78,6 +78,7 @@ class NodeAdapter:
         self.schemas = NodeSchemas(self.ix, self.ev)
         self._service_cache = {}
         self.handler_funcs = {}       # code-worker: operation id -> handler FuncV (not part of the report)
+        self.pages_flow_scopes = {}
         self.hook_funcs = {}          # code-worker: operation id -> route hook functions (onRequest, preHandler …)
         self.wrapper_funcs = {}       # code-worker: operation id -> the route wrapper's own handler around it (Fastify)
         self.middleware_descs = {}    # code-worker: operation id -> (Express middleware descriptors, error handlers)
@@ -268,6 +269,7 @@ class NodeAdapter:
         if not has_next: return ops
         # Next resolves <pkg>/app before <pkg>/src/app per project.
         app_dirs = {pkg: ('app' if (self.root / pkg / 'app').is_dir() else 'src/app') for pkg in has_next}
+        pages_dirs = {pkg: ('pages' if (self.root / pkg / 'pages').is_dir() else 'src/pages') for pkg in has_next}
         base_paths = {d: self.next_base_path(d) for d in sorted(has_next)}
         exts = {d: self.next_page_extensions(d) for d in sorted(has_next)}
         ha = HandlerAnalyzer(self.ix, self.ev, self.schemas)
@@ -277,16 +279,21 @@ class NodeAdapter:
             if pkg not in has_next: continue
             sub = rel[len(pkg) + 1:] if pkg != '.' else rel
             ext = exts.get(pkg) or r'[jt]sx?'
-            m_pages = re.match(r'(?:src/)?pages/(api/.*)\.(?:' + ext + ')$', sub)
+            m_pages = re.fullmatch(re.escape(pages_dirs[pkg]) + r'/(api/.*?)\.(?:' + ext + ')', sub)
             m_app = re.match(r'(?:src/)?app/(.*/)?route\.(?:' + ext + ')$', sub)
             if re.fullmatch(r'(?:src/)?(middleware|proxy)\.[cm]?[jt]s', sub): middleware.setdefault(pkg, rel)
             f = self.ix.files[rel]
             found = []
-            if m_pages and app_roots is None:
+            if m_pages:
                 route = m_pages.group(1)
                 if route.endswith('.d') or re.search(r'(^|/)_middleware$', route): continue   # Next.js 12 middleware, not a route
                 route = re.sub(r'/index$', '', route)
                 found = self.next_pages_ops(f, '/' + route, ha)
+                for op in found:
+                    op['next_route'] = {'router': 'pages', 'method_resolved': op['method'] != '*' or op.pop('_explicit_all', False),
+                                        'automatic_methods': [], 'handler_resolved': op['id'] in self.handler_funcs}
+                    if op.get('wildcard'):
+                        op['next_route']['catch_all'] = 'optional' if op.get('optional_segments') else 'required'
                 if re.search(r'(^|/)_[^/]*$', route):
                     for op in found:
                         op['diagnostics'].append({'code': 'NEXT_UNDERSCORE_FILE', 'message': 'File name starts with "_" (often a helper module); '
@@ -458,16 +465,21 @@ class NodeAdapter:
         params = param_patterns(v.node)
         req = text(params[0][1], src) if params and params[0][1] is not None and params[0][1].type == 'identifier' else 'req'
         mvars = {re.escape(req) + r'\s*\.\s*method'}
+        if params and params[0][1] is not None and params[0][1].type == 'object_pattern':
+            mvars.update(re.escape(name) for name, path, _, _ in pattern_names(params[0][1], src) if path == ('method',))
         stack = [body] if body is not None else []
         while stack:                  # const { method } = req / const { query: { id }, method: m } = req
             n = stack.pop()
             stack.extend(n.named_children)
             if n.type != 'variable_declarator': continue
             val, pat = n.child_by_field_name('value'), n.child_by_field_name('name')
-            if val is None or pat is None or pat.type != 'object_pattern' or text(val, src).strip() != req: continue
+            if val is None or pat is None: continue
+            if pat.type == 'identifier' and re.fullmatch(re.escape(req) + r'\s*\.\s*method', text(val, src).strip()):
+                mvars.add(re.escape(text(pat, src)))
+            if pat.type != 'object_pattern' or text(val, src).strip() != req: continue
             for name, path, _, _ in pattern_names(pat, src):
                 if path == ('method',): mvars.add(re.escape(name))
-        mv = '(?:' + '|'.join(sorted(mvars)) + r')!?'
+        mv = r'(?<![\w$.])(?:' + '|'.join(sorted(mvars)) + r')!?'
         lit = r'''['"]([A-Za-z]+)['"]'''
         def cond_methods(ctext):
             pos = set(re.findall(mv + r'\s*===?\s*' + lit, ctext)) | set(re.findall(lit + r'\s*===?\s*' + mv + r'\b', ctext))
@@ -489,6 +501,15 @@ class NodeAdapter:
             cons = n.child_by_field_name('consequence')
             alt = n.child_by_field_name('alternative')
             if neg and not pos:
+                last = cons
+                if cons is not None and cons.type == 'statement_block':
+                    statements = [child for child in cons.named_children if child.type != 'comment']
+                    last = statements[-1] if statements else None
+                if last is None or last.type not in ('return_statement', 'throw_statement'):
+                    return False
+                if 'next_app_roots' in self.config and not re.search(r'\b405\b|METHOD_NOT_ALLOWED|MethodNotAllowed', text(cons, src)):
+                    return False
+                branches.append(cons)
                 for m in sorted(neg):
                     if m not in methods: methods.append(m)
                 return
@@ -540,7 +561,9 @@ class NodeAdapter:
             etext = ' '.join(text(e, src) for e in group)
             if re.search(r'\b405\b|METHOD_NOT_ALLOWED|MethodNotAllowed|[\'"]Allow[\'"]', etext): continue
             served_else += group
-        if served_else:
+        if served_else and 'next_app_roots' in self.config:
+            notes.append({'code': 'ELSE_BRANCH_METHODS_NOT_LISTED', 'message': 'Fallback branch has no explicit HTTP method.'})
+        elif served_else:
             if 'GET' not in methods:
                 methods.append('GET')
                 own.setdefault('GET', []).extend(served_else)
@@ -558,7 +581,7 @@ class NodeAdapter:
         wrappers, wrapper = [], None
         if isinstance(v, CallV):
             for a in self.ev.args_of(v.node):
-                av = self.ev.deref(self.ev.ev(a, Ctx(f, {})))
+                av = self.ev.deref(self.ev.ev(a, v.ctx))
                 if isinstance(av, FuncV):
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
                     v = av
@@ -572,11 +595,11 @@ class NodeAdapter:
             if 'default' not in f.es_exports and f.cjs_whole is None and 'default' not in f.cjs_props:
                 self._next_unresolved.append({'service': self.service_of(f.rel), 'file': f.rel, 'line': 1,
                                               'reason': 'Next.js API route file without a default-export handler'})
-                return []
+                return [self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default', site=f.root)]
             routed = self.next_connect_ops(f, path, route, wildcard, optional, ha)
             if routed: return routed
             # export default NextAuth({...}) / a library handler: the route exists (file route), its methods and body do not
-            # come from source. Listed as an any-method route, request and response unknown.
+            # come from source. Keep the URL with its method unresolved.
             op = self.next_opaque_op(f, '*', path, route, wildcard, optional, v, 'default')
             op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'Methods served by the library handler are not determinable from source.'})
             return [op]
@@ -599,13 +622,16 @@ class NodeAdapter:
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, 'default'),
                               v.name or 'handler', facts)
             self.handler_funcs[op['id']] = v
+            if branches:
+                self.pages_flow_scopes[(v.file.rel, v.node.id, m)] = (
+                    own.get(m, []), skip, len(methods) > 1 and bool(own))
             if wrapper is not None:
                 self.wrapper_funcs[op['id']] = wrapper
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             op['diagnostics'] += [dict(n) for n in notes if n['code'] != 'METHOD_FROM_ELSE_BRANCH' or m == 'GET']
             if len(methods) > 1 and not own.get(m):
                 op['diagnostics'].append({'code': 'SHARED_HANDLER_BODY', 'message': 'One handler serves several methods; request/response facts are not split by method.'})
-            if not methods: op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'Next.js API route without a req.method check accepts every method.'})
+            if not methods: op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'No explicit HTTP method was resolved from this Pages handler.'})
             out.append(op)
         return out
 
@@ -850,9 +876,15 @@ class NodeAdapter:
         if not any((b.spec or '') == 'next-connect' for b in f.imports.values()) and b"require('next-connect')" not in f.src and \
                 b'require("next-connect")' not in f.src:
             return []
+        exported = self.export_node(f, 'default')
+        receiver = re.search(r'(?:export\s+default\s+|module\.exports\s*=\s*)([\w$]+)(?:\.handler\s*\(|\s*[;\n]?$)', text(exported, f.src))
+        if not receiver:
+            return []
         out = []
         for stmt in f.root.named_children:
             call = stmt.named_children[0] if stmt.type == 'expression_statement' and stmt.named_children else None
+            if call is None or not re.match(re.escape(receiver.group(1)) + r'\s*\.', text(call, f.src)):
+                continue
             while call is not None and call.type == 'call_expression':
                 fn = call.child_by_field_name('function')
                 if fn is None or fn.type != 'member_expression': break
@@ -870,6 +902,10 @@ class NodeAdapter:
                     m = '*' if verb == 'all' else verb.upper()
                     op = self.next_op(f, m, path, route, wildcard, optional, call, (hv.name if isinstance(hv, FuncV) and hv.name else 'handler'), facts)
                     op['source'] = f.evidence(call, 'next-connect-route')
+                    if verb == 'all':
+                        op['_explicit_all'] = True
+                    if isinstance(hv, FuncV):
+                        self.handler_funcs[op['id']] = hv
                     if not isinstance(hv, FuncV):
                         op['diagnostics'].append({'code': 'HANDLER_UNRESOLVED', 'message': 'next-connect handler is not resolvable from source.'})
                     out.append(op)

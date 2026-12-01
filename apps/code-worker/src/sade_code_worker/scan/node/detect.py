@@ -65,7 +65,7 @@ def node_packages(files: dict[str, str], scan_root: str | None = None) -> list[N
     manifests = {path: text for path, text in files.items()
                  if PurePosixPath(path).name == "package.json" and not node_sources._excluded(path)
                  and node_sources._within(path, scan_root)}
-    app_dirs = node_sources.app_router_dirs(files, manifests)
+    app_dirs = node_sources.next_router_dirs(files, manifests)
     chosen, directories = node_sources.backend_dirs(manifests, app_dirs)
     for directory in node_sources.next_dirs(manifests) - chosen:
         prefix = "" if directory == "." else directory + "/"

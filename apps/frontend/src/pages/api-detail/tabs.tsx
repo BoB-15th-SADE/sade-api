@@ -185,6 +185,10 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         <KeyValue label={t('Service')} className={mono}>{api.service}</KeyValue>
         {api.hosts.length > 0 && <KeyValue label={t('Server')} className={mono}>{api.hosts.join(', ')}</KeyValue>}
         <KeyValue label={t('Source')}><SourceBadges sources={api.sources} /></KeyValue>
+        {code?.next_route && <KeyValue label="Next.js">
+          {code.next_route.router === 'pages' ? 'Pages Router' : 'App Router'}
+        </KeyValue>}
+        {code?.next_route?.method_resolved === false && <KeyValue label={t('Method')}>{t('Unknown')}</KeyValue>}
         <KeyValue label={t('Spec Status')}><LookText look={STATUS[api.status]} /></KeyValue>
         <KeyValue label={t('Owners')}><Owners api={api} runId={runId} /></KeyValue>
         {code && <KeyValue label={t('File')} className={mono}>{location && fileUrl
