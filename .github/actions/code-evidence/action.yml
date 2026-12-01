@@ -14,7 +14,7 @@ inputs:
     description: Maven module path relative to the reactor root, or . for a standalone project
     required: false
   maven-profile:
-    description: Maven profile configured to load the SADE compiler plugin
+    description: Maven profile that pins and loads the published SADE javac plugin
     default: sade-ci
     required: false
   maven-flatten:

@@ -10,13 +10,29 @@ After packaging, record the source commit, a unique build ID, and the SHA-256 of
 
 Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
 
+The Maven profile pins `io.github.bob15thsade:sade-javac-plugin:1.0.0`. Maven resolves the JAR from GitHub Packages using the `sade-packages` server in `settings.xml`. Use an internal Maven mirror by mapping that repository ID in your existing settings.
+
 ```yaml
+- uses: actions/setup-java@v5
+  with:
+    distribution: temurin
+    java-version: '21' # Use the JDK required by the project.
+    server-id: sade-packages
+    server-username: SADE_MAVEN_USERNAME
+    server-password: SADE_MAVEN_TOKEN
 - uses: BoB-15th-SADE/sade-api/.github/actions/code-evidence@<full-commit-sha>
   id: evidence
+  env:
+    SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
+    SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
   with:
     maven-module: orders
     artifact-name: sade-code-evidence
 ```
+
+Give the calling job `contents: read` and `packages: read` when using its GitHub token. For a repository whose workflow token cannot access the package, set `SADE_MAVEN_USERNAME` as a repository variable and store a classic PAT with package access and `read:packages` as `SADE_MAVEN_TOKEN` under **Settings → Secrets and variables → Actions**. If your workflow already manages Maven settings, use its existing `sade-packages` server configuration in place of the `setup-java` server settings above.
+
+Maintainers publish a new version by updating the [plugin POM](spring/compiler/pom.xml) and pushing a matching `javac-plugin-v<version>` tag. The [publish workflow](../../.github/workflows/publish-javac-plugin.yaml) checks the tag, builds the JAR on JDK 21 and deploys it to GitHub Packages. After publication, update the version in each consuming POM to adopt the release. Update the project's pinned action ref when migrating from the source-building version of the action.
 
 Use `maven-module: .` for a standalone Maven project. Set `maven-flatten: 'true'` when the reactor needs the flatten goal for CI-friendly versions. For matrix builds, run once per module and keep each module's artifact name distinct. The [incremental Maven contract](#incremental-maven-builds) specifies names and indexing when reusing previous builds.
 

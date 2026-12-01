@@ -16,7 +16,6 @@ from sade_code_worker.scan.build_evidence import main as collect_jar
 
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
-COMPILER = Path(__file__).resolve().with_name("compiler")
 FILE_LIMIT = 4 * 1024**2
 
 
@@ -153,24 +152,6 @@ def maven_runner(repository, module):
     return run
 
 
-def install_compiler(run, work):
-    sources = [COMPILER / "Plugin.java", *sorted((COMPILER / "META-INF").rglob("*"))]
-    digest = hashlib.sha256(b"javac-release-21\0")
-    for path in sources:
-        if path.is_file():
-            digest.update(path.read_bytes())
-    version = "0.0.0-" + digest.hexdigest()[:20]
-    classes = work / "classes"
-    classes.mkdir()
-    subprocess.run(["javac", "--release", "21", "-d", str(classes), str(COMPILER / "Plugin.java")], check=True)
-    plugin = work / "sade-javac-plugin.jar"
-    subprocess.run(["jar", "--create", "--file", str(plugin), "-C", str(classes), ".",
-                    "-C", str(COMPILER), "META-INF"], check=True)
-    run("-N", "org.apache.maven.plugins:maven-install-plugin:3.1.4:install-file", f"-Dfile={plugin}",
-        "-DgroupId=com.example.sade", "-DartifactId=sade-javac-plugin", f"-Dversion={version}", "-Dpackaging=jar")
-    return version
-
-
 def collect_maven(repository, name, service, revision, profile, flatten, output):
     module = (repository / name).resolve()
     if not module.is_relative_to(repository) or not (module / "pom.xml").is_file():
@@ -197,15 +178,13 @@ def collect_maven(repository, name, service, revision, profile, flatten, output)
         run("-pl", selection, "org.apache.maven.plugins:maven-dependency-plugin:3.7.1:list",
             "-DincludeScope=runtime", "-DoutputAbsoluteArtifactFilename=true",
             f"-DoutputFile={work / 'resolved-jars.txt'}")
-        version = install_compiler(run, work)
         jar, service = prepare(work, repository, module, service, revision)
         approval, build = load_inputs(work / "approval.json")
         report = work / "compiler-symbols.tsv"
         allowlist = work / "approved.tsv"
         allowlist.write_text(policy(approval, report))
         run("-pl", selection, "-P" + profile, "clean", "package", "-Dmaven.test.skip=true",
-            f"-Dsade.plugin.version={version}", f"-Dsade.source.root={module}",
-            f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
+            f"-Dsade.source.root={module}", f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
         if not report.is_file():
             raise ValueError("Maven did not produce a compiler report. Enable the SADE javac plugin in the Maven profile.")
 
