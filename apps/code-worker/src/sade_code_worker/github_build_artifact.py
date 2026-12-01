@@ -182,12 +182,15 @@ def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
             and source["repo"].lower() == snapshot.repo.lower() and source.get("commit") == snapshot.commit)
 
 
-def _read(reader, prefix, snapshot, name, limit, place, *, external=False,
+def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, external=False,
           commits: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
     """An empty successful search is normal. A failed read drops only that artifact."""
     try:
         items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit)
     except _READ_ERRORS as exc:
+        if (not expected and isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code in {401, 403, 404}):
+            return {}, set()
         return {}, {_read_problem(exc, "listing artifacts")}
     files, problems = {}, set()
     total = 0
@@ -238,19 +241,20 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
         from sade_code_worker.indexed_build_artifact import read_indexed_builds
         build, modules, origins, build_problems = read_indexed_builds(reader, prefix, snapshot, pinned_build)
     else:
-        build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",))
+        build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",),
+                                      expected=expected_build)
     if deployment_repo is None:
         limit = MAX_INDEXED_DEPLOY_ARTIFACTS if modules else MAX_DEPLOY_ARTIFACTS
         deploy, deploy_problems = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
                                       lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}),
-                                      commits={snapshot.commit, *origins} if modules else None)
+                                      expected=False, commits={snapshot.commit, *origins} if modules else None)
     elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
         deploy, deploy_problems = {}, {"The linked deployment repository needs an authenticated GitHub.com connection."}
     else:
         deployment_prefix = deployment_reader._repo_path(deployment_repo) + "/actions/artifacts"
         deploy, deploy_problems = _read(deployment_reader, deployment_prefix, snapshot,
             f"{DEPLOY_ARTIFACT_NAME}-{snapshot.commit}", MAX_DEPLOY_ARTIFACTS,
-            lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), external=True)
+            lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), expected=True, external=True)
     issues = []
     if build_problems:
         issues.append(_artifact_issue("BUILD", build_problems))
