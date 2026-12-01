@@ -74,7 +74,8 @@ def test_unreadable_rule_stops_the_decision_for_later_rules():
 """)
     assert auth[("GET", "/public/info")] == "anonymous"     # decided before the unread rule
     assert auth[("GET", "/internal/stats")] is None          # hasIpAddress is not read: no claim
-    assert auth[("GET", "/orders")] is None                  # anyRequest comes after the unread rule
+    # the unread rule is on /internal/**, which /orders never reaches: Spring goes on to anyRequest()
+    assert auth[("GET", "/orders")] == "anonymous"
 
 
 def test_no_security_configuration_makes_no_claim():
@@ -243,7 +244,92 @@ def _config(body: str) -> str:
     pytest.param(_config("""
       @Bean @Order(Ordered.HIGHEST_PRECEDENCE + 1) SecurityFilterChain c(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""),
-        ("GET", "/orders"), None, id="order-expression"),
+        ("GET", "/orders"), "anonymous", id="order-expression-on-the-only-chain"),
+    # method-security expressions are read: one that lets anonymous callers in does not make the API required
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders").permitAll()
+          .anyRequest().authenticated()).build(); }""").replace("@Configuration", "@Configuration @EnableMethodSecurity(securedEnabled = true)"),
+        ("GET", "/orders"), "anonymous", id="no-method-security-on-handler"),
+    # the anonymous role lets unauthenticated callers in
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders").hasAnyRole("USER", "ANONYMOUS")
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="anonymous-role"),
+    # formLogin(...).permitAll() opens the login page ahead of the authorization rules
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+          .formLogin(f -> f.loginPage("/orders").permitAll()).build(); }"""),
+        ("GET", "/orders"), "anonymous", id="form-login-permit-all"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+          .oauth2Login(o -> o.permitAll()).build(); }"""),
+        ("GET", "/orders"), None, id="oauth2-login-permit-all-not-read"),
+    # trailing and missing leading slashes are matched differently by Spring
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders/").permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="trailing-slash-pattern"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("orders").permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="no-leading-slash"),
+    # a regex path variable takes only some values of the API's variable
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/users/{id:[0-9]+}").permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/users/{id}"), None, id="regex-variable-pattern"),
+    # web.ignoring(): a chained matcher is read, an unread one stops the decision
+    pytest.param(_config("""
+      @Bean WebSecurityCustomizer w() { return web -> web.ignoring().antMatchers("/a").antMatchers("/orders"); }
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "anonymous", id="chained-ignoring"),
+    pytest.param(_config("""
+      @Bean WebSecurityCustomizer w() { return web -> web.ignoring().regexMatchers("/ord.*"); }
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="unread-ignoring-matcher"),
+    # a DefaultSecurityFilterChain bean is a chain; a later securityMatcher replaces the earlier one
+    pytest.param(_config("""
+      @Bean DefaultSecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="default-security-filter-chain"),
+    pytest.param(_config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.securityMatcher("/orders/**").securityMatcher("/internal/**")
+          .authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }
+      @Bean @Order(2) SecurityFilterChain rest(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="later-security-matcher-replaces"),
+    # an object that is not the builder may have apply(); a configurer that is not applied is not a chain
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        mapper.apply(x);
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="apply-on-other-object"),
+    pytest.param("""
+@Configuration class SecurityConfig {
+  @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }
+}
+class JwtConfigurer extends SecurityConfigurerAdapter<DefaultSecurityFilterChain, HttpSecurity> {
+  @Override public void configure(HttpSecurity http) { http.addFilterBefore(f, X.class); }
+}
+""", ("GET", "/orders"), "required", id="unapplied-configurer"),
+    # CORS preflight and actuator endpoint matchers do not take an ordinary API request
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers(CorsUtils::isPreFlightRequest).permitAll()
+          .requestMatchers(EndpointRequest.toAnyEndpoint()).permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="preflight-and-actuator-matchers"),
     pytest.param(_config("""
       @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
         return http.authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.FORWARD).permitAll()
@@ -368,3 +454,22 @@ def test_servlet_path_setting_stops_url_rules():
              for a in artifacts["code_inventory.json"]["apis"]}
     assert modes[("GET", "/public/info")] is None
     assert modes[("GET", "/public/admin")] == "required"
+
+
+def test_method_security_expressions_are_read():
+    chain = LAMBDA_CHAIN.replace("@EnableMethodSecurity", "@EnableMethodSecurity(securedEnabled = true)")
+    controller = """package shop;
+@RestController class ShopController {
+  @PreAuthorize("#oauth2.hasScope('server') or #name.equals('demo')") @GetMapping("/public/a") String a() { return ""; }
+  @PreAuthorize("true") @GetMapping("/public/b") String b() { return ""; }
+  @Secured("ROLE_ANONYMOUS") @GetMapping("/public/c") String c() { return ""; }
+  @PreAuthorize("hasRole('ADMIN')") @GetMapping("/public/d") String d() { return ""; }
+  @PreAuthorize("permitAll()") @GetMapping("/orders/e") String e() { return ""; }
+}
+"""
+    auth = _auth(chain, controller)
+    assert auth[("GET", "/public/a")] is None          # an expression that is not read
+    assert auth[("GET", "/public/b")] == "anonymous"   # lets everyone in; the URL rule is permitAll
+    assert auth[("GET", "/public/c")] == "anonymous"
+    assert auth[("GET", "/public/d")] == "required"
+    assert auth[("GET", "/orders/e")] == "required"    # the URL rule already requires authentication
