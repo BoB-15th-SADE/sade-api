@@ -334,3 +334,11 @@ def test_switch_on_a_literal_argument_takes_its_own_case():
                    "  emit(Level.Quiet, req.body.phone);\n  emit(Level.Audit, req.body.email);\n  res.end(); });\n")
     # the phone goes to the quiet case only, which logs nothing of it
     assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_for_of_variable_is_each_element():
+    taint = _typed("interface Batch { people: { email: string; nickname: string }[] }\n"
+                   "app.post('/x', (req: { body: Batch }, res) => {\n"
+                   "  for (const person of req.body.people) { console.log(person.email); }\n"
+                   "  for (const key in req.body) { console.log(key); }\n  res.end(); });\n")
+    assert taint["status"] == "complete" and _sinks(taint) == [("people.email", "log")]

@@ -1077,6 +1077,18 @@ class _Review:
                     self.value(child, frame)
             elif t in FUNCTION_TYPES or t in ("class_declaration", "function_declaration"):
                 continue
+            elif t == "for_in_statement":
+                # for (const x of items): x is each element (an element of a request array keeps its member names);
+                # for (const k in obj): k is a key, not a value
+                right = self.value(node.child_by_field_name("right"), frame)
+                left = node.child_by_field_name("left")
+                if left is not None and any(child.type == "of" for child in node.children):
+                    self.assign(left, right, frame)
+                elif left is not None:
+                    self.assign(left, frozenset(), frame)
+                inner = node.child_by_field_name("body")
+                if inner is not None:
+                    stack.append(inner)
             elif t == "switch_statement" and self.e.switch_case(node, frame) is not None:
                 self.value(node.child_by_field_name("value"), frame)
                 stack.extend(reversed(self.e.switch_case(node, frame)))
