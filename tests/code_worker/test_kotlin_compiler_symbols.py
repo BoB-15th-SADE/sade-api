@@ -18,12 +18,15 @@ import org.springframework.web.bind.annotation.*
 import org.springframework.web.client.RestTemplate
 @RestController class Notify(private val factory: Clients) {
     @PostMapping("/notify") fun notify(to: String): String {
-        val client = factory.create()
+        val client = factory.create("mail")
         client.send(to)
         return "ok"
     }
 }
-class Clients { fun create() = EmailClient(RestTemplate()) }
+class Clients {
+    fun create(name: String) = EmailClient(RestTemplate())
+    fun create(id: Int) = EmailClient(RestTemplate())
+}
 class EmailClient(private val rest: RestTemplate) {
     fun send(to: String) { rest.postForObject("http://mailer/send", to, String::class.java) }
 }

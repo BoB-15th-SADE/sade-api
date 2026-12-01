@@ -186,6 +186,28 @@ interface UserRepository : JpaRepository<User, Long>
     assert any(edge["kind"] == "database_access" for edge in artifacts["code_flow.json"]["edges"])
 
 
+def test_inferred_local_type_follows_unique_factory_return_to_http():
+    path = "app/src/main/kotlin/demo/Notify.kt"
+    source = '''package demo
+@RestController class Notify(private val factory: Clients) {
+    @PostMapping("/notify") fun notify(): String {
+        val client = factory.create()
+        client.send()
+        return "ok"
+    }
+}
+class Clients { fun create() = EmailClient() }
+class EmailClient {
+    private val rest: RestTemplate = RestTemplate()
+    fun send() { rest.postForObject("http://mailer/send", "hello", String::class.java) }
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             {path: source}), "scan")
+    assert any(edge["kind"] == "http_call" and edge.get("entry_api", {}).get("path") == "/notify"
+               for edge in artifacts["code_flow.json"]["edges"])
+
+
 def test_java_handler_traces_personal_value_into_kotlin_service():
     files = {
         "app/src/main/java/demo/Users.java": '''package demo;
