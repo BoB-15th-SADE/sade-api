@@ -68,7 +68,9 @@ function SensitiveCard({ runId, inventory }: { runId: string; inventory: string 
 }
 
 function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOverview['run']> } }) {
-  const t = useT(), { counts, access_scope_counts: scopesByResult, run } = data;
+  const t = useT(), { counts, access_scope_counts: scopesByResult, exposure_counts: exposureByResult, run } = data;
+  // Confirmed access needs a trusted observation; log client IPs and routes only suggest it. Shown apart, never added in.
+  const estimated = (exposureByResult?.public ?? 0) + (exposureByResult?.partner ?? 0);
   const ko = useLang().lang === 'ko';
   const scopeTitle = useInventoryT()('Access Scope');
   const inventory = '/inventory?run_id=' + encodeURIComponent(run.run_id) + '&sort=priority';
@@ -104,6 +106,13 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
               <div className="mt-1 flex items-center gap-1 text-[13px] leading-5 text-muted-foreground">
                 {metric.label === 'External Access APIs' ? <Hint hint={t('APIs classified as Public or Partner in Inventory Access Scope.')}><span className="relative z-10">{t(metric.label)}</span></Hint> : <span>{t(metric.label)}</span>}
               </div>
+              {metric.label === 'External Access APIs' && estimated > metric.value && (
+                <Hint hint={t('Log client IPs, gateway routes or spec servers suggest outside access. Confirming it needs an access log with its environment.')}>
+                  <Link to={inventory + '&exposure=public,partner'} className="relative z-10 mt-0.5 block text-[12.5px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                    {t('{n} estimated, not confirmed', { n: estimated })}
+                  </Link>
+                </Hint>
+              )}
             </div>
             {'historyKey' in metric && <div className="relative z-10 w-full"><MetricHistory history={data.metric_history} metric={metric.historyKey} label={t(metric.label)} /></div>}
           </div>
