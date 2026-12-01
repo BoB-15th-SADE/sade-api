@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import re
 from collections.abc import Callable
+from types import SimpleNamespace
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan.api_provenance import HistoryReader, enrich_api_provenance
@@ -99,7 +100,10 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
         blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},
         node_paths=frozenset(), node_issues=[])
     compose = analyze_compose(snapshot.files)
-    analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles)
+    analysis, services = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root,
+                                     requested_profiles=profiles)
+    from sade_code_worker.scan.linking import link_services
+    link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
     if on_progress:
         on_progress(0.8)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
