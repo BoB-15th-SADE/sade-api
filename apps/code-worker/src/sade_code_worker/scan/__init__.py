@@ -33,13 +33,17 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
                   *, history_reader: HistoryReader | None = None,
                   sensitive_rules: dict | None = None, build: dict | None = None,
                   profiles: dict[str, list[str]] | None = None,
+                  profiles_framework: str | None = None,
                   routing_declaration: str | None = None) -> dict[str, dict]:
     """sensitive_rules: a saved Data Types payload joined with the built-in rules for privacy flows (None: built-in only).
     build: the build the scan is pinned to ({repository_id, commit, module, build_id, artifact_sha256}).
     profiles: {service_name: ["prod", ...]} — active profiles per service in activation order, overriding auto-detection
-    (for a Node.js service, the first value is its NODE_ENV).
+    (legacy unscoped requests use the first value as a Node.js service's NODE_ENV).
+    profiles_framework: "spring" restricts the overrides to Spring modules.
     routing_declaration: sade-routing.yml text entered with the scan; replaces the repository's file."""
     from sade_code_worker.scan.node.detect import node_packages
+    if profiles_framework not in (None, "spring"):
+        raise ValueError("Unsupported profile framework")
     packages = node_packages(snapshot.files, snapshot.scan_root)
     if not packages:
         spring = spring_view(snapshot)
@@ -55,6 +59,7 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
     from sade_code_worker.scan.languages import scan_with_node
     return scan_with_node(without_php(snapshot), packages, scan_id, on_progress, history_reader=history_reader,
                           sensitive_rules=sensitive_rules, build=build, profiles=profiles,
+                          profiles_framework=profiles_framework,
                           routing_declaration=routing_declaration)
 
 
@@ -104,7 +109,7 @@ def _scan_spring(snapshot: SourceSnapshot, scan_id: str,
     build_evidence = import_build_reports(snapshot, analysis)
     if on_progress:
         on_progress(0.9)
-    artifacts = build_artifacts(snapshot, scan_id, analysis, build_evidence=build_evidence)
+    artifacts = build_artifacts(snapshot, scan_id, analysis, build_evidence=build_evidence, requested_profiles=profiles)
     artifacts["code_evidence.json"] = evidence = build_code_artifact(snapshot, scan_id, analysis, build)
     if problem:
         evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], problem})

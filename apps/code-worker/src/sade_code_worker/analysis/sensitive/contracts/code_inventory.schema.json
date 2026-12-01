@@ -209,12 +209,16 @@
         "additionalProperties": false
       }
     },
+    "unapplied_profile_services": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "active_profiles": {
       "type": "object",
       "additionalProperties": {
         "type": "object",
         "properties": {
           "profiles": {"type": "array", "items": {"type": "string"}},
+          "requested_profiles": {"type": "array", "items": {"type": "string"}},
+          "service": {"type": "string"},
+          "framework": {"enum": ["spring", "node"]},
           "unknown": {"type": "boolean"},
           "explicit": {"type": "boolean"},
           "sources": {"type": "array", "items": {"type": "object"}}

@@ -407,7 +407,7 @@ describe('Management dashboard', () => {
       config: { repo: 'shop-team/config-repo', ref: 'release' } }]));
 
     const row = (await screen.findByRole('checkbox', { name: '선택 shop-team/order-service' })).closest('tr')!;
-    fireEvent.click(within(row.cells[5]!).getByRole('button'));
+    fireEvent.click(within(row).getByRole('button', { name: /100%/ }));
     const order = within(await screen.findByRole('dialog'));
     expect(await order.findByText('shop-team/config-repo @a1b2c3d, 프로필 prod')).toBeInTheDocument();
     expect(order.queryByText('설정 저장소를 읽지 못해 앱 설정만으로 분석함')).toBeNull();
@@ -430,7 +430,7 @@ describe('Management dashboard', () => {
   it('warns when the configuration repository could not be read', async () => {
     renderApp('/code', { lang: 'ko' });
     const row = (await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' })).closest('tr')!;
-    fireEvent.click(within(row.cells[5]!).getByRole('button'));
+    fireEvent.click(within(row).getByRole('button', { name: /100%/ }));
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText('설정 저장소를 읽지 못해 앱 설정만으로 분석함')).toBeInTheDocument();
     expect(dialog.getByText('shop-team/old-config @main')).toBeInTheDocument();

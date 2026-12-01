@@ -171,6 +171,8 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
             issues.append({"code": "GATEWAY_ROUTE_DEAD", "at": "/routing/reachability",
                            "detail": f"{item['from_service']} {item['path']} -> {' -> '.join(map(str, item['hops']))}: "
                                      f"{item['status']} (forwarded path {item['forwarded_path']})"})
-    return _drop_nulls({key: route_map[key] for key in ("gateways", "skipped", "not_read", "reachability", "catalog", "declaration",
+    facts = _drop_nulls({key: route_map[key] for key in ("gateways", "skipped", "not_read", "reachability", "catalog", "declaration",
                                             "service_aliases")
             if route_map.get(key)})
+    facts["source"] = "request" if declaration is not None else "repository" if route_map.get("declaration") else "automatic"
+    return facts

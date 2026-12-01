@@ -9470,6 +9470,124 @@
         "title": "ProblemError",
         "type": "object"
       },
+      "ProfileCandidateView": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "sources"
+        ],
+        "title": "ProfileCandidateView",
+        "type": "object"
+      },
+      "ProfileEvidenceLocation": {
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "ProfileEvidenceLocation",
+        "type": "object"
+      },
+      "ProfilePreviewInput": {
+        "properties": {
+          "branch": {
+            "minLength": 1,
+            "title": "Branch",
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "scan_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Root"
+          }
+        },
+        "required": [
+          "repo",
+          "branch"
+        ],
+        "title": "ProfilePreviewInput",
+        "type": "object"
+      },
+      "ProfilePreviewView": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "partial": {
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceProfilesView"
+            },
+            "title": "Services",
+            "type": "array"
+          },
+          "tree_truncated": {
+            "title": "Tree Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "commit",
+          "tree_truncated",
+          "partial",
+          "services"
+        ],
+        "title": "ProfilePreviewView",
+        "type": "object"
+      },
       "PropertySegment": {
         "properties": {
           "property": {
@@ -10194,6 +10312,18 @@
             "title": "Branch",
             "type": "string"
           },
+          "commit": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{40}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
           "repo": {
             "title": "Repo",
             "type": "string"
@@ -10202,6 +10332,17 @@
             "maxLength": 65536,
             "title": "Routing",
             "type": "string"
+          },
+          "scan_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Root"
           }
         },
         "required": [
@@ -10913,8 +11054,49 @@
             "title": "Job Id",
             "type": "string"
           },
+          "profile_results": {
+            "items": {
+              "$ref": "#/components/schemas/ScanProfileResult"
+            },
+            "title": "Profile Results",
+            "type": "array"
+          },
           "repo": {
             "$ref": "#/components/schemas/RepoView"
+          },
+          "routing_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routing File"
+          },
+          "routing_gateways": {
+            "items": {
+              "$ref": "#/components/schemas/ScanRoutingGatewayView"
+            },
+            "title": "Routing Gateways",
+            "type": "array"
+          },
+          "routing_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "request",
+                  "repository",
+                  "automatic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Routing Source"
           },
           "scan_id": {
             "title": "Scan Id",
@@ -10930,6 +11112,20 @@
               }
             ],
             "title": "Scan Status"
+          },
+          "unapplied_profile_services": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unapplied Profile Services"
           }
         },
         "required": [
@@ -11061,6 +11257,18 @@
             ],
             "title": "Profiles"
           },
+          "profiles_framework": {
+            "anyOf": [
+              {
+                "const": "spring",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profiles Framework"
+          },
           "repo": {
             "title": "Repo",
             "type": "string"
@@ -11123,6 +11331,102 @@
           "artifact"
         ],
         "title": "ScanIssueView",
+        "type": "object"
+      },
+      "ScanProfileResult": {
+        "properties": {
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "requested_profiles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested Profiles"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileEvidenceLocation"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "unknown": {
+            "title": "Unknown",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module",
+          "profiles",
+          "unknown",
+          "sources"
+        ],
+        "title": "ScanProfileResult",
+        "type": "object"
+      },
+      "ScanRoutingGatewayView": {
+        "properties": {
+          "env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Env"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "files"
+        ],
+        "title": "ScanRoutingGatewayView",
         "type": "object"
       },
       "ScanView": {
@@ -12077,6 +12381,39 @@
           "next_cursor"
         ],
         "title": "ServicePage",
+        "type": "object"
+      },
+      "ServiceProfilesView": {
+        "properties": {
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "profiles": {
+            "items": {
+              "$ref": "#/components/schemas/ProfileCandidateView"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "service": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service"
+          }
+        },
+        "required": [
+          "service",
+          "module",
+          "profiles"
+        ],
+        "title": "ServiceProfilesView",
         "type": "object"
       },
       "Settings": {
@@ -19945,6 +20282,56 @@
         "summary": "Set Deployment Repository"
       }
     },
+    "/api/v1/sources/code/{source_id}/profiles/preview": {
+      "post": {
+        "operationId": "preview_profiles_api_v1_sources_code__source_id__profiles_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePreviewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfilePreviewView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Profiles"
+      }
+    },
     "/api/v1/sources/code/{source_id}/repos": {
       "get": {
         "operationId": "list_repos_api_v1_sources_code__source_id__repos_get",
@@ -20031,7 +20418,7 @@
     },
     "/api/v1/sources/code/{source_id}/routing/preview": {
       "post": {
-        "description": "Before a scan: the commit the branch points to, and the files the routing YAML matches in it.",
+        "description": "Check the declaration against files from the exact revision used by the scan.",
         "operationId": "preview_routing_api_v1_sources_code__source_id__routing_preview_post",
         "parameters": [
           {

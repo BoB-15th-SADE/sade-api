@@ -287,6 +287,27 @@ class ScanBuildEvidenceView(BaseModel):
     candidates: list[LibraryRouteCandidateView]
 
 
+class ProfileEvidenceLocation(BaseModel):
+    file: str
+    line: int | None = None
+
+
+class ScanProfileResult(BaseModel):
+    module: str
+    service: str | None = None
+    profiles: list[str]
+    unknown: bool
+    sources: list[ProfileEvidenceLocation]
+    requested_profiles: list[str] | None = None
+
+
+class ScanRoutingGatewayView(BaseModel):
+    name: str
+    kind: str
+    env: str | None = None
+    files: list[str]
+
+
 class ScanDetailView(BaseModel):
     scan_id: str
     job_id: str
@@ -295,6 +316,29 @@ class ScanDetailView(BaseModel):
     issues: list[ScanIssueView]
     artifacts: list[ScanArtifactView]
     build_evidence: list[ScanBuildEvidenceView] = Field(default_factory=list)
+    profile_results: list[ScanProfileResult] = Field(default_factory=list)
+    unapplied_profile_services: list[str] | None = None
+    routing_source: Literal["request", "repository", "automatic"] | None = None
+    routing_file: str | None = None
+    routing_gateways: list[ScanRoutingGatewayView] = Field(default_factory=list)
+
+
+class ProfileCandidateView(BaseModel):
+    name: str
+    sources: list[str]
+
+
+class ServiceProfilesView(BaseModel):
+    service: str | None
+    module: str
+    profiles: list[ProfileCandidateView]
+
+
+class ProfilePreviewView(BaseModel):
+    commit: str
+    tree_truncated: bool
+    partial: bool
+    services: list[ServiceProfilesView]
 
 
 class RoutingGatewayPreviewView(BaseModel):

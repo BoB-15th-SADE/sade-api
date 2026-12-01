@@ -339,7 +339,10 @@ def _analyze(files, packages, supported, services, adapter, report, applications
         elif settings.name_source is None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Using folder name for service in {directory}"})
-    profiles = {directory: {"profiles": [settings.node_env] if settings.node_env else [], "unknown": False,
+    profiles = {directory: {"service": settings.name, "framework": "node",
+                            **({"requested_profiles": [settings.node_env]}
+                               if settings.env.get("NODE_ENV", (None, {}))[1].get("origin") == "scan_request" else {}),
+                            "profiles": [settings.node_env] if settings.node_env else [], "unknown": False,
                             "sources": settings.node_env_sources}
                 for directory, settings in services.items() if settings.name in by_name}
     from sade_code_worker.scan.node.edges import build_flows

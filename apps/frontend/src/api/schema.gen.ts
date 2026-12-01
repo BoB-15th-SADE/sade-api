@@ -532,6 +532,10 @@ export interface paths {
     /** Remove Deployment Repository */
     delete: operations["remove_deployment_repository_api_v1_sources_code__source_id__deployment_repository_delete"];
   };
+  "/api/v1/sources/code/{source_id}/profiles/preview": {
+    /** Preview Profiles */
+    post: operations["preview_profiles_api_v1_sources_code__source_id__profiles_preview_post"];
+  };
   "/api/v1/sources/code/{source_id}/repos": {
     /** List Repos */
     get: operations["list_repos_api_v1_sources_code__source_id__repos_get"];
@@ -539,7 +543,7 @@ export interface paths {
   "/api/v1/sources/code/{source_id}/routing/preview": {
     /**
      * Preview Routing
-     * @description Before a scan: the commit the branch points to, and the files the routing YAML matches in it.
+     * @description Check the declaration against files from the exact revision used by the scan.
      */
     post: operations["preview_routing_api_v1_sources_code__source_id__routing_preview_post"];
   };
@@ -3514,6 +3518,42 @@ export interface components {
       /** Msg */
       msg: string;
     };
+    /** ProfileCandidateView */
+    ProfileCandidateView: {
+      /** Name */
+      name: string;
+      /** Sources */
+      sources: string[];
+    };
+    /** ProfileEvidenceLocation */
+    ProfileEvidenceLocation: {
+      /** File */
+      file: string;
+      /** Line */
+      line?: number | null;
+    };
+    /** ProfilePreviewInput */
+    ProfilePreviewInput: {
+      /** Branch */
+      branch: string;
+      /** Commit */
+      commit?: string | null;
+      /** Repo */
+      repo: string;
+      /** Scan Root */
+      scan_root?: string | null;
+    };
+    /** ProfilePreviewView */
+    ProfilePreviewView: {
+      /** Commit */
+      commit: string;
+      /** Partial */
+      partial: boolean;
+      /** Services */
+      services: components["schemas"]["ServiceProfilesView"][];
+      /** Tree Truncated */
+      tree_truncated: boolean;
+    };
     /** PropertySegment */
     PropertySegment: {
       /** Property */
@@ -3746,10 +3786,14 @@ export interface components {
     RoutingPreviewInput: {
       /** Branch */
       branch: string;
+      /** Commit */
+      commit?: string | null;
       /** Repo */
       repo: string;
       /** Routing */
       routing: string;
+      /** Scan Root */
+      scan_root?: string | null;
     };
     /** RoutingPreviewView */
     RoutingPreviewView: {
@@ -3954,11 +3998,21 @@ export interface components {
       issues: components["schemas"]["ScanIssueView"][];
       /** Job Id */
       job_id: string;
+      /** Profile Results */
+      profile_results?: components["schemas"]["ScanProfileResult"][];
       repo: components["schemas"]["RepoView"];
+      /** Routing File */
+      routing_file?: string | null;
+      /** Routing Gateways */
+      routing_gateways?: components["schemas"]["ScanRoutingGatewayView"][];
+      /** Routing Source */
+      routing_source?: ("request" | "repository" | "automatic") | null;
       /** Scan Id */
       scan_id: string;
       /** Scan Status */
       scan_status: string | null;
+      /** Unapplied Profile Services */
+      unapplied_profile_services?: string[] | null;
     };
     /**
      * ScanFetchView
@@ -4002,6 +4056,8 @@ export interface components {
       profiles?: {
         [key: string]: string[];
       } | null;
+      /** Profiles Framework */
+      profiles_framework?: "spring" | null;
       /** Repo */
       repo: string;
       /** Routing */
@@ -4020,6 +4076,32 @@ export interface components {
       /** Detail */
       detail: string;
       [key: string]: unknown;
+    };
+    /** ScanProfileResult */
+    ScanProfileResult: {
+      /** Module */
+      module: string;
+      /** Profiles */
+      profiles: string[];
+      /** Requested Profiles */
+      requested_profiles?: string[] | null;
+      /** Service */
+      service?: string | null;
+      /** Sources */
+      sources: components["schemas"]["ProfileEvidenceLocation"][];
+      /** Unknown */
+      unknown: boolean;
+    };
+    /** ScanRoutingGatewayView */
+    ScanRoutingGatewayView: {
+      /** Env */
+      env?: string | null;
+      /** Files */
+      files: string[];
+      /** Kind */
+      kind: string;
+      /** Name */
+      name: string;
     };
     /** ScanView */
     ScanView: {
@@ -4310,6 +4392,15 @@ export interface components {
       items: components["schemas"]["ServiceItem"][];
       /** Next Cursor */
       next_cursor: string | null;
+    };
+    /** ServiceProfilesView */
+    ServiceProfilesView: {
+      /** Module */
+      module: string;
+      /** Profiles */
+      profiles: components["schemas"]["ProfileCandidateView"][];
+      /** Service */
+      service: string | null;
     };
     /** Settings */
     Settings: {
@@ -7533,6 +7624,33 @@ export interface operations {
       };
     };
   };
+  /** Preview Profiles */
+  preview_profiles_api_v1_sources_code__source_id__profiles_preview_post: {
+    parameters: {
+      path: {
+        source_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ProfilePreviewInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["ProfilePreviewView"];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   /** List Repos */
   list_repos_api_v1_sources_code__source_id__repos_get: {
     parameters: {
@@ -7562,7 +7680,7 @@ export interface operations {
   };
   /**
    * Preview Routing
-   * @description Before a scan: the commit the branch points to, and the files the routing YAML matches in it.
+   * @description Check the declaration against files from the exact revision used by the scan.
    */
   preview_routing_api_v1_sources_code__source_id__routing_preview_post: {
     parameters: {
