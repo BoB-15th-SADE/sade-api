@@ -147,6 +147,7 @@ class Bag:
     prefix: tuple = ()
     fields: tuple | None = None  # personal member names (dotted for nested ones); () none, None not known
     owner: str | None = None
+    outer: tuple = ()            # the container sits at this member path of the object being followed ({ ids: dto.ids })
 
 
 @dataclass(frozen=True)
@@ -195,6 +196,10 @@ class _Review:
                 out |= self.request_part(name, node, file)
                 continue
             if isinstance(item, Marker):
+                continue
+            if isinstance(item, Bag) and item.outer:
+                if item.outer[0] == name:
+                    out.add(replace(item, outer=item.outer[1:]))
                 continue
             if isinstance(item, Bag):
                 self.touched = True
@@ -1285,6 +1290,8 @@ def _imported_modules(src: str) -> dict:
 
 
 def _prefixed(item, name: str):
+    if isinstance(item, Bag):
+        return replace(item, outer=(name, *item.outer))
     if not isinstance(item, Trace):
         return item
     return replace(item, path=(name, *item.path))
@@ -1843,6 +1850,9 @@ def _typed(schema, definitions, depth: int = 0) -> bool:
     if schema.get("state") == "unresolved":
         return False
     if "properties" in schema:
+        extra = schema.get("additionalProperties")
+        if isinstance(extra, dict) and extra.get("state") == "unresolved":
+            return False                       # members of a base class not read
         return all(_typed(child, definitions, depth + 1) or _scalar(child)
                    for child in schema["properties"].values())
     if "items" in schema:

@@ -532,3 +532,24 @@ def test_a_saved_rule_matches_compound_node_field_names():
                               sensitive_rules=rules)
     taint = next(api["code"]["privacy_taint"] for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/visit")
     assert [(f["source"]["field"], f["source"]["types"]) for f in taint["findings"]] == [("ownerMemberNo", ["custom_member_no"])]
+
+
+def test_nest_dto_extending_an_unread_base_is_not_a_known_shape():
+    files = dict(NEST)
+    files["src/create-user.dto.ts"] = ("import { makeDto } from 'some-dto-kit';\n"
+                                       "export class CreateUserDto extends makeDto({ email: 'string' }) {}\n")
+    files["src/users.service.ts"] = files["src/users.service.ts"].replace("`creating ${dto.phone}`", "JSON.stringify(dto)")
+    # the members come from a base the scan does not read: logging the whole DTO is not complete
+    assert "request_fields_partial" in _taint(files)[0][("POST", "/users")]["unresolved"]
+    files["src/create-user.dto.ts"] = ("import { z } from 'zod';\nimport { createZodDto } from 'nestjs-zod';\n"
+                                       "export class CreateUserDto extends createZodDto(z.object({ email: z.email(), ids: z.array(z.uuidv4()) })) {}\n")
+    taint = _taint(files)[0][("POST", "/users")]
+    assert taint["status"] == "complete" and ("email", "log") in _sinks(taint)
+
+
+def test_a_request_part_kept_under_a_key_is_not_read_through_another_key():
+    taints, _ = _taint(_express(
+        "app.post('/x', (req, res) => { const box = { data: req.body, who: 'system' };\n"
+        "  const { who } = box;\n  console.log(who);\n  res.end();\n});\n"))
+    # `who` is a literal: the untyped body under `data` is not what it holds, so nothing personal is read
+    assert taints[("POST", "/x")]["status"] == "not_analyzed"

@@ -54,6 +54,10 @@ VALIDATOR_LIBS = {'joi': 'joi', '@hapi/joi': 'joi', 'joi-browser': 'joi', 'celeb
                   'express-validator': 'express-validator', 'express-validator/check': 'express-validator', 'class-validator': 'class-validator'}
 
 
+# base classes of packages that add no data members to a DTO / entity
+FIELDLESS_BASES = {'Document', 'Model', 'BaseEntity', 'AggregateRoot', 'Error', 'Object', 'EventEmitter'}
+
+
 def unknown(reason, description=None):
     return {'x-sade-unknown': reason, 'description': description or ('Not determinable from source: ' + reason + '.')}
 
@@ -552,6 +556,7 @@ class NodeSchemas:
             val = x.child_by_field_name('value') or (x.named_children[0] if x.named_children else None) if x.type == 'extends_clause' else x
             if val is None: continue
             parts.append(self.heritage_schema(val, f, tv, depth))
+        unknown_base = any(p is None for p in parts)     # code-worker: a base whose members are not read
         decs = [decorator_parts(d, src) for d in decorators_of(node)]
         timestamps = any(n == 'Schema' and a and re.search(r'timestamps\s*:\s*true', text(a[0], src)) for n, a in decs) or \
             any(n == 'Table' and a and re.search(r'timestamps\s*:\s*true', text(a[0], src)) for n, a in decs)
@@ -605,6 +610,8 @@ class NodeSchemas:
                     props[k] = {'type': 'string', 'format': 'date-time', 'readOnly': True, 'x-sade-origin': 'orm-timestamps option'}
         own = {'type': 'object', 'properties': props}
         if required: own['required'] = required
+        if unknown_base:
+            own['additionalProperties'] = unknown('base-class', 'Members inherited from a base class that is not read from source.')
         parts = [p for p in parts if isinstance(p, dict) and p]
         if parts:
             return merge_object([self.deref(p) for p in parts] + [own])
@@ -641,11 +648,15 @@ class NodeSchemas:
                 return out
             if fn in ('Document', 'Model', 'BaseEntity', 'AggregateRoot', 'mixin'):
                 return {}
-            return {}
+            if fn == 'createZodDto' and args:      # nestjs-zod style: the DTO is the zod schema (or shape) given
+                found = self._zod_arg(args[0], Ctx(f, {}), depth + 1)
+                return found if isinstance(found, dict) and 'x-sade-unknown' not in found else None
+            return None                     # createZodDto(schema), a mixin of a package ...: members not known
         if val.type in ('identifier', 'member_expression', 'nested_identifier'):
             name = text(val, src)
             found = self.find_type(f, val, name.split('.')[0]) if '.' not in name else None
-            if found is None or found[0] == 'external': return {}
+            if found is None or found[0] == 'external':
+                return {} if name.rsplit('.', 1)[-1] in FIELDLESS_BASES else None
             node, df = found
             if node.type in CLASS_TYPES: return self.class_ref(node, df)
             return {}
@@ -1197,8 +1208,8 @@ class NodeSchemas:
             elif name == 'int': s['type'] = 'integer'
             elif name == 'email': s['format'] = 'email'; s.setdefault('type', 'string')      # z.email() in zod 4
             elif name == 'url': s['format'] = 'uri'; s.setdefault('type', 'string')
-            elif name in ('uuid', 'cuid', 'cuid2', 'ulid'):
-                s['format'] = 'uuid' if name == 'uuid' else name
+            elif name in ('uuid', 'uuidv4', 'uuidv6', 'uuidv7', 'guid', 'cuid', 'cuid2', 'ulid', 'nanoid'):
+                s['format'] = 'uuid' if name.startswith(('uuid', 'guid')) else name
                 s.setdefault('type', 'string')
             elif name in ('datetime',): s['format'] = 'date-time'; s.setdefault('type', 'string')
             elif name in ('iso.datetime', 'iso.date', 'iso.time', 'iso.duration'):
