@@ -310,10 +310,17 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
     from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
     privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
     for position, directory, owner, file, function, route in starts:
-        if getattr(route, "plain", None) is not None:
-            continue                             # request values of $_GET / $_POST are not traced yet
         api = apis[position]
         entry = {"method": api["method"], "path": api["path"]}
+        plain = getattr(route, "plain", None)
+        if plain is not None:                    # a file without a framework: $_GET / $_POST values (plain.py)
+            from sade_code_worker.scan.php.plain import value_flows
+            findings, sourced = value_flows(route.source["file"], plain.text, plain.sinks, privacy.types_of)                 if plain.text is not None else ([], False)
+            api["code"]["privacy_taint"] = {"status": "complete" if sourced else "not_analyzed",
+                                            "findings": findings, "unresolved": []}
+            privacy.flows.extend({"entry_api": {"service": services[directory].name, **entry}, **finding}
+                                 for finding in findings)
+            continue
         api["code"]["privacy_taint"] = privacy.run(
             entry, services[directory].name, route.framework, owner, file, function, api["path"],
             request_path(index, route.framework, directory, route.middleware))

@@ -250,6 +250,40 @@ $next = $_GET['next'] ?? '/';
 }
 
 
+def test_personal_request_values_of_plain_php_are_followed_to_the_database_and_logs():
+    files = {**PLAIN, "site/www/api/register.php": """<?php
+require_once '../includes/db.php';
+$raw = file_get_contents('php://input');
+$input = json_decode($raw, true) ?? [];
+$email = trim($input['email'] ?? '');
+$hash = password_hash($input['password'], PASSWORD_DEFAULT);
+$stmt = $conn->prepare("INSERT INTO members (email, password) VALUES (?, ?)");
+$stmt->bind_param("ss", $email, $hash);
+$stmt->execute();
+error_log("joined " . $email);
+"""}
+    artifacts = scan_snapshot(snapshot(files, frozenset(p for p in files if p.endswith(".php"))), "scan-1")
+    validate_artifacts(artifacts)
+    rows = {(api["method"], api["path"]): api for api in artifacts["code_inventory.json"]["apis"]}
+    register = rows[("POST", "/api/register.php")]
+    # a JSON body: its keys are the fields, of any type
+    assert register["fields"]["request"]["body"]["content"][0] == {
+        "media_type": "application/json", "schema": {"type": "object", "properties": {
+            "email": {"state": "open"}, "password": {"state": "open"}}}}
+    taint = register["code"]["privacy_taint"]
+    assert taint["status"] == "complete"
+    # the email reaches the table and the log; the password only as its hash, which is not followed
+    assert sorted((f["source"]["field"], f["sink"]["kind"], f["sink"].get("table")) for f in taint["findings"]) == \
+        [("email", "database", "members"), ("email", "log", None)]
+    login = rows[("POST", "/login.php")]["code"]["privacy_taint"]["findings"]
+    assert [(f["source"]["field"], f["sink"]["operation"], f["sink"]["table"]) for f in login] == \
+        [("email", "read", "users")]
+    flows = artifacts["code_flow.json"]["privacy_flows"]["flows"]
+    assert {(f["entry_api"]["path"], f["source"]["field"], f["sink"]["kind"]) for f in flows} == {
+        ("/api/register.php", "email", "database"), ("/api/register.php", "email", "log"),
+        ("/login.php", "email", "database")}
+
+
 def test_php_without_a_framework_is_mapped_by_file_path():
     artifacts = scan_snapshot(snapshot(PLAIN, frozenset(p for p in PLAIN if p.endswith(".php"))), "scan-1")
     validate_artifacts(artifacts)
