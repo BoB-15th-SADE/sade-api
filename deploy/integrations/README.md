@@ -6,6 +6,22 @@ Keep your existing build and deployment jobs. Have them produce `sade-build-evid
 
 After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.
 
+### Spring Boot GitHub Actions
+
+Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
+
+```yaml
+- uses: BoB-15th-SADE/sade-api/.github/actions/code-evidence@<full-commit-sha>
+  id: evidence
+  with:
+    maven-module: orders
+    artifact-name: sade-code-evidence
+```
+
+Use `maven-module: .` for a standalone Maven project. Set `maven-flatten: 'true'` when the reactor needs the flatten goal for CI-friendly versions. For matrix builds, run once per module and keep each module's artifact name distinct. The [incremental Maven contract](#incremental-maven-builds) specifies names and indexing when reusing previous builds.
+
+For an existing build, pass a single `jar` and `service`, or use `jar-manifest` pointing to a JSON array such as `[{"jar":"orders/target/orders.jar","service":"orders"},{"jar":"catalog/target/catalog.jar","service":"catalog"}]`. In manifest mode, the action generates a separate JAR report for every service under the output directory.
+
 ```json
 {
   "schema_version": 3,
@@ -36,6 +52,26 @@ CodeScan verifies compiler records by module and reports each status in `code_ev
 ## After deploying
 
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.
+
+After your deployment starts the container, run the `deploy-evidence` action on a runner with access to that Docker host. The `ci-release` directory contains the build's `sade-ci-input.json`, `sade-build-evidence.json`, and `service.jar` (or a JAR named after the service). The action compares the running JAR with that release and reads the Actuator mappings inside the container.
+
+```yaml
+- uses: BoB-15th-SADE/sade-api/.github/actions/deploy-evidence@<full-commit-sha>
+  with:
+    container: orders
+    ci-release: release
+    ci-build-id: ${{ steps.release.outputs.build-id }}
+    environment: production
+    deployment-version: ${{ github.sha }}
+    config-revision: ${{ steps.deploy.outputs.config-revision }}
+    output: evidence/sade-build-evidence.json
+- uses: actions/upload-artifact@v4
+  with:
+    name: sade-deploy-evidence
+    path: evidence/sade-build-evidence.json
+```
+
+For deployments that already provide an exported JAR and a reachable internal Actuator URL, the `jar`, `service`, and `mappings-url` inputs support that collection path. Keep deployment approvals, rollout and the subsequent CodeScan request in the calling workflow.
 
 For example, add these fields to the deployment report:
 
