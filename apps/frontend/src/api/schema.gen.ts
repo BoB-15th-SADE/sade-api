@@ -507,6 +507,13 @@ export interface paths {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
   };
+  "/api/v1/sources/code/{source_id}/ci-workflow": {
+    /**
+     * Generate Ci Workflow
+     * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+     */
+    post: operations["generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post"];
+  };
   "/api/v1/sources/code/{source_id}/deployment-repository": {
     /** Get Deployment Repository */
     get: operations["get_deployment_repository_api_v1_sources_code__source_id__deployment_repository_get"];
@@ -1536,6 +1543,35 @@ export interface components {
        * @enum {string}
        */
       status: "pass" | "fail" | "not_applicable" | "disabled" | "needs_data";
+    };
+    /** CiWorkflowInput */
+    CiWorkflowInput: {
+      /** Branch */
+      branch: string;
+      /** Repo */
+      repo: string;
+    };
+    /** CiWorkflowModuleView */
+    CiWorkflowModuleView: {
+      /** Java */
+      java: number;
+      /** Needs Maven Profile */
+      needs_maven_profile: boolean;
+      /** Path */
+      path: string;
+    };
+    /** CiWorkflowView */
+    CiWorkflowView: {
+      /** Commit */
+      commit: string;
+      /** Modules */
+      modules: components["schemas"]["CiWorkflowModuleView"][];
+      /** Path */
+      path: string;
+      /** Profile Url */
+      profile_url: string;
+      /** Yaml */
+      yaml: string;
     };
     /** ClassifyJob */
     ClassifyJob: {
@@ -7338,6 +7374,36 @@ export interface operations {
       /** @description Successful Response */
       204: {
         content: never;
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Generate Ci Workflow
+   * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+   */
+  generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post: {
+    parameters: {
+      path: {
+        source_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CiWorkflowInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["CiWorkflowView"];
+        };
       };
       /** @description Validation Error */
       422: {

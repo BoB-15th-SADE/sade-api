@@ -1,9 +1,10 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { useMutation } from '@tanstack/react-query';
 import { useJob } from '../../api/hooks';
-import { ApiError } from '../../api/client';
-import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories } from '../../api/management';
+import { ApiError, request } from '../../api/client';
+import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { PageHead } from '../../layout/Shell';
@@ -120,12 +121,18 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const ownerUrl = /^https:\/\/github\.com\/[^/]+\/?$/i.test(source.base_url);
   const repos = useManagement<Repositories>(`/sources/code/${source.source_id}/repos`, { cursor, repo: source.authenticated || ownerUrl ? undefined : publicRepo }, source.authenticated || ownerUrl || !!publicRepo);
   const start = useManagementWrite('POST',`/sources/code/${source.source_id}/scans`), remove = useManagementWrite('DELETE',`/sources/code/${source.source_id}`);
+  const [workflowTarget, setWorkflowTarget] = useState<{ repo: string; branch: string } | null>(null);
+  const workflow = useMutation({
+    mutationFn: async (body: { repo: string; branch: string }) =>
+      (await request<CiWorkflow>('POST', `/sources/code/${source.source_id}/ci-workflow`, { body })).data,
+  });
   const [submitting,setSubmitting] = useState(false), [queued,setQueued] = useState(0), [batchError,setBatchError] = useState('');
   const [visibility,setVisibility] = useState<string[]>([]), [branches,setBranches] = useState<string[]>([]), [progress,setProgress] = useState<string[]>([]), [scanRange,setScanRange] = useState<DateRange>({ from: '', to: '' });
   // Repositories seen on any page, so the selected view can list picks from other pages too.
   const seen = useRef(new Map<string, Repository>()), [onlySelected,setOnlySelected] = useState(false);
   for (const r of repos.data?.items ?? []) seen.current.set(r.name, r);
   const selectedCount = Object.keys(selected).length, showSelected = onlySelected && selectedCount > 0;
+  const [workflowRepo, workflowBranch] = Object.entries(selected)[0] ?? [];
   const rows = showSelected ? Object.keys(selected).flatMap(name => seen.current.get(name) ?? []) : repos.data?.items ?? [];
   // Older GitHub.com scans may belong to a deleted connection; keep their history by repository name.
   const scanOf = (name: string) => { const latest = (ownerUrl ? history : scans).find(s => s.repo === name); return latest?.status === 'done' && !latest.inventory_available ? null : latest ?? null; };
@@ -162,7 +169,13 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     </motion.section>}</AnimatePresence>
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
-      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{selectedCount} {t('selected')}</Button><Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
+      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{selectedCount} {t('selected')}</Button>
+        {!source.authenticated || ownerUrl ? <Button variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
+          const target = { repo: workflowRepo, branch: workflowBranch };
+          setWorkflowTarget(target);
+          workflow.mutate(target);
+        }}>{t('Generate CI workflow')}</Button> : null}
+        <Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :
@@ -178,8 +191,37 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
           <TableCell className="text-center">{visibleScan ? <ScanCell scan={visibleScan} onDetails={onDetails} /> : '—'}</TableCell></motion.tr>;
       })}</TableBody></Table>}
     {(source.authenticated || ownerUrl) && !showSelected && <div className="flex justify-between border-t p-3"><Button variant="ghost" disabled={!cursor} onClick={() => setCursor(null)}>{t('First page')}</Button><Button variant="ghost" disabled={!repos.data?.next_cursor} onClick={() => setCursor(repos.data!.next_cursor)}>{t('Next page')}</Button></div>}
+    {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
+      <div className="grid gap-4">
+        <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
+        {workflow.isPending && <Loading rows={2} />}
+        {workflow.error && <ErrorState error={workflow.error} what="CI workflow" onRetry={() => workflow.mutate(workflowTarget)} flush />}
+        {workflow.data && <CiWorkflowPreview workflow={workflow.data} />}
+      </div>
+    </Editor>}
     {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
+}
+
+function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
+  const t = useT(), missing = workflow.modules.filter(module => module.needs_maven_profile);
+  return <>
+    <div className="flex flex-wrap gap-2">
+      {workflow.modules.map(module => <Tag key={module.path} tone="neutral">{module.path} (JDK {module.java})</Tag>)}
+    </div>
+    {!!missing.length && <Note>
+      {t('Add or update the SADE profile in the Maven POM before running CI.')} {' '}
+      <Download href={workflow.profile_url} name="maven-pom.xml" /> {' '}
+      <span className="font-mono">({missing.map(module => module.path).join(', ')})</span>
+    </Note>}
+    <Field label="CI workflow YAML">
+      <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
+    </Field>
+    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
+    <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
+    <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
+      download="sade-code-evidence.yml">{t('Download YAML')}</a></Button></div>
+  </>;
 }
 
 type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };

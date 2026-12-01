@@ -1,8 +1,10 @@
 """GitHub connections, CodeScan requests, and staging artifact reads."""
 
+import os
 import re
 import json
 import hashlib
+from base64 import b64decode
 from uuid import UUID, uuid4
 from urllib.parse import quote, urlparse
 
@@ -11,10 +13,11 @@ from openapi_spec_validator import validate as validate_openapi
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
-from sade_backend.management_models import (CodeInventoriesView, ConnectionsView, RepositoriesView,
+from sade_backend.management_models import (CiWorkflowView, CodeInventoriesView, ConnectionsView, RepositoriesView,
     RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
 
 from sade_backend import problems
+from sade_backend.services import ci_workflow
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
 from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, make_path_key
@@ -77,6 +80,11 @@ class RoutingPreviewInput(BaseModel):
     repo: str
     branch: str = Field(min_length=1)
     routing: str = Field(max_length=routing_declaration.MAX_TEXT_BYTES)
+
+
+class CiWorkflowInput(BaseModel):
+    repo: str = Field(max_length=201)
+    branch: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/+!-]{0,254}$")
 
 
 class DeleteCodeInventoriesInput(BaseModel):
@@ -256,6 +264,50 @@ def _repository_access(conn, source_id: UUID, repo: str) -> tuple[str, str]:
         if public_repo.get("private") is not False:
             raise HTTPException(400, "Repository is not public")
     return credential[0], token
+
+
+@router.post("/sources/code/{source_id}/ci-workflow", response_model=CiWorkflowView)
+def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
+    """Generate a downloadable workflow from Maven files in the selected GitHub.com branch."""
+    _check_repository(body.repo, body.branch)
+    if set(body.repo.split("/")) & {".", ".."}:
+        raise HTTPException(422, "repo must be owner/name")
+    with db.connect() as conn:
+        base_url, token = _repository_access(conn, source_id, body.repo)
+    api = github_api_url(base_url)
+    if api != "https://api.github.com":
+        raise HTTPException(422, "CI workflow generation requires a GitHub.com connection.")
+    action_sha = os.environ.get("SADE_CI_TOOL_REF") or ci_workflow.DEFAULT_ACTION_SHA
+    if not re.fullmatch(r"[0-9a-f]{40}", action_sha):
+        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE action commit SHA.")
+
+    prefix = f"/repos/{body.repo}"
+    branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
+    commit = str(branch.get("commit", {}).get("sha", ""))
+    if branch.get("name") != body.branch or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise HTTPException(502, "GitHub returned an invalid branch commit.")
+    tree = _github_get(api, token, f"{prefix}/git/trees/{commit}", {"recursive": "1"})
+    if tree.get("truncated"):
+        raise HTTPException(422, "GitHub truncated the repository tree. The Maven reactor could not be verified.")
+    paths = {entry["path"] for entry in tree.get("tree", []) if entry.get("mode") in {"100644", "100755"}}
+    if ".github/sade-build-index.yml" in paths:
+        raise HTTPException(409, "This branch uses .github/sade-build-index.yml. Keep using its indexed SADE workflow.")
+
+    def read_pom(path: str) -> bytes:
+        item = _github_get(api, token, f"{prefix}/contents/{quote(path, safe='/')}", {"ref": commit})
+        content = item.get("content")
+        if (item.get("type") == "file" and item.get("encoding") == "base64" and isinstance(content, str)
+                and len(content) <= 2 * ci_workflow.MAX_POM_BYTES):
+            try:
+                return b64decode("".join(content.split()), validate=True)
+            except ValueError:
+                pass
+        raise ValueError(f"Cannot read the Maven POM at {path}.")
+
+    try:
+        return ci_workflow.generate(body.branch, commit, paths, read_pom, action_sha)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @router.get("/sources/code/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput | None)

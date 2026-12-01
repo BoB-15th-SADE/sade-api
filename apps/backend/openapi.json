@@ -3029,6 +3029,85 @@
         "title": "CheckItem",
         "type": "object"
       },
+      "CiWorkflowInput": {
+        "properties": {
+          "branch": {
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/+!-]{0,254}$",
+            "title": "Branch",
+            "type": "string"
+          },
+          "repo": {
+            "maxLength": 201,
+            "title": "Repo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "branch"
+        ],
+        "title": "CiWorkflowInput",
+        "type": "object"
+      },
+      "CiWorkflowModuleView": {
+        "properties": {
+          "java": {
+            "title": "Java",
+            "type": "integer"
+          },
+          "needs_maven_profile": {
+            "title": "Needs Maven Profile",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "java",
+          "needs_maven_profile"
+        ],
+        "title": "CiWorkflowModuleView",
+        "type": "object"
+      },
+      "CiWorkflowView": {
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/CiWorkflowModuleView"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "profile_url": {
+            "title": "Profile Url",
+            "type": "string"
+          },
+          "yaml": {
+            "title": "Yaml",
+            "type": "string"
+          }
+        },
+        "required": [
+          "commit",
+          "path",
+          "profile_url",
+          "modules",
+          "yaml"
+        ],
+        "title": "CiWorkflowView",
+        "type": "object"
+      },
       "ClassifyJob": {
         "additionalProperties": false,
         "properties": {
@@ -19663,6 +19742,57 @@
           }
         },
         "summary": "Delete Connection"
+      }
+    },
+    "/api/v1/sources/code/{source_id}/ci-workflow": {
+      "post": {
+        "description": "Generate a downloadable workflow from Maven files in the selected GitHub.com branch.",
+        "operationId": "generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CiWorkflowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CiWorkflowView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Ci Workflow"
       }
     },
     "/api/v1/sources/code/{source_id}/deployment-repository": {

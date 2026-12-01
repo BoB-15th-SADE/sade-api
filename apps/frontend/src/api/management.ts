@@ -17,6 +17,7 @@ export type SensitiveCatalog = Models['SensitiveCatalogView'];
 export type Inventories = Models['CodeInventoriesView'];
 export type Connections = Models['ConnectionsView'];
 export type Repositories = Models['RepositoriesView'];
+export type CiWorkflow = Models['CiWorkflowView'];
 export type Scans = Models['ScansView'];
 export type Specifications = Models['SpecificationsView'];
 

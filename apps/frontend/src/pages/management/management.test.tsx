@@ -250,6 +250,35 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(writes[1]).toEqual({ repo: 'acme/app', branch: 'dev' }));
   });
 
+  it('generates a downloadable CI workflow for the selected repository branch', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const yaml = 'name: SADE CodeScan build evidence\n';
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/app', private: false, default_branch: 'main', branches: ['main', 'dev'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.post('/api/v1/sources/code/current/ci-workflow', async ({ request }) => {
+        expect(await request.json()).toEqual({ repo: 'acme/app', branch: 'dev' });
+        return HttpResponse.json({ yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-code-evidence.yml',
+          modules: [{ path: 'orders', java: 25, needs_maven_profile: true }], profile_url: 'https://github.com/acme/sade/pom.xml' });
+      }),
+    );
+    renderApp('/code');
+    const button = await screen.findByRole('button', { name: 'Generate CI workflow' });
+    expect(button).toBeDisabled();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select acme/app' }));
+    await choose('Branch acme/app', 'dev');
+    fireEvent.click(button);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Generate CI workflow' }));
+    expect(await dialog.findByRole('textbox', { name: 'CI workflow YAML' })).toHaveValue(yaml);
+    expect(dialog.getByText('orders (JDK 25)')).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'maven-pom.xml' })).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-code-evidence.yml');
+  });
+
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const scan = (repo: string, status: string, progress: number, source_id = 'current', inventory_available = status === 'done') => ({

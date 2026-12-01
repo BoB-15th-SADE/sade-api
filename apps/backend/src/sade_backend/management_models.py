@@ -220,6 +220,20 @@ class RepositoriesView(BaseModel):
     next_cursor: str | None
 
 
+class CiWorkflowModuleView(BaseModel):
+    path: str
+    java: int
+    needs_maven_profile: bool
+
+
+class CiWorkflowView(BaseModel):
+    commit: str
+    path: str
+    profile_url: str
+    modules: list[CiWorkflowModuleView]
+    yaml: str
+
+
 class ScanIssueView(ManagementIssue):
     artifact: str
 

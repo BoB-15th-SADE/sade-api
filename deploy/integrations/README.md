@@ -8,6 +8,12 @@ After packaging, record the source commit, a unique build ID, and the SHA-256 of
 
 ### Spring Boot GitHub Actions
 
+In **Source code**, select one GitHub.com repository and branch and choose **Generate CI workflow**. Download the YAML to `.github/workflows/sade-code-evidence.yml` in that repository. SADE reads the branch's Maven reactor at a single commit, detects Spring Boot Java JAR modules and sets the build JDK from their POMs where available. The generated workflow calls the published evidence action at a full commit SHA on each push to that branch. It bundles the module reports as `sade-code-evidence` for CodeScan to read. Use a source connection with `Actions: Read` to read the artifact when you scan the built commit.
+
+The preview identifies modules that need the Maven profile below. The generated workflow uses JDK 21 as the minimum and accepts the repository variable `SADE_JAVA_VERSION` when Maven requires a different build JDK. The bundling mode supports up to 17 modules within the reader's 20 MiB artifact limit. Keep the existing workflow in repositories configured with `.github/sade-build-index.yml`.
+
+Set the backend environment variable `SADE_CI_TOOL_REF` to a full commit SHA in `BoB-15th-SADE/sade-api` to change the action version in newly generated YAML. Existing workflows keep their original action pin until you update it.
+
 Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
 
 The Maven profile pins `io.github.bob15thsade:sade-javac-plugin:1.0.0`. Maven resolves the JAR from GitHub Packages using the `sade-packages` server in `settings.xml`. Use an internal Maven mirror by mapping that repository ID in your existing settings.
