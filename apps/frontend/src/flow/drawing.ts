@@ -28,13 +28,25 @@ export function nameWidth(text: string): number {
   return Math.ceil(w);
 }
 
+// A database's product, shown above its name: many databases share a name such as "test".
+const SYSTEM_NAME: Record<string, string> = {
+  mongodb: 'MongoDB', mysql: 'MySQL', mariadb: 'MariaDB', postgresql: 'PostgreSQL', postgres: 'PostgreSQL',
+  redis: 'Redis', oracle: 'Oracle', mssql: 'SQL Server', sqlserver: 'SQL Server', sqlite: 'SQLite',
+  elasticsearch: 'Elasticsearch', cassandra: 'Cassandra', dynamodb: 'DynamoDB', h2: 'H2',
+};
+export const databaseSystem = (v: ViewNode): string | null => {
+  const system = v.node.type === 'database' && !v.unresolvedDatabase ? v.node.system : null;
+  return system ? SYSTEM_NAME[system.toLowerCase()] ?? system : null;
+};
+
 export const nodeName = (v: ViewNode) => v.externalGroup ? `External (${v.externalGroup.members.length})` : nodeLabel(v.node);
 // A box of the API graph also has a smaller line above its name (api-view.ts kicker); the box fits the wider of the two.
 const KICKER_SCALE = 0.85;
 export const nodeWidth = (v: ViewNode) => {
   const k = (v.node as { kicker?: { kind: string; service?: string; operations?: string[]; store?: string | null } }).kicker;
-  const line = !k ? '' : k.kind === 'api' ? `${k.service ?? ''} service` : ['DB table', ...(k.operations ?? []), k.store ?? ''].filter(Boolean).join(', ');
-  return Math.max(cardWidth(nodeName(v)), line ? Math.round(cardWidth(line) * KICKER_SCALE) : 0);
+  const line = !k ? databaseSystem(v) ?? '' : k.kind === 'api' ? `${k.service ?? ''} service` : ['DB table', ...(k.operations ?? []), k.store ?? ''].filter(Boolean).join(', ');
+  // A database product is short and drawn at full kicker size, so its width is not scaled down.
+  return Math.max(cardWidth(nodeName(v)), line ? Math.round(cardWidth(line) * (k ? KICKER_SCALE : 1)) : 0);
 };
 
 // Longer names are cut with an ellipsis inside the card (the full name is on hover and in the panel).
