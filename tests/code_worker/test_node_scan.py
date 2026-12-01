@@ -674,13 +674,16 @@ def test_library_documentation_apis_need_a_runtime_dependency():
     assert ("catalog", "GET", "/docs") not in _apis(_scan(dev_only))
 
 
-def test_next_js_api_routes_are_reported_as_not_supported():
+def test_next_js_api_routes_are_listed_and_a_site_without_them_is_not_a_backend():
     files = {"web/package.json": json.dumps({"name": "web", "dependencies": {"next": "14", "react": "18"}}),
              "web/pages/api/users.ts": "export default function handler(req, res) { res.json([]); }\n",
              "web/pages/index.tsx": "export default function Home() { return null; }\n"}
     artifacts = _scan(files)
-    assert artifacts["code_inventory.json"]["apis"] == []
-    assert "FRAMEWORK_UNSUPPORTED" in _codes(artifacts)
+    assert [(api["method"], api["path"], api["code"]["framework"]) for api in artifacts["code_inventory.json"]["apis"]] == [
+        ("*", "/api/users", "nextjs")]
+    assert "FRAMEWORK_UNSUPPORTED" not in _codes(artifacts)
+    del files["web/pages/api/users.ts"]
+    assert not node_packages(files)
     assert not node_sources.next_dirs({"web/package.json": json.dumps({"dependencies": {"react": "18"}})})
 
 

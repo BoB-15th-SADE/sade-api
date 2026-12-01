@@ -1,4 +1,4 @@
-"""Node.js (built-in http), Express and NestJS: the Node side of CodeScan, producing the same Analysis as Spring.
+"""Node.js (built-in http), Express, NestJS, Fastify and Next.js route handlers: the Node side of CodeScan, producing the same Analysis as Spring.
 
 Pipeline per scan: detect backend packages -> deployment settings (service names, NODE_ENV, process.env) ->
 static engine (scan/node/engine, tree-sitter + symbolic evaluation, nothing executed) -> application scope
@@ -64,7 +64,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], depende
         entry_files = extensionless_entries(files)
         _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
-                  "nextjs": False, "source_startup": True, "entry_files": entry_files,
+                  "nextjs": True, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
         adapter.ev.routing_controller_versions = package_versions(
@@ -205,6 +205,9 @@ def _analyze(files, packages, supported, services, adapter, report, applications
             inventory_issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
                                      "detail": "Fastify registrations were read until " + " and ".join(limits[kind] for kind in hit)
                                                + " ran out: routes registered past that point are not listed"})
+    if any("nextjs" in package.frameworks for package in supported):
+        from sade_code_worker.scan.node import nextjs_auth
+        nextjs_auth.apply(adapter, report["operations"])
     language_of = {path: ("typescript" if re.search(r"\.[cm]?tsx?$", path) else "javascript") for path in files}
     by_name = {settings.name: settings for settings in services.values()}
 

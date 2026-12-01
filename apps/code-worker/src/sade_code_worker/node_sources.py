@@ -5,7 +5,8 @@ The Spring file selection (GitHubSourceReader._wanted) is left exactly as it was
   2. the package.json files decide which packages are backend services (or workspace packages they depend on);
   3. sources (*.js/mjs/cjs/ts/mts/cts/tsx), config/ files and .env* files inside those packages, then lockfiles.
 Every file is inside the scan root: a .env outside it is never read for Node (the known Spring-side bug is not repeated).
-A frontend package (React, Vue, Angular ...) without a server framework is not read at all.
+A frontend package (React, Vue, Angular ...) without a server framework is not read at all; a Next.js package is
+read from its API routes and middleware along their imports (next_sources).
 """
 
 import json
@@ -14,6 +15,8 @@ import re
 import shlex
 from collections.abc import Callable, Iterable
 from pathlib import PurePosixPath
+
+from sade_code_worker import next_sources
 
 EXCLUDED_DIRS = {"node_modules", "dist", "build", "coverage", ".next", ".nuxt", ".turbo", ".cache", ".git",
                  "__tests__", "__mocks__", "e2e", "target", ".gradle"}
@@ -138,11 +141,11 @@ def manifest_paths(paths: Iterable[str], scan_root: str | None) -> list[str]:
     return sorted(found, key=lambda path: (PurePosixPath(path).name != "package.json", path))
 
 
-NEXT_ROUTE = re.compile(r"(?:^|/)(?:src/)?(?:pages/api/.+|app/(?:.+/)?route)\.[cm]?[jt]sx?$")
+NEXT_ROUTE = next_sources.ROUTE
 
 
 def next_dirs(manifests: dict[str, str]) -> set[str]:
-    """Next.js packages: only their API route files are read, so the scan can say Next.js APIs are not listed."""
+    """Next.js packages: their API routes, middleware and the server modules those import are read (next_sources)."""
     found = set()
     for path, text in manifests.items():
         if PurePosixPath(path).name != "package.json":
@@ -304,10 +307,5 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
                 if read(referenced) is None:
                     return
                 read_paths.add(referenced)
-    for path in sorted(paths):
-        directory = next((d for d in sorted(nexts, key=len, reverse=True) if d == "." or path.startswith(d + "/")), None)
-        if directory is None or not _within(path, scan_root) or _excluded(path):
-            continue
-        relative = path[len(directory) + 1:] if directory != "." else path
-        if NEXT_ROUTE.search(relative) and read(path) is None:
-            return
+    if nexts:
+        next_sources.plan(paths, scan_root, nexts, manifests, read, _excluded, _within)

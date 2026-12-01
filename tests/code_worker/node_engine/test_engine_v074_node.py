@@ -289,16 +289,23 @@ class NextJs(Repo):                                # N2-03, N2-04, N2-14, N2-15,
         self.assertEqual(sorted(o[('GET', '/api/stats')]['responses']), ['200'])
         self.assertNotIn('security_requirements', o[('GET', '/api/stats')])
 
-    def test_regex_matcher_is_reported_not_applied(self):
+    def test_regex_group_matcher_is_applied_and_unreadable_matcher_is_reported(self):
         self.pkg(['next'])
-        self.write('middleware.ts', """
+        middleware = """
             import { NextResponse } from 'next/server';
             export function middleware(req) {
               if (!req.cookies.get('s')) return NextResponse.json({}, { status: 401 });
             }
-            export const config = { matcher: ['/((?!_next/static|favicon.ico).*)'] };
-        """)
+            export const config = { matcher: [MATCHER] };
+        """
+        self.write('middleware.ts', middleware.replace('MATCHER', "'/((?!api/public|_next/static|favicon.ico).*)'"))
         self.write('app/api/a/route.ts', "export async function GET() { return Response.json({}); }\n")
+        self.write('app/api/public/b/route.ts', "export async function GET() { return Response.json({}); }\n")
+        r = self.scan()
+        self.assertEqual(sorted(ops(r)[('GET', '/api/a')]['responses']), ['200', '401'])
+        self.assertEqual(sorted(ops(r)[('GET', '/api/public/b')]['responses']), ['200'])
+        self.assertNotIn('NEXT_MIDDLEWARE_MATCHER_DYNAMIC', codes(r))
+        self.write('middleware.ts', middleware.replace('MATCHER', "'/api{/:x}'"))
         r = self.scan()
         self.assertEqual(sorted(ops(r)[('GET', '/api/a')]['responses']), ['200'])
         self.assertIn('NEXT_MIDDLEWARE_MATCHER_DYNAMIC', codes(r))
