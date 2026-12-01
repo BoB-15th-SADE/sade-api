@@ -205,6 +205,13 @@ describe('Management dashboard', () => {
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [], next_cursor: null })),
       http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items })),
       http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      // A pinned run to compare with, whatever earlier tests left in the mock state.
+      http.get('/api/v1/status', () => HttpResponse.json({ run: { run_id: 'before-disconnect', finished_at: '2026-12-01T00:00:00Z', input_scope: 'a' },
+        inputs: { code: { connected: true, updated_at: null }, spec: { connected: false, updated_at: null }, log: { connected: false, updated_at: null } },
+        results_stale: false, counts: { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
+          by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },
+          hidden: { gateway_probe: 0, external_target: 0 }, by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 },
+          by_analysis: { pending: 0, running: 0, completed: 0, partial: 0, failed: 0, unknown: 0, not_analyzed: 0 } } })),
       http.delete('/api/v1/sources/code/uploads/:name', ({ params }) => {
         removed.push(String(params.name));
         items = items.filter(item => item.repo !== `upload/${params.name}`);
@@ -222,9 +229,12 @@ describe('Management dashboard', () => {
     fireEvent.click(within(shop).getByRole('button', { name: 'Disconnect' }));
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect uploaded code' });
     expect(removed).toEqual([]);
+    const requests = recordRequests();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(removed).toEqual(['shop']));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    // Mapping runs again without it: the page keeps reading the latest results to show the new ones once ready.
+    await waitFor(() => expect(requests().filter(u => u.pathname === '/api/v1/status' && !u.searchParams.has('run_id')).length).toBeGreaterThanOrEqual(2), { timeout: 4000 });
   });
 
   it('connects to a GitHub organization without a token and scans one public repository', async () => {

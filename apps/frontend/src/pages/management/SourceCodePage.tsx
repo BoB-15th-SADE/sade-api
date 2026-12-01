@@ -3,6 +3,7 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useJob } from '../../api/hooks';
+import { useRun } from '../../api/run';
 import { ApiError } from '../../api/client';
 import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
@@ -176,9 +177,16 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
   </section>;
 }
 
+// Removing code maps again without it: show the new results once they are ready, like a log deletion does.
+// Called on the click, not on success: the removed row unmounts before a per-call callback would run.
+function useFollowNextRun() {
+  const { latest, watchNextRun } = useRun();
+  return () => { const before = latest?.run?.run_id; if (before) watchNextRun(before); };
+}
+
 // One uploaded name: its latest scan, and Disconnect, which removes every upload under the name and its results.
 function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; onDetails: (scan: Scan) => void }) {
-  const t = useT(), [confirm, setConfirm] = useState(false);
+  const t = useT(), [confirm, setConfirm] = useState(false), followNextRun = useFollowNextRun();
   const remove = useManagementWrite<{ removed_scans: number; removed_inventories: number }>('DELETE', `/sources/code/uploads/${encodeURIComponent(label)}`);
   const latest = scans[0], scanning = scans.some(scan => ACTIVE.includes(scan.status));
   return <li className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
@@ -192,7 +200,7 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
       <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
       {remove.error && <ErrorState error={remove.error} what="upload" flush />}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
-        <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div>
+        <Button variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
     </div></Editor>}
   </li>;
 }
@@ -408,6 +416,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
 export function SourceCodePage() {
   const t = useT(), sources = useManagement<Connections>('/sources/code'), scans = useManagement<Scans>('/sources/code/scans',undefined,true,true);
   const inputs = useManagement<Inventories>('/sources/code/inventories',undefined,true,true), [scan,setScan] = useState<ScanRef | null>(null);
+  const followNextRun = useFollowNextRun();
   const removeInventories = useManagementWrite<{ deleted: number }>('DELETE', '/sources/code/inventories/batch');
   const [selectedInventoryIds,setSelectedInventoryIds] = useState<string[]>([]), [confirmInventoryDelete,setConfirmInventoryDelete] = useState(false);
   const items = inputs.data?.items ?? [], routes = inputs.data?.routes ?? [];
@@ -471,6 +480,6 @@ export function SourceCodePage() {
       <RouteMaps routes={routeScan ? routes.filter(route => route.scan_id === routeScan) : routes} repoOfScan={repoOfScan} /></>}</TabsContent>
     </Tabs></Section>
     {scan && <ScanResults scan={scan} hasRoutes={routes.some(route => route.scan_id === scan.scan_id)} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
-    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } })}>{t('Delete selected')}</Button></div></div></Editor>}
+    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => { followNextRun(); removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } }); }}>{t('Delete selected')}</Button></div></div></Editor>}
   </MotionConfig>;
 }

@@ -1361,6 +1361,8 @@
   "the explore view": "연결 그래프",
   "flows": "Flow",
   "Nothing in These Layers": "선택한 레이어에 표시할 항목이 없습니다",
+  "No stored logs": "저장된 로그 없음",
+  "Only the column mapping is kept, for the next upload.": "다음 업로드에 쓰도록 열 지정만 남아 있습니다.",
   "{n} estimated, not confirmed": "추정 {n}개, 확정 전",
   "Log client IPs, gateway routes or spec servers suggest outside access. Confirming it needs an access log with its environment.": "로그의 클라이언트 IP, 게이트웨이 라우트, 명세의 서버 주소로 본 추정입니다. 확정하려면 환경 이름이 있는 접근 로그가 필요합니다.",
   "Unconnected services ({n})": "연결 없는 서비스 ({n})",
