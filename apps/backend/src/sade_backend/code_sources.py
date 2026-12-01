@@ -387,7 +387,7 @@ def get_scan(scan_id: str):
         for service, status, document in conn.execute("""SELECT service,scan_status,payload
             FROM staging.openapi_spec WHERE job_id=%s AND source='generated' ORDER BY service""", (job_id,)):
             rows.append((f"openapi/{service}", status, document))
-        evidence = conn.execute("""SELECT e.payload #>> '{payload,status}' FROM staging.code_evidence e
+        code_evidence = conn.execute("""SELECT e.payload #>> '{payload,status}' FROM staging.code_evidence e
             JOIN staging.code_inventory i ON i.id=e.inventory_id WHERE i.job_id=%s""", (job_id,)).fetchone()
     issues = []
     overall_status = None
@@ -425,7 +425,7 @@ def get_scan(scan_id: str):
             "scan_status": overall_status,
             "issues": issues,
             "artifacts": [{"name": name, "scan_status": status} for name, status, _ in rows]
-                         + ([{"name": "code_evidence", "scan_status": evidence[0]}] if evidence else []),
+                         + ([{"name": "code_evidence", "scan_status": code_evidence[0]}] if code_evidence else []),
             "build_evidence": builds}
 
 
