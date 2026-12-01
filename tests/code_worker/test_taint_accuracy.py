@@ -826,3 +826,107 @@ def test_kotlin_scenarios_find_the_same_flows(scenario):
     m = measure_scenario(scenario)
     assert m.false_negatives == 0, m.details
     assert m.false_positives == 0, m.details
+
+
+# Harder Kotlin: coroutines, destructuring, launch, an object-expression callback and a data class constructor.
+_K_HEAD = """
+    package truth
+    import org.springframework.web.bind.annotation.*
+    import org.slf4j.LoggerFactory
+    import org.springframework.data.jpa.repository.JpaRepository
+    import kotlinx.coroutines.*
+    data class SignUp(val email: String, val plan: String)
+    @jakarta.persistence.Entity
+    data class Account(var email: String? = null, var plan: String? = null)
+    interface AccountRepo : JpaRepository<Account, Long>
+"""
+KOTLIN_HARD_SCENARIOS = [
+    Scenario(
+        name="kotlin_suspend_service_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            class Audit {
+                private val log = LoggerFactory.getLogger(Audit::class.java)
+                suspend fun note(email: String, plan: String) = withContext(Dispatchers.IO) { log.info("signup {}", email) }
+            }
+            @RestController
+            class SignUpController(private val audit: Audit) {
+                @PostMapping("/signup")
+                suspend fun signUp(@RequestBody req: SignUp): String {
+                    audit.note(req.email, req.plan)
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "Audit.note")},
+        expected_absent={("plan", ("email",), "log", "Audit.note")},
+    ),
+    Scenario(
+        name="kotlin_destructuring_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val repo: AccountRepo) {
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    val (email, _) = req
+                    repo.save(Account(email = email))
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "database", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_launch_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val scope: CoroutineScope) {
+                private val log = LoggerFactory.getLogger(SignUpController::class.java)
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    scope.launch { log.info("welcome {}", req.email) }
+                    return req.plan
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "log", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_object_expression_callback",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            interface Done { fun done() }
+            class Mailer { fun later(done: Done) = done.done() }
+            @RestController
+            class SignUpController(private val mailer: Mailer) {
+                private val log = LoggerFactory.getLogger(SignUpController::class.java)
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    mailer.later(object : Done { override fun done() { log.info("sent {}", req.email) } })
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "log", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_data_class_constructor_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val repo: AccountRepo) {
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): Account = repo.save(Account(email = req.email, plan = req.plan))
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "database", "SignUpController.signUp")},
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", KOTLIN_HARD_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_harder_kotlin_scenarios_find_the_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
