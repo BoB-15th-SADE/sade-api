@@ -44,7 +44,24 @@ class JavaSymbols:
 
     def __init__(self, classes: dict[tuple[str, str], "JavaClass"]):
         self.expressions: dict[tuple[str, str], tuple[Node, JavaClass]] = {}
+        self.kotlin_values: dict[tuple[str, str, str], str] = {}
         for clazz in classes.values():
+            if clazz.kind == "kotlin_file" and clazz.node:
+                from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
+                from sade_code_worker.scan.spring_boot.kotlin_native import text as kotlin_text
+                for property_node in clazz.node.named_children:
+                    if property_node.type != "property_declaration":
+                        continue
+                    variable = kotlin_child(property_node, "variable_declaration")
+                    name = kotlin_text(kotlin_child(variable, "identifier"), clazz.source)
+                    value = kotlin_child(property_node, "string_literal")
+                    if name and value:
+                        try:
+                            self.kotlin_values[(clazz.module, clazz.package, name)] = json.loads(
+                                kotlin_text(value, clazz.source))
+                        except (ValueError, json.JSONDecodeError):
+                            pass
+                continue
             body = clazz.node.child_by_field_name("body") if clazz.node else None
             for field_node in body.named_children if body else []:
                 if field_node.type == "field_declaration":
@@ -117,6 +134,26 @@ class JavaSymbols:
 
 def _mapping_paths(raw: str, constants: JavaSymbols | None = None,
                    owner: "JavaClass | None" = None) -> list[str | None]:
+    if owner and owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+        named, positional = annotation_arguments(raw)
+        selected = next((named[key] for key in ("path", "value", "url") if key in named), positional)
+        if not selected:
+            return [""]
+        result = []
+        for path in selected:
+            if path is not None and constants:
+                def replace_constant(match: re.Match[str]) -> str:
+                    name = match.group(1) or match.group(2)
+                    matches = [literal for (module, package, key), literal in constants.kotlin_values.items()
+                               if key == name and package == owner.package and
+                               (module == owner.module or sum(1 for m, p, k in constants.kotlin_values
+                                                              if p == package and k == name) == 1)]
+                    return matches[0] if len(matches) == 1 else match.group(0)
+                path = re.sub(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}", replace_constant, path)
+            if path not in result:
+                result.append(path)
+        return result
     source = (raw + " class X {}").encode()
     root = _PARSER.parse(source).root_node
     annotation = next((node for node in _walk(root) if node.type in {"annotation", "marker_annotation"}), None)
@@ -150,6 +187,15 @@ def _mapping_paths(raw: str, constants: JavaSymbols | None = None,
 
 
 def _mapping_methods(raw: str, owner: "JavaClass | None") -> list[str | None]:
+    if owner and owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+        named, _ = annotation_arguments(raw)
+        values = named.get("method")
+        if values is None:
+            return ["*"]
+        allowed = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
+        return list(dict.fromkeys(value.rsplit(".", 1)[-1] if value and value.rsplit(".", 1)[-1] in allowed
+                                  else None for value in values)) or ["*"]
     source = (raw + " class X {}").encode()
     root = _PARSER.parse(source).root_node
     annotation = next((node for node in _walk(root) if node.type in {"annotation", "marker_annotation"}), None)
@@ -310,6 +356,8 @@ class JavaMethod:
     node: Node
     annotations: list[tuple[str, str, int]]
     params: list[tuple[str, str, list[tuple[str, str, int]]]]
+    extension_receiver: str | None = None
+    captured_types: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -367,16 +415,18 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
                     if path.endswith(".kt") and any(root in f"/{path}"
                                                     for root in ("/src/main/kotlin/", "/src/main/java/"))]
     if kotlin_files:
-        from pathlib import PurePosixPath
-        from sade_code_worker.scan.spring_boot import kotlin_bridge
-        sources = [(PurePosixPath(path), content.encode("utf-8")) for path, content in kotlin_files]
-        members = kotlin_bridge.prepass(sources)
-        for path, content in sources:
+        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
+        for path, content in kotlin_files:
             try:
-                transformed, parse_error, _ = kotlin_bridge.to_java(path, content, members)
-                if parse_error:
-                    issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"})
-                java_files.append((str(path), transformed.decode("utf-8"), None, False, "kotlin"))
+                parsed, kotlin_issues = parse_file(path, content)
+                issues.extend(kotlin_issues)
+                for clazz in parsed:
+                    key = (clazz.module, ".".join(filter(None, (clazz.package, clazz.qualified_name))))
+                    if key in classes:
+                        issues.append({"code": "DUPLICATE_TYPE", "at": "/apis",
+                                       "detail": f"Duplicate Kotlin type in {clazz.module}: {key[1]}"})
+                    else:
+                        classes[key] = clazz
             except (IndexError, ValueError, TypeError) as exc:
                 issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}: {exc}"})
     for index, (path, content, module_override, generated, language) in enumerate(java_files, 1):
@@ -496,6 +546,14 @@ def _composed_annotations(files: dict[str, str], on_progress: Callable[[float], 
                     result[name] = (_annotations(node, source), path)
         if on_progress:
             on_progress(index / len(java_files))
+    kotlin_files = [(path, content) for path, content in files.items() if path.endswith(".kt")]
+    if kotlin_files:
+        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
+        for path, content in kotlin_files:
+            classes, _ = parse_file(path, content)
+            for clazz in classes:
+                if clazz.kind == "annotation_type_declaration":
+                    result[clazz.name] = (clazz.annotations, path)
     return result
 
 
@@ -1208,6 +1266,40 @@ def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: 
     body = {"state": "absent"} if type_name == "void" else {"content": [
         {"media_type": media_type, "schema": _schema(type_name, classes, clazz.module, definitions, owner=clazz)}
         for media_type in (produces or [None])]}
+    if clazz.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
+        from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
+        from sade_code_worker.scan.spring_boot.kotlin_native import text as kotlin_text
+        source_body = (method.node if method.node.type == "lambda_literal" else
+                       kotlin_child(method.node, "function_body"))
+        if response_entity and source_body:
+            statuses = []
+            factory_status = {"ok": "200", "created": "201", "accepted": "202", "noContent": "204",
+                              "badRequest": "400", "unauthorized": "401", "forbidden": "403",
+                              "notFound": "404", "unprocessableEntity": "422",
+                              "internalServerError": "500"}
+            for call in kotlin_calls(source_body, clazz.source):
+                receiver = kotlin_text(call.receiver, clazz.source)
+                if not receiver.startswith("ResponseEntity"):
+                    continue
+                if call.name in factory_status:
+                    statuses.append(factory_status[call.name])
+                elif call.name == "status" and len(call.arguments) == 1:
+                    raw = kotlin_text(call.arguments[0], clazz.source)
+                    name = raw.rsplit(".", 1)[-1]
+                    if name.isdigit():
+                        statuses.append(name if 100 <= int(name) <= 599 else None)
+                    else:
+                        statuses.append(_HTTP_STATUS_NAMES.get(name))
+            if statuses:
+                no_body = type_name == "void" or any(call.name == "build" for call in kotlin_calls(source_body, clazz.source))
+                return [{"status_code": status, "headers": [],
+                         "body": {"state": "absent"} if no_body else body}
+                        for status in dict.fromkeys(statuses)]
+        declared_status, declared, has_reason = _declared_response_status(method, clazz)
+        return [{"status_code": None if response_entity else declared_status if declared else "200",
+                 "headers": None if response_entity else [],
+                 "body": {"state": "unresolved"} if has_reason else body}]
     if response_entity:
         source_body = method.node.child_by_field_name("body")
         returns = [node for node in _walk(source_body) if node.type == "return_statement"] if source_body else []

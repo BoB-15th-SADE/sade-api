@@ -1,0 +1,524 @@
+"""Read Kotlin source declarations directly from the Kotlin syntax tree.
+
+The common class/method records carry the original nodes and source bytes.  No
+Java source is generated; Kotlin body visitors can inspect every expression.
+"""
+
+import re
+import json
+from pathlib import PurePosixPath
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from tree_sitter import Language, Node, Parser
+import tree_sitter_kotlin
+
+from sade_code_worker.scan.spring_boot.java_mapping import JavaClass, JavaMethod, _module
+
+_PARSER = Parser(Language(tree_sitter_kotlin.language()))
+_TYPES = {
+    "Int": "Integer", "Long": "Long", "Short": "Short", "Byte": "Byte",
+    "Double": "Double", "Float": "Float", "Boolean": "Boolean", "Char": "Character",
+    "String": "String", "Unit": "void", "Nothing": "void", "Any": "Object",
+    "MutableList": "List", "MutableSet": "Set", "MutableMap": "Map",
+    "MutableCollection": "Collection", "Sequence": "List", "Flow": "Flux",
+    "Deferred": "Mono", "IntArray": "int[]", "LongArray": "long[]",
+    "ByteArray": "byte[]", "DoubleArray": "double[]", "BooleanArray": "boolean[]",
+    "CharSequence": "String",
+}
+_DECL_MODIFIERS = re.compile(
+    rb"^((?:(?:abstract|open|sealed|data|enum|inner|annotation|value|inline|private|public|internal|protected|final|override|suspend)\s+)*)(?=(?:class|interface|object|fun)\b)")
+
+
+def _error_count(root: Node) -> int:
+    return sum(node.is_error or node.is_missing for node in walk(root))
+
+
+def _repair(source: bytes) -> bytes:
+    """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities."""
+    data = source
+    # The grammar gives an empty annotation array a missing identifier and can swallow
+    # the following class.  arrayOf() is only a parsing stand-in for the same empty value.
+    empty_arrays = []
+    for node in walk(_PARSER.parse(data).root_node):
+        if node.type != "collection_literal" or not re.fullmatch(rb"\[\s*\]", data[node.start_byte:node.end_byte]):
+            continue
+        parent = node.parent
+        while parent is not None and parent.type != "annotation":
+            parent = parent.parent
+        if parent is not None:
+            empty_arrays.append((node.start_byte, node.end_byte))
+    for start, end in reversed(empty_arrays):
+        data = data[:start] + b"arrayOf()" + data[end:]
+    for _ in range(8):
+        root = _PARSER.parse(data).root_node
+        edits = []
+        for node in walk(root):
+            if node.type != "annotated_expression" or (
+                    node.parent and node.parent.type == "annotated_expression"):
+                continue
+            inner = node
+            while inner and inner.type == "annotated_expression":
+                rest = [item for item in inner.named_children if item.type != "annotation"]
+                inner = rest[-1] if rest else None
+            if inner:
+                match = _DECL_MODIFIERS.match(data[inner.start_byte:inner.end_byte])
+                if match:
+                    edits.append((node.start_byte, inner.start_byte, match.group(1)))
+        if not edits:
+            break
+        for start, end, modifiers in sorted(edits, reverse=True):
+            moved = (re.sub(rb"\s+", b" ", modifiers).strip() or b"public") + b" "
+            blank = re.sub(rb"[^\n]", b" ", modifiers)
+            data = data[:start] + moved + data[start:end] + blank + data[end + len(modifiers):]
+    for _ in range(4):
+        root = _PARSER.parse(data).root_node
+        before = _error_count(root)
+        if not before:
+            break
+        edits = {}
+        for node in walk(root):
+            if not node.is_error:
+                continue
+            fragment = data[node.start_byte:node.end_byte]
+            masked = bytearray(len(fragment))
+            for nested in walk(node):
+                if nested.type in {"string_literal", "multiline_string_literal", "character_literal",
+                                   "line_comment", "multiline_comment", "block_comment"}:
+                    masked[nested.start_byte - node.start_byte:nested.end_byte - node.start_byte] = \
+                        b"\x01" * (nested.end_byte - nested.start_byte)
+            for match in re.finditer(rb"[;}]", fragment):
+                pos = node.start_byte + match.start()
+                if masked[match.start()]:
+                    continue
+                previous = pos - 1
+                while previous >= 0 and data[previous:previous + 1] in (b" ", b"\t"):
+                    previous -= 1
+                previous_byte = data[previous:previous + 1]
+                if data[pos:pos + 1] == b";" and previous == pos - 1:
+                    edits[pos] = b" "
+                elif data[pos:pos + 1] == b"}" and previous_byte not in (b"{", b";", b"}", b"\n", b""):
+                    edits[pos] = b"; "
+        if not edits:
+            break
+        fixed = data
+        for pos, inserted in sorted(edits.items(), reverse=True):
+            fixed = fixed[:pos] + inserted + fixed[pos:]
+        if _error_count(_PARSER.parse(fixed).root_node) >= before:
+            break
+        data = fixed
+    return data
+
+
+def text(node: Node | None, source: bytes) -> str:
+    return source[node.start_byte:node.end_byte].decode("utf-8", "replace") if node else ""
+
+
+def child(node: Node | None, *types: str) -> Node | None:
+    return next((item for item in node.named_children if item.type in types), None) if node else None
+
+
+def walk(node: Node) -> Iterator[Node]:
+    yield node
+    for item in node.named_children:
+        yield from walk(item)
+
+
+@dataclass(frozen=True)
+class KotlinCall:
+    node: Node
+    name: str
+    receiver: Node | None
+    arguments: tuple[Node, ...]
+    argument_names: tuple[str | None, ...]
+    site_byte: int
+    site_line: int
+
+
+def calls(body: Node, source: bytes) -> Iterator[KotlinCall]:
+    """Yield calls in source order, including calls inside trailing lambdas."""
+    for node in walk(body):
+        if node.type != "call_expression":
+            continue
+        callee = next(iter(node.named_children), None)
+        if callee is None:
+            continue
+        receiver = None
+        if callee.type == "navigation_expression":
+            parts = callee.named_children
+            if len(parts) < 2:
+                continue
+            receiver, name_node = parts[0], parts[-1]
+        else:
+            name_node = callee
+        args = child(node, "value_arguments")
+        values = [item for item in args.named_children
+                  if item.type == "value_argument" and item.named_children] if args else []
+        yield KotlinCall(
+            node, text(name_node, source), receiver,
+            tuple(item.named_children[-1] for item in values),
+            tuple(text(item.named_children[0], source)
+                  if len(item.named_children) > 1 and item.named_children[0].type == "identifier" else None
+                  for item in values),
+            name_node.start_byte, name_node.start_point.row + 1)
+
+
+def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
+                  classes: dict | None = None) -> str | None:
+    if receiver is None:
+        return method.extension_receiver or owner.name
+    written = text(receiver, owner.source)
+    if written in {"this", "super"}:
+        return owner.name
+    if receiver.type == "navigation_expression":
+        parts = receiver.named_children
+        if len(parts) == 2 and text(parts[0], owner.source) == "this":
+            written = text(parts[1], owner.source)
+    if written in owner.fields:
+        return owner.fields[written]
+    if written in method.captured_types:
+        return method.captured_types[written]
+    if method.extension_receiver and classes:
+        from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+        extension_owner = _resolve_class(classes, owner, method.extension_receiver)
+        if extension_owner and written in extension_owner.fields:
+            return extension_owner.fields[written]
+    for name, typ, _ in method.params:
+        if name == written:
+            return typ
+    body = child(method.node, "function_body")
+    for declaration in walk(body) if body else ():
+        if declaration.start_byte >= receiver.start_byte or declaration.type != "property_declaration":
+            continue
+        var = child(declaration, "variable_declaration")
+        if text(child(var, "identifier"), owner.source) != written:
+            continue
+        declared = child(var, "user_type", "nullable_type")
+        if declared:
+            return type_name(declared, owner.source)[0]
+        value = next((part for part in declaration.named_children
+                      if part.type == "call_expression"), None)
+        if value:
+            first = next(iter(value.named_children), None)
+            if first and first.type == "identifier" and text(first, owner.source)[:1].isupper():
+                return text(first, owner.source)
+    return written if written[:1].isupper() else None
+
+
+def annotation_arguments(raw: str) -> tuple[dict[str, list[str | None]], list[str | None]]:
+    """Read Kotlin annotation arguments, including [] and Kotlin collection literals."""
+    source = ("public " + raw + "\nclass AnnotationTarget {}").encode()
+    root = _PARSER.parse(source).root_node
+    annotation = next((item for item in walk(root) if item.type == "annotation"), None)
+    invocation = child(annotation, "constructor_invocation")
+    args = child(invocation, "value_arguments")
+    named: dict[str, list[str | None]] = {}
+    positional = []
+    for item in args.named_children if args else ():
+        if item.type != "value_argument":
+            continue
+        pieces = item.named_children
+        if not pieces:
+            continue
+        key = text(pieces[0], source) if len(pieces) >= 2 and pieces[0].type == "identifier" else None
+        value = pieces[-1]
+        values = value.named_children if value.type == "collection_literal" else (
+            [] if value.type == "call_expression" and text(value, source) == "arrayOf()" else [value])
+        extracted = []
+        for member in values:
+            written = text(member, source)
+            if member.type == "string_literal":
+                try:
+                    extracted.append(json.loads(written))
+                except (ValueError, json.JSONDecodeError):
+                    extracted.append(None)
+            elif member.type in {"identifier", "navigation_expression"}:
+                extracted.append(written)
+            else:
+                extracted.append(None)
+        if key:
+            named[key] = extracted
+        else:
+            positional.extend(extracted)
+    return named, positional
+
+
+def bind_arguments(method: JavaMethod, names: tuple[str | None, ...], values: list) -> dict[str, object] | None:
+    """Bind Kotlin positional and named call values to declared parameters."""
+    parameters = [param[0] for param in method.params]
+    bound = {}
+    positional = 0
+    for name, value in zip(names, values):
+        if name is None:
+            if positional >= len(parameters):
+                return None
+            name = parameters[positional]
+            positional += 1
+        if name not in parameters or name in bound:
+            return None
+        bound[name] = value
+    return bound
+
+
+def method_candidates(owner: JavaClass, name: str, arity: int,
+                      argument_names: tuple[str | None, ...] | None = None) -> list[JavaMethod]:
+    methods = owner.methods.get(name, ())
+    if argument_names and any(argument_names):
+        return [method for method in methods if
+                (bound := bind_arguments(method, argument_names, [None] * arity)) is not None
+                and all(param[0] in bound or any(kind == "KotlinDefault" for kind, _, _ in param[2])
+                        for param in method.params)]
+    exact = [method for method in methods if len(method.params) == arity]
+    if exact:
+        return exact
+    if owner.language != "kotlin":
+        return []
+    return [method for method in methods if len(method.params) > arity
+            and all(any(kind == "KotlinDefault" for kind, _, _ in annotations)
+                    for _, _, annotations in method.params[arity:])]
+
+
+def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod,
+                classes: dict) -> tuple[str, str, str, str | None] | None:
+    """(verb, client, URI, base URL) for a Kotlin WebClient/RestClient .uri call."""
+    if call.name != "uri" or len(call.arguments) != 1 or call.arguments[0].type != "string_literal":
+        return None
+    try:
+        address = json.loads(text(call.arguments[0], owner.source))
+    except (ValueError, json.JSONDecodeError):
+        return None
+    cursor = call.receiver
+    for _ in range(8):
+        if cursor is None or cursor.type != "call_expression":
+            return None
+        step = next(calls(cursor, owner.source), None)
+        if step is None:
+            return None
+        verb = step.name.upper()
+        if verb in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
+            declared = receiver_type(owner, method, step.receiver, classes)
+            library = declared if declared in {"WebClient", "RestClient"} else None
+            base = None
+            if step.receiver and step.receiver.type == "call_expression":
+                creator = next(calls(step.receiver, owner.source), None)
+                if creator and creator.name == "create" and text(creator.receiver, owner.source) in {
+                    "WebClient", "RestClient"}:
+                    library = text(creator.receiver, owner.source)
+                    if len(creator.arguments) == 1 and creator.arguments[0].type == "string_literal":
+                        try:
+                            base = json.loads(text(creator.arguments[0], owner.source))
+                        except (ValueError, json.JSONDecodeError):
+                            pass
+            return (verb, library, address, base) if library else None
+        cursor = step.receiver
+    return None
+
+
+def type_name(node: Node | None, source: bytes) -> tuple[str, bool]:
+    if node is None:
+        return "Object", False
+    if node.type == "nullable_type":
+        inner = next(iter(node.named_children), None)
+        return type_name(inner, source)[0], True
+    if node.type == "parenthesized_type":
+        return type_name(next(iter(node.named_children), None), source)
+    if node.type == "function_type":
+        return "Object", False
+    if node.type != "user_type":
+        return text(node, source), False
+    pieces = []
+    for part in node.named_children:
+        if part.type == "identifier":
+            pieces.append(text(part, source))
+    base = ".".join(pieces)
+    arguments = child(node, "type_arguments")
+    if arguments:
+        params = []
+        for projection in arguments.named_children:
+            if projection.type != "type_projection":
+                continue
+            target = next((item for item in projection.named_children
+                           if item.type in {"user_type", "nullable_type", "function_type"}), None)
+            params.append(type_name(target, source)[0] if target else "Object")
+        if base == "Array" and len(params) == 1:
+            return params[0] + "[]", False
+        base += "<" + ", ".join(params) + ">"
+    head, separator, tail = base.partition("<")
+    return _TYPES.get(head, head) + (separator + tail if separator else ""), False
+
+
+def annotations(node: Node | None, source: bytes) -> list[tuple[str, str, int]]:
+    modifiers = child(node, "modifiers")
+    result = []
+    for item in modifiers.named_children if modifiers else ():
+        if item.type != "annotation":
+            continue
+        raw = text(item, source)
+        name_node = next((part for part in walk(item) if part.type == "user_type"), None)
+        name = text(name_node, source).rsplit(".", 1)[-1] if name_node else raw.lstrip("@").split("(", 1)[0]
+        result.append((name, raw, item.start_point.row + 1))
+    return result
+
+
+def _modifiers(node: Node, source: bytes) -> set[str]:
+    modifiers = child(node, "modifiers")
+    return {text(part, source) for part in modifiers.children if not part.is_named} if modifiers else set()
+
+
+def _default(node: Node) -> bool:
+    return any(part.type == "=" for part in node.children)
+
+
+def _parameter(node: Node, source: bytes,
+               extra: list[tuple[str, str, int]] = ()) -> tuple[str, str, list[tuple[str, str, int]]]:
+    name = text(child(node, "identifier"), source)
+    typ, nullable = type_name(child(node, "user_type", "nullable_type", "function_type"), source)
+    anns = [*extra, *annotations(node, source)]
+    if nullable:
+        anns.append(("KotlinNullable", "@KotlinNullable", node.start_point.row + 1))
+    following = source[node.end_byte:node.parent.end_byte] if node.parent else b""
+    if _default(node) or (node.parent and node.parent.type == "function_value_parameters"
+                          and re.match(rb"\s*=", following)):
+        anns.append(("KotlinDefault", "@KotlinDefault", node.start_point.row + 1))
+    return name, typ, anns
+
+
+def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
+    source = _repair(content.encode("utf-8"))
+    root = _PARSER.parse(source).root_node
+    issues = ([{"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"}]
+              if _error_count(root) else [])
+    package = text(child(child(root, "package_header"), "qualified_identifier"), source)
+    imports = {}
+    wildcards = []
+    for item in walk(root):
+        if item.type != "import":
+            continue
+        declaration = text(item, source).strip().removeprefix("import ").strip()
+        declaration = declaration.split(" as ", 1)[0]
+        if declaration.endswith(".*"):
+            wildcards.append(declaration[:-2])
+        else:
+            alias = re.search(r"\bas\s+([A-Za-z_]\w*)\s*$", text(item, source))
+            imports[alias[1] if alias else declaration.rsplit(".", 1)[-1]] = declaration
+    classes = []
+
+    def function(member: Node) -> JavaMethod | None:
+        name_node = member.child_by_field_name("name") or child(member, "identifier")
+        fname = text(name_node, source)
+        if not fname:
+            return None
+        params_node = child(member, "function_value_parameters")
+        params = []
+        pending = []
+        for param in params_node.named_children if params_node else ():
+            if param.type == "parameter_modifiers":
+                pending = annotations(param, source) if child(param, "modifiers") else [
+                    (text(ann, source).lstrip("@").split("(", 1)[0].rsplit(".", 1)[-1],
+                     text(ann, source), ann.start_point.row + 1)
+                    for ann in param.named_children if ann.type == "annotation"]
+            elif param.type == "parameter":
+                params.append(_parameter(param, source, pending))
+                pending = []
+        receiver_node = next((item for item in member.named_children
+                              if item.type in {"user_type", "nullable_type"} and name_node
+                              and item.end_byte <= name_node.start_byte), None)
+        return_node = next((item for item in member.named_children
+                            if item.type in {"user_type", "nullable_type", "function_type"}
+                            and params_node and item.start_byte >= params_node.end_byte), None)
+        returns = type_name(return_node, source)[0] if return_node else "void"
+        extension_receiver = type_name(receiver_node, source)[0] if receiver_node else None
+        return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver)
+
+    def declaration(node: Node, parents: list[str]) -> None:
+        name = text(node.child_by_field_name("name") or child(node, "identifier"), source)
+        if not name:
+            return
+        mods = _modifiers(node, source)
+        keywords = {part.type for part in node.children if not part.is_named}
+        kind = ("interface_declaration" if "interface" in keywords else
+                "enum_declaration" if "enum" in mods else "class_declaration")
+        if re.search(r"\bannotation\b", text(child(node, "modifiers"), source)):
+            kind = "annotation_type_declaration"
+        clazz = JavaClass(_module(path), name, path, node.start_point.row + 1, source,
+                          annotations(node, source))
+        clazz.node = node
+        clazz.language = "kotlin"
+        clazz.package = package
+        clazz.qualified_name = ".".join([*parents, name])
+        clazz.imports = imports.copy()
+        clazz.wildcard_imports = wildcards.copy()
+        clazz.kind = kind
+        generics = child(node, "type_parameters")
+        if generics:
+            clazz.type_parameters = [text(child(param, "identifier"), source)
+                                     for param in generics.named_children if param.type == "type_parameter"]
+        delegation = child(node, "delegation_specifiers")
+        if delegation:
+            clazz.extends = text(delegation, source).lstrip(": ")
+            for spec in delegation.named_children:
+                target = child(spec, "constructor_invocation", "user_type")
+                if target and target.type == "constructor_invocation":
+                    clazz.superclass = type_name(child(target, "user_type"), source)[0]
+                elif target:
+                    clazz.interfaces.append(type_name(target, source)[0])
+        ctor = child(node, "primary_constructor")
+        parameters = child(ctor, "class_parameters")
+        for param in parameters.named_children if parameters else ():
+            if param.type != "class_parameter":
+                continue
+            pname, ptype, pans = _parameter(param, source)
+            if not pname or not ({"val", "var"} & {part.type for part in param.children}):
+                continue
+            if not any(kind == "KotlinNullable" for kind, _, _ in pans) and not _default(param):
+                pans.append(("KotlinRequired", "@KotlinRequired", param.start_point.row + 1))
+            clazz.fields[pname] = ptype
+            clazz.field_annotations[pname] = pans
+            clazz.field_modifiers[pname] = {"private"} if "private" in _modifiers(param, source) else {"public"}
+            if "data" in mods:
+                clazz.record_fields.append((pname, ptype))
+        body = child(node, "class_body", "enum_class_body")
+        for member in body.named_children if body else ():
+            if member.type == "function_declaration":
+                parsed = function(member)
+                if parsed:
+                    clazz.methods.setdefault(parsed.name, []).append(parsed)
+            elif member.type == "property_declaration":
+                var = child(member, "variable_declaration")
+                if var:
+                    pname = text(child(var, "identifier"), source)
+                    ptype = type_name(child(var, "user_type", "nullable_type"), source)[0]
+                    if pname:
+                        clazz.fields[pname] = ptype
+                        clazz.field_annotations[pname] = annotations(member, source)
+                        clazz.field_modifiers[pname] = {"private"} if "private" in _modifiers(member, source) else {"public"}
+            elif member.type in {"class_declaration", "object_declaration"}:
+                declaration(member, [*parents, name])
+            elif member.type == "companion_object":
+                companion_body = child(member, "class_body")
+                for companion_member in companion_body.named_children if companion_body else ():
+                    if companion_member.type == "function_declaration" and (parsed := function(companion_member)):
+                        clazz.methods.setdefault(parsed.name, []).append(parsed)
+        classes.append(clazz)
+
+    for item in root.named_children:
+        if item.type in {"class_declaration", "object_declaration"}:
+            declaration(item, [])
+    top_level = [item for item in root.named_children
+                 if item.type == "function_declaration" or
+                 item.type == "property_declaration" and re.search(r"\bconst\s+val\b", text(item, source))]
+    if top_level:
+        holder_name = re.sub(r"\W", "_", PurePosixPath(path).stem).capitalize() + "Kt"
+        holder = JavaClass(_module(path), holder_name, path, 1, source, [])
+        holder.node = root
+        holder.language = "kotlin"
+        holder.kind = "kotlin_file"
+        holder.package = package
+        holder.qualified_name = holder_name
+        holder.imports = imports.copy()
+        holder.wildcard_imports = wildcards.copy()
+        for item in top_level:
+            if item.type == "function_declaration" and (parsed := function(item)):
+                holder.methods.setdefault(parsed.name, []).append(parsed)
+        classes.append(holder)
+    return classes, issues

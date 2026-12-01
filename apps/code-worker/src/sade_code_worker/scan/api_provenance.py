@@ -100,12 +100,32 @@ def _method_identity(source: str, *, line: int | None = None, handler: str | Non
 def _identity_for(path: str):
     """Java sources keep the original method identity; JavaScript / TypeScript sources use the Node.js one."""
     if path.endswith(".kt"):
-        from pathlib import PurePosixPath
-        from sade_code_worker.scan.spring_boot.kotlin_bridge import to_java
+        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file, text
 
-        def kotlin_identity(source: str, **kwargs):
-            rendered, parse_error, _ = to_java(PurePosixPath(path), source.encode("utf-8"), {})
-            return None if parse_error else _method_identity(rendered.decode("utf-8"), **kwargs)
+        def kotlin_identity(source: str, *, line: int | None = None, handler: str | None = None,
+                            identity: tuple | None = None):
+            classes, issues = parse_file(path, source)
+            if issues:
+                return None
+            matches = []
+            for clazz in classes:
+                class_routes = tuple((kind, raw) for kind, raw, _ in clazz.annotations
+                                     if kind.endswith("Mapping"))
+                for methods in clazz.methods.values():
+                    for method in methods:
+                        if ((line is not None and method.node.start_point.row + 1 != line)
+                                or (handler is not None and method.name != handler)):
+                            continue
+                        method_routes = tuple((kind, raw) for kind, raw, _ in method.annotations
+                                              if kind.endswith("Mapping"))
+                        if not method_routes:
+                            continue
+                        key = (tuple(clazz.qualified_name.split(".")), method.name)
+                        if identity is not None and identity != key:
+                            continue
+                        matches.append((key, repr(class_routes) + text(method.node, clazz.source),
+                                        (class_routes, method_routes)))
+            return matches[0] if len(matches) == 1 else None
 
         return kotlin_identity
     if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")):
