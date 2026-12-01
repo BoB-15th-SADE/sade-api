@@ -1175,6 +1175,33 @@ def test_9_database_edge_tables_and_estimated_labels():
     assert edge["labels"] == ["email", "phone"] and edge["labels_estimated"] is True and edge["apis"] == []
 
 
+def test_9_database_kind_without_an_address_gets_its_own_node_and_tables():
+    # mongoose.connect(process.env.MONGODB_URI): the code knows the kind (mongodb) and the collection, not the address
+    mongo = {"from": "b", "to": None, "kind": "database_access", "resolution": "unresolved",
+             "entry_api": {"method": "POST", "path": "/items"}, "evidence": [{"file": "app.js", "line": 9}],
+             "database": {"technology": "mongodb", "operation": "write", "tables": [{"name": "Member"}]}}
+    unknown_kind = {"from": "b", "to": None, "kind": "database_access", "resolution": "unresolved",
+                    "entry_api": {"method": "GET", "path": "/items/{id}"}, "evidence": [{"file": "app.js", "line": 12}],
+                    "database": {"technology": "jpa", "operation": "read", "tables": [{"name": "items"}]}}
+    result, flow = run(**link_inputs([mongo, mongo, unknown_kind]))
+    node = next(n for n in flow["nodes"] if n["id"] == "db:unresolved/b/mongodb")
+    assert (node["type"], node["label"], node["system"], node["address_unresolved"]) == ("database", "MongoDB", "mongodb", True)
+    assert node["hosts"] == [] and node["sources"] == {"code": True, "spec": False, "log": False}
+    edge = edge_by_id(flow, "svc:b->db:unresolved/b/mongodb#database")
+    assert edge["code"] == "candidate" and edge["observed"] is False
+    assert edge["tables"] == [{"name": "Member", "schema": None, "operation": "write", "by_api": ["b:POST:/items"]}]
+    assert edge["labels"] == ["email"]
+    # an access whose kind is unknown stays with the unresolved rows; the mongodb one is no longer counted there
+    group, = flow["unresolved"]
+    assert (group["from"], group["count"], [r["tables"] for r in group["evidence"]]) == ("svc:b", 1, [["items"]])
+    assert all("address_unresolved" not in n for n in flow["nodes"] if n["id"] != node["id"])
+    assert {(access["database"], access["system"], access["resolution"])
+            for access in apis(result)["b:POST:/items"]["sade.code"]["db_access"]} == {
+        ("db:unresolved/b/mongodb", "mongodb", "unresolved")}
+    access, = apis(result)["b:GET:/items/{}"]["sade.code"]["db_access"]
+    assert (access["database"], access["system"], access["resolution"]) == (None, None, "unresolved")
+
+
 # ---- chapter 11: external exposure -------------------------------------------------------------
 
 

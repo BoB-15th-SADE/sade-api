@@ -11,6 +11,7 @@ from sade_common.paths import make_path_key
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
+from .flow import address_unknown_db_id, address_unknown_system
 from .hosts import REQUEST_HOST
 from .model import CountCallsByPath, Json, MappingInputs, MappingRetryableError, SpecUpload
 from .names import ServiceNames
@@ -790,11 +791,14 @@ class InventoryBuilder:
             tables = database.get("tables")
             target = edge.get("to")
             resolved = target is not None and edge.get("resolution") != "unresolved"
+            # the database kind without an address: its result_flow node, while the resolution stays unresolved
+            unknown = address_unknown_system(edge)
             found.append(
                 {
-                    "database": self.db_node_id(target, flow) if resolved else None,
+                    "database": self.db_node_id(target, flow) if resolved else
+                    address_unknown_db_id(self.names.display(source["name"]), unknown) if unknown else None,
                     **({"conditional_call": True} if edge.get("conditional_call") else {}),
-                    "system": (nodes.get(target) or {}).get("system") if resolved else None,
+                    "system": (nodes.get(target) or {}).get("system") if resolved else unknown,
                     "operation": database.get("operation"),
                     "tables": None if tables is None else [{"name": t["name"], "schema": t.get("schema")} for t in tables],
                     **({"statements": database["statements"]} if database.get("statements") is not None else {}),

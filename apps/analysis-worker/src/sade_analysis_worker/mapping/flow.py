@@ -14,6 +14,24 @@ CODE_EDGE_KINDS = {"http_call": "http", "route": "route", "database_access": "da
 OBSERVE_FALLBACK = ("http", "route", "database")  # order for a log call on a code edge of another kind
 IP_PREVIEW = 100
 ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
+# code_flow `database.technology` values that name the database kind itself (jpa or mybatis do not).
+ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB"}
+
+
+def address_unknown_system(edge: Json) -> str | None:
+    """The database kind of a destination-less database access, when its technology names one.
+
+    An app that reads its database address from the environment (`mongoose.connect(process.env.MONGODB_URI)`) has
+    no host or name to make a code_flow node from, but the code still says which kind of database it talks to."""
+    if edge.get("kind") != "database_access" or (edge.get("to") is not None and edge.get("resolution") != "unresolved"):
+        return None
+    technology = (edge.get("database") or {}).get("technology")
+    return technology if technology in ADDRESS_UNKNOWN_SYSTEMS else None
+
+
+def address_unknown_db_id(service: str, system: str) -> str:
+    """One node per calling service and database kind: two services reading the same variable may still differ."""
+    return f"db:unresolved/{service}/{system}"
 
 
 class FlowBuilder:
@@ -108,21 +126,28 @@ class FlowBuilder:
             if kind is None or source_node.get("kind") != "service":
                 continue
             source = self._service(source_node["name"])
-            if edge.get("resolution") == "unresolved" or edge.get("to") is None:
+            system = address_unknown_system(edge)
+            if system is not None:
+                # Drawn to a node of its database kind, kept apart from any resolved database: not a guessed address.
+                target = self._other(address_unknown_db_id(self.nodes[source]["label"], system), "database",
+                                     ADDRESS_UNKNOWN_SYSTEMS[system], "code", system)
+                self.nodes[target]["address_unresolved"] = True
+            elif edge.get("resolution") == "unresolved" or edge.get("to") is None:
                 self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
                 if kind == "database":
                     self._record_unresolved_db(source, edge)
                 elif kind == "http" and edge.get("entry_api"):
                     self._record_unresolved_http(source, edge)
                 continue
-            target = self._code_node(edge["to"])
+            else:
+                target = self._code_node(edge["to"])
             if target is None:
                 continue
             line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})
             if line["code"] != "resolved":
-                line["code"] = edge.get("resolution")
+                line["code"] = "candidate" if system is not None else edge.get("resolution")
             self.code_edges.setdefault((source, target, kind), []).append(edge)
-            if kind == "database":
+            if kind == "database" and system is None:
                 db = self.code_nodes[edge["to"]]
                 db_access.append((self.names.group(source_node["name"]), target, db))
         return db_access
@@ -543,6 +568,7 @@ class FlowBuilder:
                     "sensitive": sensitive,
                     "exposed": exposed,
                     "bypass": bypass,
+                    **({"address_unresolved": True} if node.get("address_unresolved") else {}),
                     **({"client_origin": {
                         **node["client_origin"],
                         "partner_cidrs": sorted(node["client_origin"]["partner_cidrs"]),

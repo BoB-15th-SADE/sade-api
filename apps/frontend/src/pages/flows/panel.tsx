@@ -250,6 +250,7 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
       {(node.system || node.type === 'clients' || db || unresolvedTotal(view.unresolved) > 0) && <section className="border-t border-line">
         <KeyValueList>
           {node.system && <KeyValue label={t('System')}><span className="font-mono">{node.system}</span></KeyValue>}
+          {node.address_unresolved && <KeyValue label={t('Address')}>{t('Not found in code')}</KeyValue>}
           {node.type === 'clients' && <OriginFacts node={node} />}
           {db && <KeyValue label={t('Tables')}>{db.tables.length.toLocaleString('en-US')}</KeyValue>}
           {unresolvedTotal(view.unresolved) > 0 && <KeyValue label={t('Unresolved')}><Hint hint={Object.entries(view.unresolved).map(([kind, count]) => `${t(UNRESOLVED_KIND_LABEL[kind as FlowEdgeKind])}: ${count}`).join(', ')}><span>{unresolvedTotal(view.unresolved)}</span></Hint></KeyValue>}

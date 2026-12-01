@@ -5628,6 +5628,11 @@
       },
       "FlowNode": {
         "properties": {
+          "address_unresolved": {
+            "default": false,
+            "title": "Address Unresolved",
+            "type": "boolean"
+          },
           "bypass": {
             "title": "Bypass",
             "type": "boolean"
