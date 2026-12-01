@@ -41,8 +41,10 @@ For missing evidence use framework.most_unknown_by_api (unknown counts, not fail
 source or follow-up action. For an explicit check use its status and action; show its dashboard ID. For audit
 preparation, give a short evidence checklist; SADE results do not establish ISMS-P compliance.
 
-Use current_apis for "this API", and screen.shows for questions about the open screen. State the observed
-problem, the next action, and one check to verify it. If no API is selected, ask the user to open its detail.
+Use current_apis for "this API", and screen.shows for questions about the open screen. current_apis also holds
+the APIs whose path the question names; answer parameter questions from their field names, types and labels.
+State the observed problem, the next action, and one check to verify it. If current_apis is empty, ask the user
+to open the API's detail or write its path.
 A handoff from an API detail screen concerns only the selected API unless the user names a wider scope.
 Use framework.outline for framework structure and totals. Use previous turns only for relevant follow-ups.
 When naming an API give its exact HTTP method and path. Use only the supplied facts; never invent findings,
@@ -196,9 +198,11 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
         raise ProblemException(404, "선택한 API를 이 분석에서 찾을 수 없습니다.")
 
     query = " ".join([body.question, *(turn["question"] for turn in history)]).casefold()
+    named = _named_apis(query, apis)
+    named_refs = {api.api_ref for api in named}
     selected = sorted(apis, key=lambda api: (
         api.api_ref not in focus,
-        not (api.path_template.casefold() in query or api.service.casefold() in query),
+        not (api.api_ref in named_refs or api.service.casefold() in query),
         api.priority.grade or "P5",
         api.service,
         api.path_template,
@@ -258,7 +262,8 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
     screen = _page(conn, body.page)
     if screen:
         payload["screen"] = screen
-    focused = [api for api in apis if api.api_ref in focus]
+    focused = ([api for api in apis if api.api_ref in focus]
+               + [api for api in named if api.api_ref not in focus])[:MAX_APIS]
     if focused:
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["current_apis"] = [_current_api(graph, api) for api in focused]
@@ -266,6 +271,31 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["stored_flows"] = [_flow_evidence(graph, api) for api in selected[:3]]
     return ai_assessments.clean_tree(payload), apis
+
+
+# A route in the question ("/login.php 파라미터 뭐야", or a full URL) names that API as if it were selected.
+# Route boundaries keep "/login" from matching inside "/admin/login" or "/login.php"; "/" alone never matches.
+_URL_ORIGIN = re.compile(r"https?://[^/\s]+")
+
+
+def _named_apis(query: str, apis: list[ApiDetail]) -> list[ApiDetail]:
+    text = _URL_ORIGIN.sub(" ", query)
+    by_path = defaultdict(list)
+    for api in apis:
+        path = api.path_template.split("?")[0].casefold()
+        if path.startswith("/") and len(path.strip("/")) >= 2 and path in text:
+            by_path[path].append(api)
+    if not by_path:
+        return []
+    alternatives = "|".join(map(re.escape, sorted(by_path, key=len, reverse=True)))
+    pattern = rf"(?<![A-Za-z0-9_/%~:.-])(?:{alternatives})(?![A-Za-z0-9_/%~:{{}}-]|\.[A-Za-z0-9])"
+    named = []
+    for path in dict.fromkeys(re.findall(pattern, text)):
+        # A route served by several services: when the question names one of them, keep only that service's copy.
+        candidates = by_path[path]
+        in_named_service = [api for api in candidates if api.service.casefold() in text]
+        named += in_named_service or candidates
+    return sorted(named, key=lambda api: (api.service, api.path_template.split("?")[0], api.method))[:MAX_APIS]
 
 
 def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
