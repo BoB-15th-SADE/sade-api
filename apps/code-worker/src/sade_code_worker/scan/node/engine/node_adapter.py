@@ -81,6 +81,7 @@ class NodeAdapter:
         self.wrapper_funcs = {}       # code-worker: operation id -> the route wrapper's own handler around it (Fastify)
         self.middleware_descs = {}    # code-worker: operation id -> (Express middleware descriptors, error handlers)
         self.unseen_paths = {}        # code-worker: operation id -> code on the request path the privacy trace cannot follow
+        self.nest_components = {}     # code-worker: operation id -> [(UseGuards / ..., argument node, file)] the trace reads
         self._swagger_docs = None
 
     # ---------- services ----------

@@ -46,8 +46,8 @@ def test_express_values_reach_log_database_http_and_response():
     taints, flow = _taint(EXPRESS)
     signup = taints[("POST", "/signup")]
     # nickname is read from an untyped JavaScript body: whatever it holds is not known, so the result stays partial;
-    # bcrypt is a package the scan does not read: what bcrypt.hash returns is not judged by its name either
-    assert signup["status"] == "partial" and signup["unresolved"] == ["call_target_unresolved", "request_fields_partial"]
+    # bcrypt is a modelled package: bcrypt.hash gives back a one-way hash, not the password
+    assert signup["status"] == "partial" and signup["unresolved"] == ["request_fields_partial"]
     # nickname is not a Data Types field name: it is not followed
     assert _sinks(signup) == [("email", "database"), ("email", "http"), ("email", "log"), ("email", "response")]
     # the password goes into bcrypt.hash and is not followed past it
@@ -147,9 +147,9 @@ def test_transform_is_judged_by_what_the_call_is_not_by_its_name():
         "function sign(value: string) { return value.trim(); }\n"
         "app.post('/own', (req: { body: Signup }, res) => { res.json({ who: sign(req.body.email) }); });\n",
         {"jsonwebtoken": "9"}))
-    # jsonwebtoken is not read: a token carries its payload, so no complete
-    assert taints[("POST", "/token")]["status"] == "partial"
-    assert taints[("POST", "/token")]["unresolved"] == ["call_target_unresolved"]
+    # jsonwebtoken is a modelled package: a token carries its payload, so the email reaches the response
+    assert taints[("POST", "/token")]["status"] == "complete"
+    assert _sinks(taints[("POST", "/token")]) == [("email", "response")]
     # Node's own crypto: a digest is not the value it was made from
     assert taints[("POST", "/hashed")]["status"] == "complete" and taints[("POST", "/hashed")]["findings"] == []
     # an own function called sign is read: it gives the value back

@@ -12,8 +12,9 @@ sinks        console / winston / pino / bunyan / log4js / Nest Logger calls, res
 Anything not followed makes the API `partial` with the reason in `unresolved`, never `complete`:
 dynamic property access with a computed key (obj[key]), eval / new Function, calls whose target is not known
 (an own function the evaluator cannot name, a library function that is neither a known sink nor a known pure
-helper), and the analysis limits. A call is never judged by its name: what a package returns (bcrypt.hash,
-jwt.sign) is not known, only Node's own crypto is modelled.
+helper), and the analysis limits. A call is never judged by its name: what a package returns is not known unless
+the package is modelled (Node's own crypto, bcrypt / argon2 hashes, jsonwebtoken, date-fns, big.js, lodash helpers:
+VALUE_PACKAGES).
 request path Express middleware and error handlers and Fastify route hooks in source are followed like the
              handler; request loggers, other packages, other hooks, Nest interceptors / filters / middleware keep
              the result partial (request_path, service_paths).
@@ -23,13 +24,13 @@ from types import SimpleNamespace
 import re
 from dataclasses import dataclass, field, replace
 
-from sade_code_worker.scan.node.engine.node_eval import ClassV, FuncV
+from sade_code_worker.scan.node.engine.node_eval import ClassV, Const, FuncV, InstV, ObjV
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
 from sade_code_worker.scan.node.flows import BudgetExceeded
 
-MAX_STEPS = 4000             # measured: the largest API of a 151-API app needs 2840 with call summaries (enter)
-MAX_DEPTH = 14
+MAX_STEPS = 12000            # measured: the largest API of a 151-API app needs 2840 with call summaries (enter)
+MAX_DEPTH = 20
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 PERSON = {"customer", "person", "people", "patient", "employee", "user", "profile", "owner", "recipient", "sender",
@@ -50,9 +51,9 @@ PURE = {"JSON.stringify", "JSON.parse", "String", "Number", "Boolean", "Object.a
         "_.merge", "lodash.merge"}
 # Node's own crypto module (the runtime, not a package): what its functions give back is fixed. A hash, HMAC,
 # signature, derived key, ciphertext or comparison result is not the personal value it was made from; a decipher /
-# decrypt gives the value back. Packages (bcrypt, jsonwebtoken, crypto-js ...) are not read: whatever they are
-# called, a personal value handed to one makes the result partial (call_target_unresolved). jwt.sign(payload)
-# returns a token anyone can decode.
+# decrypt gives the value back. Other packages are read only when modelled (VALUE_PACKAGES: bcrypt / argon2 give a
+# hash or a boolean, jwt.sign a token anyone can decode); any other package a personal value is handed to makes the
+# result partial (call_target_unresolved).
 CRYPTO_MODULES = {"crypto", "node:crypto"}
 CRYPTO_ONE_WAY = {"createHash", "createHmac", "createCipheriv", "createCipher", "createSign", "createVerify", "sign",
                   "verify", "publicEncrypt", "privateEncrypt", "timingSafeEqual", "pbkdf2", "pbkdf2Sync", "scrypt",
@@ -92,6 +93,25 @@ VALUE_KEEPING = {"Math", "Date", "parseInt", "parseFloat", "Error", "TypeError",
                  "ReferenceError", "EvalError", "URIError", "AggregateError", "Symbol"}
 VALUE_ASKING = {"isNaN", "isFinite", "Number.isNaN", "Number.isFinite", "Number.isInteger", "Array.isArray", "require"}
 FUNCTION_LITERALS = ("arrow_function", "function_expression", "function")
+# methods that only answer whether / where a value is in a collection or string
+MEMBERSHIP_TESTS = {"includes", "indexOf", "lastIndexOf", "has", "startsWith", "endsWith", "localeCompare"}
+# packages whose functions are modelled: what they give back holds the value they were given (or only answers about it)
+VALUE_PACKAGES = {"date-fns": "dates", "date-fns-tz": "dates", "big.js": "numbers", "decimal.js": "numbers",
+                  "bignumber.js": "numbers", "lodash": "lodash", "lodash-es": "lodash", "bcrypt": "hash",
+                  "bcryptjs": "hash", "argon2": "hash", "@node-rs/argon2": "hash", "@node-rs/bcrypt": "hash",
+                  "jsonwebtoken": "jwt", "zod": "schema", "joi": "schema", "yup": "schema", "valibot": "schema",
+                  "superstruct": "schema", "@sinclair/typebox": "schema"}
+# work handed to code that runs later: events to @OnEvent listeners, jobs to Bull @Process handlers
+EVENT_PACKAGES = {"@nestjs/event-emitter", "eventemitter2"}
+QUEUE_PACKAGES = {"bull", "bullmq", "@nestjs/bull", "@nestjs/bullmq"}
+# schema validators: parse / validate give back the value they checked
+SCHEMA_PASS = {"parse", "parseAsync", "safeParse", "safeParseAsync", "spa", "validate", "validateAsync", "validateSync",
+               "cast"}
+ONE_WAY_PACKAGE_CALLS = {"hash", "hashSync", "compare", "compareSync", "verify", "genSalt", "genSaltSync", "needsRehash"}
+LODASH_PASS = {"pick", "omit", "get", "merge", "cloneDeep", "clone", "assign", "defaults", "pickBy", "omitBy",
+               "uniq", "uniqBy", "compact", "flatten", "flattenDeep", "groupBy", "keyBy", "sortBy", "orderBy", "first",
+               "last", "head"}
+COMPARISONS = {"===", "!==", "==", "!=", "<", ">", "<=", ">=", "instanceof", "in"}
 # run the callback later with the extra arguments: setTimeout(fn, ms, a, b) calls fn(a, b)
 CALLBACK_RUNNERS = {"setTimeout", "setInterval", "setImmediate", "queueMicrotask", "process.nextTick"}
 
@@ -129,6 +149,22 @@ class Bag:
     owner: str | None = None
 
 
+@dataclass(frozen=True)
+class Marker:
+    """A framework object handed to followed code: "request" / "response", a Nest ExecutionContext or ArgumentsHost
+    ("host") and a Nest interceptor's CallHandler ("handler")."""
+    kind: str
+
+
+REQUEST, RESPONSE, HOST, HANDLER = Marker("request"), Marker("response"), Marker("host"), Marker("handler")
+# request members that hold the URL: it carries the path and query parameters
+URL_PROPS = {"url", "originalUrl", "path", "baseUrl"}
+# rxjs operators: those that hand each value on unchanged, those whose callback's result replaces it
+RX_KEEP = {"tap", "finalize", "filter", "take", "takeUntil", "delay", "timeout", "retry", "share", "shareReplay",
+           "first", "last", "skip", "distinctUntilChanged", "defaultIfEmpty", "throwIfEmpty", "observeOn"}
+RX_MAP = {"map", "switchMap", "mergeMap", "concatMap", "exhaustMap", "flatMap"}
+
+
 class _Review:
     def __init__(self, engine, framework: str):
         self.e = engine
@@ -143,6 +179,7 @@ class _Review:
         self.summaries: dict = {}              # (function, argument values) -> what a call of it did (enter)
         self.cut = False                       # a recursive call was cut short inside the call being read
         self.height = 0                        # deepest call depth reached inside the call being read
+        self.handled = frozenset()             # what the handler returned: a Nest interceptor's next.handle()
 
     # ---------- values ----------
     def tick(self):
@@ -154,6 +191,11 @@ class _Review:
     def member(self, values: frozenset, name: str, node, file) -> frozenset:
         out = set()
         for item in values:
+            if item == REQUEST:
+                out |= self.request_part(name, node, file)
+                continue
+            if isinstance(item, Marker):
+                continue
             if isinstance(item, Bag):
                 self.touched = True
                 prefix = (*item.prefix, name)
@@ -170,10 +212,28 @@ class _Review:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
 
+    def request_part(self, name: str, node, file) -> frozenset:
+        """request.body / .query / ... as a Bag, request.url as the personal path and query values it carries."""
+        api = self.api
+        if name in LOCATIONS:
+            return frozenset({Bag(LOCATIONS[name], file, line_of(node), fields=self.e.request_fields(api, LOCATIONS[name]),
+                                  owner=self.e.body_owner(api) if name == "body" else None)})
+        if name in URL_PROPS:
+            parts = frozenset({Bag(location, file, line_of(node), fields=self.e.request_fields(api, location))
+                               for location in ("path", "query")})
+            self.touched = True
+            return self.flatten(parts, node, file)
+        return frozenset()
+
     def flatten(self, values: frozenset, node, file) -> frozenset:
         """Every personal value an object carries, as plain values (a whole request body becomes its fields)."""
         out = set()
         for item in values:
+            if isinstance(item, Marker):
+                if item == REQUEST:        # the whole request: what its parts carry
+                    out |= self.flatten(frozenset().union(*(self.request_part(name, node, file)
+                                                            for name in ("body", "query", "params"))), node, file)
+                continue
             if isinstance(item, Bag):
                 if item.fields is None:
                     self.unresolved.add("request_fields_partial")
@@ -205,11 +265,18 @@ class _Review:
                 return frozenset({Bag(LOCATIONS[prop], frame.file.rel, line_of(node),
                                       fields=self.e.request_fields(frame.api, LOCATIONS[prop]),
                                       owner=self.e.body_owner(frame.api) if prop == "body" else None)})
+            if base is not None and text(base, src) in frame.requests and prop in URL_PROPS:
+                return self.request_part(prop, node, frame.file.rel)
             return self.member(self.value(base, frame), prop, node, frame.file.rel)
         if t == "subscript_expression":
             base = self.value(node.child_by_field_name("object"), frame)
             index = node.child_by_field_name("index")
             key = string_value(index, src) if index is not None else None
+            if key is None and index is not None and index.type != "number" and base:
+                keys = self.e.possible_keys(index, frame)       # obj[NAME.toLowerCase()], cookies[COOKIE[kind]]
+                if keys and len(keys) > 1:
+                    return frozenset().union(*(self.member(base, item, node, frame.file.rel) for item in keys))
+                key = keys[0] if keys else None
             if key is not None:
                 if node.child_by_field_name("object") is not None and \
                         text(node.child_by_field_name("object"), src) in frame.requests and key in LOCATIONS:
@@ -225,7 +292,24 @@ class _Review:
                 self.unresolved.add("dynamic_property_access")
                 self.touched = self.touched or any(isinstance(item, Bag) for item in base)
             return self.flatten(base, node, frame.file.rel)
-        if t in ("template_string", "binary_expression", "ternary_expression", "array", "unary_expression",
+        if t == "binary_expression":
+            operator = node.child_by_field_name("operator")
+            operator = operator.type if operator is not None else ""
+            left, right = self.value(node.child_by_field_name("left"), frame), self.value(node.child_by_field_name("right"), frame)
+            if operator in COMPARISONS:
+                return frozenset()                     # a boolean, not the value
+            if operator in ("&&", "||", "??"):
+                return left | right                    # one of the operands, as it is
+            return self.flatten(left, node, frame.file.rel) | self.flatten(right, node, frame.file.rel)
+        if t == "ternary_expression":
+            self.value(node.child_by_field_name("condition"), frame)
+            return self.value(node.child_by_field_name("consequence"), frame) | \
+                self.value(node.child_by_field_name("alternative"), frame)
+        if t == "unary_expression" and node.child_by_field_name("operator") is not None and \
+                node.child_by_field_name("operator").type in ("!", "typeof", "void", "delete"):
+            self.value(node.child_by_field_name("argument"), frame)
+            return frozenset()
+        if t in ("template_string", "array", "unary_expression",
                  "template_substitution", "augmented_assignment_expression"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
@@ -262,7 +346,12 @@ class _Review:
             return
         src = frame.file.src
         if target.type == "identifier":
-            frame.vars[text(target, src)] = values
+            name = text(target, src)
+            frame.vars[name] = values
+            if REQUEST in values:
+                frame.requests.add(name)
+            if RESPONSE in values:
+                frame.responses.add(name)
         elif target.type == "object_pattern":
             for prop in target.named_children:
                 if prop.type == "shorthand_property_identifier_pattern":
@@ -306,6 +395,14 @@ class _Review:
         receiver_node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
         method = text(fn.child_by_field_name("property"), src) if receiver_node is not None else callee
         receiver = self.value(receiver_node, frame) if receiver_node is not None else frozenset()
+        if method == "pipe" and receiver_node is not None and args:
+            piped = self.rx_pipe(args, receiver, frame)
+            if piped is not None:
+                return piped
+        if any(isinstance(item, Marker) for item in receiver):
+            handled = self.framework_call(method, args, receiver, node, frame)
+            if handled is not None:
+                return handled
         values = [self.value(arg, frame) for arg in args]
         carried = frozenset().union(*values) if values else frozenset()
         site = (frame.file.rel, line_of(node))
@@ -323,6 +420,12 @@ class _Review:
             self.thrown |= self.flatten(carried, node, frame.file.rel)   # next(err): on to the error handlers
             return frozenset()
         kind = frame.kinds.get(text(receiver_node, src)) if receiver_node is not None and receiver_node.type == "identifier" else None
+        field_kind = self.e.field_collection(receiver_node, frame) if kind is None else None
+        if field_kind is not None and method in COLLECTION_ADD[field_kind] | COLLECTION_READ[field_kind] | \
+                COLLECTION_TEST[field_kind] | {"splice", "delete", "clear", "forEach"}:
+            # an instance's own Map / Set / array: kept in memory, not a sink; what it held before this request is
+            # not this request's value
+            return frozenset()
         if kind is not None:
             local = text(receiver_node, src)
             if method in COLLECTION_ADD[kind] or kind == "array" and method == "splice":
@@ -371,6 +474,58 @@ class _Review:
         implementations = self.e.implementations(fn, frame)
         if implementations:                            # Nest providers behind an abstract class: every one is read
             return frozenset().union(*(self.enter(item, values, frame, node) for item in implementations))
+        if fn is not None and fn.type == "member_expression" and carried and method in ("emit", "emitAsync", "add", "addBulk"):
+            queued = self.handed_on(fn, method, args, values, frame, node)
+            if queued is not None:
+                return queued
+        if fn is not None and fn.type == "member_expression" and (carried or receiver):
+            dispatched = self.e.interface_methods(fn, frame)
+            if dispatched:                             # deps.mailer.send(mail): every class implementing Mailer
+                return frozenset().union(*(self.enter(item, values, frame, node) for item in dispatched))
+        if isinstance(target, ClassV) and target.node is not None and node.type == "new_expression":
+            # new Event({ userId }): its constructor in source is read; the instance holds what it was given
+            ctor = next((m for m in self.e.tracer.ev.class_body_members(target) if m.type == "method_definition"
+                         and self.e.tracer.ev.member_name(m, target.file.src) == "constructor"), None)
+            if ctor is not None:
+                self.enter(FuncV(ctor, target.file, {}, InstV(target, target.node, typed=True), "constructor", target),
+                           values, frame, node)
+            elif re.search(r"\bextends\b", text(target.node, target.file.src).split("{", 1)[0]) and carried:
+                self.unresolved.add("call_target_unresolved")      # the inherited constructor is not read
+            return carried
+        if method in MEMBERSHIP_TESTS and receiver_node is not None and not (receiver & carried):
+            return frozenset()                         # list.includes(email), set.has(id): a boolean or a position
+        if callee.startswith("super.") and self.quiet_super(frame):
+            return frozenset()                         # super.canActivate(context) of a package guard
+        library = self.e.library(fn, frame)
+        if (carried or receiver) and library is not None and library[1]:
+            known = VALUE_PACKAGES.get(library[0].split("/", 1)[0] if not library[0].startswith("@") else library[0])
+            name = library[1][-1]
+            if known == "hash" and name in ONE_WAY_PACKAGE_CALLS:
+                return frozenset()                     # bcrypt.hash(password) / compare: a hash or a boolean
+            if known == "jwt" and name in ("sign", "verify", "decode"):
+                return self.flatten(carried, node, frame.file.rel)   # a token anyone can decode / the payload back
+            if known == "lodash" and re.match(r"is[A-Z]", name):
+                return frozenset()
+            if known == "lodash" and name in ("set", "setWith") and args and args[0].type == "identifier":
+                local = text(args[0], src)            # set(obj, path, value): obj holds the value now
+                frame.vars[local] = frame.vars.get(local, frozenset()) | carried
+                return frame.vars[local]
+            if known == "dates":                       # date-fns: isAfter / isValid answer, parseISO / format keep
+                return frozenset() if re.match(r"is[A-Z]", name) else self.flatten(carried | receiver, node, frame.file.rel)
+            if known == "numbers":                     # new Big(price).mul(qty): the number it was given
+                return self.flatten(carried | receiver, node, frame.file.rel)
+            if known == "lodash" and name in LODASH_PASS:
+                return carried
+            if known == "schema" and name in SCHEMA_PASS:
+                return self.validated(name, carried, node, frame)
+        if (carried or receiver) and fn is not None and fn.type == "member_expression" and \
+                method in SCHEMA_PASS and self.e.schema_holder(fn.child_by_field_name("object"), frame):
+            return self.validated(method, carried, node, frame)       # SCHEMAS[kind].safeParse(body)
+        if carried or receiver:
+            live = self.e.live_sink(node, frame)
+            if live is not None:                       # a database / HTTP call code_flow did not reach from this API
+                self.record(self.flatten(carried | receiver, node, frame.file.rel), live, frame, node)
+                return frozenset()
         if implementations == [] and carried:
             self.unresolved.add("call_target_unresolved")
             return frozenset()
@@ -387,6 +542,8 @@ class _Review:
                 self.unresolved.add("call_target_unresolved")   # a callback hands a personal value to code not read
             return frozenset()
         root = re.sub(r"\s+", "", callee)
+        if library is not None and library[0] in QUIET_MIDDLEWARE and carried <= {REQUEST, RESPONSE}:
+            return frozenset()                         # helmet(options)(req, res, next): a package that keeps to itself
         if node.type == "new_expression" and self.collection_kind(node, frame):
             return carried                             # new Map([['email', email]]) / new Set(emails)
         if root in PURE or root.split(".", 1)[0] in ("JSON", "Object", "Array", "Promise"):
@@ -399,13 +556,120 @@ class _Review:
             return self.flatten(carried, node, frame.file.rel)
         if root in VALUE_ASKING:
             return frozenset()
-        library = self.e.library(fn, frame)
         if library is not None and library[0] == "@nestjs/common" and library[1][-1:] and library[1][-1].endswith("Exception"):
             return self.flatten(carried, node, frame.file.rel)  # new BadRequestException(email): its message is the value
         if root in VALUE_KEEPING or root.split(".", 1)[0] in VALUE_KEEPING:
             return self.flatten(carried, node, frame.file.rel)  # parseInt(phone), new Date(birthday), new Error(email)
         self.unresolved.add("call_target_unresolved")
         return frozenset()
+
+    def framework_call(self, method: str, args: list, receiver: frozenset, node, frame) -> frozenset | None:
+        """A method of a framework object (request, response, Nest context, CallHandler); None: not one of those."""
+        src = frame.file.src
+        out = set()
+        if HOST in receiver:
+            if method in ("switchToHttp", "switchToRpc", "switchToWs"):
+                out.add(HOST)
+            elif method == "getRequest":
+                out.add(REQUEST)
+            elif method == "getResponse":
+                out.add(RESPONSE)
+            elif method == "getArgs":            # an HTTP call's arguments: [request, response, next]
+                out |= {REQUEST, RESPONSE}
+            elif method == "getArgByIndex":
+                index = text(args[0], src) if args else ""
+                out |= {REQUEST} if index == "0" else {RESPONSE} if index == "1" else set() if index == "2" else {REQUEST, RESPONSE}
+            # getData / getContext / getClient of switchToRpc / switchToWs: on an HTTP call the response and next, no
+            # request value
+        if HANDLER in receiver and method == "handle":
+            out |= self.handled
+        if REQUEST in receiver and method in ("on", "once", "pipe", "read"):
+            self.unresolved.add("request_fields_partial")    # the raw body stream, not its parsed fields
+        if REQUEST in receiver and method in ("get", "header") and args:
+            name = string_value(args[0], src)
+            if name is None:
+                self.unresolved.add("dynamic_property_access")
+            elif self.e.types_of(name):
+                self.sourced = self.touched = True
+                out.add(Trace(name, self.e.types_of(name), frame.file.rel, line_of(node)))
+        if RESPONSE in receiver:
+            values = frozenset().union(*(self.value(arg, frame) for arg in args)) if args else frozenset()
+            if values:              # res.status(400).json(body), res.cookie('k', v), res.redirect(url): the reply
+                self.record(self.flatten(values, node, frame.file.rel), {"kind": "response"}, frame, node)
+            out.add(RESPONSE)
+        if not out and not any(item for item in receiver if not isinstance(item, Marker)):
+            return frozenset()      # another method of these objects (getHandler, req.is, res.headersSent ...)
+        return frozenset(out) if out else None
+
+    def rx_pipe(self, args: list, receiver: frozenset, frame) -> frozenset | None:
+        """observable.pipe(map(fn), tap(fn), catchError(fn)): rxjs operators run their callback on each value."""
+        current = receiver
+        for arg in args:
+            fn = arg.child_by_field_name("function") if arg.type == "call_expression" else None
+            library = self.e.library(fn, frame) if fn is not None else None
+            if library is None or not library[0].startswith("rxjs") or not library[1]:
+                return None
+            name = library[1][-1]
+            inner = [child for child in arg.child_by_field_name("arguments").named_children if child.type != "comment"]
+            given = inner[0] if inner else None
+            if given is None or given.type not in FUNCTION_LITERALS:
+                if inner and any(self.value(child, frame) for child in inner) or name not in RX_KEEP:
+                    self.unresolved.add("call_target_unresolved")
+                continue
+            if name == "catchError":
+                current = current | self.callback(given, self.thrown, frame)
+            elif name in RX_MAP:
+                current = self.callback(given, current, frame)
+            else:
+                self.callback(given, current, frame)
+                if name not in RX_KEEP:
+                    self.unresolved.add("call_target_unresolved")
+        return current
+
+    def validated(self, method: str, values: frozenset, node, frame) -> frozenset:
+        """schema.parse(v) gives v back; safeParse(v) gives { success, data: v } (validate: { value: v, error })."""
+        if method in ("safeParse", "safeParseAsync", "spa"):
+            return frozenset(_prefixed(item, "data") for item in self.flatten(values, node, frame.file.rel))
+        if method in ("validate",) and self.e.library_name(node, frame) == "joi":
+            return frozenset(_prefixed(item, "value") for item in self.flatten(values, node, frame.file.rel))
+        return values
+
+    def handed_on(self, fn, method: str, args: list, values: list, frame, node) -> frozenset | None:
+        """eventEmitter.emit(name, payload) -> the @OnEvent(name) listeners; queue.add(name, data) -> the @Process(name)
+        handlers of the @Processor classes (job.data is the data). Read like a call: work done later for this
+        request is still its flow. None when the receiver is neither."""
+        library = self.e.library(fn, frame) or self.e.field_library(fn, frame)
+        if library is None:
+            try:
+                library = self.e.tracer.types.library_of(frame.file, fn)
+            except Exception:
+                library = None
+        package = library[0] if library else None
+        if package in EVENT_PACKAGES and method in ("emit", "emitAsync"):
+            kind = "event"
+        elif package in QUEUE_PACKAGES and method in ("add", "addBulk"):
+            kind = "job"
+        else:
+            return None
+        name = self.e.literal(args[0], frame) if args and (kind == "event" or len(args) > 1) else None
+        payload = frozenset().union(*(values[1:] if kind == "event" or len(values) > 1 else values)) if values else frozenset()
+        handlers = self.e.async_handlers(kind, name)
+        if not handlers:
+            if kind == "job":
+                self.unresolved.add("call_target_unresolved")   # the consumer of this queue is not in source
+            return frozenset()
+        given = [payload] if kind == "event" else \
+            [frozenset(_prefixed(item, "data") for item in self.flatten(payload, node, frame.file.rel))]
+        for handler in handlers:
+            self.enter(handler, given, frame, node)
+        return frozenset()
+
+    def quiet_super(self, frame) -> bool:
+        cls = getattr(frame.function, "cls", None)
+        if cls is None or getattr(cls, "node", None) is None:
+            return False
+        heritage = re.search(r"\bextends\s+([\w$.]+)", text(cls.node, cls.file.src).split("{", 1)[0])
+        return heritage is not None and any(heritage.group(1).rsplit(".", 1)[-1] in names for names in NEST_QUIET.values())
 
     def collection_kind(self, node, frame) -> str | None:
         """new Map() / new Set() / [] / Array.from(..): a built-in collection whose methods are modelled."""
@@ -525,7 +789,53 @@ class _Review:
         if fn.type != "member_expression" or text(fn.child_by_field_name("property"), frame.file.src) not in LOG_METHODS:
             return False
         root = self.e.library(fn, frame)
-        return root is not None and (root[0] in LOG_LIBRARIES or (root[0] == "@nestjs/common" and root[1][:1] == ("Logger",)))
+        if root is not None and (root[0] in LOG_LIBRARIES or root[0] == "fastify" and "log" in root[1] or
+                                 root[0] == "@nestjs/common" and root[1][:1] in (("Logger",), ("ConsoleLogger",))):
+            return True
+        return self.typed_log(fn, frame) or self.inherited_log(fn, frame)
+
+    def typed_log(self, fn, frame) -> bool:
+        """log.info(x) where log is declared with a logger type of a package (FastifyBaseLogger, pino's Logger,
+        request.log / app.log of a FastifyRequest / FastifyInstance), its value not being followed."""
+        types = getattr(self.e.tracer, "types", None)
+        if types is None:
+            return False
+        try:
+            typed = types.library_of(frame.file, fn)
+        except Exception:
+            typed = None
+        if typed is None:
+            typed = self.e.field_library(fn, frame)
+        if typed is None:
+            return False
+        package, names = typed
+        if package in LOG_LIBRARIES:
+            return True
+        return package == "fastify" and (len(names) == 1 or len(names) >= 2 and names[-2] == "log")
+
+    def inherited_log(self, fn, frame) -> bool:
+        """this.logger.debug(x) where logger is an instance of a source class extending a logger of a package and the
+        method is the package's (not written in the class)."""
+        method = text(fn.child_by_field_name("property"), frame.file.src)
+        value = self.e.resolve(fn.child_by_field_name("object"), frame)
+        ev = self.e.tracer.ev
+        cls = value.cls if isinstance(value, InstV) else None
+        for _ in range(6):
+            if not isinstance(cls, ClassV) or cls.node is None:
+                return False
+            if any(m.type == "method_definition" and ev.member_name(m, cls.file.src) == method
+                   for m in ev.class_body_members(cls)):
+                return False
+            try:
+                parent = ev.superclass(cls)
+            except Exception:
+                return False
+            root = self.e.tracer.library_root(parent) if parent is not None else None
+            if root is not None:
+                names = tuple(name for name in root[1] if name not in ("()", "#"))
+                return root[0] in LOG_LIBRARIES or root[0] == "@nestjs/common" and names[:1] in (("Logger",), ("ConsoleLogger",))
+            cls = ev.deref(parent) if parent is not None else None
+        return False
 
     def is_response(self, fn, frame) -> bool:
         if fn is None or fn.type != "member_expression" or not frame.responses:
@@ -671,10 +981,181 @@ def request_path(adapter, op: dict) -> tuple[list, set]:
             reasons.add("middleware_not_traced")
     for func in adapter.hook_funcs.get(op.get("id"), ()):
         functions.append((func, 0, 1, None))
+    for key, node, file in getattr(adapter, "nest_components", {}).get(op.get("id"), ()):
+        found = nest_component(adapter, key, node, file)
+        if isinstance(found, FuncV):
+            functions.append((found, NEST_ROLES[key][1], None, None))
+        elif found is None:
+            reasons.add(NEST_NOT_TRACED[key])
     wrapper = adapter.wrapper_funcs.get(op.get("id"))          # route('x', h): the wrapper's own code runs too
     if isinstance(wrapper, FuncV) and wrapper.node is not None:
         functions.append((wrapper, 0, 1, None))
     return functions, reasons
+
+
+# Nest components: the method the framework calls and how privacy.run reads it
+NEST_ROLES = {"UseGuards": ("canActivate", "guard"), "UseInterceptors": ("intercept", "interceptor"),
+              "UsePipes": ("transform", "pipe"), "UseFilters": ("catch", "filter"), "middleware": ("use", None)}
+
+
+def nest_component(adapter, key: str, node, file):
+    """The method of a Nest guard / interceptor / pipe / filter / middleware class in source (a FuncV), "quiet" for one
+    the framework or a known package provides (ValidationPipe, AuthGuard ...), None when it is not known."""
+    ev = adapter.ev
+    target = node.child_by_field_name("constructor") if node.type == "new_expression" else node
+    try:
+        value = ev.deref(ev.ev(target, ev.top_ctx(file)))
+    except Exception:
+        return None
+    method, quiet = NEST_ROLES[key][0], NEST_QUIET.get(key, set())
+    if key == "middleware" and isinstance(value, FuncV) and value.node is not None and value.node.type in FUNCTION_TYPES:
+        return value                                   # functional middleware: (req, res, next)
+    for _ in range(8):
+        if not isinstance(value, ClassV) or value.node is None:
+            return None
+        for member in ev.class_body_members(value):
+            if member.type == "method_definition" and ev.member_name(member, value.file.src) == method \
+                    and not ev.is_static(member):
+                return FuncV(member, value.file, {}, InstV(value, value.node, typed=True), method, value)
+        heritage = re.search(r"\bextends\s+([\w$.]+)", text(value.node, value.file.src).split("{", 1)[0])
+        if heritage is None:
+            return None
+        if heritage.group(1).rsplit(".", 1)[-1] in quiet:
+            return "quiet"                            # extends a package class whose method is fixed
+        try:
+            value = ev.deref(ev.superclass(value))
+        except Exception:
+            return None
+    return None
+
+
+def ev_string(adapter, node, file) -> str | None:
+    """A string the evaluator knows for this expression (a literal, a constant), else None."""
+    if node.type == "string":
+        return string_value(node, file.src)
+    try:
+        value = adapter.ev.deref(adapter.ev.ev(node, adapter.ev.top_ctx(file)))
+    except Exception:
+        return None
+    return value.value if isinstance(value, Const) and isinstance(value.value, str) else None
+
+
+def _catches_all(func: FuncV) -> bool:
+    from sade_code_worker.scan.node.engine.node_schema import decorator_parts, decorators_of
+    cls = getattr(func, "cls", None)
+    if cls is None or cls.node is None:
+        return False
+    return any(decorator_parts(d, cls.file.src) == ("Catch", []) for d in decorators_of(cls.node))
+
+
+def _walk(node, types: set):
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type in types:
+            yield current
+        stack.extend(current.named_children)
+
+
+def nest_paths(adapter) -> dict:
+    """{service: (functions, reasons)} for Nest code that runs on every request of a service, declared outside the
+    routes ({(service, mount path): ...} for app.use('/path', fn): the routes under it)
+    routes: APP_GUARD / APP_INTERCEPTOR / APP_PIPE / APP_FILTER providers, app.useGlobalX(...), middleware applied to
+    every route (consumer.apply(X).forRoutes('*')) and app.use(...) in a bootstrap file. Classes and functions in source
+    are read (privacy.run), packages known to keep request values to themselves are passed over, the rest are reasons."""
+    out: dict = {}
+    globals_ = {"Interceptors": "UseInterceptors", "Guards": "UseGuards", "Pipes": "UsePipes", "Filters": "UseFilters"}
+    provided = {"INTERCEPTOR": "UseInterceptors", "GUARD": "UseGuards", "PIPE": "UsePipes", "FILTER": "UseFilters"}
+    for rel, f in adapter.ix.files.items():
+        src = f.src
+        if not re.search(rb"useGlobal|APP_(?:INTERCEPTOR|GUARD|PIPE|FILTER)|forRoutes|NestFactory|NestMiddleware", src):
+            continue
+        functions, reasons = out.setdefault(adapter.service_of(rel), ([], set()))
+        source = src.decode("utf-8", "replace")
+
+        def add(key, node):
+            found = nest_component(adapter, key, node, f)
+            if isinstance(found, FuncV):
+                role = NEST_ROLES[key][1]
+                functions.append((found, role, None, None) if role else (found, 0, 1, None))
+            elif found is None:
+                reasons.add(NEST_NOT_TRACED.get(key, "middleware_not_traced"))
+        applied = False
+        for call in _walk(f.root, {"call_expression"}):
+            fn = call.child_by_field_name("function")
+            if fn is None or fn.type != "member_expression":
+                continue
+            prop = text(fn.child_by_field_name("property"), src)
+            args = [a for a in (call.child_by_field_name("arguments").named_children
+                                if call.child_by_field_name("arguments") is not None else []) if a.type != "comment"]
+            kind = re.fullmatch(r"useGlobal(Interceptors|Guards|Pipes|Filters)", prop or "")
+            if kind:
+                key = globals_[kind.group(1)]
+                for arg in args:
+                    name = re.match(r"\s*(?:new\s+)?([\w$]*)", text(arg, src)).group(1)
+                    if name not in NEST_QUIET[key]:
+                        add(key, arg)
+            elif prop == "forRoutes":
+                applied = True
+                chain = fn.child_by_field_name("object")
+                while chain is not None and chain.type == "call_expression" and text(
+                        chain.child_by_field_name("function").child_by_field_name("property"), src) == "exclude":
+                    chain = chain.child_by_field_name("function").child_by_field_name("object")
+                applies = chain if chain is not None and chain.type == "call_expression" and text(
+                    (chain.child_by_field_name("function").child_by_field_name("property")
+                     if chain.child_by_field_name("function").type == "member_expression" else None), src) == "apply" else None
+                everywhere = args and all((string_value(a, src) or "").strip("/") in ("*", "*wildcard", "(.*)", "{*splat}", "*path")
+                                          for a in args)
+                if applies is None or not everywhere:
+                    reasons.add("middleware_not_traced")   # some routes only: which ones is not modelled
+                    continue
+                for arg in applies.child_by_field_name("arguments").named_children:
+                    if arg.type != "comment":
+                        add("middleware", arg)
+            elif prop == "use" and "NestFactory" in source and args:
+                imported = _imported_modules(source)
+                first = args[0]
+                if len(args) > 1:                          # app.use('/path', fn): the routes under that path only
+                    mount = ev_string(adapter, first, f)
+                    if mount is None:
+                        reasons.add("middleware_not_traced")
+                        continue
+                    scoped = out.setdefault((adapter.service_of(rel), mount.rstrip("/")), ([], set()))
+                    for arg in args[1:]:
+                        found = arg if arg.type in FUNCTION_LITERALS else None
+                        found = FuncV(found, f, {}, None, "", None) if found is not None else \
+                            nest_component(adapter, "middleware", arg, f)
+                        if isinstance(found, FuncV):
+                            scoped[0].append((found, 0, 1, None))
+                        elif found is None:
+                            scoped[1].add("middleware_not_traced")
+                    continue
+                named = first.child_by_field_name("function") if first.type == "call_expression" else first
+                module = imported.get(text(named, src).split(".")[0]) if named is not None else None
+                if module in REQUEST_LOGGERS:
+                    reasons.add("request_logger_not_traced")
+                elif module in QUIET_MIDDLEWARE:
+                    continue
+                elif first.type in FUNCTION_LITERALS:
+                    functions.append((FuncV(first, f, {}, None, "", None), 0, 1, None))
+                else:
+                    add("middleware", first)
+        for pair in _walk(f.root, {"object"}):
+            body = text(pair, src)
+            kind = re.search(r"\bprovide\s*:\s*APP_(INTERCEPTOR|GUARD|PIPE|FILTER)\b", body)
+            if kind is None or body.count("provide") != 1:
+                continue
+            key = provided[kind.group(1)]
+            used = next((p.child_by_field_name("value") for p in pair.named_children if p.type == "pair" and
+                         text(p.child_by_field_name("key"), src) in ("useClass", "useValue", "useExisting")), None)
+            if used is None:
+                reasons.add(NEST_NOT_TRACED[key])          # useFactory: what it builds is not read
+            elif re.match(r"\s*(?:new\s+)?([\w$]*)", text(used, src)).group(1) not in NEST_QUIET[key]:
+                add(key, used)
+        if not applied and re.search(rb"\bimplements\s+[\w\s,]*\bNestMiddleware\b", src) and not any(
+                b"forRoutes" in other.src for other in adapter.ix.files.values()):
+            reasons.add("middleware_not_traced")         # a Nest middleware applied some way not read
+    return {key: value for key, value in out.items() if value[0] or value[1]}
 
 
 def _async(function) -> bool:
@@ -759,8 +1240,7 @@ def _hook_reads(src: str, start: int, hook: str) -> str:
 
 def service_paths(files: dict, service_of) -> dict:
     """{(service, framework): reasons} for code that runs on every request of a service and is declared outside the
-    routes: Fastify addHook and the built-in request logger, NestJS global interceptors / filters / middleware and
-    packages app.use() mounts in a Nest bootstrap file. A Fastify hook added inside an encapsulated plugin is keyed
+    routes: Fastify addHook and the built-in request logger (NestJS: nest_paths). A Fastify hook added inside an encapsulated plugin is keyed
     (service, "fastify", file): it runs for the routes registered through that file."""
     out: dict = {}
     for rel, raw in files.items():
@@ -785,53 +1265,11 @@ def service_paths(files: dict, service_of) -> dict:
                     r"\bdisableRequestLogging\s*:\s*true\b", options.group(1)):
                 line = src.count("\n", 0, options.start()) + 1
                 out.setdefault((service_of(rel), "fastify", "instance", rel, line), set()).add("request_logger_not_traced")
-        for kind, key in (("Interceptors", "UseInterceptors"), ("Guards", "UseGuards"), ("Pipes", "UsePipes"),
-                          ("Filters", "UseFilters")):
-            for at in re.finditer(r"useGlobal" + kind + r"\s*\(", src):
-                if any(name not in NEST_QUIET[key] for name in _call_argument_names(src, at.end())):
-                    found.add(("nestjs", NEST_NOT_TRACED[key]))
-        for at in re.finditer(r"\bprovide\s*:\s*APP_(INTERCEPTOR|GUARD|PIPE|FILTER)\b", src):
-            key = {"INTERCEPTOR": "UseInterceptors", "GUARD": "UseGuards", "PIPE": "UsePipes", "FILTER": "UseFilters"}[at.group(1)]
-            used = re.match(r"[^{}]*?\buse(?:Class|Value|Existing)\s*:\s*(?:new\s+)?([\w$]+)", src[at.end():])
-            if used is None or used.group(1) not in NEST_QUIET[key]:     # useFactory, or a class of the app
-                found.add(("nestjs", NEST_NOT_TRACED[key]))
-        if re.search(r"\bimplements\s+[\w\s,]*\bNestMiddleware\b|\.apply\s*\([^;]*?\)\s*\.(?:forRoutes|exclude)\s*\(", src, re.S):
-            found.add(("nestjs", "middleware_not_traced"))
-        if "NestFactory" in src:
-            imported = _imported_modules(src)
-            for call in re.findall(r"\bapp\.use\s*\(\s*([\w$]+)", src):
-                module = imported.get(call)
-                if module in REQUEST_LOGGERS:
-                    found.add(("nestjs", "request_logger_not_traced"))
-                elif module not in QUIET_MIDDLEWARE:
-                    found.add(("nestjs", "middleware_not_traced"))
         if found:
             service = service_of(rel)
             for framework, reason in found:
                 out.setdefault((service, framework), set()).add(reason)
     return out
-
-
-def _call_argument_names(src: str, start: int) -> list[str]:
-    """First identifier of each top-level argument of the call whose `(` ends at `start` (new X(...) -> X)."""
-    names, depth, current, i = [], 0, "", start
-    while i < len(src) and len(current) < 2000:
-        char = src[i]
-        if char in "([{":
-            depth += 1
-        elif char in ")]}":
-            if depth == 0:
-                break
-            depth -= 1
-        if char == "," and depth == 0:
-            names.append(current)
-            current = ""
-        else:
-            current += char
-        i += 1
-    names.append(current)
-    found = [re.match(r"\s*(?:new\s+)?([\w$]*)", item).group(1) for item in names if item.strip()]
-    return found
 
 
 def _imported_modules(src: str) -> dict:
@@ -847,7 +1285,7 @@ def _imported_modules(src: str) -> dict:
 
 
 def _prefixed(item, name: str):
-    if isinstance(item, Bag):
+    if not isinstance(item, Trace):
         return item
     return replace(item, path=(name, *item.path))
 
@@ -877,6 +1315,9 @@ class NodePrivacy:
         self.rules = {key: frozenset(value) for key, value in self.ruleset.names.items()}
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.flows: list[dict] = []
+        self._live: dict = {}
+        self._dispatch: dict = {}
+        self._handlers: list | None = None
 
     def _async_throws_reach(self, rel: str) -> bool:
         owner = max((d for d in self.async_throws if d == "." or rel.startswith(d + "/")), key=len, default=None)
@@ -896,6 +1337,229 @@ class NodePrivacy:
             return self.tracer.ev.deref(self.tracer._value(fn, frame.ctx))
         except Exception:
             return None
+
+    def interface_methods(self, fn, frame) -> list:
+        """x.method() where x is declared with a TypeScript interface or class of the source: the methods of that name
+        in that class, every class implementing or extending it and object literals returned as it. [] when not known."""
+        types = getattr(self.tracer, "types", None)
+        if types is None:
+            return []
+        method = text(fn.child_by_field_name("property"), frame.file.src)
+        root, names = types.root_chain(fn.child_by_field_name("object"), frame.file.src)
+        if root is None or "()" in names or root.type == "this" and not names:
+            return []
+        try:
+            if root.type == "this":                  # this.repo.find(): the class field's (or parameter property's) type
+                found = self.field_declaration(names[0], frame)
+                from sade_code_worker.scan.node.ts_types import _unwrap
+                type_node, type_file = (_unwrap(found[1]), frame.function.cls.file) if found and found[1] is not None \
+                    else (None, None)
+                names = names[1:]
+            else:
+                type_node, type_file = types.annotation(frame.file, root, text(root, frame.file.src))
+            for name in names:
+                if type_node is None:
+                    return []
+                type_node, type_file = types.member_type(type_node, type_file, name)
+            declaration, decl_file = types.declaration(type_node, type_file) if type_node is not None else (None, None)
+        except Exception:
+            return []
+        if declaration is None or declaration.type not in ("interface_declaration", "abstract_class_declaration",
+                                                            "class_declaration"):
+            return []
+        name = text(declaration.child_by_field_name("name"), decl_file.src)
+        key = (name, method)
+        if key not in self._dispatch:
+            self._dispatch[key] = self._implementations_of(name, method)
+        return self._dispatch[key]
+
+    def _implementations_of(self, name: str, method: str) -> list:
+        found = []
+        pattern = re.compile(r"\b(?:implements|extends)\s+[^{]*?\b" + re.escape(name) + r"\b|\bclass\s+" + re.escape(name) + r"\b")
+        returns = re.compile(r"\)\s*:\s*(?:Promise\s*<\s*)?" + re.escape(name) + r"\b")
+        needle = name.encode()
+        for f in self.tracer.ev.ix.files.values():
+            if needle not in f.src:
+                continue
+            for cls in _walk(f.root, {"class_declaration", "class"}):
+                head = text(cls, f.src).split("{", 1)[0]
+                if not pattern.search(head):
+                    continue
+                body = cls.child_by_field_name("body")
+                for member in body.named_children if body is not None else []:
+                    if member.type == "method_definition" and text(member.child_by_field_name("name"), f.src) == method:
+                        owner = ClassV(cls, f, {}, text(cls.child_by_field_name("name"), f.src) if cls.child_by_field_name("name") else "")
+                        found.append(FuncV(member, f, {}, InstV(owner, cls, typed=True), method, owner))
+            for function in _walk(f.root, set(FUNCTION_TYPES)):
+                body = function.child_by_field_name("body")
+                if body is None or not returns.search(text(function, f.src).split("{", 1)[0]):
+                    continue
+                for ret in _walk(body, {"return_statement"}):
+                    for obj in (child for child in ret.named_children if child.type == "object"):
+                        for member in obj.named_children:
+                            if member.type == "method_definition" and text(member.child_by_field_name("name"), f.src) == method:
+                                found.append(FuncV(member, f, {}, None, method, None))
+                            elif member.type == "pair" and text(member.child_by_field_name("key"), f.src) == method and \
+                                    member.child_by_field_name("value").type in FUNCTION_LITERALS:
+                                found.append(FuncV(member.child_by_field_name("value"), f, {}, None, method, None))
+        return found
+
+    def field_declaration(self, name: str, frame):
+        """The declaration of `this.name` in the class of the function being read: a class field or a constructor
+        parameter property; (node, type node, value node) or None."""
+        cls = getattr(frame.function, "cls", None)
+        if cls is None or getattr(cls, "node", None) is None:
+            return None
+        body = cls.node.child_by_field_name("body")
+        for member in body.named_children if body is not None else []:
+            if member.type == "public_field_definition" and text(member.child_by_field_name("name"), cls.file.src) == name:
+                return member, member.child_by_field_name("type"), member.child_by_field_name("value")
+            if member.type == "method_definition" and text(member.child_by_field_name("name"), cls.file.src) == "constructor":
+                for _, pattern, type_node, _, _ in param_patterns(member):
+                    if pattern is not None and text(pattern, cls.file.src) == name:
+                        return member, type_node, None
+        return None
+
+    def field_library(self, fn, frame):
+        """(package, names) for this.field.x() typed with a package type (public log?: FastifyBaseLogger)."""
+        types = getattr(self.tracer, "types", None)
+        root, names = types.root_chain(fn, frame.file.src) if types is not None else (None, [])
+        if root is None or root.type != "this" or not names:
+            return None
+        found = self.field_declaration(names[0], frame)
+        if found is None or found[1] is None:
+            return None
+        from sade_code_worker.scan.node.ts_types import _unwrap
+        package = types.package_of(_unwrap(found[1]), frame.function.cls.file)
+        return (package, names[1:]) if package else None
+
+    def field_collection(self, receiver_node, frame) -> str | None:
+        """this.store where the class field is a built-in collection (new Map() / new Set() / [])."""
+        if receiver_node is None or receiver_node.type != "member_expression" or \
+                text(receiver_node.child_by_field_name("object"), frame.file.src) != "this":
+            return None
+        found = self.field_declaration(text(receiver_node.child_by_field_name("property"), frame.file.src), frame)
+        value = found[2] if found else None
+        if value is None:
+            return None
+        if value.type == "array":
+            return "array"
+        if value.type == "new_expression":
+            name = text(value.child_by_field_name("constructor"), frame.function.cls.file.src)
+            return COLLECTION_TYPES.get(name)
+        return None
+
+    def library_name(self, node, frame) -> str | None:
+        fn = node.child_by_field_name("function") if node is not None else None
+        root = self.library(fn, frame) if fn is not None else None
+        return root[0] if root else None
+
+    def schema_holder(self, node, frame) -> bool:
+        """SCHEMAS[key]: an object whose every member is a schema of a validation package."""
+        if node is None or node.type != "subscript_expression":
+            return False
+        holder = self.resolve(node.child_by_field_name("object"), frame)
+        if not isinstance(holder, ObjV) or not holder.props or holder.spreads:
+            return False
+        ev = self.tracer.ev
+        try:
+            roots = [self.tracer.library_root(ev.obj_get(holder, name)) for name in holder.props]
+        except Exception:
+            return False
+        return all(root is not None and VALUE_PACKAGES.get(root[0]) == "schema" for root in roots)
+
+    def literal(self, node, frame) -> str | None:
+        found = self.possible_keys(node, frame) if node.type != "string" else [string_value(node, frame.file.src)]
+        return found[0] if found and len(found) == 1 else None
+
+    def async_handlers(self, kind: str, name: str | None) -> list:
+        """@OnEvent listeners ("event") or Bull @Process handlers ("job") in source whose name matches (a handler of
+        no name or a name not known always matches; so does every handler when `name` is not known)."""
+        if self._handlers is None:
+            self._handlers = []
+            ev = self.tracer.ev
+            for f in ev.ix.files.values():
+                if b"@OnEvent" not in f.src and b"@Process" not in f.src:
+                    continue
+                from sade_code_worker.scan.node.engine.node_schema import decorator_parts, decorators_of
+                for cls in _walk(f.root, {"class_declaration"}):
+                    owner = ClassV(cls, f, {}, text(cls.child_by_field_name("name"), f.src))
+                    processor = any(decorator_parts(d, f.src)[0] == "Processor" for d in decorators_of(cls))
+                    body = cls.child_by_field_name("body")
+                    for member in body.named_children if body is not None else []:
+                        if member.type != "method_definition":
+                            continue
+                        found = None
+                        for decorator in decorators_of(member):
+                            dname, dargs = decorator_parts(decorator, f.src)
+                            if dname == "OnEvent":
+                                found = ("event", ev_string(self.tracer, dargs[0], f) if dargs else None)
+                            elif dname == "Process" and processor:
+                                arg = dargs[0] if dargs else None
+                                if arg is not None and arg.type == "object":
+                                    arg = next((p.child_by_field_name("value") for p in arg.named_children if p.type == "pair"
+                                                and text(p.child_by_field_name("key"), f.src) == "name"), None)
+                                found = ("job", ev_string(self.tracer, arg, f) if arg is not None else None)
+                        if found is None and processor and text(member.child_by_field_name("name"), f.src) == "process":
+                            found = ("job", None)                     # a bullmq WorkerHost
+                        if found is not None:
+                            method = text(member.child_by_field_name("name"), f.src)
+                            self._handlers.append((*found, FuncV(member, f, {}, InstV(owner, cls, typed=True), method, owner)))
+        return [func for kind_, label, func in self._handlers
+                if kind_ == kind and (name is None or label is None or label == name)]
+
+    def possible_keys(self, index, frame) -> list | None:
+        """The strings a computed key can be: a constant, or a member of an object of string constants
+        (COOKIE[kind] with COOKIE = { user: 'sid', admin: 'adm' }); None when not known."""
+        if index.type == "identifier":           # for (const type of ['body', 'query']) obj[type]
+            name, loop = text(index, frame.file.src), index.parent
+            while loop is not None and loop.type not in FUNCTION_TYPES:
+                if loop.type == "for_in_statement" and text(loop.child_by_field_name("left"), frame.file.src) == name:
+                    right = loop.child_by_field_name("right")
+                    items = [string_value(item, frame.file.src) for item in right.named_children] \
+                        if right is not None and right.type == "array" and " of " in text(loop, frame.file.src).split(")")[0] else []
+                    return items if items and all(item is not None for item in items) else None
+                loop = loop.parent
+        value = self.resolve(index, frame)
+        if isinstance(value, Const) and isinstance(value.value, str):
+            return [value.value]
+        if index.type == "subscript_expression" and frame.ctx is not None:
+            holder = self.resolve(index.child_by_field_name("object"), frame)
+            if isinstance(holder, ObjV) and holder.complete and not holder.spreads and holder.props:
+                ev = self.tracer.ev
+                try:
+                    found = [ev.deref(ev.obj_get(holder, name)) for name in holder.props]
+                except Exception:
+                    return None
+                if all(isinstance(item, Const) and isinstance(item.value, str) for item in found):
+                    return sorted({item.value for item in found})
+        return None
+
+    def live_sink(self, node, frame) -> dict | None:
+        """The database or HTTP sink of a call chain (its outermost call) the flow tracer recognises, for a call
+        code_flow did not reach from any API (code on a Nest guard or interceptor); cached by site."""
+        top = node
+        while top.parent is not None and top.parent.type == "member_expression" and top.parent.parent is not None \
+                and top.parent.parent.type == "call_expression":
+            top = top.parent.parent
+        key = (frame.file.rel, top.start_byte)
+        if key in self._live:
+            return self._live[key]
+        found = None
+        fn = top.child_by_field_name("function")
+        if fn is not None and frame.ctx is not None and hasattr(self.tracer, "sink"):
+            try:
+                sink = self.tracer.sink(top, self.tracer._value(fn, frame.ctx), frame.ctx)
+            except Exception:
+                sink = None
+            if sink is not None and sink.kind == "db":
+                found = {"kind": "database", "operation": sink.operation, "repository": sink.receiver or sink.library,
+                         "table": sink.table}
+            elif sink is not None and sink.kind == "http":
+                found = {"kind": "http", "method": sink.method, "library": sink.library}
+            found = {k: v for k, v in found.items() if v is not None} if found else None
+        self._live[key] = found
+        return found
 
     def implementations(self, fn, frame):
         """Provider classes answering this.repository.find() (flows Providers); None when it is not such a call."""
@@ -976,6 +1640,7 @@ class NodePrivacy:
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         framework = api["code"].get("framework")
         review = _Review(self, framework)
+        review.api = api
         frame = _Frame(handler.file, {}, set(), set(), api, 0, (), handler, self.tracer._ctx(handler))
         self._seed(handler, frame, api, framework)
         has_sources = any(self.request_fields(api, location) for location in ("body", "query", "path", "header", "cookie"))
@@ -990,8 +1655,14 @@ class NodePrivacy:
             if framework in ("nestjs", "fastify") and returned:      # the handler's return value is the response
                 review.record(review.flatten(returned, body, handler.file.rel), {"kind": "response"}, frame, body)
             handled = False
+            review.handled = returned
+            seeds = frozenset().union(*(value for value in frame.vars.values()
+                                        if any(isinstance(item, (Bag, Trace)) for item in value)))
             for func, request, response, error in path[0]:          # middleware, error handlers, route hooks
                 around = _Frame(func.file, {}, set(), set(), api, 0, (), func, self.tracer._ctx(func))
+                if isinstance(request, str):            # a Nest guard / interceptor / pipe / exception filter
+                    handled |= self._run_nest(review, func, request, around, seeds, returned)
+                    continue
                 self._seed_positional(func, around, api, request, response)
                 if error is not None:                   # an error handler: err is what the route threw
                     handled = True
@@ -1024,6 +1695,25 @@ class NodePrivacy:
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         return {"status": "partial" if review.unresolved else "complete",
                 "findings": findings, "unresolved": sorted(review.unresolved)}
+
+    def _run_nest(self, review, func: FuncV, role: str, frame, seeds: frozenset, returned: frozenset) -> bool:
+        """Read a Nest component's method like the handler: canActivate(context), intercept(context, next),
+        transform(value), catch(exception, host), use(req, res, next). True when it is an exception filter that
+        catches every exception (@Catch())."""
+        patterns = [pattern for _, pattern, *_ in param_patterns(func.node)]
+        given = {"guard": [frozenset({HOST})], "interceptor": [frozenset({HOST}), frozenset({HANDLER})],
+                 "pipe": [seeds], "filter": [review.thrown, frozenset({HOST})]}[role]
+        for pattern, value in zip(patterns, given):
+            if pattern is not None:
+                review.assign(pattern, value, frame)
+        body = func.node.child_by_field_name("body")
+        result = review.body(body, frame) if body is not None and body.type == "statement_block" else review.value(body, frame)
+        if role == "interceptor":                # what it gives back is the response: values the handler did not
+            known = {(item.field, item.file, item.line) for item in returned if isinstance(item, Trace)}
+            fresh = frozenset(item for item in review.flatten(result, body, func.file.rel)
+                              if isinstance(item, Trace) and (item.field, item.file, item.line) not in known)
+            review.record(fresh, {"kind": "response"}, frame, body)
+        return role == "filter" and _catches_all(func)
 
     def _seed(self, handler: FuncV, frame, api: dict, framework: str) -> bool:
         src = handler.file.src
@@ -1064,6 +1754,7 @@ class NodePrivacy:
         if len(patterns) > request and patterns[request] is not None:
             if patterns[request].type == "identifier":
                 frame.requests.add(text(patterns[request], src))
+                frame.vars[text(patterns[request], src)] = frozenset({REQUEST})
             else:
                 for prop in patterns[request].named_children:
                     name = text(prop, src).split(":")[0].strip()
@@ -1074,9 +1765,10 @@ class NodePrivacy:
                                                            owner=self.body_owner(api) if name == "body" else None)})
         if len(patterns) > response and patterns[response] is not None and patterns[response].type == "identifier":
             frame.responses.add(text(patterns[response], src))
+            frame.vars[text(patterns[response], src)] = frozenset({RESPONSE})
         if len(patterns) > response + 1 and patterns[response + 1] is not None and patterns[response + 1].type == "identifier":
             frame.nexts.add(text(patterns[response + 1], src))
-        return bool(frame.requests) or any(frame.vars.values())
+        return bool(frame.requests) or any(value - {REQUEST, RESPONSE} for value in frame.vars.values())
 
     def output(self) -> dict:
         return {"status": "ran", "rules": self.origin,
