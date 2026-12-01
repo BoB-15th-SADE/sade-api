@@ -614,6 +614,14 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   await Order.deleteOne({ _id: id });
   return new Response(null, { status: 204 });
 }
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session: any = await getServerSession();
+  if (!session) return Response.json({ error: 'login' }, { status: 401 });
+  const userId = session.user.id;
+  const order = await Order.findById((await params).id);
+  if (!order || order.sellerId !== userId) return Response.json({ error: 'forbidden' }, { status: 403 });
+  return Response.json(await Order.updateOne({ _id: order._id }, await req.json()));
+}
 """,
         "app/api/orders/route.ts": """import { getServerSession } from 'next-auth';
 import { Order } from '@/lib/models';
@@ -621,6 +629,17 @@ export async function GET() {
   const session: any = await getServerSession();
   if (!session) return Response.json({ error: 'login' }, { status: 401 });
   return Response.json(await Order.find({ userId: session.user.id }));
+}
+""",
+        "app/api/notes/[id]/share/route.ts": """import { getServerSession } from 'next-auth';
+import { Note } from '@/lib/models';
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session: any = await getServerSession();
+  if (!session) return Response.json({ error: 'login' }, { status: 401 });
+  const userId = session.user.id;
+  const { id } = await params;
+  const note = await Note.findOne({ _id: id, userId });
+  return Response.json({ shared: Boolean(note) });
 }
 """,
         "app/api/reports/route.ts": """import { auth } from '@clerk/nextjs/server';
@@ -641,4 +660,6 @@ export async function GET() {
     assert evidence(("GET", "/api/reports")) == ("required", ["authorization_check"], [("role_check", ["org:admin"])])
     assert evidence(("GET", "/api/notes/{id}")) == ("required", ["owner_check"], [("owner_check", [])])
     assert evidence(("GET", "/api/orders")) == ("required", ["owner_check"], [("owner_check", [])])
+    assert evidence(("POST", "/api/notes/{id}/share")) == ("required", ["owner_check"], [("owner_check", [])])
+    assert evidence(("PATCH", "/api/orders/{id}")) == ("required", ["owner_check"], [("owner_check", [])])
     assert evidence(("DELETE", "/api/orders/{id}")) == ("required", [], [])     # no owner check: an IDOR review hint

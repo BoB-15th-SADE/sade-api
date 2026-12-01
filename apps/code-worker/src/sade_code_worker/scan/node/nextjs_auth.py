@@ -56,10 +56,14 @@ PATH_CONDITION = re.compile(r"pathname|startsWith|nextUrl|isPublic|isProtected|m
 # admin flag or permission does not match; Clerk has({ role }) / protect({ permission }). Owner checks: a branch
 # comparing a document's owner field with the signed-in user, or a query filtered by it (IDOR review hints).
 ROLE = re.compile(r"\b(?:role|roles|isAdmin|is_admin|isSuperAdmin|permission|permissions|scope|scopes)\b")
-OWNER_FIELD = r"(?:userId|user_id|ownerId|owner|createdBy|authorId|author|uid|memberId|clerkId)"
+# a resource's owner field; an identity key (clerkId, email) only finds the caller's own record and is not an owner check
+OWNER_FIELD = r"(?:userId|user_id|ownerId|owner|createdBy|authorId|author|uid|memberId)"
 SIGNED_IN = r"(?:session|user|userId|uid|auth|currentUser|me|member|clerkId)"
-OWNER_COMPARE = re.compile(r"\." + OWNER_FIELD + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\b" + SIGNED_IN + r"\b|\b"
-                           + SIGNED_IN + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\." + OWNER_FIELD + r"\b")
+# in a comparison that ends the request, any id-like member of a loaded document (store.sellerId) compared with the
+# signed-in user counts too
+COMPARED_FIELD = r"(?:" + OWNER_FIELD[3:-1] + r"|\w+Id|\w+_id)"
+OWNER_COMPARE = re.compile(r"\." + COMPARED_FIELD + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\b" + SIGNED_IN + r"\b|\b"
+                           + SIGNED_IN + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\." + COMPARED_FIELD + r"\b")
 OWNER_FILTER = re.compile(r"""^\s*['"]?""" + OWNER_FIELD + r"""['"]?\s*:\s*[\w.?]*?\b""" + SIGNED_IN + r"\b")
 FUNCTIONS = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function"}
 MAX_DEPTH = 3
@@ -81,6 +85,15 @@ def _rejection(code: str) -> str | None:
         return found.group(1)
     named = re.search(r"\bnew\s+\w*?(Forbidden|Unauthori[sz]ed)\w*\s*\(", code)
     return ("403" if named.group(1) == "Forbidden" else "401") if named else None
+
+
+def _query_filter(obj, src) -> bool:
+    """`obj` is the filter of a lookup, update or delete call (Model.findOne({ ... }), updateMany({ ... }))."""
+    args = obj.parent if obj is not None and obj.type == "object" else None
+    call = args.parent if args is not None and args.type == "arguments" else None
+    fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+    method = text(fn.child_by_field_name("property"), src) if fn is not None and fn.type == "member_expression" else ""
+    return bool(re.match(r"(?:find|update|delete|count|exists|replace|remove)", method))
 
 
 def _site(f, node) -> tuple[str, int]:
@@ -124,7 +137,8 @@ class NextAuthEvidence:
     def facts(self, fv, depth=0) -> dict:
         """{'reads': [(file, line)], 'rejects': [(file, line, '401'|'403')], 'guards': [(file, line, name)]} of a
         function and the project functions it calls."""
-        key = (fv.file.rel, fv.node.id, depth)
+        # a wrapper closure shared by many routes runs with each route's handler in its environment: not one result
+        key = (fv.file.rel, fv.node.id, depth, id(fv.env))
         if key in self._facts:
             return self._facts[key]
         out = {"reads": [], "rejects": [], "guards": [], "roles": [], "owner": []}
@@ -158,9 +172,11 @@ class NextAuthEvidence:
                     out["roles"].append((f.rel, line_of(node), tuple(sorted(set(re.findall(r"""['"`]([\w:.-]{1,40})['"`]""", condition))))))
                 if ends and OWNER_COMPARE.search(condition):
                     out["owner"].append((f.rel, line_of(node)))
-            elif node.type == "pair" and OWNER_FILTER.search(text(node, src)) and node.parent is not None \
-                    and node.parent.parent is not None and node.parent.parent.type == "arguments":
-                out["owner"].append((f.rel, line_of(node)))     # Model.find({ _id: id, userId: session.user.id })
+            elif (node.type == "pair" and OWNER_FILTER.search(text(node, src))
+                  or node.type == "shorthand_property_identifier" and re.fullmatch(OWNER_FIELD, text(node, src))) \
+                    and _query_filter(node.parent, src):
+                # Model.find({ _id: id, userId: session.user.id }) / Store.findOne({ _id: storeId, userId })
+                out["owner"].append((f.rel, line_of(node)))
         for call in _calls(body):
             callee = call.child_by_field_name("function") or call.child_by_field_name("constructor")
             if callee is None:

@@ -405,7 +405,8 @@ class FlowTracer:
             if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where",
                                                  "setOptions", "setQuery", "setUpdate",
                                                  "connect", "createConnection", "disconnect", "set",
-                                                 "collection", "db", "isValidObjectId"}:
+                                                 "collection", "db", "isValidObjectId",
+                                                 "on", "once", "off", "addListener", "removeListener", "emit"}:
                 return None
             if system == "mongoose" and "Types" in names:
                 return None     # mongoose.Types.ObjectId.isValid(id) / new Types.ObjectId(): values, not queries
