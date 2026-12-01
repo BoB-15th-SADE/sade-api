@@ -711,6 +711,8 @@ def upload_spec(body: SpecUpload):
 @router.post("/specs/files", status_code=202)
 async def upload_spec_file(file: UploadFile = File(), service: str = Form(),
                            logical_spec_id: UUID | None = Form(None)):
+    if not (file.filename or "").lower().endswith(".json"):
+        raise HTTPException(422, "Choose an OpenAPI .json file")
     raw = await file.read(MAX_SPEC_BYTES + 1)
     document = _parse_spec_bytes(raw)
     return _stage_spec(raw, document, service, logical_spec_id, filename=file.filename)
@@ -948,12 +950,16 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
         raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
     if not files:
         raise HTTPException(422, "Upload one zip file or a folder's files")
+    paths = [_upload_path(item.filename or "") for item in files]
+    archive_upload = len(paths) == 1 and "/" not in paths[0] and paths[0].lower().endswith(".zip")
+    if not archive_upload and any("/" not in path for path in paths):
+        raise HTTPException(422, "Choose a .zip file or upload a folder with relative file paths")
     limit, upload_id = _upload_limit(), str(uuid4())
     directory = _upload_dir()
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{upload_id}.zip"
     try:
-        if len(files) == 1 and (files[0].filename or "").lower().endswith(".zip"):
+        if archive_upload:
             with target.open("wb") as out:
                 written = 0
                 while chunk := files[0].file.read(1024 * 1024):
@@ -966,8 +972,7 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
         else:
             total = 0
             with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-                for item in files:
-                    path = _upload_path(item.filename or "")
+                for item, path in zip(files, paths):
                     with archive.open(path, "w") as out:
                         while chunk := item.file.read(1024 * 1024):
                             total += len(chunk)

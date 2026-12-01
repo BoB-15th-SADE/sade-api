@@ -73,7 +73,7 @@ https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결�
 
 | 자료 | 지원 범위 |
 |---|---|
-| 소스 코드 | GitHub 저장소 (Spring Boot, Node.js Express, NestJS, Fastify) |
+| 소스 코드 | GitHub 저장소 (Spring Boot, Node.js Express, NestJS, Fastify, PHP Laravel, Symfony, Slim) |
 | API 명세 | OpenAPI 3.0, 3.1 |
 | 로그 | CSV, syslog, Kafka |
 

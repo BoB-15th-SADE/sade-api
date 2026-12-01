@@ -23,6 +23,8 @@ interface FlowNodeData extends Record<string, unknown> {
   kind: Kind;
   title: string;
   method?: string;
+  // The service an API (or every API of a group) belongs to, so equal paths of two services tell apart.
+  service?: string;
   sub?: string;
   count?: number;
   dim: boolean;
@@ -55,7 +57,8 @@ const MAX_APIS = 14;
 const READABLE = 0.8;
 const NODE_W = 220;
 const COL = 360;
-const ROW = 96;
+// Box, service, path and fields, with room between rows.
+const ROW = 108;
 const NODE_H = 80;
 export const PART_NAME: Record<string, string> = { body: 'body', header: 'Header', query: 'Query', path: 'Path', cookie: 'Cookie' };
 export const placeOf = (direction: 'request' | 'response' | null, part: string | null) =>
@@ -190,7 +193,7 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
   const destCol = 1 + apiCols;
 
   const nodes: FlowNode[] = [];
-  const add = (id: string, col: number, data: { kind: Kind; title: string; method?: string; sub?: string; count?: number }) =>
+  const add = (id: string, col: number, data: { kind: Kind; title: string; method?: string; service?: string; sub?: string; count?: number }) =>
     nodes.push({ id, type: 'flow', position: { x: col * COL, y: 0 }, width: NODE_W, height: NODE_H, data: { ...data, dim: false, picked: false } });
   add('clients', 0, { kind: 'clients', title: 'Clients' });
 
@@ -212,7 +215,7 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
 
   const ends = new Map<string, number>();
   for (const api of shown) {
-    add(api.key, 1 + depth.get(api.key)!, { kind: 'api', title: api.path, method: api.method, sub: fieldsLine([api]) });
+    add(api.key, 1 + depth.get(api.key)!, { kind: 'api', title: api.path, method: api.method, service: api.service, sub: fieldsLine([api]) });
     fromClients(api.key, [api]);
     for (const sink of api.sinks) {
       const id = `${sink.kind}:${sink.target}`;
@@ -234,7 +237,8 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
   for (const [prefix, members] of [...byPrefix].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
     const id = `group:${prefix}`;
     groups.set(id, members.map(a => a.key));
-    add(id, 1, { kind: 'group', title: prefix, sub: fieldsLine(members), count: members.length });
+    const services = [...new Set(members.map(a => a.service))];
+    add(id, 1, { kind: 'group', title: prefix, service: services.length === 1 ? services[0] : undefined, sub: fieldsLine(members), count: members.length });
     fromClients(id, members);
   }
 
@@ -276,7 +280,8 @@ function FlowNodeView({ data }: NodeProps<FlowNode>) {
               : <Icon name={ICON[data.kind]} className="size-[18px] text-muted-foreground" />}
         <Handle type="source" position={Position.Right} className="!opacity-0" />
       </div>
-      <span className={cn('mt-1.5 max-w-full truncate text-[12.5px] text-foreground', data.kind !== 'clients' && data.kind !== 'more' && 'font-mono')} title={data.title}>{data.title}</span>
+      {data.service && <span className="mt-1 max-w-full truncate text-[11.5px] leading-tight text-muted-foreground" title={data.service}>{data.service}</span>}
+      <span className={cn(data.service ? 'mt-0.5' : 'mt-1.5', 'max-w-full truncate text-[12.5px] text-foreground', data.kind !== 'clients' && data.kind !== 'more' && 'font-mono')} title={data.title}>{data.title}</span>
       {data.sub && data.kind !== 'more' && <span className="max-w-full truncate font-mono text-[11.5px] text-muted-foreground" title={data.sub}>{data.sub}</span>}
     </div>
   );

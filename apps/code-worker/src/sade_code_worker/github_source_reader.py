@@ -19,7 +19,7 @@ import yaml
 from sade_common import routing_declaration
 from sade_common.spring_project import EXTERNAL_CONFIG_PREFIX
 
-from sade_code_worker import node_sources
+from sade_code_worker import node_sources, php_sources
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
@@ -78,6 +78,10 @@ class SourceSnapshot:
     config_source: dict | None = None
     # how the source came in (_fetch_report): read method and counts, for the scan's progress and result screens
     fetch: dict = field(default_factory=dict)
+    # files only the PHP phase read (php_sources.plan, after the Node.js phase) and its own read issues: left out of
+    # the Spring and Node.js paths, so their input stays what it was
+    php_paths: frozenset[str] = frozenset()
+    php_issues: list[dict[str, str]] = field(default_factory=list)
 
 
 class GitHubSourceReader:
@@ -281,8 +285,10 @@ class GitHubSourceReader:
 
     @staticmethod
     def _node_phase(paths: list[str], scan_root: str | None, files: dict[str, str],
-                    fetch: Callable[[str, list, list], bool]) -> tuple[frozenset[str], list[dict[str, str]]]:
-        """Node.js files after the Spring selection (node_sources): their limit and read issues are kept apart."""
+                    fetch: Callable[[str, list, list], bool],
+                    planner: Callable = node_sources.plan) -> tuple[frozenset[str], list[dict[str, str]]]:
+        """Node.js (or, with php_sources.plan, PHP) files after the Spring selection: their limit and read issues
+        are kept apart."""
         added: set[str] = set()
         issues: list[dict[str, str]] = []
         skipped: list[str] = []
@@ -297,7 +303,7 @@ class GitHubSourceReader:
             added.add(path)
             return files[path]
 
-        node_sources.plan(paths, scan_root, read)
+        issues.extend(planner(paths, scan_root, read) or [])
         return frozenset(added), [*issues, *_skipped_issue(skipped)]
 
     def _archive(self, repo: str, commit: str, scan_root: str | None,
@@ -416,10 +422,13 @@ class GitHubSourceReader:
                 issues.extend(_skipped_issue(skipped))
                 node_paths, node_issues = self._node_phase(sorted(members), scan_root, files, fetch) if not only \
                     else (frozenset(), [])
+                php_paths, php_issues = self._node_phase(sorted(members), scan_root, files, fetch,
+                                                         php_sources.plan) if not only else (frozenset(), [])
                 if on_progress:
                     on_progress(1.0)
                 return SourceSnapshot(repo, f"https://github.com/{repo}", commit.lower(), scan_root,
                                       files, issues, blob_shas, node_paths, node_issues,
+                                      php_paths=php_paths, php_issues=php_issues,
                                       fetch=_fetch_report("archive", wanted, files))
         except (tarfile.TarError, EOFError, OSError):
             return None
@@ -542,6 +551,10 @@ class GitHubSourceReader:
         node_paths, node_issues = self._node_phase(
             sorted(entries), scan_root, files,
             lambda path, issues, skipped: fetch(entries[path], issues, skipped)) if not only else (frozenset(), [])
+        php_paths, php_issues = self._node_phase(
+            sorted(entries), scan_root, files,
+            lambda path, issues, skipped: fetch(entries[path], issues, skipped),
+            php_sources.plan) if not only else (frozenset(), [])
         if on_progress:
             on_progress(1.0)
         parsed = urlparse(self.base)
@@ -553,4 +566,5 @@ class GitHubSourceReader:
             repo_url = f"https://{parsed.hostname[4:]}/{repo}"
         return self._node_dependencies(SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
                                                       node_paths, node_issues,
+                                                      php_paths=php_paths, php_issues=php_issues,
                                                       fetch=_fetch_report("api", [e["path"] for e in wanted], files)))

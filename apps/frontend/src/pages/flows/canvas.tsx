@@ -23,7 +23,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import type { FlowEdgeKind } from '../../api/types';
 import { CALL_STEPS, countShown, edgeLook, EXTERNAL_COLOR, LINE_GREY, type EdgeLook } from '../../flow/appearance';
-import { boundsOf, CARD, entryOf, fitViewport, fitWhole, FLOOR_ZOOM, layoutInput, MAX_ZOOM, NAME_PX, nodeWidth } from '../../flow/drawing';
+import { boundsOf, CARD, databaseSystem, entryOf, fitViewport, fitWhole, FLOOR_ZOOM, layoutInput, MAX_ZOOM, NAME_PX, nodeWidth } from '../../flow/drawing';
 import { nodeLabel, type NodeRole } from '../../flow/grouping';
 import { layoutGraph, LayoutCancelled, type Layout } from '../../flow/layout';
 import { lineLit, type DrawnLine } from '../../flow/lines';
@@ -96,9 +96,10 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
   const strong = data.selected || data.focus;
   const border = data.lit && data.tone === 'attack' ? ATTACK : data.lit || strong ? 'var(--primary)' : '#b9c0c4';
   const name = v.unresolvedDatabase ? t('Unresolved database')
-    : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})` : nodeLabel(v.node, t);
+    : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})`
+    : v.isolatedGroup ? t('Unconnected services ({n})', { n: v.isolatedGroup.members.length }) : nodeLabel(v.node, t);
   const publicMark = v.node.type !== 'clients' && v.exposed;
-  const kicker = kickerText(kickerOf(v.node), t);
+  const kicker = kickerText(kickerOf(v.node), t) ?? databaseSystem(v);
   return (
     <div
       className={cn(
@@ -170,7 +171,8 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
         markerStart={markerStart}
         interactionWidth={14}
         style={{ stroke: data.color, strokeWidth: look.width + (strong ? 0.75 : 0), opacity: data.dim ? 0.12 : 0.9,
-          strokeDasharray: data.line.unresolvedDatabase ? '4 4' : undefined }}
+          // Dashed: the database is unknown, or code names this target only as a candidate.
+          strokeDasharray: data.line.unresolvedDatabase || data.line.candidate ? '4 4' : undefined }}
       />
       {at && (
         <EdgeLabelRenderer>
@@ -394,14 +396,16 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
     );
   }, [layout, view, decor, highlight, sameServer]);
 
+  // The first view. With a highlight (a data type's paths, a request), the lit nodes: the rest stay faded around them.
   const fit = useCallback(
     (duration = 0) => {
-      const bounds = layout && boundsOf(layout);
+      const lit = given?.nodes.size ? boundsOf(layout ?? { boxes: new Map(), routes: new Map() }, [...given.nodes]) : null;
+      const bounds = lit ?? (layout && boundsOf(layout));
       const el = frame.current;
-      if (!bounds || !el || !el.clientWidth || !el.clientHeight) return;
-      void setViewport(fitViewport(bounds, { width: el.clientWidth, height: el.clientHeight }, entryOf(view, layout)), { duration });
+      if (!layout || !bounds || !el || !el.clientWidth || !el.clientHeight) return;
+      void setViewport(fitViewport(bounds, { width: el.clientWidth, height: el.clientHeight }, lit ? null : entryOf(view, layout)), { duration });
     },
-    [layout, view, setViewport],
+    [layout, view, given, setViewport],
   );
   // "Fit to Screen": the whole graph, however small.
   const fitAll = useCallback(
@@ -418,8 +422,15 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
     const el = frame.current;
     if (!bounds || !el || !el.clientWidth || !el.clientHeight) return;
     const size = { width: el.clientWidth, height: el.clientHeight };
+    // A graph that fits the screen at its first-view size shows whole, so nothing around the selection is cut off.
+    const all = !whole && boundsOf(layout);
+    if (all) {
+      const first = fitViewport(all, size, entryOf(view, layout));
+      if (all.width * first.zoom <= size.width && all.height * first.zoom <= size.height)
+        return void setViewport(first, { duration: 150 });
+    }
     void setViewport(whole ? fitWhole(bounds, size) : fitViewport(bounds, size), { duration: 150 });
-  }, [layout, selectionNodes, setViewport]);
+  }, [layout, view, selectionNodes, setViewport]);
   // A fresh layout fits the screen.
   const fittedLayout = useRef<Layout | null>(null);
   useEffect(() => {

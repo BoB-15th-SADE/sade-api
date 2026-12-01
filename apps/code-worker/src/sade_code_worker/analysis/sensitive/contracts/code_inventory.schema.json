@@ -1090,17 +1090,22 @@
                 "java",
                 "kotlin",
                 "javascript",
-                "typescript"
+                "typescript",
+                "php"
               ]
             },
             "framework": {
-              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js.",
+              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework.",
               "enum": [
                 "spring",
                 "express",
                 "nestjs",
                 "fastify",
-                "node-http"
+                "node-http",
+                "laravel",
+                "symfony",
+                "slim",
+                "php"
               ]
             },
             "access": {

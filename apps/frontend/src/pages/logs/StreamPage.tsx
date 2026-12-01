@@ -1,3 +1,5 @@
+import { FileKey } from 'lucide-react';
+import { UploadZone } from '../../components/upload-zone';
 // Syslog and Kafka: Connect → Receive samples → Map fields → Done (stored rows, then the analysis).
 // Until the mapping is applied, vector only passes a few parsed messages to backend; nothing is stored.
 import { useQuery } from '@tanstack/react-query';
@@ -767,16 +769,14 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
 
 // A PEM file picked with a button like the others on the page (the browser's own file control looks different on each
 // browser). The file is read in the browser; only its text goes to the form.
-function PemFile({ id, onText }: { id: string; onText: (text: string) => void }) {
+function PemFile({ id, accept, onText }: { id: string; accept: string; onText: (text: string) => void }) {
   const t = useT();
   const [name, setName] = useState('');
   return (
     <>
-      <input
+      <UploadZone layout="inline" icon={FileKey} selectedName={name} label={t('Choose file')}
         id={id}
-        type="file"
-        accept=".pem,.crt,.cer,.key,text/plain"
-        className="sr-only"
+        accept={accept}
         onChange={e => {
           const file = e.target.files?.[0];
           if (!file) return;
@@ -785,13 +785,6 @@ function PemFile({ id, onText }: { id: string; onText: (text: string) => void })
           e.target.value = '';
         }}
       />
-      <Button variant="outline" size="sm" asChild>
-        <label htmlFor={id} className="cursor-pointer">
-          <Icon name="policy" />
-          {t('Choose file')}
-        </label>
-      </Button>
-      {name && <span className="font-mono text-[13.5px]">{name}</span>}
     </>
   );
 }
@@ -812,10 +805,9 @@ function KafkaSecurity({ form, saved, onChange }: { form: KafkaForm; saved: Part
     ) : null;
   const pem = (n: KafkaSecret, id: string, label: string, none: string, help?: string) => (
     <Field id={id} label={label} help={help}>
-      <div className="flex flex-wrap items-center gap-2">
-        <PemFile id={id} onText={text => put(n, text)} />
-        <span className="text-[13.5px] text-muted-foreground">{state(n, none)}</span>
-        {removeButton(n)}
+      <div className="grid min-w-0 gap-1.5">
+        <PemFile id={id} accept={n === 'ssl_key_pem' ? '.pem,.key' : '.pem,.crt,.cer'} onText={text => put(n, text)} />
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">{state(n, none)}{removeButton(n)}</div>
       </div>
     </Field>
   );

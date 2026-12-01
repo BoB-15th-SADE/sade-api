@@ -1,3 +1,5 @@
+import { FileText } from 'lucide-react';
+import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ApiError, apiGet, buildUrl, request } from '../../api/client';
@@ -226,19 +228,21 @@ function WorkspaceBody({ session }: { session: Session }) {
 
   return <div className="space-y-5">
     {error != null && <ErrorState error={error} what="Evidence workspace" flush />}
-    <form onSubmit={upload} className="flex flex-wrap items-end gap-3">
-      <Field name={t('Evidence PDF')}><input type="file" name="file" accept=".pdf,application/pdf" required className={inputClass}
-        onChange={event => setFile(event.target.files?.[0] ?? null)} /></Field>
-      <Field name={t('Evidence type')}><select name="kind" defaultValue={CHECKS[selected].kind} className={inputClass}>
-        <option value="procedure">{t(KIND.procedure)}</option><option value="records">{t(KIND.records)}</option>
-        <option value="mixed">{t(KIND.mixed)}</option>
-      </select></Field>
-      <Field name={t('Evidence scope')}><input name="scope" required maxLength={120} className={inputClass} /></Field>
-      <Field name={t('Document version')}><input name="version" maxLength={120} className={inputClass} /></Field>
-      <Field name={t('Evidence period')}><input name="period" maxLength={120} className={inputClass} /></Field>
-      <Button type="submit" disabled={busy || !file}>{t('Upload evidence')}</Button>
+    <form onSubmit={upload} className="@container grid min-w-0 gap-3">
+      <div className="w-full"><UploadZone icon={FileText} label={t('Evidence PDF')} name="file" accept=".pdf" required selectedName={file?.name}
+        detail={file ? uploadSize(file.size) : t('Use a text PDF with up to 20 pages and a 2 MiB file size.')}
+        onChange={event => setFile(event.target.files?.[0] ?? null)} /></div>
+      <div className="grid min-w-0 gap-3 @min-[24rem]:grid-cols-2 @min-[52rem]:grid-cols-4">
+        <Field name={t('Evidence type')}><select name="kind" defaultValue={CHECKS[selected].kind} className={inputClass}>
+          <option value="procedure">{t(KIND.procedure)}</option><option value="records">{t(KIND.records)}</option>
+          <option value="mixed">{t(KIND.mixed)}</option>
+        </select></Field>
+        <Field name={t('Evidence scope')}><input name="scope" required maxLength={120} className={inputClass} /></Field>
+        <Field name={t('Document version')}><input name="version" maxLength={120} className={inputClass} /></Field>
+        <Field name={t('Evidence period')}><input name="period" maxLength={120} className={inputClass} /></Field>
+      </div>
+      <Button className="w-full @min-[24rem]:w-auto @min-[24rem]:justify-self-end" type="submit" disabled={busy || !file}>{t('Upload evidence')}</Button>
     </form>
-    <p className={muted}>{t('Use a text PDF with up to 20 pages and a 2 MiB file size.')}</p>
     <div className="space-y-3 border-y border-line py-4">
       <div className="flex flex-wrap items-end gap-2">
         <Field name={t('Uploaded evidence')}><select value={documentId} disabled={busy} className={inputClass}

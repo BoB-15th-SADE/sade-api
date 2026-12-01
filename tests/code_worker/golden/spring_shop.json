@@ -41,11 +41,6 @@
      "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/BaseCrudController.java:10"
     },
     {
-     "code": "TYPE_UNRESOLVED",
-     "at": "/$defs/ApiResponse_OrderDto/properties/data",
-     "detail": "Source type could not be resolved at common/src/main/java/com/shop/common/ApiResponse.java:6"
-    },
-    {
      "code": "MEDIA_TYPE_UNRESOLVED",
      "at": "/apis/0/fields/responses/0/body/content/0/media_type",
      "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/BetaController.java:10"
@@ -637,10 +632,32 @@
       "type": "boolean"
      },
      "data": {
-      "state": "unresolved"
+      "$ref": "#/$defs/OrderDto"
      },
      "message": {
       "type": "string"
+     }
+    }
+   },
+   "OrderDto": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "orderNo": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "parent": {
+      "$ref": "#/$defs/OrderDto"
      }
     }
    },
@@ -1104,10 +1121,32 @@
        "type": "boolean"
       },
       "data": {
-       "x-sade-unknown": "unresolved"
+       "$ref": "#/components/schemas/OrderDto"
       },
       "message": {
        "type": "string"
+      }
+     }
+    },
+    "OrderDto": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "orderNo": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string"
+      },
+      "createdAt": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "parent": {
+       "$ref": "#/components/schemas/OrderDto"
       }
      }
     },

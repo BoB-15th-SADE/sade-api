@@ -1,0 +1,278 @@
+"""PHP privacy taint, call graph, responses and the gaps closed after comparing PHP with Spring and Node.js
+(hand-written examples, no customer code)."""
+
+import json
+
+import pytest
+
+from sade_code_worker import php_sources
+from sade_code_worker.analysis.sensitive import validation
+from sade_code_worker.devtools.call_coverage import measure
+from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
+
+LARAVEL = {"composer.json": '{"name": "acme/shop", "require": {"laravel/framework": "^11"}}',
+           ".env": "APP_ENV=production\nDB_CONNECTION=pgsql\nDB_HOST=db\nDB_DATABASE=shop\n",
+           "bootstrap/app.php": "<?php\nreturn Application::configure(basePath: dirname(__DIR__))"
+                                "->withRouting(api: __DIR__.'/../routes/api.php')->create();\n",
+           "app/Models/User.php": "<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\n"
+                                  "class User extends Model { protected $table = 'users'; }\n"}
+HEAD = """<?php
+namespace App\\Http\\Controllers;
+use App\\Models\\User;
+use Illuminate\\Http\\Request;
+use Illuminate\\Support\\Facades\\Http;
+use Illuminate\\Support\\Facades\\Log;
+use Illuminate\\Support\\Facades\\DB;
+"""
+
+
+def scan(files: dict[str, str]) -> dict:
+    php = frozenset(path for path in files if path.endswith(".php") or path.endswith("composer.json"))
+    artifacts = scan_snapshot(SourceSnapshot("acme/shop", "https://github.com/acme/shop", "a" * 40, None, files,
+                                             php_paths=php), "scan-1")
+    validate_artifacts(artifacts)
+    validation.validate("inventory", artifacts["code_inventory.json"])
+    return artifacts
+
+
+def laravel(routes: str, controller: str, **extra) -> dict:
+    return scan({**LARAVEL, "routes/api.php": "<?php\nuse App\\Http\\Controllers\\C;\n" + routes,
+                 "app/Http/Controllers/C.php": HEAD + controller, **extra})
+
+
+def taint(artifacts: dict, method: str, path: str) -> dict:
+    api = next(a for a in artifacts["code_inventory.json"]["apis"] if (a["method"], a["path"]) == (method, path))
+    return api["code"]["privacy_taint"]
+
+
+def sinks(result: dict) -> set:
+    return {(f["source"]["field"], f["sink"]["kind"], bool(f.get("fragment"))) for f in result["findings"]}
+
+
+def test_request_values_reach_log_database_http_and_response():
+    artifacts = laravel("Route::post('/users', [C::class, 'store']);", """
+class C {
+    public function store(Request $request) {
+        $data = $request->validate(['email' => 'required|email', 'phone' => 'string', 'nickname' => 'string']);
+        Log::info('signup', ['email' => $data['email']]);
+        $user = User::create(['email' => $data['email'], 'phone' => $data['phone']]);
+        Http::post('https://crm.example.com/v1/contacts', ['email' => $data['email']]);
+        return response()->json(['phone' => $data['phone'], 'nickname' => $data['nickname']], 201);
+    }
+}""")
+    result = taint(artifacts, "POST", "/api/users")
+    assert result["status"] == "complete" and result["unresolved"] == []
+    assert sinks(result) == {("email", "log", False), ("email", "database", False), ("phone", "database", False),
+                             ("email", "http", False), ("phone", "response", False)}
+    database = next(f["sink"] for f in result["findings"] if f["sink"]["kind"] == "database")
+    assert (database["operation"], database["table"], database["repository"], database["database"]) == (
+        "write", "users", "User", "shop")
+    http = next(f["sink"] for f in result["findings"] if f["sink"]["kind"] == "http")
+    assert (http["method"], http["path"], http["target"]) == ("POST", "/v1/contacts", "crm.example.com")
+    assert next(f for f in result["findings"] if f["source"]["field"] == "email")["source"]["types"] == ["email"]
+    flows = artifacts["code_flow.json"]["privacy_flows"]
+    assert flows["status"] == "ran" and len(flows["flows"]) == 5
+    assert flows["flows"][0]["entry_api"] == {"service": "shop", "method": "POST", "path": "/api/users"}
+    assert artifacts["code_inventory.json"]["active_profiles"]["."]["profiles"] == ["production"]
+
+
+def test_form_request_keys_and_whole_request_maps():
+    form = """<?php
+namespace App\\Http\\Requests;
+use Illuminate\\Foundation\\Http\\FormRequest;
+class StoreUserRequest extends FormRequest { public function rules(): array { return ['email' => 'email', 'name' => 'string']; } }"""
+    artifacts = laravel("Route::post('/a', [C::class, 'a']); Route::post('/b', [C::class, 'b']);", """
+use App\\Http\\Requests\\StoreUserRequest;
+class C {
+    public function a(StoreUserRequest $request) { User::create($request->validated()); Log::info($request->name); }
+    public function b(Request $request) { User::create($request->all()); }
+}""", **{"app/Http/Requests/StoreUserRequest.php": form})
+    a = taint(artifacts, "POST", "/api/a")
+    assert a["status"] == "complete"
+    assert sinks(a) == {("email", "database", False), ("name", "database", False), ("name", "log", False)}
+    b = taint(artifacts, "POST", "/api/b")
+    assert b["status"] == "partial" and b["unresolved"] == ["request_map_unresolved"]
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("Log::info(hash('sha256', $request->input('email')));", "complete", set(), []),
+    ("Log::info(substr($request->input('email'), 0, 3));", "complete", {("email", "log", True)}, []),
+    ("Log::info(strtolower(trim($request->input('email'))));", "complete", {("email", "log", False)}, []),
+    ("$e = $request->input('email'); $msg = \"user {$e} joined\"; error_log($msg);", "complete",
+     {("email", "log", False)}, []),
+    ("Mail::to($request->input('email'))->send(new Welcome());", "partial", set(), ["call_target_unresolved"]),
+    ("throw new \\RuntimeException('bad ' . $request->input('email'));", "partial", set(),
+     ["thrown_value_unresolved"]),
+    ("$request->input('page');", "not_analyzed", set(), []),
+    ("foreach ($request->input('emails') as $email) { Log::info($email); }", "not_analyzed", set(), []),
+    ("$list = [$request->input('email')]; foreach ($list as $one) { Log::info($one); }", "complete",
+     {("email", "log", False)}, []),
+], ids=["one-way", "fragment", "string-functions", "interpolation", "unknown-library", "thrown", "not-personal",
+        "not-personal-loop", "loop"])
+def test_honest_status(body, status, found, reasons):
+    artifacts = laravel("Route::post('/t', [C::class, 'run']);",
+                        f"class C {{ public function run(Request $request) {{ {body} }} }}")
+    result = taint(artifacts, "POST", "/api/t")
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+def test_values_followed_into_service_methods():
+    service = """<?php
+namespace App\\Services;
+use Illuminate\\Support\\Facades\\Log;
+class Signup {
+    public function register(string $address): string { $this->audit($address); return $address; }
+    private function audit(string $who) { Log::warning('audit ' . $who); }
+}"""
+    artifacts = laravel("Route::post('/s', [C::class, 'run']);", """
+use App\\Services\\Signup;
+class C {
+    public function __construct(private Signup $signup) {}
+    public function run(Request $request) { $back = $this->signup->register($request->input('email')); return ['echo' => $back]; }
+}""", **{"app/Services/Signup.php": service})
+    result = taint(artifacts, "POST", "/api/s")
+    assert result["status"] == "complete"
+    log = next(f for f in result["findings"] if f["sink"]["kind"] == "log")
+    assert log["sink"]["function"] == "Signup.audit" and len(log["via"]) == 2
+    assert ("email", "response", False) in sinks(result)
+    graph = artifacts["code_flow.json"]["call_graph"]
+    names = {f["id"]: f["function"] for f in graph["functions"]}
+    assert {(names[e["from"]], names[e["to"]]) for e in graph["edges"]} == {("C.run", "Signup.register"),
+                                                                           ("Signup.register", "Signup.audit")}
+    assert next(f for f in graph["functions"] if f["function"] == "C.run")["entry_apis"] == [
+        {"service": "shop", "method": "POST", "path": "/api/s"}]
+
+
+def test_middleware_on_the_request_path():
+    artifacts = laravel("Route::middleware('auth')->post('/a', [C::class, 'run']);"
+                        "Route::middleware('log.requests')->post('/b', [C::class, 'run']);",
+                        "class C { public function run(Request $request) { Log::info($request->input('email')); } }")
+    assert taint(artifacts, "POST", "/api/a")["status"] == "complete"
+    b = taint(artifacts, "POST", "/api/b")
+    assert b["status"] == "partial" and b["unresolved"] == ["middleware_not_traced"]
+
+
+SYMFONY = {"composer.json": '{"require": {"symfony/framework-bundle": "7.2.*"}}',
+           ".env": "DATABASE_URL=postgresql://app:s3cr3t-pw@db:5432/catalog\n",
+           "config/routes.yaml": "controllers:\n    resource: routing.controllers\n    type: attribute\n",
+           "src/Dto/Signup.php": "<?php\nnamespace App\\Dto;\nfinal class Signup { public function __construct("
+                                 "public string $email, public ?string $phone = null) {} }\n",
+           "src/Entity/Customer.php": "<?php\nnamespace App\\Entity;\nclass Customer { public ?string $email = null; }\n",
+           "src/Api/SignupController.php": """<?php
+namespace App\\Api;
+use App\\Dto\\Signup;
+use App\\Entity\\Customer;
+use Doctrine\\ORM\\EntityManagerInterface;
+use Psr\\Log\\LoggerInterface;
+use Symfony\\Component\\HttpFoundation\\Response;
+use Symfony\\Component\\HttpKernel\\Attribute\\MapRequestPayload;
+use Symfony\\Component\\Routing\\Attribute\\Route;
+class SignupController extends \\Symfony\\Bundle\\FrameworkBundle\\Controller\\AbstractController {
+    public function __construct(private EntityManagerInterface $em, private LoggerInterface $logger) {}
+    #[Route('/signup', methods: ['POST'])]
+    public function __invoke(#[MapRequestPayload] Signup $in) {
+        $customer = new Customer();
+        $customer->email = $in->email;
+        $this->em->persist($customer);
+        $this->logger->info('signup', ['phone' => $in->phone]);
+        return $this->json(['email' => $in->email, 'ok' => true], Response::HTTP_CREATED);
+    }
+}"""}
+
+
+def test_symfony_routing_controllers_taint_and_response():
+    artifacts = scan(SYMFONY)
+    api = artifacts["code_inventory.json"]["apis"][0]
+    assert (api["method"], api["path"]) == ("POST", "/signup")          # Symfony 7.1+ routing.controllers
+    assert api["fields"]["responses"] == [{"status_code": "201", "headers": [], "body": {"content": [
+        {"media_type": "application/json", "schema": {"type": "object", "properties": {
+            "email": {"state": "unresolved"}, "ok": {"type": "boolean"}}}}]}}]
+    result = api["code"]["privacy_taint"]
+    assert result["status"] == "complete"
+    assert sinks(result) == {("email", "database", False), ("phone", "log", False), ("email", "response", False)}
+    text = json.dumps(artifacts)
+    assert "s3cr3t-pw" not in text                                       # a URL's password never reaches a result
+
+
+def test_symfony_event_subscriber_keeps_the_result_partial():
+    files = {**SYMFONY, "src/EventSubscriber/Audit.php": """<?php
+namespace App\\EventSubscriber;
+use Symfony\\Component\\EventDispatcher\\EventSubscriberInterface;
+class Audit implements EventSubscriberInterface { public static function getSubscribedEvents(): array { return []; } }"""}
+    result = scan(files)["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
+    assert result["status"] == "partial" and "middleware_not_traced" in result["unresolved"]
+
+
+def test_slim_parsed_body_and_guzzle_in_parentheses():
+    files = {"composer.json": '{"require": {"slim/slim": "^4"}}', "public/index.php": """<?php
+use Slim\\Factory\\AppFactory;
+use GuzzleHttp\\Client;
+$app = AppFactory::create();
+$app->post('/c', function ($req, $res) {
+    $body = $req->getParsedBody();
+    error_log('new ' . $body['email']);
+    (new Client())->post('https://crm.example.com/v1/contacts', ['json' => ['email' => $body['email']]]);
+    return $res;
+});
+"""}
+    artifacts = scan(files)
+    result = artifacts["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]
+    assert result["status"] == "complete"
+    assert sinks(result) == {("email", "log", False), ("email", "http", False)}
+    assert [e["kind"] for e in artifacts["code_flow.json"]["edges"]] == ["http_call"]
+
+
+@pytest.mark.parametrize("statement, response", [
+    ("return response()->json(['id' => 1, 'name' => 'x'], 201);",
+     {"status_code": "201", "headers": [], "body": {"content": [{"media_type": "application/json", "schema": {
+         "type": "object", "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}}}]}}),
+    ("return response()->noContent();", {"status_code": "204", "headers": [], "body": {"state": "absent"}}),
+    ("return ['ok' => true];", {"status_code": "200", "headers": [], "body": {"content": [
+        {"media_type": "application/json", "schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}}]}}),
+    ("return User::all();", None),
+], ids=["json", "no-content", "array", "unknown"])
+def test_laravel_responses(statement, response):
+    artifacts = laravel("Route::get('/r', [C::class, 'run']);", f"class C {{ public function run() {{ {statement} }} }}")
+    api = artifacts["code_inventory.json"]["apis"][0]
+    assert api["fields"]["responses"] == ([response] if response else None)
+    unresolved = [i for i in artifacts["code_inventory.json"]["scan"]["issues"] if i["code"] == "RESPONSES_UNRESOLVED"]
+    assert bool(unresolved) == (response is None)
+
+
+def test_named_database_connections_are_not_the_default_database():
+    model = "<?php\nnamespace App\\Models;\nuse Illuminate\\Database\\Eloquent\\Model;\n" \
+            "class Event extends Model { protected $connection = 'analytics'; protected $table = 'events'; }\n"
+    artifacts = laravel("Route::post('/e', [C::class, 'run']);", """
+use App\\Models\\Event;
+class C { public function run() { DB::connection('analytics')->table('hits')->insert([]); Event::create([]); User::all(); } }""",
+                        **{"app/Models/Event.php": model})
+    flow = artifacts["code_flow.json"]
+    database = [(e["database"]["tables"][0]["name"] if e["database"]["tables"] else None, e["resolution"])
+                for e in flow["edges"] if e["kind"] == "database_access"]
+    assert sorted(database) == [("events", "unresolved"), ("hits", "unresolved"), ("users", "resolved")]
+    details = [i["detail"] for i in flow["scan"]["issues"] if i["code"] == "DATABASE_UNRESOLVED"]
+    assert len(details) == 2 and all("analytics" in d for d in details)
+
+
+def test_php_without_composer_json_is_read():
+    read = []
+    issues = php_sources.plan(["index.php", "lib/db.php", "README.md"], None, lambda path: read.append(path) or "x")
+    assert read == ["index.php", "lib/db.php"] and issues == []
+
+
+def test_call_coverage_measures_php(tmp_path):
+    files = {**LARAVEL, "routes/api.php": "<?php\nuse App\\Http\\Controllers\\C;\nRoute::post('/u', [C::class, 'run']);\n",
+             "app/Http/Controllers/C.php": HEAD + """
+use App\\Services\\Known;
+class C { public function __construct(private Known $known) {}
+  public function run(Request $request, $mystery) { $this->known->go(); $mystery->call(); User::create([]); } }""",
+             "app/Services/Known.php": "<?php\nnamespace App\\Services;\nclass Known { public function go() {} }\n"}
+    for path, text in files.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    report = measure(tmp_path)
+    php = report["languages"]["php"]
+    assert (php["followed"], php["sink"], php["type_unknown"]) == (1, 1, 1)
+    assert report["apis"] == 1
