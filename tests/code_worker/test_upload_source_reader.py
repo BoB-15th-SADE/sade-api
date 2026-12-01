@@ -63,3 +63,44 @@ def test_the_reader_has_no_commit_history_to_offer():
     # The scan asks for owners and change times only from a reader that can list file commits.
     reader = UploadSourceReader(io.BytesIO() and "missing.zip")
     assert not hasattr(reader, "list_file_commits")
+
+
+_SPRING_APP = {
+    "shop/pom.xml": b"<project><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>shop</artifactId>"
+                    b"<version>1</version><parent><groupId>org.springframework.boot</groupId>"
+                    b"<artifactId>spring-boot-starter-parent</artifactId><version>3.3.0</version></parent>"
+                    b"<dependencies><dependency><groupId>org.springframework.boot</groupId>"
+                    b"<artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>\n",
+    "shop/src/main/java/x/App.java": b"package x;\nimport org.springframework.boot.autoconfigure.SpringBootApplication;\n"
+                                     b"@SpringBootApplication\npublic class App {}\n",
+    "shop/src/main/java/x/UserController.java":
+        b"package x;\nimport org.springframework.web.bind.annotation.*;\n"
+        b"@RestController\npublic class UserController {\n"
+        b"  public record User(String email, String name) {}\n"
+        b"  @GetMapping(\"/users/{id}\") public User get(@PathVariable String id) { return null; }\n}\n",
+}
+
+
+def _bundle(tmp_path):
+    from sade_code_worker.scan import scan_snapshot
+    snapshot = UploadSourceReader(_zip(tmp_path, _SPRING_APP)).read("upload/shop")
+    result = scan_snapshot(snapshot, "upload-scan")
+    specs = {name[len("OpenAPI/"):-len(".json")]: doc for name, doc in result.items() if name.startswith("OpenAPI/")}
+    return {"inventory": result["code_inventory.json"], "flow": result["code_flow.json"], "openapi": specs}
+
+
+def test_an_uploaded_scan_without_a_commit_passes_the_sensitive_input_check(tmp_path):
+    from sade_code_worker.analysis.sensitive.validation import validate_bundle
+    bundle = _bundle(tmp_path)
+    assert bundle["inventory"]["repo"]["commit"] is None and bundle["inventory"]["apis"]
+    validate_bundle(bundle)
+
+
+def test_a_missing_commit_with_no_reason_is_still_refused(tmp_path):
+    import pytest
+    from sade_code_worker.analysis.sensitive.validation import validate_bundle
+    bundle = _bundle(tmp_path)
+    scan = bundle["inventory"]["scan"]
+    scan["issues"] = [issue for issue in scan["issues"] if issue["code"] != "COMMIT_UNKNOWN"]
+    with pytest.raises(ValueError, match="/repo/commit"):
+        validate_bundle(bundle)
