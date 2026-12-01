@@ -883,6 +883,13 @@ class _Review:
         receiver = node.child_by_field_name("object")
         implicit_this = receiver is None or receiver.type == "this"
         arguments = invocation_arguments(node)
+        if (owner.language == "kotlin" and name == "mark" and receiver is not None
+                and _text(receiver, owner.source) == "KotlinUntranslated"):
+            # kotlin_bridge left a Kotlin statement here it did not translate: what it does is not known
+            reason = _literal_strings(_text(arguments[0], owner.source)) if arguments else []
+            self.unresolved.add(reason[0] if reason else "kotlin_statement_untranslated")
+            self.invalidate_objects(frame)
+            return ()
         if (receiver is not None and receiver.type == "identifier" and _text(receiver, owner.source) in frame.bags
                 and name in _BAG_READS and arguments and arguments[0].type == "string_literal"):
             key = (_literal_strings(_text(arguments[0], owner.source)) or [""])[0]
