@@ -49,6 +49,24 @@ class UserController(private val users: Users) {
         ("GET", "/api/article/"), ("GET", "/api/article/{slug}"), ("GET", "/api/user/")}
 
 
+def test_kotlin_mapping_arrayof_paths_are_read_from_string_arguments():
+    path = "app/src/main/kotlin/forum/ForumRestController.kt"
+    source = '''package forum
+@RestController
+@RequestMapping("/forum")
+class ForumRestController {
+    @PostMapping(path = arrayOf("/topics", "/posts")) fun create() = "ok"
+    @PutMapping(path = arrayOf("/topics/{id}")) fun update() = "ok"
+    @DeleteMapping(path = arrayOf("/topics/{id}")) fun delete() = "ok"
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("forum/app", "https://example.test/forum/app", "a" * 40,
+                                             None, {path: source}), "scan")
+    assert {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]} == {
+        ("POST", "/forum/topics"), ("POST", "/forum/posts"),
+        ("PUT", "/forum/topics/{id}"), ("DELETE", "/forum/topics/{id}")}
+
+
 def _walk(node):
     yield node
     for child in node.named_children:

@@ -266,8 +266,14 @@ def annotation_arguments(raw: str) -> tuple[dict[str, list[str | None]], list[st
             continue
         key = text(pieces[0], source) if len(pieces) >= 2 and pieces[0].type == "identifier" else None
         value = pieces[-1]
-        values = value.named_children if value.type == "collection_literal" else (
-            [] if value.type == "call_expression" and text(value, source) == "arrayOf()" else [value])
+        if value.type == "collection_literal":
+            values = value.named_children
+        elif value.type == "call_expression" and text(child(value, "identifier"), source) == "arrayOf":
+            array_args = child(value, "value_arguments")
+            values = [part.named_children[-1] for part in array_args.named_children
+                      if part.type == "value_argument" and part.named_children] if array_args else []
+        else:
+            values = [value]
         extracted = []
         for member in values:
             written = text(member, source)
