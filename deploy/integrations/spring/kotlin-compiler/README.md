@@ -48,3 +48,9 @@ python deploy/integrations/spring/compare_kotlin_scans.py \
 Both scan directories must contain `code_inventory.json` and `code_flow.json`
 from the same repository commit. The script reports API and Kotlin call-target
 precision/recall separately for source-only and CI-enriched scans.
+
+The repository's `kotlin-scan-proof` CI job builds this plugin and the small
+`tests/code_worker/fixtures/kotlin_scan_proof` application, packages its real
+compiler report, and uploads both scans and `comparison.json` as
+`sade-kotlin-scan-proof`. A customer repository must separately run steps 1–5
+above to upload its own `sade-code-evidence` artifact.

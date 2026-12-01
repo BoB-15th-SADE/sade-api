@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.zip.ZipFile
 
 private val ROOT = CompilerConfigurationKey<String>("SADE Kotlin source root")
@@ -109,9 +110,12 @@ private class SymbolCollector(rootText: String, policyText: String, reportText: 
         }
         val records = mutableListOf<String>()
         for (file in moduleFragment.files) {
-            val path = Path.of(file.fileEntry.name).toAbsolutePath().normalize()
-            if (!path.startsWith(root)) continue
-            val relative = root.relativize(path).toString().replace('\\', '/')
+            val reported = Path.of(file.fileEntry.name)
+            val path = (if (reported.isAbsolute) reported else root.resolve(reported)).toRealPath()
+            val normalizedRoot = Path.of(Normalizer.normalize(root.toString(), Normalizer.Form.NFC))
+            val normalizedPath = Path.of(Normalizer.normalize(path.toString(), Normalizer.Form.NFC))
+            if (!normalizedPath.startsWith(normalizedRoot)) continue
+            val relative = normalizedRoot.relativize(normalizedPath).toString().replace('\\', '/')
             val expected = approved[relative] ?: continue
             val bytes = Files.readAllBytes(path)
             require(sha256(bytes) == expected) { "SADE approved Kotlin source changed: $relative" }
