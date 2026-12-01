@@ -181,7 +181,7 @@ describe('Management dashboard', () => {
       }),
     );
     renderApp('/code');
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     expect(await screen.findByText('first')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown inventories' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select code inventory acme/second scan-second' }));
@@ -295,6 +295,70 @@ describe('Management dashboard', () => {
     await waitFor(() => expect(writes[1]).toEqual({ repo: 'acme/app', branch: 'dev' }));
   });
 
+  it('unlocks CodeScan with a bearer token and locks it again at sign out', async () => {
+    let authenticated = false, reads = 0;
+    server.use(
+      http.get('/api/v1/sources/code/auth', () => HttpResponse.json({ required: true, authenticated })),
+      http.post('/api/v1/sources/code/auth', async ({ request }) => {
+        expect(request.headers.get('authorization')).toBe('Bearer test-code-scan-token');
+        expect(await request.text()).toBe('');
+        authenticated = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete('/api/v1/sources/code/auth', () => {
+        authenticated = false;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.get('/api/v1/sources/code', ({ request }) => {
+        expect(authenticated).toBe(true);
+        expect(request.headers.has('authorization')).toBe(false);
+        reads++;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+    );
+    renderApp('/code');
+    const field = await screen.findByLabelText('CodeScan API token');
+    expect(reads).toBe(0);
+    fireEvent.change(field, { target: { value: 'test-code-scan-token' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock CodeScan' }));
+    expect(await screen.findByRole('heading', { name: 'Add GitHub connection' })).toBeInTheDocument();
+    expect(reads).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of CodeScan' }));
+    expect(await screen.findByLabelText('CodeScan API token')).toHaveValue('');
+    expect(screen.queryByRole('heading', { name: 'Add GitHub connection' })).not.toBeInTheDocument();
+  });
+
+  it('generates a downloadable CI workflow for the selected repository branch', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const yaml = 'name: SADE CodeScan build evidence\n';
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/app', private: false, default_branch: 'main', branches: ['main', 'dev'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.post('/api/v1/sources/code/current/ci-workflow', async ({ request }) => {
+        expect(await request.json()).toEqual({ repo: 'acme/app', branch: 'dev' });
+        return HttpResponse.json({ yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-code-evidence.yml',
+          modules: [{ path: 'orders', java: 25, needs_maven_profile: true }], profile_url: 'https://github.com/acme/sade/pom.xml' });
+      }),
+    );
+    renderApp('/code');
+    const button = await screen.findByRole('button', { name: 'Generate CI workflow' });
+    expect(button).toBeDisabled();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select acme/app' }));
+    await choose('Branch acme/app', 'dev');
+    fireEvent.click(button);
+    const dialog = within(await screen.findByRole('dialog', { name: 'Generate CI workflow' }));
+    expect(await dialog.findByRole('textbox', { name: 'CI workflow YAML' })).toHaveValue(yaml);
+    expect(dialog.getByText('orders (JDK 25)')).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'maven-pom.xml' })).toBeInTheDocument();
+    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-code-evidence.yml');
+  });
+
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const scan = (repo: string, status: string, progress: number, source_id = 'current', inventory_available = status === 'done') => ({
@@ -349,6 +413,39 @@ describe('Management dashboard', () => {
     expect(screen.getByText('No matching repositories')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(names()).toHaveLength(4);
+  });
+
+  it('shows an Actions permission warning once in scan details and keeps the source result available', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const issue = { code: 'BUILD_ARTIFACT_UNAVAILABLE', at: '/repo',
+      detail: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.' };
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/shop', private: true, default_branch: 'main', branches: ['main'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [
+        { job_id: 'job-1', scan_id: 'scan-1', source_id: 'current', repo: 'acme/shop', branch: 'main',
+          status: 'done', progress: 100, created_at: '2026-11-09T09:30:00Z', inventory_available: true },
+      ] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/jobs/job-1', () => HttpResponse.json({ status: 'done', progress: 100 })),
+      http.get('/api/v1/sources/code/scans/scan-1', () => HttpResponse.json({
+        repo: { name: 'acme/shop', commit: 'a'.repeat(40) }, scan_status: 'partial',
+        issues: ['code_inventory', 'code_flow'].map(artifact => ({ ...issue, artifact })),
+        artifacts: [{ name: 'code_inventory', scan_status: 'partial' }], build_evidence: [],
+      })),
+    );
+    renderApp('/code');
+    fireEvent.click(await screen.findByRole('button', { name: 'done (100%)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Scan details' });
+    const warning = await within(dialog).findByRole('alert');
+    expect(warning).toHaveTextContent('CI build evidence unavailable');
+    expect(warning).toHaveTextContent('HTTP 403');
+    expect(warning).toHaveTextContent('Actions: Read');
+    expect(within(dialog).getAllByText(issue.detail)).toHaveLength(1);
+    expect(within(dialog).getByRole('link', { name: 'code_inventory' }))
+      .toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_inventory');
   });
 
   it('opens and closes the configuration repository section with its button, and closing clears the choice', async () => {
@@ -444,6 +541,7 @@ describe('Management dashboard', () => {
     const dialog = within(await screen.findByRole('dialog'));
     expect(await dialog.findByText('설정 저장소를 읽지 못해 앱 설정만으로 분석함')).toBeInTheDocument();
     expect(dialog.getByText('shop-team/old-config @main')).toBeInTheDocument();
+
   });
 
   it('separates uploaded specifications from generated code documents', async () => {

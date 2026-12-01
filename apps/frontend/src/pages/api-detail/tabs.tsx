@@ -1,10 +1,10 @@
 // The API details tabs, shared by the API details page and the Inventory side panel so both show the same
 // content (11-11). `narrow` fits the panel.
 import { useState, type ReactNode } from 'react';
-import type { ApiDetail } from '../../api/types';
+import type { ApiCode, ApiDetail, DbAccess } from '../../api/types';
 import { useSaveApiOwners, useStatus } from '../../api/hooks';
 import { KeyValue, KeyValueList, Section } from '../../components/section';
-import { NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
+import { InfoHint, NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
 import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
 import { analysisState } from '../../api/analysis';
@@ -16,6 +16,7 @@ import { AccessRules, Findings, SensitiveValue, SpecMatch } from './parts';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { PriorityManagement } from './priority';
 import { codeFileUrl } from './code-link';
 import { AccessScopeEvidenceList, AuthEvidence } from './evidence';
@@ -72,6 +73,62 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
 }
 
 const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
+const TABLE_REASON: Record<string, string> = {
+  unresolved_query: 'The executed SQL could not be resolved, so additional tables cannot be confirmed.',
+  unresolved_mapping: 'Some entity mappings could not be resolved, so additional tables cannot be confirmed.',
+};
+
+type DbStatement = NonNullable<DbAccess['statements']>[number];
+
+function statementOperation(statement: DbStatement | null, fallback: DbAccess['operation']) {
+  if (!statement) return fallback;
+  const access = new Set(statement.tables?.map(table => table.access));
+  if (access.has('read_write') || (access.has('read') && access.has('write'))) return 'read_write';
+  if (access.has('read')) return 'read';
+  if (access.has('write')) return 'write';
+  if (statement.command === 'SELECT') return 'read';
+  if (statement.command === 'MERGE') return 'read_write';
+  return statement.command ? 'write' : fallback;
+}
+
+function DatabaseAccessTable({ code }: { code: ApiCode }) {
+  const t = useInventoryT();
+  return <Table aria-label={t('Database Access')} className="min-w-[800px]">
+    <TableHeader><TableRow>
+      <TableHead>{t('DB operation')}</TableHead>
+      <TableHead>{t('SQL')}</TableHead>
+      <TableHead>{t('Table')}</TableHead>
+      <TableHead>{t('Location')}</TableHead>
+      <TableHead>{t('DB')}</TableHead>
+    </TableRow></TableHeader>
+    <TableBody>{code.db_access.flatMap((d, accessIndex) => {
+      const site = d.evidence[0];
+      const place = site?.file ? `${site.file.split('/').at(-1)}${site.line != null ? `:${site.line}` : ''}` : t('Not recorded');
+      const sourceUrl = site?.file && site.line != null ? codeFileUrl({ ...code, file: site.file, line: site.line }) : null;
+      return (d.statements?.length ? d.statements : [null]).map((statement, index) => <TableRow key={`${accessIndex}-${index}`}>
+          <TableCell className="whitespace-nowrap">{t(OPERATION_WORD[statementOperation(statement, d.operation) ?? ''] ?? 'Unverified')}</TableCell>
+          <TableCell className={mono}>{statement?.command ?? t('SQL command unresolved')}</TableCell>
+          <TableCell>
+            {statement?.tables?.length ? <span className="flex flex-wrap gap-x-2">{statement.tables.map((table, tableIndex) => <span key={tableIndex}>
+              <span className={mono}>{table.schema ? `${table.schema}.${table.name}` : table.name}</span>
+              {!statement.tables_complete && tableIndex === statement.tables!.length - 1 && <>{' '}<InfoHint hint={t(TABLE_REASON[statement.tables_incomplete_reason ?? ''] ?? 'SQL or entity mappings could not be fully checked, so additional tables cannot be confirmed.')}>
+                <span className="cursor-help font-semibold text-foreground" aria-label={t('Additional tables may be accessed')}>+</span>
+              </InfoHint></>}{tableIndex < statement.tables!.length - 1 && ', '}
+            </span>)}</span>
+              : !statement && d.tables?.length ? <span className={mono}>{d.tables.map(table => table.schema ? `${table.schema}.${table.name}` : table.name).join(', ')}</span>
+                : t('Table not identified')}
+          </TableCell>
+          <TableCell className="whitespace-nowrap font-mono text-xs" title={site?.file}>
+            {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer noopener" className="underline decoration-input underline-offset-[3px] hover:decoration-foreground">{place}</a> : place}
+          </TableCell>
+          <TableCell className="max-w-[260px] break-all font-mono text-xs text-muted-foreground">
+            {d.database ?? t('Database not identified')}
+            {d.conditional_call && <div className="font-sans">{t('Conditional call candidate')}</div>}
+          </TableCell>
+        </TableRow>);
+    })}</TableBody>
+  </Table>;
+}
 
 // Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.
@@ -202,12 +259,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         {api.auth_evidence ? <KeyValue label={t('Authentication evidence')}><AuthEvidence evidence={api.auth_evidence} /></KeyValue>
           : code && <KeyValue label={t('Access Rules')}><AccessRules access={code.access} /></KeyValue>}
         {code && code.db_access.length > 0 && <KeyValue label={t('Database Access')}>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">{code.db_access.map((d, i) => <li key={d.database ?? i}>
-            <span className={mono}>{d.database ?? t('Database not identified')}</span>
-            {d.operation && <span className="ml-2 text-muted-foreground">{t(OPERATION_WORD[d.operation] ?? d.operation)}</span>}
-            {d.tables && d.tables.length > 0 && <span className="ml-2 font-mono text-[13.5px] text-muted-foreground">{d.tables.map(x => (x.schema ? `${x.schema}.${x.name}` : x.name)).join(', ')}</span>}
-            {d.conditional_call && <span className="ml-2 text-muted-foreground">{t('Conditional call candidate')}</span>}
-          </li>)}</ul>
+          <DatabaseAccessTable code={code} />
         </KeyValue>}
         {code?.last_change && <KeyValue label={t('Last Editor')}>
           {code.last_change.author_login ? `@${code.last_change.author_login}` : <NoValue why="GitHub author account not identified" />}

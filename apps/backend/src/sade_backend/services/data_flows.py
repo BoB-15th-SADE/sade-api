@@ -44,6 +44,7 @@ _VERB_ORDER = sorted(((verb, op) for op, verbs in OPERATION_VERBS.items() for ve
 _NO_VERB = ("query", "execute", "exec", "raw", "createquerybuilder", "addselect", "andwhere", "orwhere", "where",
             "leftjoin", "innerjoin", "orderby", "groupby")
 _FIND_AND = {"update": "update", "replace": "update", "modify": "update", "delete": "delete", "remove": "delete"}
+_SQL_WRITE = {"INSERT": "insert", "UPDATE": "update", "DELETE": "delete"}
 
 
 def operation(call: str | None, fallback: str | None) -> str | None:
@@ -119,6 +120,26 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
         for d in (code.db_access if code else []):
             call = d.repository_call.method_name if d.repository_call else None
             op = operation(call, d.operation)
+            statement_tables = [(statement, table) for statement in d.statements or []
+                                for table in statement.tables or [] if table.name]
+            if statement_tables:
+                for statement, table in statement_tables:
+                    if table.access in {"read", "read_write"}:
+                        ops[table.name].add("read")
+                    if table.access in {"write", "read_write"}:
+                        if statement.command:
+                            write_op = _SQL_WRITE.get(statement.command, "write")
+                        else:
+                            write_op = op if op not in {None, "read", "select"} else "write"
+                        ops[table.name].add(write_op)
+                    if call:
+                        calls[table.name].add(call)
+                for table in d.tables or []:
+                    if table.name and table.name not in ops:
+                        ops[table.name] = set()  # The table is known, but its operation is not.
+                        if call:
+                            calls[table.name].add(call)
+                continue
             for t in d.tables or []:
                 if t.name:
                     ops[t.name].update([op] if op else [])

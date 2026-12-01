@@ -38,8 +38,9 @@ public final class Plugin implements com.sun.source.util.Plugin {
 
     @Override
     public void init(JavacTask task, String... args) {
-        if (args.length != 3) {
-            throw new IllegalArgumentException("SadeCiSymbols requires root, approved TSV, and a new output file");
+        boolean scoped = args.length == 4 && args[3].equals("module-jvm-main-v1");
+        if (args.length != 3 && !scoped) {
+            throw new IllegalArgumentException("SadeCiSymbols requires root, approved TSV, output, and optional module scope");
         }
         try {
             Path root = Path.of(args[0]).toRealPath();
@@ -66,7 +67,7 @@ public final class Plugin implements com.sun.source.util.Plugin {
                     throw new IllegalArgumentException("Invalid approved source path");
                 }
             }
-            task.addTaskListener(new Collector(task, approved, approvedJars, Path.of(args[2])));
+            task.addTaskListener(new Collector(task, approved, approvedJars, Path.of(args[2]), scoped));
         } catch (IOException error) {
             throw new UncheckedIOException(error);
         }
@@ -81,14 +82,17 @@ public final class Plugin implements com.sun.source.util.Plugin {
         private final Map<Path, String> approvedJars;
         private final Map<Path, String> matchedJars = new HashMap<>();
         private final Path output;
+        private final boolean scoped;
         private final TreeSet<String> records = new TreeSet<>();
 
-        Collector(JavacTask task, Map<Path, Source> approved, Map<Path, String> approvedJars, Path output) {
+        Collector(JavacTask task, Map<Path, Source> approved, Map<Path, String> approvedJars, Path output,
+                  boolean scoped) {
             this.task = task;
             this.trees = Trees.instance(task);
             this.approved = approved;
             this.approvedJars = approvedJars;
             this.output = output;
+            this.scoped = scoped;
         }
 
         @Override
@@ -97,7 +101,8 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 if (event.getKind() == TaskEvent.Kind.ANALYZE) {
                     analyze(event);
                 } else if (event.getKind() == TaskEvent.Kind.COMPILATION) {
-                    Files.writeString(output, "sade-javac-symbols-v1\n" + String.join("\n", records) + "\n",
+                    String version = scoped ? "sade-javac-symbols-v2" : "sade-javac-symbols-v1";
+                    Files.writeString(output, version + "\n" + String.join("\n", records) + "\n",
                             StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                 }
             } catch (IOException error) {
@@ -130,32 +135,36 @@ public final class Plugin implements com.sun.source.util.Plugin {
             new TreePathScanner<Void, Void>() {
                 @Override
                 public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
-                    if (call.getMethodSelect() instanceof MemberSelectTree select && !inGeneratedMethod(unit)) {
+                    if (call.getMethodSelect() instanceof MemberSelectTree select && inTrackedMethod()) {
                         recordCall(unit, text, source, getCurrentPath(), call, select);
                     }
                     return super.visitMethodInvocation(call, unused);
                 }
-                private boolean inGeneratedMethod(CompilationUnitTree cu) {
+                private boolean inTrackedMethod() {
                     for (TreePath p = getCurrentPath(); p != null; p = p.getParentPath()) {
-                        if (p.getLeaf() instanceof MethodTree) {
-                            return sourcePositions.getStartPosition(cu, p.getLeaf()) < 0;
+                        if (p.getLeaf() instanceof MethodTree method) {
+                            long start = sourcePositions.getStartPosition(unit, method);
+                            if (start < 0 || !scoped) {
+                                return start >= 0;
+                            }
+                            // Generated methods can reuse the annotation's position for both declaration and body.
+                            return method.getReturnType() != null && method.getBody() != null
+                                    && sourcePositions.getStartPosition(unit, method.getBody()) > start;
                         }
                     }
-                    return false;
+                    return !scoped;
                 }
             }.scan(type, null);
         }
 
         private void recordCall(CompilationUnitTree unit, String text, Source source, TreePath path,
                                 MethodInvocationTree call, MemberSelectTree select) {
-            var target = trees.getElement(path);
-            if (!(target instanceof ExecutableElement method) || method.getModifiers().contains(Modifier.STATIC)
-                    || !(method.getEnclosingElement() instanceof TypeElement owner)) {
-                return;
-            }
-            var receiver = trees.getTypeMirror(new TreePath(new TreePath(path, select), select.getExpression()));
-            long start = trees.getSourcePositions().getStartPosition(unit, call);
-            if (receiver == null || receiver.getKind() == TypeKind.ERROR || start < 0 || start > text.length()) {
+            String name = select.getIdentifier().toString();
+            var positions = trees.getSourcePositions();
+            long start = scoped ? positions.getEndPosition(unit, select) - name.length()
+                    : positions.getStartPosition(unit, call);
+            if (start < 0 || start > text.length() || scoped && !text.startsWith(name, (int) start)) {
+                if (scoped) records.add("U\t" + source.file);
                 return;
             }
             long line = unit.getLineMap().getLineNumber(start);
@@ -164,6 +173,15 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 return;
             }
             int column = text.substring((int) beginning, (int) start).getBytes(StandardCharsets.UTF_8).length + 1;
+            String location = String.join("\t", source.file, Long.toString(line), Integer.toString(column), source.sha256);
+            var target = trees.getElement(path);
+            var receiver = trees.getTypeMirror(new TreePath(new TreePath(path, select), select.getExpression()));
+            if (!(target instanceof ExecutableElement method) || method.getModifiers().contains(Modifier.STATIC)
+                    || !(method.getEnclosingElement() instanceof TypeElement owner)
+                    || receiver == null || receiver.getKind() == TypeKind.ERROR) {
+                if (scoped) records.add("O\t" + location + "\t" + name);
+                return;
+            }
             String signature = method.getSimpleName() + "(" + method.getParameters().stream()
                     .map(p -> task.getTypes().erasure(p.asType()).toString())
                     .collect(Collectors.joining(",")) + "):" + task.getTypes().erasure(method.getReturnType());
@@ -174,7 +192,7 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 var uri = declaration.getCompilationUnit().getSourceFile().toUri();
                 if (!"file".equals(uri.getScheme())
                         || !approved.containsKey(Path.of(uri).toAbsolutePath().normalize())) {
-                    records.add("U\t" + source.file);
+                    records.add(scoped ? "O\t" + location + "\t" + name : "U\t" + source.file);
                     return;
                 }
                 origin = "module";
@@ -182,14 +200,13 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 var backingFile = task.getElements().getFileObjectOf(owner);
                 String digest = backingFile == null ? null : approvedJarDigest(backingFile.toUri());
                 if (digest == null) {
-                    records.add("U\t" + source.file);
+                    records.add(scoped ? "O\t" + location + "\t" + name : "U\t" + source.file);
                     return;
                 }
                 origin = "sha256:" + digest;
             }
             if (!binaryName.isEmpty()) {
-                records.add(String.join("\t", "C", source.file, Long.toString(line), Integer.toString(column),
-                        source.sha256, receiver.toString(), binaryName, signature, origin));
+                records.add(String.join("\t", "C", location, receiver.toString(), binaryName, signature, origin));
             }
         }
 

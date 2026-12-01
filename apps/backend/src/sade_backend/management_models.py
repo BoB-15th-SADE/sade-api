@@ -249,6 +249,20 @@ class RepositoriesView(BaseModel):
     next_cursor: str | None
 
 
+class CiWorkflowModuleView(BaseModel):
+    path: str
+    java: int
+    needs_maven_profile: bool
+
+
+class CiWorkflowView(BaseModel):
+    commit: str
+    path: str
+    profile_url: str
+    modules: list[CiWorkflowModuleView]
+    yaml: str
+
+
 class ScanIssueView(ManagementIssue):
     artifact: str
 
@@ -270,6 +284,8 @@ class ScanBuildEvidenceView(BaseModel):
     file: str
     service: str
     build_sha256: str
+    build_revision: str | None = None
+    build_inputs_match: Literal["match"] | None = None
     revision_match: Literal["match", "different", "unknown"]
     ci_build_match: Literal["match", "different", "unknown"] | None = None
     profile: str | None = None

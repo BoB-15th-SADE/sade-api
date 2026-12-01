@@ -10,6 +10,8 @@ import pytest
 
 from sade_code_worker.github_build_artifact import add_build_artifact
 from sade_code_worker.github_source_reader import GitHubSourceReader, SourceSnapshot
+from sade_code_worker.scan.artifact_builder import build_artifacts
+from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 
 def _artifact(*, valid_digest=True, redirect="https://productionresultssa1.blob.core.windows.net/evidence.zip"):
@@ -65,6 +67,71 @@ def _zip(files):
         for name, text in files.items():
             archive.writestr(name, text)
     return buffer.getvalue()
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+@pytest.mark.parametrize(("stage", "expected"), [
+    ("list", False), ("list", True), ("download", False), ("storage", False),
+])
+@pytest.mark.parametrize(("name", "code"), [
+    ("sade-code-evidence", "BUILD_ARTIFACT_UNAVAILABLE"),
+    ("sade-deploy-evidence", "DEPLOY_ARTIFACT_UNAVAILABLE"),
+])
+def test_artifact_access_errors_warn_when_evidence_is_expected_or_found(status, stage, expected, name, code):
+    commit = "a" * 40
+    linked = expected and name == "sade-deploy-evidence"
+    artifact_name = f"{name}-{commit}" if linked else name
+    archive = _zip({"sade-build-evidence.json": "{}"})
+    row = {"id": 3, "name": artifact_name, "expired": False, "size_in_bytes": len(archive),
+           "digest": "sha256:" + hashlib.sha256(archive).hexdigest(),
+           "workflow_run": {"head_sha": commit, "repository_id": 2, "head_repository_id": 2}}
+    storage = "https://actions.githubusercontent.com/fixture?signature=private-link"
+
+    def request(req):
+        if req.url.host == "actions.githubusercontent.com":
+            assert "authorization" not in req.headers
+            assert stage == "storage"
+        elif req.url.path.endswith("/zip"):
+            if stage != "download":
+                return httpx.Response(302, headers={"location": storage})
+        elif req.url.params["name"] != row["name"]:
+            return httpx.Response(200, json={"artifacts": []})
+        elif stage != "list":
+            return httpx.Response(200, json={"artifacts": [row]})
+        return httpx.Response(status, json={"message": "private-response"})
+
+    snapshot = SourceSnapshot("team/shop", "https://github.com/team/shop", commit, None, {"pom.xml": "source"})
+    with httpx.Client(transport=httpx.MockTransport(request)) as client:
+        reader = GitHubSourceReader("https://api.github.com", "private-token", client=client)
+        result = add_build_artifact(reader, snapshot, deployment_repo="team/deploy" if linked else None,
+                                    deployment_reader=reader if linked else None,
+                                    pinned_build={"commit": commit, "module": "shop"} if expected and not linked else None)
+    assert result.files == snapshot.files
+    inventory = build_artifacts(result, "scan-1", Analysis([], {}, {}, [], [], []))["code_inventory.json"]
+    if stage == "list" and not expected and status in {401, 403, 404}:
+        assert not result.issues
+        assert inventory["scan"]["status"] == "completed"
+        return
+    issue, = result.issues
+    assert issue["code"] == code
+    assert f"HTTP {status}" in issue["detail"]
+    assert all(secret not in issue["detail"] for secret in ("private-token", "private-link", "private-response"))
+    assert inventory["scan"]["status"] == "partial"
+    assert issue in inventory["scan"]["issues"]
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+def test_scan_without_a_token_warns_when_ci_evidence_is_configured(indexed):
+    snapshot = SourceSnapshot("team/shop", "https://github.com/team/shop", "a" * 40, None,
+                              {".github/sade-build-index.yml": "schema_version: 1"} if indexed else {})
+    with httpx.Client(transport=httpx.MockTransport(lambda req: pytest.fail("Unexpected GitHub request"))) as client:
+        result = add_build_artifact(GitHubSourceReader("https://api.github.com", "", client=client), snapshot)
+    if not indexed:
+        assert result is snapshot
+        return
+    issue, = result.issues
+    assert issue["code"] == "BUILD_ARTIFACT_UNAVAILABLE"
+    assert "Actions: Read" in issue["detail"]
 
 
 def test_each_deployment_artifact_for_the_commit_is_read_in_its_own_folder():

@@ -1,5 +1,7 @@
 """Direct JPA and Hibernate execution sites in Spring code flows."""
 
+import pytest
+
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
@@ -59,6 +61,80 @@ def test_chained_jpql_query_executes_and_resolves_entity_alias():
     assert detail["operation"] == "read"
     assert detail["tables"] == [{"name": "accounts"}]
     assert detail["query"] == {"language": "jpql", "statement": "SELECT u FROM Account u"}
+
+
+def test_jpql_constructor_maps_entity_table():
+    edges = _edges('''package x;
+        import jakarta.persistence.*;
+        @Entity @Table(name="users") class User { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT new x.UserView(u.id, u.name) FROM User u").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "users"}]
+    assert detail["statements"] == [{"command": "SELECT", "tables_complete": True,
+                                     "tables": [{"name": "users", "access": "read"}]}]
+
+
+def test_jpql_fetch_join_maps_single_valued_association():
+    edges = _edges('''package x;
+        import jakarta.persistence.*;
+        @Entity @Table(name="users") class User { @ManyToOne Role roles; }
+        @Entity @Table(name="roles") class Role { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u LEFT JOIN FETCH u.roles").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "users"}, {"name": "roles"}]
+    assert detail["statements"][0] == {"command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "users", "access": "read"}, {"name": "roles", "access": "read"}]}
+
+
+def test_jpql_fetch_join_keeps_unresolved_join_table_incomplete():
+    edges = _edges('''package x;
+        import jakarta.persistence.*;
+        @Entity @Table(name="users") class User { @ManyToMany java.util.Set<Role> roles; }
+        @Entity @Table(name="roles") class Role { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u LEFT JOIN FETCH u.roles").getResultList();
+          }
+        }''')
+    statement = edges[0]["database"]["statements"][0]
+    assert statement["tables"] == [{"name": "users", "access": "read"},
+                                    {"name": "roles", "access": "read"}]
+    assert statement["tables_complete"] is False
+
+
+def test_jpql_fetch_join_records_explicit_join_table():
+    edges = _edges('''package x;
+        import jakarta.persistence.*;
+        @Entity @Table(name="users") class User {
+          @ManyToMany @JoinTable(name="user_roles") java.util.Set<Role> roles;
+        }
+        @Entity @Table(name="roles") class Role { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u LEFT JOIN FETCH u.roles").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    statement = detail["statements"][0]
+    assert statement["tables_complete"] is True
+    assert statement["tables"] == [
+        {"name": "users", "access": "read"},
+        {"name": "roles", "access": "read"},
+        {"name": "user_roles", "access": "read"},
+    ]
+    assert detail["tables"] == [{"name": "users"}, {"name": "roles"}, {"name": "user_roles"}]
 
 
 def test_local_native_query_execution_and_dynamic_query():
@@ -185,3 +261,92 @@ def test_named_query_records_execution_without_treating_name_as_sql():
     assert edges[0]["database"]["operation"] == "read"
     assert edges[0]["database"]["tables"] is None
     assert "query" not in edges[0]["database"]
+
+
+def test_native_sql_join_records_all_read_tables():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createNativeQuery("SELECT * FROM users u JOIN orders o ON o.user_id = u.id").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "users"}, {"name": "orders"}]
+    assert detail["statements"][0]["command"] == "SELECT"
+    assert detail["statements"][0]["tables_complete"] is True
+
+
+def test_jpql_entity_join_maps_each_physical_table():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        import jakarta.persistence.Entity;
+        import jakarta.persistence.Table;
+        @Entity @Table(name="app_users") class User { }
+        @Entity @Table(name="purchase_orders") class Order { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u JOIN Order o ON o.userId = u.id").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] == [{"name": "app_users"}, {"name": "purchase_orders"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "app_users", "access": "read"},
+                   {"name": "purchase_orders", "access": "read"}],
+    }]
+
+
+def test_jpql_association_join_does_not_claim_complete_table_list():
+    edges = _edges('''package x;
+        import jakarta.persistence.EntityManager;
+        import jakarta.persistence.Entity;
+        import jakarta.persistence.Table;
+        @Entity @Table(name="app_users") class User { }
+        @RestController class Users {
+          private EntityManager em;
+          @GetMapping("/users") Object all() {
+            return em.createQuery("SELECT u FROM User u JOIN u.orders o").getResultList();
+          }
+        }''')
+    detail = edges[0]["database"]
+    assert detail["tables"] is None
+    assert detail["statements"][0]["tables_complete"] is False
+    assert detail["statements"][0]["tables"] == [{"name": "app_users", "access": "read"}]
+    assert detail["statements"][0]["tables_incomplete_reason"] == "unresolved_mapping"
+
+
+ENTITIES = '''package x;
+    import jakarta.persistence.*;
+    @Entity @Table(name="users") class User {
+      @Id Long id; String name; @ManyToOne Team team; @Embedded Address address; @OneToMany java.util.List<Order> orders;
+    }
+    @Entity @Table(name="teams") class Team { @Id Long id; String name; @ManyToOne Org org; }
+    @Entity @Table(name="orgs") class Org { @Id Long id; String name; }
+    @Entity @Table(name="orders") class Order { @Id Long id; }
+    @Embeddable class Address { String city; }
+    @RestController class Users {
+      private EntityManager em;
+      @GetMapping("/users") Object all() { return em.createQuery("%s").getResultList(); }
+    }'''
+
+
+@pytest.mark.parametrize(("jpql", "tables", "complete"), [
+    # a path through a to-one association joins its table without a JOIN clause
+    ("SELECT u FROM User u WHERE u.team.name = :n", ["users", "teams"], True),
+    ("SELECT u FROM User u WHERE u.team.org.name = :n", ["users", "teams", "orgs"], True),
+    ("SELECT u.team FROM User u", ["users", "teams"], True),
+    # the foreign key, an embedded value and a plain field stay in the entity's own table
+    ("SELECT u FROM User u WHERE u.team.id = :id", ["users"], True),
+    ("SELECT u FROM User u WHERE u.address.city = :c", ["users"], True),
+    ("SELECT u.name FROM User u WHERE u.team = :t", ["users"], True),
+    # a path the reader cannot follow is not claimed complete
+    ("SELECT u FROM User u WHERE u.missing.name = :n", ["users"], False),
+])
+def test_jpql_path_expressions_join_associated_tables(jpql, tables, complete):
+    statement = _edges(ENTITIES % jpql)[0]["database"]["statements"][0]
+    assert [table["name"] for table in statement["tables"]] == tables
+    assert statement["tables_complete"] is complete

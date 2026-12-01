@@ -109,7 +109,7 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
             if directory not in databases:
                 env = settings.env if settings is not None else {}
                 finder = DatabaseFinder(adapter, files, env)
-                databases[directory] = (finder, finder.find(directory))
+                databases[directory] = (finder, finder.find(directory, tuple(services)))
             finder, available = databases[directory]
             family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
             direct = finder.for_creator(getattr(sink, "connection_creator", None))

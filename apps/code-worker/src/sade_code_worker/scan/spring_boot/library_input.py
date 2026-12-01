@@ -6,7 +6,7 @@ import re
 from zipfile import BadZipFile, ZipFile
 from zlib import error as DeflateError
 
-from sade_common.ci_symbols import source_path
+from sade_common.ci_symbols import matched_source_manifest, source_path
 from sade_common.code_evidence import SCHEMA_VERSION, match_build
 from sade_code_worker.scan.library_bytecode import _ClassFile
 
@@ -24,7 +24,7 @@ class LibraryInputError(ValueError):
     """Safe reason code; never contains uploaded data."""
 
 
-def ci_module(artifact, ci_input):
+def ci_module(artifact, ci_input, *, module_manifest=None):
     if (not isinstance(ci_input, dict) or ci_input.get("schema_version") != SCHEMA_VERSION
             or ci_input.get("kind") != "ci_input" or not isinstance(ci_input.get("payload"), dict)):
         raise LibraryInputError("unsupported_evidence")
@@ -38,7 +38,7 @@ def ci_module(artifact, ci_input):
     module = code["build"]["module"]
     rows = payload.get("modules")
     rows = [m for m in rows if isinstance(m, dict) and m.get("module") == module] if isinstance(rows, list) else []
-    if len(rows) != 1 or rows[0].get("source_manifest_sha256") != code["source_manifest_sha256"]:
+    if len(rows) != 1 or matched_source_manifest(rows[0], code, module_manifest) is None:
         raise LibraryInputError("source_mismatch")
     if (not isinstance(rows[0].get("dependencies"), list) or not isinstance(payload.get("attachments"), list)
             or len(rows[0]["dependencies"]) > MAX_DEPENDENCIES):

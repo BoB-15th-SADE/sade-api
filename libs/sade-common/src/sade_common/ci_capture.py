@@ -4,7 +4,7 @@ from io import BytesIO
 import json
 from zipfile import BadZipFile, ZipFile
 
-from sade_common.ci_symbols import MAX_ATTACHMENT_BYTES, SYMBOL_VERSION, _hash, source_path
+from sade_common.ci_symbols import MAX_ATTACHMENT_BYTES, MODULE_SOURCE_SCOPE, SYMBOL_VERSION, _hash, source_path
 from sade_common.code_evidence import SCHEMA_VERSION
 
 
@@ -14,7 +14,8 @@ def _provided(approved, ref, digest):
 
 
 def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approved_sources, raw_report,
-                             resolved_gavs, approved_dependencies, approved_attachments, symbol_ref):
+                             resolved_gavs, approved_dependencies, approved_attachments, symbol_ref,
+                             source_manifest_scope=None):
     """Consume explicitly supplied inputs after a successful customer build.
 
     Dependencies come from the actual resolution record, alongside the
@@ -64,6 +65,7 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
 
     payload = {"build": build, "toolchain": toolchain, "coverage": "partial",
                "modules": [{"module": module, "source_manifest_sha256": source_manifest_sha256,
+                            **({"source_manifest_scope": source_manifest_scope} if source_manifest_scope else {}),
                             "dependencies": dependencies,
                             "dependency_coverage": "complete" if len(resolved_gavs) == len(dependencies)
                             and all(d["binary_sha256"] for d in dependencies) else "partial"}],
@@ -75,8 +77,11 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         rows = raw_report.decode("utf-8").splitlines()
     except UnicodeDecodeError:
         return manifest, None
-    language = {"sade-javac-symbols-v1": "java", "sade-kotlin-symbols-v1": "kotlin"}.get(rows[0]) if rows else None
-    if language is None:
+    header = rows[0] if rows else None
+    scoped_java = header == "sade-javac-symbols-v2"
+    language = {"sade-javac-symbols-v1": "java", "sade-javac-symbols-v2": "java",
+                "sade-kotlin-symbols-v1": "kotlin"}.get(header)
+    if language is None or language == "java" and scoped_java != (source_manifest_scope == MODULE_SOURCE_SCOPE):
         return manifest, None
     compiled, records, partial = {}, [], False
     for raw in rows[1:]:
@@ -90,19 +95,24 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
                     and provenance and digest == provenance["source_sha256"]):
                 compiled[file] = provenance
                 continue
-        elif len(fields) == 9 and fields[0] == "C":
+        elif (len(fields) == 9 and fields[0] == "C") or (scoped_java and len(fields) == 6 and fields[0] == "O"):
             records.append(fields[1:])
             continue
         partial = True
 
-    calls = []
-    for file, line, column, digest, receiver, owner, signature, origin in records:
+    calls, observed_calls = [], []
+    for file, line, column, digest, *target in records:
         provenance = compiled.get(file)
         if (not provenance or provenance["source_sha256"] != digest or not line.isascii()
                 or not column.isascii() or not line.isdigit() or not column.isdigit()
                 or len(line) > 9 or len(column) > 9 or min(int(line), int(column)) < 1):
             partial = True
             continue
+        location = {"file": file, "line": int(line), "column": int(column), **provenance}
+        if len(target) == 1:
+            observed_calls.append({**location, "method": target[0]})
+            continue
+        receiver, owner, signature, origin = target
         declaration = {"owner": owner, "signature": signature, "module": None, "dependency": None}
         if origin == "module":
             declaration["module"] = module
@@ -113,8 +123,7 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
         else:
             partial = True
             continue
-        calls.append({"file": file, "line": int(line), "column": int(column), **provenance,
-                      "receiver_type": receiver, "declaration": declaration})
+        calls.append({**location, "receiver_type": receiver, "declaration": declaration})
 
     uncovered = sorted(file for file in approved_sources if file.endswith(".kt") == (language == "kotlin")
                        and file not in compiled)
@@ -123,7 +132,9 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
     document = {"schema_version": SYMBOL_VERSION, "build": build, "module": module,
                 "language": language,
                 "source_manifest_sha256": source_manifest_sha256,
+                **({"source_manifest_scope": source_manifest_scope} if source_manifest_scope else {}),
                 "coverage": coverage, "compiled_files": compiled, "calls": calls,
+                **({"observed_calls": observed_calls} if scoped_java else {}),
                 **({"uncovered_sources": uncovered} if uncovered else {}),
                 **({"lombok": True} if has_lombok else {})}
     data = (json.dumps(document, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + "\n").encode()

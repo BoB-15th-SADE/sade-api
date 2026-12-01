@@ -5,6 +5,7 @@ import base64
 import re
 import json
 import hashlib
+from base64 import b64decode
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -13,13 +14,14 @@ from urllib.parse import quote, urlparse
 
 import httpx
 from openapi_spec_validator import validate as validate_openapi
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
-from sade_backend.management_models import (CodeInventoriesView, ConnectionsView, RepositoriesView,
+from sade_backend.management_models import (CiWorkflowView, CodeInventoriesView, ConnectionsView, RepositoriesView,
     ProfilePreviewView, RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
 
-from sade_backend import problems
+from sade_backend import code_scan_auth, problems
+from sade_backend.services import ci_workflow
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
 from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, spring_profiles, make_path_key
@@ -28,6 +30,8 @@ from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
 router = APIRouter(prefix="/api/v1")
+code_router = APIRouter(prefix="/sources/code", dependencies=[Depends(code_scan_auth.require_access)],
+                        responses=problems.responses(401, 403, 503))
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 
 
@@ -91,6 +95,11 @@ class RoutingPreviewInput(ProfilePreviewInput):
     routing: str = Field(max_length=routing_declaration.MAX_TEXT_BYTES)
 
 
+class CiWorkflowInput(BaseModel):
+    repo: str = Field(max_length=201)
+    branch: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9._/+!-]{0,254}$")
+
+
 class DeleteCodeInventoriesInput(BaseModel):
     ids: list[UUID] = Field(min_length=1, max_length=100)
 
@@ -146,7 +155,7 @@ def _github_owner_type(api_base: str, token: str, owner: str) -> str:
     raise HTTPException(404, "GitHub organization or user not found")
 
 
-@router.post("/sources/code", status_code=201)
+@code_router.post("", status_code=201)
 def create_connection(body: ConnectionInput):
     if body.provider != "github":
         raise HTTPException(422, "Unsupported provider")
@@ -172,7 +181,7 @@ def create_connection(body: ConnectionInput):
             "connected": True, "authenticated": bool(body.token)}
 
 
-@router.get("/sources/code", response_model=ConnectionsView)
+@code_router.get("", response_model=ConnectionsView)
 def list_connections(limit: int = Query(50, ge=1, le=500)):
     with db.connect() as conn:
         rows = conn.execute("""SELECT c.id,c.provider,c.base_url,s.token_ciphertext FROM ops.connection c
@@ -185,7 +194,7 @@ def list_connections(limit: int = Query(50, ge=1, le=500)):
             "next_cursor": None}
 
 
-@router.delete("/sources/code/{source_id}", status_code=204)
+@code_router.delete("/{source_id}", status_code=204)
 def delete_connection(source_id: UUID):
     with db.connect() as conn:
         row = conn.execute("DELETE FROM ops.connection WHERE id=%s RETURNING id", (source_id,)).fetchone()
@@ -193,7 +202,7 @@ def delete_connection(source_id: UUID):
         raise HTTPException(404, "Connection not found")
 
 
-@router.get("/sources/code/{source_id}/repos", response_model=RepositoriesView)
+@code_router.get("/{source_id}/repos", response_model=RepositoriesView)
 def list_repos(source_id: UUID, limit: int = Query(50, ge=1, le=100), cursor: str | None = None,
                repo: str | None = None):
     with db.connect() as conn:
@@ -270,7 +279,51 @@ def _repository_access(conn, source_id: UUID, repo: str) -> tuple[str, str]:
     return credential[0], token
 
 
-@router.get("/sources/code/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput | None)
+@code_router.post("/{source_id}/ci-workflow", response_model=CiWorkflowView)
+def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
+    """Generate a downloadable workflow from Maven files in the selected GitHub.com branch."""
+    _check_repository(body.repo, body.branch)
+    if set(body.repo.split("/")) & {".", ".."}:
+        raise HTTPException(422, "repo must be owner/name")
+    with db.connect() as conn:
+        base_url, token = _repository_access(conn, source_id, body.repo)
+    api = github_api_url(base_url)
+    if api != "https://api.github.com":
+        raise HTTPException(422, "CI workflow generation requires a GitHub.com connection.")
+    action_sha = os.environ.get("SADE_CI_TOOL_REF") or ci_workflow.DEFAULT_ACTION_SHA
+    if not re.fullmatch(r"[0-9a-f]{40}", action_sha):
+        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE action commit SHA.")
+
+    prefix = f"/repos/{body.repo}"
+    branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
+    commit = str(branch.get("commit", {}).get("sha", ""))
+    if branch.get("name") != body.branch or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise HTTPException(502, "GitHub returned an invalid branch commit.")
+    tree = _github_get(api, token, f"{prefix}/git/trees/{commit}", {"recursive": "1"})
+    if tree.get("truncated"):
+        raise HTTPException(422, "GitHub truncated the repository tree. The Maven reactor could not be verified.")
+    paths = {entry["path"] for entry in tree.get("tree", []) if entry.get("mode") in {"100644", "100755"}}
+    if ".github/sade-build-index.yml" in paths:
+        raise HTTPException(409, "This branch uses .github/sade-build-index.yml. Keep using its indexed SADE workflow.")
+
+    def read_pom(path: str) -> bytes:
+        item = _github_get(api, token, f"{prefix}/contents/{quote(path, safe='/')}", {"ref": commit})
+        content = item.get("content")
+        if (item.get("type") == "file" and item.get("encoding") == "base64" and isinstance(content, str)
+                and len(content) <= 2 * ci_workflow.MAX_POM_BYTES):
+            try:
+                return b64decode("".join(content.split()), validate=True)
+            except ValueError:
+                pass
+        raise ValueError(f"Cannot read the Maven POM at {path}.")
+
+    try:
+        return ci_workflow.generate(body.branch, commit, paths, read_pom, action_sha)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@code_router.get("/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput | None)
 def get_deployment_repository(source_id: UUID, repo: str = Query(max_length=201)):
     _check_repository(repo, "main")
     with db.connect() as conn:
@@ -278,7 +331,7 @@ def get_deployment_repository(source_id: UUID, repo: str = Query(max_length=201)
     return {"repo": repo.lower(), "deployment_source_id": row[0], "deployment_repo": row[1]} if row else None
 
 
-@router.put("/sources/code/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput)
+@code_router.put("/{source_id}/deployment-repository", response_model=DeploymentRepositoryInput)
 def set_deployment_repository(source_id: UUID, body: DeploymentRepositoryInput):
     repo, deployment_repo = body.repo.lower(), body.deployment_repo.lower()
     _check_repository(repo, "main")
@@ -298,7 +351,7 @@ def set_deployment_repository(source_id: UUID, body: DeploymentRepositoryInput):
     return body.model_copy(update={"repo": repo, "deployment_repo": deployment_repo})
 
 
-@router.delete("/sources/code/{source_id}/deployment-repository", status_code=204)
+@code_router.delete("/{source_id}/deployment-repository", status_code=204)
 def remove_deployment_repository(source_id: UUID, repo: str = Query(max_length=201)):
     _check_repository(repo, "main")
     with db.connect() as conn:
@@ -337,7 +390,7 @@ def _preview_tree(source_id: UUID, body: ProfilePreviewInput):
     return api, token, commit.lower(), entries, bool(tree.get("truncated"))
 
 
-@router.post("/sources/code/{source_id}/routing/preview", response_model=RoutingPreviewView)
+@code_router.post("/{source_id}/routing/preview", response_model=RoutingPreviewView)
 def preview_routing(source_id: UUID, body: RoutingPreviewInput):
     """Check the declaration against files from the exact revision used by the scan."""
     _, _, commit, entries, truncated = _preview_tree(source_id, body)
@@ -351,7 +404,7 @@ _PROFILE_FILE_BYTES = 128 * 1024
 _PROFILE_TOTAL_BYTES = 2 * 1024 * 1024
 
 
-@router.post("/sources/code/{source_id}/profiles/preview", response_model=ProfilePreviewView)
+@code_router.post("/{source_id}/profiles/preview", response_model=ProfilePreviewView)
 def preview_profiles(source_id: UUID, body: ProfilePreviewInput):
     api, token, commit, entries, truncated = _preview_tree(source_id, body)
     root = _scan_root(body.scan_root)
@@ -396,7 +449,7 @@ def preview_profiles(source_id: UUID, body: ProfilePreviewInput):
     return {"commit": commit, "tree_truncated": truncated, "partial": partial or parse_partial, "services": services}
 
 
-@router.post("/sources/code/{source_id}/scans", status_code=202)
+@code_router.post("/{source_id}/scans", status_code=202)
 def create_scan(source_id: UUID, body: ScanInput):
     _check_repository(body.repo, body.branch)
     if body.commit and body.build is not None and body.commit != body.build.commit:
@@ -472,7 +525,7 @@ def _scan_option_results(inventory: dict, flow: dict) -> dict:
             "routing_gateways": declaration.get("gateways", [])}
 
 
-@router.get("/sources/code/scans/{scan_id}", response_model=ScanDetailView)
+@code_router.get("/scans/{scan_id}", response_model=ScanDetailView)
 def get_scan(scan_id: str):
     with db.connect() as conn:
         job_id, payload = _scan_job(conn, scan_id)
@@ -485,7 +538,7 @@ def get_scan(scan_id: str):
         for service, status, document in conn.execute("""SELECT service,scan_status,payload
             FROM staging.openapi_spec WHERE job_id=%s AND source='generated' ORDER BY service""", (job_id,)):
             rows.append((f"openapi/{service}", status, document))
-        evidence = conn.execute("""SELECT e.payload #>> '{payload,status}' FROM staging.code_evidence e
+        code_evidence = conn.execute("""SELECT e.payload #>> '{payload,status}' FROM staging.code_evidence e
             JOIN staging.code_inventory i ON i.id=e.inventory_id WHERE i.job_id=%s""", (job_id,)).fetchone()
     issues = []
     overall_status = None
@@ -506,6 +559,8 @@ def get_scan(scan_id: str):
         registered = evidence.get("library_routes", [])
         builds.append({"file": evidence["file"], "service": evidence["service"],
                        "build_sha256": evidence["build"]["sha256"], "revision_match": evidence["revision_match"],
+                       "build_revision": evidence["build"].get("revision"),
+                       "build_inputs_match": evidence.get("build_inputs_match"),
                        "ci_build_match": evidence.get("ci_build_match"),
                        "profile": capture.get("profile"), "deployment_version": capture.get("deployment_version"),
                        "environment": capture.get("environment"), "target": capture.get("target"),
@@ -527,11 +582,11 @@ def get_scan(scan_id: str):
             "scan_status": overall_status,
             "issues": issues,
             "artifacts": [{"name": name, "scan_status": status} for name, status, _ in rows]
-                         + ([{"name": "code_evidence", "scan_status": evidence[0]}] if evidence else []),
+                         + ([{"name": "code_evidence", "scan_status": code_evidence[0]}] if code_evidence else []),
             "build_evidence": builds, **_scan_option_results(inventory, flow)}
 
 
-@router.get("/sources/code/scans/{scan_id}/artifacts/{name:path}")
+@code_router.get("/scans/{scan_id}/artifacts/{name:path}")
 def get_artifact(scan_id: str, name: str):
     with db.connect() as conn:
         job_id, _ = _scan_job(conn, scan_id)
@@ -551,15 +606,19 @@ def get_artifact(scan_id: str, name: str):
     return row[0]
 
 
-@router.get("/specs", response_model=SpecificationsView)
-def list_specs(limit: int = Query(50, ge=1, le=500)):
+@router.get("/specs", response_model=SpecificationsView, openapi_extra={"security": [{}]})
+def list_specs(request: Request, response: Response, credentials: code_scan_auth.Credentials,
+               limit: int = Query(50, ge=1, le=500)):
+    response.headers.update(code_scan_auth.NO_STORE)
+    include_generated = code_scan_auth.can_read_generated_specs(request, credentials)
     with db.connect() as conn:
         rows = conn.execute("""SELECT id,service,source,scan_id,created_at,payload,
                 logical_spec_id,original_sha256,conversion_status,source_ref,original_filename FROM (
             SELECT DISTINCT ON (service,source) id,service,source,scan_id,created_at,payload,
                 logical_spec_id,original_sha256,conversion_status,source_ref,original_filename
-            FROM staging.openapi_spec ORDER BY service,source,created_at DESC,id DESC) latest
-            ORDER BY created_at DESC,id DESC LIMIT %s""", (limit,)).fetchall()
+            FROM staging.openapi_spec WHERE (%s OR source IS DISTINCT FROM 'generated')
+            ORDER BY service,source,created_at DESC,id DESC) latest
+            ORDER BY created_at DESC,id DESC LIMIT %s""", (include_generated, limit)).fetchall()
     return {"items": [{"spec_id": str(row[0]), "service": row[1], "source": row[2],
                        "logical_spec_id": str(row[6]) if row[6] else None,
                        "original_sha256": row[7], "conversion_status": row[8],
@@ -585,7 +644,7 @@ def _api_change_counts(current: dict, previous: dict | None) -> tuple[int | None
     return len(current_keys - previous_keys), len(previous_keys - current_keys)
 
 
-@router.get("/sources/code/inventories", response_model=CodeInventoriesView, responses=problems.responses(409))
+@code_router.get("/inventories", response_model=CodeInventoriesView, responses=problems.responses(409))
 def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
     with db.connect() as conn:
         rows=conn.execute("""SELECT c.id,c.scan_id,c.created_at,c.scan_status,c.payload,c.job_id,prior.scan_id,prior.payload
@@ -637,7 +696,7 @@ def list_code_inventories(limit: int = Query(100,ge=1,le=500)):
         raise HTTPException(409,"Stored code inventory is incomplete; cannot display this result") from None
 
 
-@router.delete("/sources/code/inventories/batch")
+@code_router.delete("/inventories/batch")
 def delete_code_inventories(body: DeleteCodeInventoriesInput):
     identifiers = sorted(set(body.ids), key=str)
     with db.connect() as conn, conn.transaction():
@@ -897,22 +956,28 @@ def delete_uploaded_spec(spec_id: UUID):
     return {"deleted": len(identifiers)}
 
 
-@router.get("/specs/{spec_id}", response_model=OpenApiDocumentView, responses=problems.responses(404))
-def get_spec(spec_id:UUID):
+@router.get("/specs/{spec_id}", response_model=OpenApiDocumentView, responses=problems.responses(401, 404, 503),
+            openapi_extra={"security": [{}]})
+def get_spec(spec_id: UUID, request: Request, response: Response, credentials: code_scan_auth.Credentials):
     with db.connect() as conn:
-        row=conn.execute("SELECT payload,original_bytes FROM staging.openapi_spec WHERE id=%s",(spec_id,)).fetchone()
+        row=conn.execute("SELECT payload,original_bytes,source FROM staging.openapi_spec WHERE id=%s",(spec_id,)).fetchone()
     if row is None:
         raise HTTPException(404,"Specification not found")
-    return Response(row[1], media_type="application/json") if row[1] is not None else row[0]
+    if row[2] == "generated":
+        code_scan_auth.require_access(request, response, credentials)
+    return Response(row[1], media_type="application/json", headers=dict(response.headers)) if row[1] is not None else row[0]
 
 
-@router.get("/specs/{spec_id}/converted", response_model=OpenApiDocumentView, responses=problems.responses(404, 409))
-def get_converted_spec(spec_id: UUID):
+@router.get("/specs/{spec_id}/converted", response_model=OpenApiDocumentView,
+            responses=problems.responses(401, 404, 409, 503), openapi_extra={"security": [{}]})
+def get_converted_spec(spec_id: UUID, request: Request, response: Response, credentials: code_scan_auth.Credentials):
     with db.connect() as conn:
-        row = conn.execute("SELECT payload,conversion_status FROM staging.openapi_spec WHERE id=%s",
+        row = conn.execute("SELECT payload,conversion_status,source FROM staging.openapi_spec WHERE id=%s",
                            (spec_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Specification not found")
+    if row[2] == "generated":
+        code_scan_auth.require_access(request, response, credentials)
     if row[1] not in (None, "converted"):
         raise HTTPException(409, "Specification conversion is not complete")
     return row[0]
@@ -941,7 +1006,7 @@ def _upload_path(name: str) -> str:
     return path
 
 
-@router.post("/sources/code/uploads", status_code=202)
+@code_router.post("/uploads", status_code=202)
 def upload_code(name: str = Form(min_length=1, max_length=100), files: list[UploadFile] = File()):
     """Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
     a repository with no commit history: commit, owners and change times are unknown."""
@@ -994,7 +1059,7 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
     return {"job_id": job_id, "scan_id": scan_id}
 
 
-@router.delete("/sources/code/uploads/{name}", responses=problems.responses(404, 409))
+@code_router.delete("/uploads/{name}", responses=problems.responses(404, 409))
 def remove_upload(name: str):
     """Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
     produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
@@ -1026,7 +1091,7 @@ def remove_upload(name: str):
     return {"removed_scans": len(scans), "removed_inventories": len(inventories)}
 
 
-@router.get("/sources/code/scans", response_model=ScansView)
+@code_router.get("/scans", response_model=ScansView)
 def list_scans(limit:int=Query(30,ge=1,le=100)):
     with db.connect() as conn:
         rows=conn.execute("""SELECT j.id,j.payload,j.status,j.stage,j.progress,j.error,j.created_at,
@@ -1045,3 +1110,7 @@ def list_scans(limit:int=Query(30,ge=1,le=100)):
                          commit=detail(r[8], "commit") or ({"sha": r[1]["commit"]} if r[1].get("commit") else None),
                          files=detail(r[8], "files"), fetch=detail(r[8], "fetch") or None, api_count=r[9])
                     for r in rows]}
+
+
+router.include_router(code_scan_auth.router)
+router.include_router(code_router)

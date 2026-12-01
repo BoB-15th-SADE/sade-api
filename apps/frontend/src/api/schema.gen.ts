@@ -500,6 +500,14 @@ export interface paths {
     /** Create Connection */
     post: operations["create_connection_api_v1_sources_code_post"];
   };
+  "/api/v1/sources/code/auth": {
+    /** Status */
+    get: operations["status_api_v1_sources_code_auth_get"];
+    /** Start Session */
+    post: operations["start_session_api_v1_sources_code_auth_post"];
+    /** End Session */
+    delete: operations["end_session_api_v1_sources_code_auth_delete"];
+  };
   "/api/v1/sources/code/inventories": {
     /** List Code Inventories */
     get: operations["list_code_inventories_api_v1_sources_code_inventories_get"];
@@ -540,6 +548,13 @@ export interface paths {
   "/api/v1/sources/code/{source_id}": {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
+  };
+  "/api/v1/sources/code/{source_id}/ci-workflow": {
+    /**
+     * Generate Ci Workflow
+     * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+     */
+    post: operations["generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post"];
   };
   "/api/v1/sources/code/{source_id}/deployment-repository": {
     /** Get Deployment Repository */
@@ -1582,6 +1597,35 @@ export interface components {
        */
       status: "pass" | "fail" | "not_applicable" | "disabled" | "needs_data";
     };
+    /** CiWorkflowInput */
+    CiWorkflowInput: {
+      /** Branch */
+      branch: string;
+      /** Repo */
+      repo: string;
+    };
+    /** CiWorkflowModuleView */
+    CiWorkflowModuleView: {
+      /** Java */
+      java: number;
+      /** Needs Maven Profile */
+      needs_maven_profile: boolean;
+      /** Path */
+      path: string;
+    };
+    /** CiWorkflowView */
+    CiWorkflowView: {
+      /** Commit */
+      commit: string;
+      /** Modules */
+      modules: components["schemas"]["CiWorkflowModuleView"][];
+      /** Path */
+      path: string;
+      /** Profile Url */
+      profile_url: string;
+      /** Yaml */
+      yaml: string;
+    };
     /** ClassifyJob */
     ClassifyJob: {
       /** Job Id */
@@ -1727,6 +1771,13 @@ export interface components {
       pattern: string;
       /** Source File */
       source_file: string;
+    };
+    /** CodeScanAuthView */
+    CodeScanAuthView: {
+      /** Authenticated */
+      authenticated: boolean;
+      /** Required */
+      required: boolean;
     };
     /** ConnectionInput */
     ConnectionInput: {
@@ -1945,6 +1996,8 @@ export interface components {
        * @enum {string}
        */
       resolution: "resolved" | "candidate" | "unresolved";
+      /** Statements */
+      statements?: components["schemas"]["DbStatement"][] | null;
       /** System */
       system: string | null;
       /** Tables */
@@ -1958,6 +2011,29 @@ export interface components {
        */
       kind: "startup" | "scheduled";
       source: components["schemas"]["SourceLocation"];
+    };
+    /** DbStatement */
+    DbStatement: {
+      /** Command */
+      command: ("SELECT" | "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "CREATE" | "ALTER" | "DROP" | "TRUNCATE") | null;
+      /** Tables */
+      tables: components["schemas"]["DbStatementTable"][] | null;
+      /** Tables Complete */
+      tables_complete: boolean;
+      /** Tables Incomplete Reason */
+      tables_incomplete_reason?: ("unresolved_query" | "unresolved_mapping") | null;
+    };
+    /** DbStatementTable */
+    DbStatementTable: {
+      /**
+       * Access
+       * @enum {string}
+       */
+      access: "read" | "write" | "read_write";
+      /** Name */
+      name: string;
+      /** Schema */
+      schema?: string | null;
     };
     /** DbTable */
     DbTable: {
@@ -3920,6 +3996,10 @@ export interface components {
     };
     /** ScanBuildEvidenceView */
     ScanBuildEvidenceView: {
+      /** Build Inputs Match */
+      build_inputs_match?: "match" | null;
+      /** Build Revision */
+      build_revision?: string | null;
       /** Build Sha256 */
       build_sha256: string;
       /** Bytecode Complete */
@@ -6603,10 +6683,24 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7375,10 +7469,31 @@ export interface operations {
           "application/json": components["schemas"]["ConnectionsView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7397,11 +7512,82 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
         };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /** Status */
+  status_api_v1_sources_code_auth_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["CodeScanAuthView"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /** Start Session */
+  start_session_api_v1_sources_code_auth_post: {
+    responses: {
+      /** @description Successful Response */
+      204: {
+        content: never;
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /** End Session */
+  end_session_api_v1_sources_code_auth_delete: {
+    responses: {
+      /** @description Successful Response */
+      204: {
+        content: never;
       };
     };
   };
@@ -7419,6 +7605,20 @@ export interface operations {
           "application/json": components["schemas"]["CodeInventoriesView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Conflict */
       409: {
         content: {
@@ -7430,6 +7630,13 @@ export interface operations {
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7448,10 +7655,31 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7470,10 +7698,31 @@ export interface operations {
           "application/json": components["schemas"]["ScansView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7492,10 +7741,31 @@ export interface operations {
           "application/json": components["schemas"]["ScanDetailView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7515,10 +7785,31 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7541,10 +7832,31 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7568,6 +7880,20 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Not Found */
       404: {
         content: {
@@ -7588,6 +7914,13 @@ export interface operations {
           "application/json": components["schemas"]["HTTPValidationError"];
         };
       };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
     };
   };
   /** Delete Connection */
@@ -7602,10 +7935,82 @@ export interface operations {
       204: {
         content: never;
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Generate Ci Workflow
+   * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+   */
+  generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post: {
+    parameters: {
+      path: {
+        source_id: string;
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CiWorkflowInput"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": components["schemas"]["CiWorkflowView"];
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7627,10 +8032,31 @@ export interface operations {
           "application/json": components["schemas"]["DeploymentRepositoryInput"] | null;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7654,10 +8080,31 @@ export interface operations {
           "application/json": components["schemas"]["DeploymentRepositoryInput"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7677,10 +8124,31 @@ export interface operations {
       204: {
         content: never;
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7704,10 +8172,31 @@ export interface operations {
           "application/json": components["schemas"]["ProfilePreviewView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7731,10 +8220,31 @@ export interface operations {
           "application/json": components["schemas"]["RepositoriesView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7761,10 +8271,31 @@ export interface operations {
           "application/json": components["schemas"]["RoutingPreviewView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7788,10 +8319,31 @@ export interface operations {
           "application/json": unknown;
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Validation Error */
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7920,6 +8472,13 @@ export interface operations {
           "application/json": components["schemas"]["OpenApiDocumentView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Not Found */
       404: {
         content: {
@@ -7931,6 +8490,13 @@ export interface operations {
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
@@ -7985,6 +8551,13 @@ export interface operations {
           "application/json": components["schemas"]["OpenApiDocumentView"];
         };
       };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
       /** @description Not Found */
       404: {
         content: {
@@ -8003,6 +8576,13 @@ export interface operations {
       422: {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
     };
