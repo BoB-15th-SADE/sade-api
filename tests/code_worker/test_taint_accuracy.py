@@ -1069,3 +1069,104 @@ def test_harder_java_scenarios_find_the_flows(scenario):
     m = measure_scenario(scenario)
     assert m.false_negatives == 0, m.details
     assert m.false_positives == 0, m.details
+
+
+# Harder Java, code around the handler: filters, exception handlers and an encoder overwrite.
+_X_HEAD = _J_HEAD + """
+    import jakarta.servlet.*;
+    import jakarta.servlet.http.*;
+"""
+_X_REPO = {
+    "src/main/java/truth/Member.java": """
+        package truth;
+        @jakarta.persistence.Entity
+        public class Member {
+            @jakarta.persistence.Id Long id;
+            private String email;
+            private String password;
+            public Member(String email, String password) { this.email = email; this.password = password; }
+            public void setPassword(String password) { this.password = password; }
+        }
+    """,
+    "src/main/java/truth/MemberRepo.java": """
+        package truth;
+        public interface MemberRepo extends org.springframework.data.jpa.repository.JpaRepository<Member, Long> {}
+    """,
+    "src/main/java/truth/Join.java": "package truth;\npublic record Join(String email, String password) {}\n",
+}
+_X_CONTROLLER = """
+    @RestController
+    public class C {
+        private final MemberRepo repo;
+        private final org.springframework.security.crypto.password.PasswordEncoder encoder;
+        C(MemberRepo repo, org.springframework.security.crypto.password.PasswordEncoder encoder) {
+            this.repo = repo; this.encoder = encoder; }
+        @PostMapping("/join")
+        public String join(@RequestBody Join req) { BODY }
+    }
+"""
+_X_ADVICE = """
+    @RestControllerAdvice
+    class Errors {
+        private static final Logger log = LoggerFactory.getLogger(Errors.class);
+        @ExceptionHandler(RuntimeException.class)
+        public String failed(RuntimeException e) { log.warn("failed: {}", e.getMessage()); return "error"; }
+    }
+"""
+
+
+def _x(body: str, extra: str = "") -> dict:
+    return {"pom.xml": POM, **_X_REPO, "src/main/java/truth/C.java": _X_HEAD + extra + _X_CONTROLLER.replace("BODY", body)}
+
+
+JAVA_AROUND_CASES = {
+    # a JWT filter reads only the Authorization header: no reason, the API is complete
+    "jwt_filter_needs_no_reason": (_x("return req.email().isBlank() ? \"no\" : \"ok\";", """
+        class JwtFilter extends org.springframework.web.filter.OncePerRequestFilter {
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                    throws ServletException, java.io.IOException {
+                String header = request.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ") && !request.getRequestURI().startsWith("/public")) {
+                    var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        header.substring(7), null, java.util.List.of());
+                    auth.setDetails(new org.springframework.security.web.authentication.WebAuthenticationDetailsSource()
+                        .buildDetails(request));
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+                }
+                chain.doFilter(request, response);
+            }
+        }
+    """), "complete", set(), set()),
+    # a logging filter logs the whole body: each API's personal body fields reach the log
+    "logging_filter_logs_the_body": (_x("return \"ok\";", """
+        class BodyLog extends org.springframework.web.filter.OncePerRequestFilter {
+            private static final Logger log = LoggerFactory.getLogger(BodyLog.class);
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                    throws ServletException, java.io.IOException {
+                var wrapped = new org.springframework.web.util.ContentCachingRequestWrapper(request);
+                chain.doFilter(wrapped, response);
+                log.info("body {}", new String(wrapped.getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+    """), "complete", {("email", ("email",), "log", "BodyLog.doFilterInternal")}, set()),
+    # an advice that logs the message, and a database write of the email on the path: a finding through the advice
+    "advice_logs_message_after_email_write": (_x("repo.save(new Member(req.email(), \"-\")); return \"ok\";", _X_ADVICE),
+                                              "complete", {("email", ("email",), "log", "Errors.failed")}, set()),
+    # the same advice, nothing personal on the path can raise: complete, no finding
+    "advice_without_personal_path": (_x("return req.email().length() > 3 ? \"ok\" : \"short\";", _X_ADVICE),
+                                     "complete", set(), {("email", ("email",), "log", "Errors.failed")}),
+    # the raw password is overwritten by its hash before the save: no password finding
+    "encoder_overwrite": (_x("Member m = new Member(req.email(), req.password()); "
+                             "m.setPassword(encoder.encode(req.password())); repo.save(m); return \"ok\";"),
+                          "complete", {("email", ("email",), "database", "C.join")},
+                          {("password", ("password",), "database", "C.join")}),
+}
+
+
+@pytest.mark.parametrize("name", JAVA_AROUND_CASES)
+def test_harder_java_code_around_the_handler(name):
+    files, status, present, absent = JAVA_AROUND_CASES[name]
+    artifacts = _scan(files)
+    flows, taint = _flows(artifacts), _taint(artifacts, "/join")
+    assert present <= flows and not absent & flows, flows
+    assert taint["status"] == status, taint
