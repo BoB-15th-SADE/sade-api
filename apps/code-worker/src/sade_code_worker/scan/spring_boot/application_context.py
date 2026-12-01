@@ -27,8 +27,11 @@ class ApplicationContext:
     source_line: int
     runtime_modules: frozenset[str] | None
     scan_packages: tuple[str, ...] | None
+    explicit_routes: frozenset[str] = frozenset()
 
     def scans(self, clazz: JavaClass) -> bool | None:
+        if clazz.module == self.module and clazz.qualified_name in self.explicit_routes:
+            return True
         if self.scan_packages is not None and not any(
                 _package_matches(clazz.package, package) for package in self.scan_packages):
             return False
@@ -289,6 +292,49 @@ def _application_entry(clazz: JavaClass) -> bool:
     return False
 
 
+def _registered_kotlin_routes(module: str, classes: dict[tuple[str, str], JavaClass]) -> frozenset[str]:
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls, text
+
+    def in_registration(node, source: bytes) -> bool:
+        parent = node.parent
+        while parent is not None and parent.type != "function_declaration":
+            if parent.type == "call_expression" and re.match(
+                    r"registerBean(?:\s*<|\s*\(|\s*\{)", text(parent, source)):
+                return True
+            if parent.type == "binary_expression" and re.match(r"registerBean\s*<", text(parent, source)):
+                return True
+            parent = parent.parent
+        return False
+
+    registered = set()
+    module_classes = [clazz for clazz in classes.values() if clazz.module == module and clazz.language == "kotlin"]
+    for holder in module_classes:
+        for methods in holder.methods.values():
+            for method in methods:
+                for call in calls(method.node, holder.source):
+                    if call.name not in {"router", "routes"} or call.receiver is None:
+                        continue
+                    receiver = text(call.receiver, holder.source)
+                    match = re.fullmatch(r"bean<([A-Za-z_]\w*)>\(\)", receiver)
+                    if not match or not in_registration(call.node, holder.source):
+                        continue
+                    candidates = [clazz for clazz in module_classes
+                                  if clazz.name == match[1] and call.name in clazz.methods]
+                    if len(candidates) == 1:
+                        registered.add(candidates[0].qualified_name)
+    return frozenset(registered)
+
+
+def _manual_kotlin_application(clazz: JavaClass) -> bool:
+    if clazz.language != "kotlin" or clazz.kind == "kotlin_file" or clazz.imports.get("GenericApplicationContext") != \
+            "org.springframework.context.support.GenericApplicationContext" or clazz.imports.get(
+                "WebHttpHandlerBuilder") != "org.springframework.web.server.adapter.WebHttpHandlerBuilder":
+        return False
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls
+    names = {call.name for call in calls(clazz.node, clazz.source)}
+    return {"GenericApplicationContext", "register", "applicationContext"} <= names
+
+
 def discover_applications(classes: dict[tuple[str, str], JavaClass],
                           files: dict[str, str]) -> tuple[list[ApplicationContext], dict[str, set[str]]]:
     runtime = gradle_runtime_modules(files)
@@ -304,4 +350,10 @@ def discover_applications(classes: dict[tuple[str, str], JavaClass],
         for clazz in classes.values()
         if _application_entry(clazz)
     ]
+    applications.extend(
+        ApplicationContext(clazz.module, clazz.file, clazz.line,
+                           frozenset(runtime[clazz.module]) if clazz.module in runtime else None,
+                           (), _registered_kotlin_routes(clazz.module, classes))
+        for clazz in classes.values() if _manual_kotlin_application(clazz)
+    )
     return sorted(applications, key=lambda app: (app.module, app.source_file)), runtime

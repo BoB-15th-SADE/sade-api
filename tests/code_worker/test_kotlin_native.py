@@ -128,6 +128,124 @@ class Handler { fun get(request: ServerRequest): ServerResponse = response }
         ("GET", "/users")]
 
 
+def test_kotlin_co_router_wildcard_import_reads_nested_paths():
+    path = "app/src/main/kotlin/demo/Routes.kt"
+    source = '''package demo
+import org.springframework.web.reactive.function.server.*
+class Routes(private val handler: Handler) {
+    fun routes() = coRouter {
+        "/posts".nest {
+            GET("", handler::all)
+            GET("/{id}", handler::get)
+            POST("", handler::create)
+            PUT("/{id}", handler::update)
+            DELETE("/{id}", handler::delete)
+        }
+    }
+}
+class Handler {
+    fun all(request: ServerRequest): ServerResponse = response
+    fun get(request: ServerRequest): ServerResponse = response
+    fun create(request: ServerRequest): ServerResponse = response
+    fun update(request: ServerRequest): ServerResponse = response
+    fun delete(request: ServerRequest): ServerResponse = response
+}
+'''
+    inventory = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == {
+        ("GET", "/posts"), ("GET", "/posts/{id}"), ("POST", "/posts"),
+        ("PUT", "/posts/{id}"), ("DELETE", "/posts/{id}")}
+
+
+def test_kotlin_router_nested_predicate_keeps_path_and_handler():
+    path = "app/src/main/kotlin/demo/Routes.kt"
+    source = '''package demo
+import org.springframework.web.reactive.function.server.router
+class Routes(private val handler: Handler) {
+    fun routes() = router {
+        "/posts".nest {
+            "{id}".nest {
+                GET(accept(APPLICATION_JSON), handler::get)
+                PUT(contentType(APPLICATION_JSON), handler::update)
+            }
+            POST(contentType(APPLICATION_JSON), handler::create)
+        }
+        accept(TEXT_HTML).nest {
+            GET("/index", handler::index)
+        }
+    }
+}
+class Handler {
+    fun get(request: ServerRequest): ServerResponse = response
+    fun update(request: ServerRequest): ServerResponse = response
+    fun create(request: ServerRequest): ServerResponse = response
+    fun index(request: ServerRequest): ServerResponse = response
+}
+'''
+    inventory = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == {
+        ("GET", "/posts/{id}"), ("PUT", "/posts/{id}"),
+        ("POST", "/posts"), ("GET", "/index")}
+
+
+def test_kotlin_router_wildcard_does_not_override_explicit_other_import():
+    path = "app/src/main/kotlin/demo/Routes.kt"
+    source = '''package demo
+import other.router
+import org.springframework.web.reactive.function.server.*
+class Routes(private val handler: Handler) {
+    fun routes() = router { GET("/other", handler::get) }
+}
+class Handler { fun get(request: ServerRequest): ServerResponse = response }
+'''
+    inventory = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")["code_inventory.json"]
+    assert inventory["apis"] == []
+
+
+def test_kotlin_manually_registered_router_belongs_to_its_application():
+    files = {
+        "other/src/main/kotlin/other/Other.kt": "package other\n@SpringBootApplication class Other\n",
+        "custom/src/main/kotlin/demo/Application.kt": '''package demo
+import org.springframework.context.support.GenericApplicationContext
+import org.springframework.web.server.adapter.WebHttpHandlerBuilder
+class Application {
+    fun start() {
+        val context = GenericApplicationContext()
+        context.register(beans())
+        WebHttpHandlerBuilder.applicationContext(context)
+    }
+}
+fun main() { Application().start() }
+''',
+        "custom/src/main/kotlin/demo/Beans.kt": '''package demo
+fun beans() = BeanRegistrarDsl {
+    registerBean { Routes(bean()) }
+    registerBean<WebHandler> { bean<Routes>().router() }
+}
+''',
+        "custom/src/main/kotlin/demo/Routes.kt": '''package demo
+import org.springframework.web.reactive.function.server.router
+class Routes(private val handler: Handler) {
+    fun router() = router { GET("/custom", handler::get) }
+}
+class Handler { fun get(request: ServerRequest): ServerResponse = response }
+''',
+    }
+    inventory = scan_snapshot(SourceSnapshot("demo/apps", "https://example.test/demo/apps", "a" * 40,
+                                             None, files), "scan")["code_inventory.json"]
+    assert [(api["method"], api["path"]) for api in inventory["apis"]
+            if api["path"] == "/custom"] == [("GET", "/custom")]
+
+    files["custom/src/main/kotlin/demo/Beans.kt"] = files["custom/src/main/kotlin/demo/Beans.kt"].replace(
+        "registerBean<WebHandler> { bean<Routes>().router() }", "registerBean<WebHandler> { emptyHandler() }")
+    inactive = scan_snapshot(SourceSnapshot("demo/apps", "https://example.test/demo/apps", "a" * 40,
+                                            None, files), "scan")["code_inventory.json"]
+    assert "/custom" not in {api["path"] for api in inactive["apis"]}
+
+
 def test_kotlin_router_lambda_follows_captured_handler():
     files = {
         "app/src/main/resources/application.properties": "spring.datasource.url=jdbc:h2:mem:shop\n",

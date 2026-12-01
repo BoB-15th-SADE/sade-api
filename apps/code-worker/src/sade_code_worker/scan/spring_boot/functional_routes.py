@@ -305,6 +305,10 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
     routes, problems = [], []
     imported = {name for name in ("router", "coRouter")
                 if owner.imports.get(name, "").startswith("org.springframework.web.")}
+    if "org.springframework.web.reactive.function.server" in owner.wildcard_imports:
+        imported.update(name for name in ("router", "coRouter") if name not in owner.imports)
+    if "org.springframework.web.servlet.function" in owner.wildcard_imports and "router" not in owner.imports:
+        imported.add("router")
     if not imported:
         return routes, problems
 
@@ -319,7 +323,11 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
         values = re.findall(r'"((?:\\.|[^"\\])*)"', text(node, owner.source))
         return values[0] if len(values) == 1 and "$" not in values[0] else None
 
-    def route_body(lam, method, prefix=""):
+    def condition_call(node):
+        return node is not None and node.type == "call_expression" and bool(node.named_children) and \
+            text(node.named_children[0], owner.source) in _CONDITIONS
+
+    def route_body(lam, method, prefix="", conditions=()):
         body = child(lam, "lambda_literal") if lam.type == "annotated_lambda" else lam
         if body is None:
             return
@@ -338,12 +346,15 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
                     continue
             name = text(callee, owner.source).rsplit(".", 1)[-1]
             args = arguments(argument_call)
-            if name == "nest" and args and trailing:
-                nested = literal(args[0])
-                if nested is None:
-                    problems.append((statement.start_point.row + 1, "Kotlin nest path is not a constant"))
+            if name == "nest" and trailing:
+                receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
+                nested = literal(receiver)
+                if nested is not None:
+                    route_body(trailing, method, _join_path(prefix, nested), conditions)
+                elif condition_call(receiver):
+                    route_body(trailing, method, prefix, (*conditions, text(receiver, owner.source)))
                 else:
-                    route_body(trailing, method, _join_path(prefix, nested))
+                    problems.append((statement.start_point.row + 1, "Kotlin nest path or predicate is not known"))
                 continue
             if name not in _VERBS:
                 if name not in _IGNORED:
@@ -355,8 +366,14 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
                 continue
             path = literal(args[0])
             if path is None:
-                problems.append((statement.start_point.row + 1, f"Kotlin {name} path is not a constant"))
-                continue
+                predicate = args[0]
+                if not prefix or not condition_call(predicate):
+                    problems.append((statement.start_point.row + 1, f"Kotlin {name} path is not a constant"))
+                    continue
+                path = ""
+                route_conditions = [*conditions, text(predicate, owner.source)]
+            else:
+                route_conditions = list(conditions)
             handler_node = args[-1] if len(args) >= 2 else trailing
             handler = None
             if handler_node is not None and "::" in text(handler_node, owner.source):
@@ -379,7 +396,7 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
                                  f"Kotlin {name} handler is not resolved"))
                 continue
             routes.append(FunctionalRoute(owner, name, _join_path(prefix, path),
-                                          statement.start_point.row + 1, handler))
+                                          statement.start_point.row + 1, handler, route_conditions))
 
     for methods in owner.methods.values():
         for method in methods:
