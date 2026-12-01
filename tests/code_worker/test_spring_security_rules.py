@@ -33,7 +33,7 @@ def _auth(security: str | None, controller: str = CONTROLLER) -> dict[tuple[str,
 
 
 LAMBDA_CHAIN = """
-@Configuration class SecurityConfig {
+@Configuration @EnableMethodSecurity class SecurityConfig {
   private static final String[] OPEN = {"/public/**", "/users/me"};
   @Bean SecurityFilterChain chain(HttpSecurity http) throws Exception {
     http.csrf(c -> c.disable())
@@ -78,7 +78,17 @@ def test_unreadable_rule_stops_the_decision_for_later_rules():
 
 
 def test_no_security_configuration_makes_no_claim():
-    assert set(_auth(None).values()) == {None, "required"}   # only @PreAuthorize gives a mode
+    assert set(_auth(None).values()) == {None}    # @PreAuthorize alone: method security is not turned on
+
+
+def test_method_security_annotation_without_enable_is_not_claimed():
+    open_chain = LAMBDA_CHAIN.replace("@EnableMethodSecurity ", "")
+    assert _auth(open_chain)[("GET", "/public/admin")] is None
+    secured = LAMBDA_CHAIN.replace("@EnableMethodSecurity", "@EnableMethodSecurity(securedEnabled = false)")
+    controller = """package shop;
+@RestController class ShopController { @Secured("ROLE_A") @GetMapping("/public/x") String x() { return ""; } }
+"""
+    assert _auth(secured, controller)[("GET", "/public/x")] is None
 
 
 def test_web_ignoring_and_legacy_adapter():
@@ -239,6 +249,86 @@ def _config(body: str) -> str:
         return http.authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.FORWARD).permitAll()
           .anyRequest().authenticated()).build(); }"""),
         ("GET", "/orders"), "required", id="dispatcher-type-matchers"),
+    # an @Order expression on one chain blocks the pick among several, even if another chain is ordered first
+    pytest.param(_config("""
+      @Bean @Order(0) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }
+      @Bean @Order(Ordered.HIGHEST_PRECEDENCE + 1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.securityMatcher("/orders/**").authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="order-expression-among-chains"),
+    pytest.param("""
+@Configuration @Order(SecurityProperties.BASIC_AUTH_ORDER) class Open extends WebSecurityConfigurerAdapter {
+  @Override protected void configure(HttpSecurity http) throws Exception { http.authorizeRequests().anyRequest().permitAll(); }
+}
+@Configuration @Order(200) class SecurityConfig extends WebSecurityConfigurerAdapter {
+  @Override protected void configure(HttpSecurity http) throws Exception {
+    http.antMatcher("/orders/**").authorizeRequests().anyRequest().authenticated(); }
+}
+""", ("GET", "/orders"), None, id="adapter-order-expression"),
+    # rules under a branch depend on run-time values
+    pytest.param(_config("""
+      @Bean WebSecurityCustomizer ignore() { return web -> { if (off) { web.ignoring().anyRequest(); } }; }
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="conditional-ignoring"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        if (open) { return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="branching-returns"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> { if (open) a.requestMatchers("/orders").permitAll();
+          a.anyRequest().authenticated(); }).build(); }"""),
+        ("GET", "/orders"), None, id="branch-inside-lambda"),
+    # the builder handed to a helper or a custom DSL may get rules this reader does not see
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        open(http);
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="builder-passed-to-helper"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        http.apply(new MyDsl());
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="custom-dsl"),
+    # another configurer of HttpSecurity (OAuth2 resource server adapter) is a chain whose order is not read
+    pytest.param("""
+@Configuration class Resource extends ResourceServerConfigurerAdapter {
+  @Override public void configure(HttpSecurity http) throws Exception { http.authorizeRequests().antMatchers("/orders/**").authenticated(); }
+}
+@Configuration class SecurityConfig extends WebSecurityConfigurerAdapter {
+  @Override protected void configure(HttpSecurity http) throws Exception { http.authorizeRequests().anyRequest().permitAll(); }
+}
+""", ("GET", "/orders"), None, id="resource-server-adapter"),
+    # SpEL operators are case-insensitive
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders").access("isAuthenticated() OR true")
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="spel-or-uppercase"),
+    # requiresChannel rules and logout / CSRF matchers are not authentication rules
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.requiresChannel(ch -> ch.anyRequest().requiresSecure())
+          .logout(l -> l.logoutRequestMatcher(new AntPathRequestMatcher("/logout")).permitAll())
+          .authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="channel-and-logout-are-not-auth-rules"),
+    # a lambda securityMatchers scope is read
+    pytest.param(_config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.securityMatchers(m -> m.requestMatchers("/internal/**"))
+          .authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }
+      @Bean @Order(2) SecurityFilterChain rest(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="lambda-security-matchers-scope"),
+    # a class-level @Order does not order a @Bean chain
+    pytest.param("""
+@Configuration @Order(1) class SecurityConfig {
+  @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+    return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }
+}
+""", ("GET", "/orders"), "required", id="class-order-on-bean-chain"),
 ])
 def test_rules_read_the_way_spring_decides(security, api, expected):
     assert _auth(security)[api] == expected
