@@ -20042,6 +20042,66 @@
         "summary": "Upload Code"
       }
     },
+    "/api/v1/sources/code/uploads/{name}": {
+      "delete": {
+        "description": "Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they\nproduced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan\njobs stay as history, marked removed, so the upload list no longer shows them.",
+        "operationId": "remove_upload_api_v1_sources_code_uploads__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Upload"
+      }
+    },
     "/api/v1/sources/code/{source_id}": {
       "delete": {
         "operationId": "delete_connection_api_v1_sources_code__source_id__delete",

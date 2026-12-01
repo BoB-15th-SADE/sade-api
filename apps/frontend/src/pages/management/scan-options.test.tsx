@@ -77,7 +77,7 @@ it('keeps options with one repository in a bulk scan and removes them on a branc
   server.use(http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [{ source_id: 'example', provider: 'github', base_url: 'https://github.com/example', authenticated: true }] })),
     http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
     http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
-    http.get(endpoint + '/repos', () => HttpResponse.json({ items: ['app','other'].map(name => ({ name: 'example/' + name, private: false, default_branch: 'main', branches: ['main','dev'], branches_truncated: false })), next_cursor: null })),
+    http.get(endpoint + '/repos', () => HttpResponse.json({ items: ['app','other','config'].map(name => ({ name: 'example/' + name, private: false, default_branch: 'main', branches: ['main','dev'], branches_truncated: false })), next_cursor: null })),
     http.post(endpoint + '/scans', async ({ request }) => { starts.push(await request.json()); return HttpResponse.json({ job_id: 'job', scan_id: 'scan' }, { status: 202 }); }));
   renderApp('/code');
   const app = within((await screen.findByText('app')).closest('tr')!);
@@ -88,8 +88,11 @@ it('keeps options with one repository in a bulk scan and removes them on a branc
   }
   await choose('Branch example/other', 'dev');
   expect(other.queryByRole('button', { name: 'Edit scan options' })).toBeNull();
+  click('Add configuration repository');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Configuration repository example/config' }));
+  const config = { repo: 'example/config', ref: 'main' };
   click('Scan selected');
-  await waitFor(() => expect(starts).toEqual([{ repo: 'example/app', branch: 'main', profiles_framework: 'spring', profiles: { shop: ['production'] } }, { repo: 'example/other', branch: 'dev' }]));
+  await waitFor(() => expect(starts).toEqual([{ repo: 'example/app', branch: 'main', config, profiles_framework: 'spring', profiles: { shop: ['production'] } }, { repo: 'example/other', branch: 'dev', config }]));
 });
 
 it('shows actual and requested profiles separately and links to the matching route map', () => {
