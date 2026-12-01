@@ -465,8 +465,10 @@ def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
     return result
 
 
-def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None):
-    """(services by document root, [(document root, Route)], issues) for PHP files outside any Composer project."""
+def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None, *, require_root: bool = False):
+    """(services by document root, [(document root, Route)], issues) for PHP files outside any Composer project.
+    require_root: only files under a document root Compose / a Dockerfile names or a web root folder (public, www, ...),
+    not the top-folder fallback; for Composer projects without a framework, which may be tooling, not a served app."""
     php = {path: text for path, text in files.items() if path.endswith(".php")
            and (not scan_root or path.startswith(scan_root.rstrip("/") + "/"))}
     if not php:
@@ -478,6 +480,8 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
                      if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
         if root is None:
             root = _fallback_root(path)
+            if require_root and PurePosixPath(root).name.lower() not in ROOT_NAMES:
+                continue
             if root not in sites:
                 sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
         roots[path] = sites[root]
@@ -487,7 +491,7 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
     found: list[tuple[str, Route]] = []
     issues: list[dict] = []
     databases: dict[str, dict | None] = {}
-    for path in sorted(php):
+    for path in sorted(roots):
         site = roots[path]
         relative = posixpath.relpath(path, site.directory) if site.directory != "." else path
         folders = {part.lower() for part in PurePosixPath(relative).parts[:-1]}
@@ -502,7 +506,8 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
             services[site.directory] = ServiceSettings(site.directory, name, site.name_source, site.compose,
                                                        dict(site.env))
             if site.directory not in databases:
-                databases[site.directory] = _database({p: t for p, t in php.items() if roots[p] is site}, site, compose)
+                databases[site.directory] = _database({p: t for p, t in php.items() if roots.get(p) is site}, site,
+                                                      compose)
         methods = ["GET"]
         if re.search(r"\$_(POST|FILES)\b", text) or POST_CHECK.search(text) or "php://input" in text:
             methods.append("POST")

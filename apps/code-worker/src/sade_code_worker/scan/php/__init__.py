@@ -184,15 +184,13 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
                                                f"({evidence['file']}:{evidence['line']}); its APIs are not listed"})
     supported = [project for project in projects if project.frameworks]
     if not supported:
-        if projects and not any(project.unsupported for project in projects):
-            inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
-                                     "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
-                                               "no PHP APIs are listed"})
-        if projects:
+        if any(project.unsupported for project in projects):
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)
-        # No Composer project at all: PHP served file by file (scan/php/plain.py).
+        # PHP served file by file (scan/php/plain.py): no Composer project, or Composer projects without a framework
+        # (an app that only takes libraries from Composer). Those are read only under a web root the scan finds;
+        # without one they are tooling (a phpstan composer.json), not an application, and no PHP APIs are listed.
         from sade_code_worker.scan.php.plain import plain_routes
-        services, found, issues = plain_routes(files, compose, scan_root)
+        services, found, issues = plain_routes(files, compose, scan_root, require_root=bool(projects))
         inventory_issues.extend(issues)
         if not found:
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)

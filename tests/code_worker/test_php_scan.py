@@ -102,8 +102,7 @@ def test_php_files_leave_spring_kotlin_and_node_scans_unchanged(files):
 
 def test_unsupported_and_missing_frameworks_are_reported():
     for require, expected in (('{"laravel/lumen-framework": "^10"}', "Lumen"), ('{"yiisoft/yii2": "~2"}', "Yii"),
-                              ('{"api-platform/core": "^3"}', "API Platform"),
-                              ('{"monolog/monolog": "^3"}', "requires Laravel, Symfony or Slim")):
+                              ('{"api-platform/core": "^3"}', "API Platform")):
         files = {"composer.json": '{"require": %s}' % require, "src/A.php": "<?php\nclass A {}\n"}
         artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
         validate_artifacts(artifacts)
@@ -282,6 +281,47 @@ error_log("joined " . $email);
     assert {(f["entry_api"]["path"], f["source"]["field"], f["sink"]["kind"]) for f in flows} == {
         ("/api/register.php", "email", "database"), ("/api/register.php", "email", "log"),
         ("/login.php", "email", "database")}
+
+
+@pytest.mark.parametrize("files", [
+    {"tools/composer.json": '{"require-dev": {"phpstan/phpstan": "^1"}}', "tools/check.php": "<?php echo 1;\n"},
+    {"composer.json": '{"require": {"monolog/monolog": "^3"}}', "src/A.php": "<?php\nclass A {}\n"},
+    {"build/composer.json": '{"require": {"php": "^8.2"}}', "build/bin/release.php": "<?php\n$v = $_GET['v'];\n",
+     "README.md": "tools\n"},
+])
+def test_composer_tooling_without_a_web_root_is_not_a_php_app(files):
+    # #38: a composer.json without a framework and without a web root is tooling; the result stays what it was
+    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    validate_artifacts(artifacts)
+    inventory = artifacts["code_inventory.json"]
+    assert inventory["apis"] == [] and inventory["scan"]["status"] == "completed"
+    assert inventory["scan"] == scan_snapshot(snapshot(files), "scan-1")["code_inventory.json"]["scan"]
+
+
+@pytest.mark.parametrize("files, expected", [
+    # a Dockerfile copies the app into the web server root; Composer only brings libraries
+    ({"composer.json": '{"require": {"phpmailer/phpmailer": "^6"}}', "Dockerfile": "FROM php:8.2-apache\n"
+      "COPY src/ /var/www/html/\n", "docker-compose.yml": "services:\n  shop:\n    build: .\n",
+      "src/api/auth/login.php": "<?php\nif ($_SERVER['REQUEST_METHOD'] !== 'POST') { exit; }\n$e = $_POST['email'];\n",
+      "src/includes/mail.php": "<?php\nfunction send() {}\n"},
+     {("GET", "/api/auth/login.php"), ("POST", "/api/auth/login.php")}),
+    # a public/ web root folder, Composer for Guzzle
+    ({"app/composer.json": '{"require": {"guzzlehttp/guzzle": "^7"}}',
+      "app/public/index.php": "<?php\necho 'home';\n", "app/public/search.php": "<?php\n$q = $_GET['q'];\n",
+      "app/bin/cron.php": "<?php\necho 1;\n"},
+     {("GET", "/index.php"), ("GET", "/search.php")}),
+    # the plain PHP fixture with a composer.json for its libraries: the same APIs as without one
+    ({**PLAIN, "site/composer.json": '{"require": {"vlucas/phpdotenv": "^5"}}'},
+     {("GET", "/admin.php"), ("GET", "/login.php"), ("GET", "/upload.php"), ("POST", "/login.php"),
+      ("POST", "/upload.php")}),
+])
+def test_composer_app_without_a_framework_is_mapped_by_file_path(files, expected):
+    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    validate_artifacts(artifacts)
+    inventory = artifacts["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == expected
+    assert all(api["code"]["framework"] == "php" for api in inventory["apis"])
+    assert not [i for i in inventory["scan"]["issues"] if i["code"] == "FRAMEWORK_UNSUPPORTED"]
 
 
 def test_php_without_a_framework_is_mapped_by_file_path():
