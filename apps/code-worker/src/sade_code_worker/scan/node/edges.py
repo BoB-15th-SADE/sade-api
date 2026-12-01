@@ -111,7 +111,8 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                 finder = DatabaseFinder(adapter, files, env)
                 databases[directory] = (finder, finder.find(directory))
             finder, available = databases[directory]
-            family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
+            family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"},
+                      "kysely": {"kysely", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
             direct = finder.for_creator(getattr(sink, "connection_creator", None))
             found = [direct] if direct and direct.library in family else [db for db in available if db.library in family]
             if len(found) == 1:

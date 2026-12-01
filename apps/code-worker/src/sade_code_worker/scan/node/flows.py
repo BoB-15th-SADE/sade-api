@@ -39,7 +39,10 @@ HTTP_LIBRARIES = {"global": "fetch", "node-fetch": "node-fetch", "undici": "undi
 DB_LIBRARIES = {"@prisma/client": "prisma", "typeorm": "typeorm", "mongoose": "mongoose", "@nestjs/mongoose": "mongoose",
                 "sequelize": "sequelize", "sequelize-typescript": "sequelize", "knex": "knex", "pg": "pg", "mongodb": "mongodb",
                 "mysql2": "mysql2", "mysql2/promise": "mysql2", "mysql": "mysql2", "postgres": "postgres",
-                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle"}
+                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle", "kysely": "kysely"}
+# Kysely query builders: the verb that starts a chain, and whether it writes
+KYSELY_VERBS = {"selectFrom": "read", "insertInto": "write", "replaceInto": "write", "updateTable": "write",
+                "deleteFrom": "write", "mergeInto": "write"}
 REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "sismember", "lrange", "zrange",
               "zrangebyscore", "zscore", "keys", "scan", "ttl", "pttl", "llen", "scard", "zcard", "getex", "strlen"}
 REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
@@ -169,7 +172,7 @@ class FlowTracer:
     def library_root(self, value, depth: int = 0):
         """(module, path, creating call value) of a value coming from a package, or None. The path keeps the
         member names and marks calls "()" and instances "#": axios.create(cfg).post -> ("axios", (create, (), post))."""
-        if value is None or depth > 12:
+        if value is None or depth > 40:              # a query-builder chain is one level per member and call
             return None
         value = self.ev.deref(value) if not isinstance(value, (MemberV, CallV)) else value
         if isinstance(value, ExtV):
@@ -289,6 +292,8 @@ class FlowTracer:
                 family = "prisma"
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
+        if family == "kysely":
+            return self._kysely_sink(call, names, ctx)
         if family == "redis":
             if last in REDIS_IGNORED or not last:
                 return None
@@ -337,6 +342,30 @@ class FlowTracer:
                     sink.table = table
                     break
             node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
+        return sink
+
+    def _kysely_sink(self, call, names, ctx) -> Sink | None:
+        """db.selectFrom('user').where(...).execute() / db.insertInto('t').values(v): one edge for the whole chain (its
+        outermost call), operation from the verb that starts it, table from the verb's first argument."""
+        parent = call.parent
+        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
+                and parent.parent.type == "call_expression":
+            return None
+        verb = next((name for name in names if name in KYSELY_VERBS), None)
+        if verb is None:
+            return None
+        sink = Sink("db", "kysely", call=verb, receiver="kysely", operation=KYSELY_VERBS[verb])
+        node = call
+        while node is not None and node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            if fn is None or fn.type != "member_expression":
+                break
+            if text(fn.child_by_field_name("property"), ctx.file.src) == verb and self.ev.args_of(node):
+                table, _ = self._string(self.ev.args_of(node)[0], ctx)
+                if table:
+                    sink.table = sink.entity = table.split(" as ")[0].strip()
+                break
+            node = fn.child_by_field_name("object")
         return sink
 
     def _drizzle_table(self, node, ctx) -> str | None:
