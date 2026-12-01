@@ -221,7 +221,8 @@ def validate_flow(value: dict) -> None:
             if node["kind"] == "database":
                 _string(node.get("system"), where + "/system", True)
                 _string(node.get("name"), where + "/name", True)
-                _require(bool(node.get("name") or node.get("host")), where)
+                # a database known only by its system (the client library) and not by address is a candidate target
+                _require(bool(node.get("name") or node.get("host") or node.get("system")), where)
             else:
                 _require(node.get("scheme") in {"http", "https", None}, where + "/scheme")
     for index, edge in enumerate(_list(value.get("edges"), "/edges")):

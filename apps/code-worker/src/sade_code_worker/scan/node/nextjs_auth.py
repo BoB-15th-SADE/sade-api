@@ -20,7 +20,7 @@ is a credential is a name heuristic (token, session, auth, jwt, sid, access), as
 import re
 
 from sade_code_worker.scan.node.engine.node_eval import CallV, Ctx, ExtV, FuncV, MemberV
-from sade_code_worker.scan.node.engine.node_index import line_of, text
+from sade_code_worker.scan.node.engine.node_index import line_of, param_patterns, text
 
 AUTH_LIBRARIES = {
     "next-auth": {"getServerSession", "auth", "getSession"},
@@ -157,6 +157,7 @@ class NextAuthEvidence:
             name = match.group("arg") or (match.groupdict().get("prop") or "")
             if CREDENTIAL_COOKIE.search(name):
                 out["reads"].append((f.rel, body.start_point[0] + 1 + whole.count("\n", 0, match.start())))
+        params = [text(p, src) for _, p, *_ in param_patterns(fv.node) if p is not None and p.type == "identifier"]
         stack = [body]
         while stack:
             node = stack.pop()
@@ -167,8 +168,12 @@ class NextAuthEvidence:
                     out["rejects"].append((f.rel, line_of(node), found))
             elif node.type == "if_statement":
                 condition = text(node.child_by_field_name("condition"), src)
-                ends = _rejection(text(node.child_by_field_name("consequence"), src))
-                if ends and ROLE.search(condition):
+                consequence = text(node.child_by_field_name("consequence"), src)
+                # a role or owner check ends the request: a 401 / 403, or any throw (mapped to an error by the caller)
+                ends = _rejection(consequence) or bool(re.search(r"\bthrow\b", consequence))
+                # `identity === 'admin' && user.role !== 'admin'` in a helper: whether it applies is the caller's option
+                gated = any(re.search(r"\b" + re.escape(p) + r"\s*[!=]==?\s*['\"`]", condition) for p in params)
+                if ends and ROLE.search(condition) and not gated:
                     out["roles"].append((f.rel, line_of(node), tuple(sorted(set(re.findall(r"""['"`]([\w:.-]{1,40})['"`]""", condition))))))
                 if ends and OWNER_COMPARE.search(condition):
                     out["owner"].append((f.rel, line_of(node)))

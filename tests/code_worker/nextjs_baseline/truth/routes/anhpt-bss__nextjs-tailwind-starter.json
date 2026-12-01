@@ -1,0 +1,212 @@
+[
+ {
+  "method": "DELETE",
+  "path": "/api/admin/blog",
+  "file": "app/api/admin/blog/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/blog",
+  "file": "app/api/admin/blog/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/blog",
+  "file": "app/api/admin/blog/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/blog",
+  "file": "app/api/admin/blog/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/login",
+  "file": "app/api/auth/login/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/logout",
+  "file": "app/api/auth/logout/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/register",
+  "file": "app/api/auth/register/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/blogs",
+  "file": "app/api/blogs/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/blogs",
+  "file": "app/api/blogs/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/blogs/{detail}",
+  "file": "app/api/blogs/[detail]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/blogs/{detail}",
+  "file": "app/api/blogs/[detail]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/blogs/{detail}",
+  "file": "app/api/blogs/[detail]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/file",
+  "file": "app/api/file/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/file/delete-multiple",
+  "file": "app/api/file/delete-multiple/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/file/folders",
+  "file": "app/api/file/folders/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/file/save-files",
+  "file": "app/api/file/save-files/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/file/upload",
+  "file": "app/api/file/upload/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/file/{id}",
+  "file": "app/api/file/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/file/{id}",
+  "file": "app/api/file/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/file/{id}",
+  "file": "app/api/file/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/image-proxy",
+  "file": "app/api/image-proxy/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/newsletter",
+  "file": "app/api/newsletter/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/newsletter",
+  "file": "app/api/newsletter/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/resources",
+  "file": "app/api/resources/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/resources/save-file",
+  "file": "app/api/resources/save-file/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/resources/save-files",
+  "file": "app/api/resources/save-files/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/rss",
+  "file": "app/api/rss/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/storage",
+  "file": "app/api/storage/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/storage",
+  "file": "app/api/storage/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/storage/default",
+  "file": "app/api/storage/default/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/storage/default",
+  "file": "app/api/storage/default/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/storage/{id}",
+  "file": "app/api/storage/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/storage/{id}",
+  "file": "app/api/storage/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/storage/{id}",
+  "file": "app/api/storage/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/upload",
+  "file": "app/api/upload/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users",
+  "file": "app/api/users/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/users",
+  "file": "app/api/users/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users/me",
+  "file": "app/api/users/me/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/users/me",
+  "file": "app/api/users/me/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/users/{id}",
+  "file": "app/api/users/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users/{id}",
+  "file": "app/api/users/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/users/{id}",
+  "file": "app/api/users/[id]/route.ts"
+ }
+]

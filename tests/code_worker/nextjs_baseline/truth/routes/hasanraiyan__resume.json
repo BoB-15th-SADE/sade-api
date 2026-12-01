@@ -1,0 +1,1122 @@
+[
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-authorization-server",
+  "file": "src/app/.well-known/oauth-authorization-server/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-protected-resource/{resourcePath}",
+  "file": "src/app/.well-known/oauth-protected-resource/[...resourcePath]/route.js"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/oauth-protected-resource/{resourcePath}",
+  "file": "src/app/.well-known/oauth-protected-resource/[...resourcePath]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/about",
+  "file": "src/app/api/about/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/about",
+  "file": "src/app/api/about/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/about/preview",
+  "file": "src/app/api/about/preview/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/about-section",
+  "file": "src/app/api/admin/about-section/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/about-section",
+  "file": "src/app/api/admin/about-section/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/about-section",
+  "file": "src/app/api/admin/about-section/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/agents",
+  "file": "src/app/api/admin/agents/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/agents/execute",
+  "file": "src/app/api/admin/agents/execute/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/agents/health",
+  "file": "src/app/api/admin/agents/health/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/agents/{id}",
+  "file": "src/app/api/admin/agents/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/agents/{id}",
+  "file": "src/app/api/admin/agents/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/agents/{id}",
+  "file": "src/app/api/admin/agents/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/agents/{id}/metrics",
+  "file": "src/app/api/admin/agents/[id]/metrics/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/analytics",
+  "file": "src/app/api/admin/analytics/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/analytics",
+  "file": "src/app/api/admin/analytics/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/apps",
+  "file": "src/app/api/admin/apps/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/apps",
+  "file": "src/app/api/admin/apps/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/apps/approve-plan",
+  "file": "src/app/api/admin/apps/approve-plan/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/apps/generate",
+  "file": "src/app/api/admin/apps/generate/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/apps/generate-plan",
+  "file": "src/app/api/admin/apps/generate-plan/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/apps/{id}",
+  "file": "src/app/api/admin/apps/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/apps/{id}",
+  "file": "src/app/api/admin/apps/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/apps/{id}",
+  "file": "src/app/api/admin/apps/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/chatbot",
+  "file": "src/app/api/admin/chatbot/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/chatbot",
+  "file": "src/app/api/admin/chatbot/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/chatbot/logs",
+  "file": "src/app/api/admin/chatbot/logs/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/chatbot/providers/{id}/models",
+  "file": "src/app/api/admin/chatbot/providers/[id]/models/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/contributors",
+  "file": "src/app/api/admin/contributors/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/contributors",
+  "file": "src/app/api/admin/contributors/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/contributors/{id}",
+  "file": "src/app/api/admin/contributors/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/contributors/{id}",
+  "file": "src/app/api/admin/contributors/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/contributors/{id}",
+  "file": "src/app/api/admin/contributors/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/cron",
+  "file": "src/app/api/admin/cron/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/debug-tools",
+  "file": "src/app/api/admin/debug-tools/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/debug-tools",
+  "file": "src/app/api/admin/debug-tools/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/integrations",
+  "file": "src/app/api/admin/integrations/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/integrations",
+  "file": "src/app/api/admin/integrations/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/integrations/{id}",
+  "file": "src/app/api/admin/integrations/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/integrations/{id}",
+  "file": "src/app/api/admin/integrations/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/integrations/{id}",
+  "file": "src/app/api/admin/integrations/[id]/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/leads",
+  "file": "src/app/api/admin/leads/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/leads",
+  "file": "src/app/api/admin/leads/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/leads",
+  "file": "src/app/api/admin/leads/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/media/process",
+  "file": "src/app/api/admin/media/process/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/media/search",
+  "file": "src/app/api/admin/media/search/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/media/settings",
+  "file": "src/app/api/admin/media/settings/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/media/settings",
+  "file": "src/app/api/admin/media/settings/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/providers",
+  "file": "src/app/api/admin/providers/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/providers",
+  "file": "src/app/api/admin/providers/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/providers/{id}",
+  "file": "src/app/api/admin/providers/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/providers/{id}",
+  "file": "src/app/api/admin/providers/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/achievements",
+  "file": "src/app/api/admin/sections/achievements/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/achievements",
+  "file": "src/app/api/admin/sections/achievements/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/projects",
+  "file": "src/app/api/admin/sections/projects/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/projects",
+  "file": "src/app/api/admin/sections/projects/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/skills",
+  "file": "src/app/api/admin/sections/skills/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/skills",
+  "file": "src/app/api/admin/sections/skills/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/stats",
+  "file": "src/app/api/admin/sections/stats/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/stats",
+  "file": "src/app/api/admin/sections/stats/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/testimonials",
+  "file": "src/app/api/admin/sections/testimonials/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/testimonials",
+  "file": "src/app/api/admin/sections/testimonials/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/tool-teaser",
+  "file": "src/app/api/admin/sections/tool-teaser/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sections/tool-teaser",
+  "file": "src/app/api/admin/sections/tool-teaser/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sections/{type}",
+  "file": "src/app/api/admin/sections/[type]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/sections/{type}",
+  "file": "src/app/api/admin/sections/[type]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/settings",
+  "file": "src/app/api/admin/settings/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/settings",
+  "file": "src/app/api/admin/settings/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/short-links",
+  "file": "src/app/api/admin/short-links/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/short-links",
+  "file": "src/app/api/admin/short-links/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/short-links",
+  "file": "src/app/api/admin/short-links/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/short-links",
+  "file": "src/app/api/admin/short-links/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/short-links/analytics",
+  "file": "src/app/api/admin/short-links/analytics/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/short-links/dashboard",
+  "file": "src/app/api/admin/short-links/dashboard/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/site-config",
+  "file": "src/app/api/admin/site-config/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/site-config",
+  "file": "src/app/api/admin/site-config/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/skills",
+  "file": "src/app/api/admin/skills/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/skills",
+  "file": "src/app/api/admin/skills/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/skills/{id}",
+  "file": "src/app/api/admin/skills/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/skills/{id}",
+  "file": "src/app/api/admin/skills/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/skills/{id}",
+  "file": "src/app/api/admin/skills/[id]/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/subscribers/{id}",
+  "file": "src/app/api/admin/subscribers/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/subscribers/{id}",
+  "file": "src/app/api/admin/subscribers/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/subscribers/{id}",
+  "file": "src/app/api/admin/subscribers/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/telegram-settings",
+  "file": "src/app/api/admin/telegram-settings/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/telegram-settings",
+  "file": "src/app/api/admin/telegram-settings/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/tools/usage",
+  "file": "src/app/api/admin/tools/usage/route.js"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/analytics",
+  "file": "src/app/api/analytics/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/analytics",
+  "file": "src/app/api/analytics/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/articles",
+  "file": "src/app/api/articles/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/articles/{slug}",
+  "file": "src/app/api/articles/[slug]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/articles/{slug}",
+  "file": "src/app/api/articles/[slug]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda-mcp/{transport}",
+  "file": "src/app/api/attenda-mcp/[transport]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda-mcp/{transport}",
+  "file": "src/app/api/attenda-mcp/[transport]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/bootstrap",
+  "file": "src/app/api/attenda/bootstrap/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/days",
+  "file": "src/app/api/attenda/days/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/days",
+  "file": "src/app/api/attenda/days/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/attenda/holidays",
+  "file": "src/app/api/attenda/holidays/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/holidays",
+  "file": "src/app/api/attenda/holidays/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/holidays",
+  "file": "src/app/api/attenda/holidays/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/pair/confirm",
+  "file": "src/app/api/attenda/pair/confirm/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/pair/start",
+  "file": "src/app/api/attenda/pair/start/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/pair/status",
+  "file": "src/app/api/attenda/pair/status/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/reset",
+  "file": "src/app/api/attenda/reset/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/semesters",
+  "file": "src/app/api/attenda/semesters/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/semesters",
+  "file": "src/app/api/attenda/semesters/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/attenda/semesters/{id}",
+  "file": "src/app/api/attenda/semesters/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/attenda/semesters/{id}",
+  "file": "src/app/api/attenda/semesters/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/subjects",
+  "file": "src/app/api/attenda/subjects/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/attenda/subjects",
+  "file": "src/app/api/attenda/subjects/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/attenda/subjects/{id}",
+  "file": "src/app/api/attenda/subjects/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/attenda/subjects/{id}",
+  "file": "src/app/api/attenda/subjects/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/attenda/timetable",
+  "file": "src/app/api/attenda/timetable/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/attenda/timetable",
+  "file": "src/app/api/attenda/timetable/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/config",
+  "file": "src/app/api/auth/config/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextauth}",
+  "file": "src/app/api/auth/[...nextauth]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextauth}",
+  "file": "src/app/api/auth/[...nextauth]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/certifications",
+  "file": "src/app/api/certifications/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/certifications",
+  "file": "src/app/api/certifications/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/certifications/{id}",
+  "file": "src/app/api/certifications/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/certifications/{id}",
+  "file": "src/app/api/certifications/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/certifications/{id}",
+  "file": "src/app/api/certifications/[id]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/chat",
+  "file": "src/app/api/chat/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/contacts",
+  "file": "src/app/api/contacts/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/contacts",
+  "file": "src/app/api/contacts/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drively/bootstrap",
+  "file": "src/app/api/drively/bootstrap/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drively/bulk",
+  "file": "src/app/api/drively/bulk/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drively/download/{id}",
+  "file": "src/app/api/drively/download/[id]/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drively/files/{id}",
+  "file": "src/app/api/drively/files/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drively/files/{id}",
+  "file": "src/app/api/drively/files/[id]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drively/files/{id}/duplicate",
+  "file": "src/app/api/drively/files/[id]/duplicate/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drively/files/{id}/share",
+  "file": "src/app/api/drively/files/[id]/share/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drively/files/{id}/share",
+  "file": "src/app/api/drively/files/[id]/share/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drively/folders",
+  "file": "src/app/api/drively/folders/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drively/folders/{id}",
+  "file": "src/app/api/drively/folders/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drively/folders/{id}",
+  "file": "src/app/api/drively/folders/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drively/public/{token}",
+  "file": "src/app/api/drively/public/[token]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drively/search",
+  "file": "src/app/api/drively/search/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drively/settings",
+  "file": "src/app/api/drively/settings/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/drively/settings",
+  "file": "src/app/api/drively/settings/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drively/trash/empty",
+  "file": "src/app/api/drively/trash/empty/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drively/trash/expire",
+  "file": "src/app/api/drively/trash/expire/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drively/upload",
+  "file": "src/app/api/drively/upload/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/health",
+  "file": "src/app/api/health/route.js"
+ },
+ {
+  "method": "HEAD",
+  "path": "/api/health",
+  "file": "src/app/api/health/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/hero",
+  "file": "src/app/api/hero/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/hero",
+  "file": "src/app/api/hero/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/hero",
+  "file": "src/app/api/hero/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/hero/preview",
+  "file": "src/app/api/hero/preview/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/leads",
+  "file": "src/app/api/leads/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mcp-oauth/authorize",
+  "file": "src/app/api/mcp-oauth/authorize/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mcp-oauth/authorize",
+  "file": "src/app/api/mcp-oauth/authorize/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mcp-oauth/register",
+  "file": "src/app/api/mcp-oauth/register/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mcp-oauth/token",
+  "file": "src/app/api/mcp-oauth/token/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/media",
+  "file": "src/app/api/media/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/media/edit",
+  "file": "src/app/api/media/edit/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/media/generate",
+  "file": "src/app/api/media/generate/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/media/models",
+  "file": "src/app/api/media/models/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/media/public-edit",
+  "file": "src/app/api/media/public-edit/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/media/public-generate",
+  "file": "src/app/api/media/public-generate/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/media/upload",
+  "file": "src/app/api/media/upload/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projects",
+  "file": "src/app/api/projects/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projects/check-slug",
+  "file": "src/app/api/projects/check-slug/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/projects/{slug}",
+  "file": "src/app/api/projects/[slug]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projects/{slug}",
+  "file": "src/app/api/projects/[slug]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/projects/{slug}",
+  "file": "src/app/api/projects/[slug]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projects/{slug}/likes",
+  "file": "src/app/api/projects/[slug]/likes/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/projects/{slug}/likes",
+  "file": "src/app/api/projects/[slug]/likes/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/bootstrap",
+  "file": "src/app/api/projecttime/bootstrap/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/entries",
+  "file": "src/app/api/projecttime/entries/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/projecttime/entries",
+  "file": "src/app/api/projecttime/entries/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/projecttime/entries/{id}",
+  "file": "src/app/api/projecttime/entries/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/projecttime/entries/{id}",
+  "file": "src/app/api/projecttime/entries/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/projects",
+  "file": "src/app/api/projecttime/projects/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/projecttime/projects",
+  "file": "src/app/api/projecttime/projects/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/projecttime/projects/{id}",
+  "file": "src/app/api/projecttime/projects/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/projecttime/projects/{id}",
+  "file": "src/app/api/projecttime/projects/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/reports",
+  "file": "src/app/api/projecttime/reports/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/tasks",
+  "file": "src/app/api/projecttime/tasks/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/projecttime/tasks",
+  "file": "src/app/api/projecttime/tasks/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/projecttime/tasks/{id}",
+  "file": "src/app/api/projecttime/tasks/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/projecttime/tasks/{id}",
+  "file": "src/app/api/projecttime/tasks/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/timer",
+  "file": "src/app/api/projecttime/timer/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/projecttime/timer",
+  "file": "src/app/api/projecttime/timer/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/projecttime/workspaces",
+  "file": "src/app/api/projecttime/workspaces/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/projecttime/workspaces",
+  "file": "src/app/api/projecttime/workspaces/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/projecttime/workspaces/{id}",
+  "file": "src/app/api/projecttime/workspaces/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/projecttime/workspaces/{id}",
+  "file": "src/app/api/projecttime/workspaces/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/recall/memories",
+  "file": "src/app/api/recall/memories/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/recall/memories",
+  "file": "src/app/api/recall/memories/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/recall/memories/{id}",
+  "file": "src/app/api/recall/memories/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/recall/memories/{id}",
+  "file": "src/app/api/recall/memories/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/recall/search",
+  "file": "src/app/api/recall/search/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/search",
+  "file": "src/app/api/search/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/services/{id}",
+  "file": "src/app/api/services/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/services/{id}",
+  "file": "src/app/api/services/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/services/{id}",
+  "file": "src/app/api/services/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/skills",
+  "file": "src/app/api/skills/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stats",
+  "file": "src/app/api/stats/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/stats",
+  "file": "src/app/api/stats/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/subscribe",
+  "file": "src/app/api/subscribe/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/subscribe",
+  "file": "src/app/api/subscribe/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tavily/search",
+  "file": "src/app/api/tavily/search/route.js"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/tavily/search",
+  "file": "src/app/api/tavily/search/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tavily/search",
+  "file": "src/app/api/tavily/search/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/technologies",
+  "file": "src/app/api/technologies/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/technologies",
+  "file": "src/app/api/technologies/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/technologies/{id}",
+  "file": "src/app/api/technologies/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/technologies/{id}",
+  "file": "src/app/api/technologies/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/technologies/{id}",
+  "file": "src/app/api/technologies/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/uploadthing",
+  "file": "src/app/api/uploadthing/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/uploadthing",
+  "file": "src/app/api/uploadthing/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user/connected-apps",
+  "file": "src/app/api/user/connected-apps/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/user/connected-apps/{id}",
+  "file": "src/app/api/user/connected-apps/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/webhooks/{platform}",
+  "file": "src/app/api/webhooks/[platform]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhooks/{platform}",
+  "file": "src/app/api/webhooks/[platform]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/youtube/search",
+  "file": "src/app/api/youtube/search/route.js"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/youtube/search",
+  "file": "src/app/api/youtube/search/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/youtube/search",
+  "file": "src/app/api/youtube/search/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/r/{slug}",
+  "file": "src/app/r/[slug]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/robots.txt",
+  "file": "src/app/robots.txt/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/sitemap.xml",
+  "file": "src/app/sitemap.xml/route.js"
+ }
+]

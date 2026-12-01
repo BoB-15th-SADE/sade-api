@@ -29,6 +29,9 @@ from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of
 from sade_code_worker.scan.node.flows import BudgetExceeded
 
 MAX_STEPS = 1800
+# a Next.js route handler is the whole request path, lib helpers included (no controller / service split): its own
+# allowance, measured on public apps (website-style helper chains: 139 -> 71 APIs at the limit, no longer run time)
+NEXT_MAX_STEPS = 6000
 MAX_DEPTH = 14
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
@@ -133,6 +136,7 @@ class Bag:
     prefix: tuple = ()
     fields: tuple | None = None  # personal member names (dotted for nested ones); () none, None not known
     owner: str | None = None
+    at: tuple = ()               # Next.js: where the container sits in the traced value ({ status } / order.status = body)
 
 
 class _Review:
@@ -150,13 +154,17 @@ class _Review:
     # ---------- values ----------
     def tick(self):
         self.steps += 1
-        if self.steps > MAX_STEPS:
+        if self.steps > (NEXT_MAX_STEPS if self.framework == "nextjs" else MAX_STEPS):
             self.unresolved.add("analysis_limit")
             raise _Stop()
 
     def member(self, values: frozenset, name: str, node, file) -> frozenset:
         out = set()
         for item in values:
+            if isinstance(item, Bag) and item.at:
+                if item.at[0] == name:                 # obj.status where status holds the container
+                    out.add(replace(item, at=item.at[1:]))
+                continue                               # another member of that object is not the request's
             if isinstance(item, Bag) and item.location in NEXT_CONTAINERS:
                 # Next.js: the URL's searchParams, a route context's params, a schema check's parsed data
                 inner = NEXT_CONTAINERS[item.location].get(name)
@@ -178,6 +186,13 @@ class _Review:
             elif not item.path:
                 out.add(item)                          # a member of a personal value (email.length, phone.number)
         return frozenset(out)
+
+    def _place(self, item, name: str):
+        """`item` stored under property `name`. Next.js keeps where a request container sits, so other members of the
+        object holding it are not taken for request values (Express and Nest keep the earlier behaviour)."""
+        if isinstance(item, Bag) and self.framework == "nextjs":
+            return replace(item, at=(name, *item.at))
+        return _prefixed(item, name)
 
     def flatten(self, values: frozenset, node, file) -> frozenset:
         """Every personal value an object carries, as plain values (a whole request body becomes its fields)."""
@@ -231,6 +246,11 @@ class _Review:
                 self.unresolved.add("dynamic_property_access")
                 self.touched = self.touched or any(isinstance(item, Bag) for item in base)
             return self.flatten(base, node, frame.file.rel)
+        if t == "binary_expression" and self.framework == "nextjs" and text(node.child_by_field_name("operator"), src) in (
+                "===", "!==", "==", "!=", "<", ">", "<=", ">=", "instanceof", "in"):
+            for child in node.named_children:          # a comparison answers yes or no: the values stay where they were
+                self.value(child, frame)
+            return frozenset()
         if t in ("template_string", "binary_expression", "ternary_expression", "array", "unary_expression",
                  "template_substitution", "augmented_assignment_expression"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
@@ -242,11 +262,11 @@ class _Review:
                     key = pair.child_by_field_name("key")
                     name = string_value(key, src) or text(key, src)
                     for item in self.value(pair.child_by_field_name("value"), frame):
-                        out.add(_prefixed(item, name))
+                        out.add(self._place(item, name))
                 elif pair.type == "shorthand_property_identifier":
                     name = text(pair, src)
                     for item in frame.vars.get(name, frozenset()):
-                        out.add(_prefixed(item, name))
+                        out.add(self._place(item, name))
                 elif pair.type == "spread_element":
                     out |= self.value(pair, frame)
             return frozenset(out)
@@ -295,7 +315,7 @@ class _Review:
             name = text(target.child_by_field_name("property"), src)
             if base is not None and base.type == "identifier":
                 key = text(base, src)
-                frame.vars[key] = frame.vars.get(key, frozenset()) | frozenset(_prefixed(item, name) for item in values)
+                frame.vars[key] = frame.vars.get(key, frozenset()) | frozenset(self._place(item, name) for item in values)
         elif target.type == "subscript_expression" and values:
             self.unresolved.add("dynamic_property_access")
 

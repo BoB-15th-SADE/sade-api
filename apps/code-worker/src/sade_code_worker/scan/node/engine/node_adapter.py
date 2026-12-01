@@ -669,6 +669,7 @@ class NodeAdapter:
                     self.merge_wrapper_facts(facts, wrapper, wf)
                     self.wrapper_serialized_return(wrapper, v, facts, ha)
                 self.wrapper_body_schema(f, m, facts, ha)
+                self.helper_request_reads(v, facts, ha)
             except Exception as exc:
                 facts.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Handler analysis failed: ' + type(exc).__name__})
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, m), m, facts)
@@ -805,6 +806,49 @@ class NodeAdapter:
                 return None
             stack.extend(n.named_children)
         return None
+
+    def helper_request_reads(self, handler, facts, ha, depth=0, requests=None, seen=None):
+        """Headers and cookies the project helpers a route calls read (getCurrentUser() -> cookies().get(name),
+        checkOrigin(req) -> req.headers.get('origin')), up to three calls deep. next/headers' headers() / cookies() are
+        the current request's anywhere; a helper's own parameter is the request when the caller passed it the request."""
+        seen = set() if seen is None else seen
+        key = (handler.file.rel, handler.node.id)
+        if depth > 3 or key in seen: return
+        seen.add(key)
+        src, f = handler.file.src, handler.file
+        params = [text(p, src) if p is not None and p.type == 'identifier' else None for _, p, *_ in param_patterns(handler.node)]
+        requests = set(requests if requests is not None else [p for p in params[:1] if p])
+        body = handler.node.child_by_field_name('body')
+        stack = [body] if body is not None else []
+        ctx = Ctx(f, handler.env or {}, handler.this)
+        while stack:
+            n = stack.pop()
+            stack.extend(n.named_children)
+            if n.type != 'call_expression': continue
+            fn = n.child_by_field_name('function')
+            args = self.ev.args_of(n)
+            if depth and fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('property'), src) == 'get' and args:
+                obj = re.sub(r'\s+', '', text(fn.child_by_field_name('object'), src))
+                where = None
+                if re.fullmatch(r'\(?(?:await)?(headers|cookies)\(\)\)?', obj): where = re.search(r'headers|cookies', obj).group(0)
+                elif any(obj in (r + '.headers', r + '.cookies') for r in requests): where = obj.rsplit('.', 1)[1]
+                if where:
+                    value = self.ev.deref(self.ev.ev(args[0], ctx))
+                    name = value.value if isinstance(value, Const) and isinstance(value.value, str) else string_value(args[0], src)
+                    if name:
+                        loc = 'header' if where == 'headers' else 'cookie'
+                        if (loc, name.lower() if loc == 'header' else name) not in facts.params:
+                            ha.add_param(facts, loc, name.lower() if loc == 'header' else name, {'type': 'string'},
+                                         f.evidence(n, 'helper-' + where + '.get'), 'helper ' + where + '.get')
+                continue
+            try:
+                target = self.ev.deref(self.ev.ev(fn, ctx)) if fn is not None else None
+            except Exception:
+                target = None
+            if isinstance(target, FuncV) and target.node is not None and 'node_modules' not in target.file.rel:
+                inner = [text(p, target.file.src) if p is not None and p.type == 'identifier' else None for _, p, *_ in param_patterns(target.node)]
+                passed = {inner[i] for i, a in enumerate(args) if i < len(inner) and inner[i] and text(a, src) in requests}
+                self.helper_request_reads(target, facts, ha, depth + 1, passed, seen)
 
     def wrapper_serialized_return(self, wrapper, handler, facts, ha):
         """A wrapper that answers `NextResponse.json(await handler(req, ...args))` (apiHandler boilerplates): the

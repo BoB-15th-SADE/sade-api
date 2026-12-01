@@ -75,7 +75,8 @@ class FlowBuilder:
         if kind == "service":
             return self._service(node["name"])
         if kind == "database":
-            return self._other(self.db_node_id(node_id), "database", node.get("name") or node.get("host") or node_id, "code", node.get("system"))
+            label = node.get("name") or node.get("host") or (f"{node['system']} (address unknown)" if node.get("system") else node_id)
+            return self._other(self.db_node_id(node_id), "database", label, "code", node.get("system"))
         if kind == "http_endpoint":
             host = node.get("host") or ""
             address = f"{host}:{node['port']}" if node.get("port") else host

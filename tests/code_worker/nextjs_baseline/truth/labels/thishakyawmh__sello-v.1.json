@@ -1,0 +1,116 @@
+{
+  "repo": "thishakyawmh__sello-v.1",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "GET", "path": "/api/analytics", "file": "app/api/analytics/route.ts",
+      "request": {
+        "path": [],
+        "query": [{"name": "timeframe", "type": "string", "required": false}],
+        "header": [],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["success", "data", "data.totalStores", "data.totalProducts", "data.totalOrders", "data.totalRevenue", "data.userPlan", "data.chartData", "data.topStores"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "Store", "operation": "read"},
+        {"collection": "Product", "operation": "read"},
+        {"collection": "Order", "operation": "read"}
+      ],
+      "notes": "currentUser() 없으면 401. middleware.ts의 auth.protect()는 /:locale/app 등 페이지에만 걸리고 /api는 그냥 통과. Clerk 세션 쿠키/Authorization은 라이브러리가 암묵적으로 읽어 header/cookie에 적지 않음(인증용). owner_check는 Store.find({sellerId: user.id})로 본인 가게만 집계하는 것을 소유 조건으로 봄."
+    },
+    {
+      "method": "POST", "path": "/api/stores/{storeId}/products", "file": "app/api/stores/[storeId]/products/route.ts",
+      "request": {
+        "path": [{"name": "storeId", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "name", "type": "string", "required": true},
+          {"name": "description", "type": "string", "required": true},
+          {"name": "price", "type": "number", "required": true},
+          {"name": "isActive", "type": "boolean", "required": false},
+          {"name": "category", "type": "string", "required": false}
+        ]}
+      },
+      "responses": [{"status": "201", "fields": ["success", "data", "message", "data._id", "data.name", "data.description", "data.price", "data.compareAtPrice", "data.images", "data.variants", "data.sku", "data.stock", "data.trackInventory", "data.category", "data.tags", "data.storeId", "data.isActive", "data.isFeatured", "data.metaTitle", "data.metaDescription", "data.viewCount", "data.orderCount", "data.createdAt", "data.updatedAt"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Store", "operation": "read"},
+        {"collection": "Product", "operation": "write"},
+        {"collection": "Category", "operation": "write"}
+      ],
+      "notes": "auth()의 userId 없으면 401, store.sellerId !== userId면 403. 본문은 Product.create({...body})로 통째로 넘김: 이름을 직접 읽는 것은 name/description/price(없으면 400)/isActive/category뿐이고, 타입 CreateProductInput의 나머지(compareAtPrice, images, sku, stock, trackInventory, tags, isFeatured, variants, metaTitle, metaDescription)도 스프레드로 저장될 수 있음. storeId는 path 값으로 덮어씀."
+    },
+    {
+      "method": "PATCH", "path": "/api/orders/{orderId}/status", "file": "app/api/orders/[orderId]/status/route.ts",
+      "request": {
+        "path": [{"name": "orderId", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "status", "type": "string", "required": false},
+          {"name": "note", "type": "string", "required": false}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["success", "data", "data._id", "data.orderNumber", "data.status", "data.previousStatus"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Order", "operation": "read"},
+        {"collection": "Order", "operation": "write"},
+        {"collection": "Store", "operation": "read"}
+      ],
+      "notes": "currentUser() 없으면 401, 주문의 가게 sellerId가 본인이 아니면 403. status는 존재 검사 없음(잘못된 값은 Mongoose enum 검증으로 save 때 500). 응답에는 개인정보가 없지만 고객 email/이름/주소를 읽어 메일 발송(lib/email-service, DB 접근 없음)."
+    },
+    {
+      "method": "GET", "path": "/api/account/orders", "file": "app/api/account/orders/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["success", "data", "data._id", "data.orderNumber", "data.storeId", "data.userId", "data.customerId", "data.customerInfo", "data.items", "data.pricing", "data.status", "data.paymentStatus", "data.paymentMethod", "data.deliveryPartner", "data.notes", "data.tags", "data.timeline", "data.createdAt", "data.updatedAt"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": ["customerInfo", "firstName", "lastName", "email", "phone", "address"],
+      "db": [
+        {"collection": "Order", "operation": "read"},
+        {"collection": "Store", "operation": "read"}
+      ],
+      "notes": "Order.find({userId})로 본인 주문만. storeId는 populate('storeId','name slug')로 {_id,name,slug} 객체가 됨(Store 읽기). lean()이라 __v도 포함되지만 적지 않음. customerInfo 아래 firstName/lastName/email/phone/address가 개인정보."
+    },
+    {
+      "method": "GET", "path": "/api/admin/users/{userId}", "file": "app/api/admin/users/[userId]/route.ts",
+      "request": {
+        "path": [{"name": "userId", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["_id", "id", "emailAddress", "firstName", "lastName", "picture", "stripeCustomerId", "lemonsqueezyCustomerId", "webxpayCustomerId", "role", "isAdmin", "plan", "plan.type", "plan.name", "plan.subscriptionId", "plan.currentPeriodEnd", "plan.cancelAtPeriodEnd", "createdAt", "updatedAt"]}],
+      "auth": "required",
+      "roles": ["admin"],
+      "owner_check": false,
+      "sensitive_fields": ["emailAddress", "firstName", "lastName"],
+      "db": [{"collection": "User", "operation": "read"}],
+      "notes": "requireAdmin(lib/admin-utils): User.findOne({id: clerkUserId})로 isAdmin === true 또는 role === 'admin' 확인, 아니면 redirect('/en/app'). redirect가 던지는 NEXT_REDIRECT 예외를 핸들러 try/catch가 잡아 500으로 끝나므로 결과적으로 거절됨. roles는 role 'admin'과 isAdmin boolean 둘 다 허용(['admin']으로 적음, isAdmin도 해당). userId는 Clerk 사용자 id(Mongo _id 아님). User 문서를 lean()으로 그대로 반환, 제외 필드 없음. stripeCustomerId 등 결제사 고객 id는 민감 목록에 넣지 않음."
+    }
+  ]
+}

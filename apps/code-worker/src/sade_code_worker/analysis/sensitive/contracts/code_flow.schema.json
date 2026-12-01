@@ -384,6 +384,14 @@
                   "minLength": 1
                 }
               }
+            },
+            {
+              "properties": {
+                "system": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           ]
         },

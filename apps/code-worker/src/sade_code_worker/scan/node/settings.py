@@ -197,6 +197,14 @@ def _code_loaded_env(settings: ServiceSettings, package: NodePackage, files: dic
             for key, item in _parse_env(candidate, files[candidate]).items():
                 settings.env.setdefault(key, item)
             return
+    if "next" in (package.manifest.get("dependencies") or {}):
+        # Next.js loads these itself for `next start` (production), most specific first; no dotenv call in the code
+        for name in (".env.production.local", ".env.local", ".env.production", ".env"):
+            candidate = posixpath.normpath(posixpath.join(base, name))
+            within = not scan_root or candidate.startswith(scan_root.rstrip("/") + "/")
+            if candidate in files and within:
+                for key, item in _parse_env(candidate, files[candidate]).items():
+                    settings.env.setdefault(key, item)
 
 
 def _node_env(settings: ServiceSettings, package: NodePackage, files: dict[str, str],

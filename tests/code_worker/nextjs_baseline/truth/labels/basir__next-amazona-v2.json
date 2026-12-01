@@ -1,0 +1,151 @@
+{
+  "repo": "basir__next-amazona-v2",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "DELETE",
+      "path": "/api/admin/products/{id}",
+      "file": "app/api/admin/products/[id]/route.ts",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [{"name": "authjs.session-token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["message"]}],
+      "auth": "required",
+      "roles": ["isAdmin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Product", "operation": "read"},
+        {"collection": "Product", "operation": "write"}
+      ],
+      "notes": "인증용: lib/auth.ts의 NextAuth(v5 beta.4, JWT 세션) auth() 래퍼가 세션 쿠키(authjs.session-token, https에서는 __Secure- 접두어)를 읽어 req.auth를 채움. 핸들러가 !req.auth || !req.auth.user?.isAdmin 이면 401. 루트 middleware.ts는 matcher가 api를 제외하므로 이 API에 적용 안 됨."
+    },
+    {
+      "method": "GET",
+      "path": "/api/orders/{id}",
+      "file": "app/api/orders/[id]/route.ts",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [{"name": "authjs.session-token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "_id", "user", "items", "shippingAddress", "paymentMethod", "paymentResult",
+            "itemsPrice", "shippingPrice", "taxPrice", "totalPrice", "isPaid", "isDelivered",
+            "paidAt", "deliveredAt", "createdAt", "updatedAt", "__v",
+            "items._id", "items.product", "items.name", "items.slug", "items.qty", "items.image", "items.price",
+            "shippingAddress.fullName", "shippingAddress.address", "shippingAddress.city",
+            "shippingAddress.postalCode", "shippingAddress.country",
+            "paymentResult.id", "paymentResult.status", "paymentResult.email_address"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["fullName", "address", "city", "postalCode", "country", "email_address"],
+      "db": [{"collection": "Order", "operation": "read"}],
+      "notes": "인증용: auth() 래퍼 + !req.auth 이면 401(세션 쿠키). order.user와 로그인 사용자 비교가 없어 로그인한 누구나 남의 주문(배송지, 결제 이메일)을 id로 조회 가능(IDOR). 주문이 없으면 null을 200으로 돌려줌. user는 populate 안 된 ObjectId."
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/users/{id}",
+      "file": "app/api/admin/users/[id]/route.ts",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [],
+        "cookie": [{"name": "authjs.session-token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["message"]}],
+      "auth": "required",
+      "roles": ["isAdmin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"}
+      ],
+      "notes": "인증용: auth() 래퍼 + !req.auth || !req.auth.user?.isAdmin 이면 401(세션 쿠키). 대상 사용자가 isAdmin이면 400으로 삭제 거부. 응답은 message만."
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/orders",
+      "file": "app/api/admin/orders/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [{"name": "authjs.session-token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "_id", "user", "items", "shippingAddress", "paymentMethod", "paymentResult",
+            "itemsPrice", "shippingPrice", "taxPrice", "totalPrice", "isPaid", "isDelivered",
+            "paidAt", "deliveredAt", "createdAt", "updatedAt", "__v",
+            "user._id", "user.name",
+            "items._id", "items.product", "items.name", "items.slug", "items.qty", "items.image", "items.price",
+            "shippingAddress.fullName", "shippingAddress.address", "shippingAddress.city",
+            "shippingAddress.postalCode", "shippingAddress.country",
+            "paymentResult.id", "paymentResult.status", "paymentResult.email_address"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": ["isAdmin"],
+      "owner_check": false,
+      "sensitive_fields": ["name", "fullName", "address", "city", "postalCode", "country", "email_address"],
+      "db": [
+        {"collection": "Order", "operation": "read"},
+        {"collection": "User", "operation": "read"}
+      ],
+      "notes": "인증용: auth() 래퍼 + isAdmin 검사, 아니면 401(세션 쿠키). 응답은 Order 배열 그대로라 요소 필드를 최상위로 적음. populate('user', 'name')으로 user는 {_id, name}. 페이지네이션 없음."
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/seed",
+      "file": "app/api/products/seed/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "message", "users", "products",
+            "users.name", "users.email", "users.password", "users.isAdmin",
+            "products.name", "products.slug", "products.category", "products.image", "products.price",
+            "products.brand", "products.rating", "products.numReviews", "products.countInStock",
+            "products.description", "products.isFeatured", "products.banner"
+          ]
+        }
+      ],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["name", "email", "password"],
+      "db": [
+        {"collection": "User", "operation": "write"},
+        {"collection": "Product", "operation": "write"}
+      ],
+      "notes": "인증 없음(래퍼 없고 middleware.ts는 api 제외). GET 한 번으로 User와 Product 컬렉션을 deleteMany로 전부 지우고 lib/data.ts 시드로 다시 넣음. 응답 users/products는 DB 문서가 아니라 lib/data.ts의 원본 객체라 _id 없음, password는 bcrypt 해시(평문 비밀번호 123456의 해시)와 관리자 계정 email이 그대로 노출. products 일부 요소에는 isFeatured, banner가 없음."
+    }
+  ]
+}

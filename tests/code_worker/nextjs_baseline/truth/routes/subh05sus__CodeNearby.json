@@ -1,0 +1,342 @@
+[
+ {
+  "method": "POST",
+  "path": "/api/ai-chat",
+  "file": "app/api/ai-chat/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/cron/reengagement",
+  "file": "app/api/cron/reengagement/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/declined-profiles",
+  "file": "app/api/declined-profiles/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/declined-profiles",
+  "file": "app/api/declined-profiles/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/developers",
+  "file": "app/api/developers/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/feed",
+  "file": "app/api/feed/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends",
+  "file": "app/api/friends/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/request",
+  "file": "app/api/friends/request/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/friends/request/{id}",
+  "file": "app/api/friends/request/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends/requests",
+  "file": "app/api/friends/requests/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/friends/requests/received",
+  "file": "app/api/friends/requests/received/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/friends/{id}",
+  "file": "app/api/friends/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/friends/{id}",
+  "file": "app/api/friends/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/gathering",
+  "file": "app/api/gathering/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering",
+  "file": "app/api/gathering/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/join",
+  "file": "app/api/gathering/join/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/gathering/{slug}",
+  "file": "app/api/gathering/[slug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/gathering/{slug}/access",
+  "file": "app/api/gathering/[slug]/access/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/chat",
+  "file": "app/api/gathering/[slug]/chat/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/chat/pin",
+  "file": "app/api/gathering/[slug]/chat/pin/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/chat/unpin",
+  "file": "app/api/gathering/[slug]/chat/unpin/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/moderate",
+  "file": "app/api/gathering/[slug]/moderate/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/polls",
+  "file": "app/api/gathering/[slug]/polls/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/gathering/{slug}/polls/{pollId}/vote",
+  "file": "app/api/gathering/[slug]/polls/[pollId]/vote/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/issues",
+  "file": "app/api/issues/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/issues",
+  "file": "app/api/issues/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/messages/{id}",
+  "file": "app/api/messages/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/onboarding/developers",
+  "file": "app/api/onboarding/developers/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/posts",
+  "file": "app/api/posts/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/posts",
+  "file": "app/api/posts/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/posts/search",
+  "file": "app/api/posts/search/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/posts/user/{id}",
+  "file": "app/api/posts/user/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/posts/{id}",
+  "file": "app/api/posts/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/posts/{id}/comments",
+  "file": "app/api/posts/[id]/comments/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/posts/{id}/comments/{commentId}/vote",
+  "file": "app/api/posts/[id]/comments/[commentId]/vote/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/posts/{id}/poll-vote",
+  "file": "app/api/posts/[id]/poll-vote/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/posts/{id}/vote",
+  "file": "app/api/posts/[id]/vote/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/profile",
+  "file": "app/api/profile/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/profile/update",
+  "file": "app/api/profile/update/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/search",
+  "file": "app/api/search/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/share",
+  "file": "app/api/share/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/unsubscribe",
+  "file": "app/api/unsubscribe/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/upload",
+  "file": "app/api/upload/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user-by-github/{id}",
+  "file": "app/api/user-by-github/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user-by-githubId/{id}",
+  "file": "app/api/user-by-githubId/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/user/complete-onboarding",
+  "file": "app/api/user/complete-onboarding/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/user/reset-onboarding",
+  "file": "app/api/user/reset-onboarding/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user/{id}",
+  "file": "app/api/user/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users/random",
+  "file": "app/api/users/random/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/auth/api-key",
+  "file": "app/api/v1/auth/api-key/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/auth/api-key",
+  "file": "app/api/v1/auth/api-key/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/api-key",
+  "file": "app/api/v1/auth/api-key/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/v1/auth/keys",
+  "file": "app/api/v1/auth/keys/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/auth/keys",
+  "file": "app/api/v1/auth/keys/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/auth/keys",
+  "file": "app/api/v1/auth/keys/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/billing/buy-tokens",
+  "file": "app/api/v1/billing/buy-tokens/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/billing/verify-payment",
+  "file": "app/api/v1/billing/verify-payment/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/billing/webhook",
+  "file": "app/api/v1/billing/webhook/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/developers",
+  "file": "app/api/v1/developers/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/pricing",
+  "file": "app/api/v1/pricing/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile",
+  "file": "app/api/v1/profile/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/profile/analyze",
+  "file": "app/api/v1/profile/analyze/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/v1/repositories",
+  "file": "app/api/v1/repositories/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/user/tokens",
+  "file": "app/api/v1/user/tokens/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/users/api-key-permission",
+  "file": "app/api/v1/users/api-key-permission/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/v1/users/tier",
+  "file": "app/api/v1/users/tier/route.ts"
+ }
+]

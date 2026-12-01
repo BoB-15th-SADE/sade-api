@@ -1,0 +1,72 @@
+[
+ {
+  "method": "DELETE",
+  "path": "/api/api-key",
+  "file": "app/app/api/api-key/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/api-key",
+  "file": "app/app/api/api-key/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/api-key",
+  "file": "app/app/api/api-key/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/applications",
+  "file": "app/app/api/applications/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/applications/{id}",
+  "file": "app/app/api/applications/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/applications/{id}",
+  "file": "app/app/api/applications/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/credentials",
+  "file": "app/app/api/auth/credentials/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextAuth}",
+  "file": "app/app/api/auth/[...nextAuth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextAuth}",
+  "file": "app/app/api/auth/[...nextAuth]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/metrics",
+  "file": "app/app/api/metrics/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/portal",
+  "file": "app/app/api/portal/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/secrets",
+  "file": "app/app/api/secrets/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/trial",
+  "file": "app/app/api/trial/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhook/polar",
+  "file": "app/app/api/webhook/polar/route.ts"
+ }
+]

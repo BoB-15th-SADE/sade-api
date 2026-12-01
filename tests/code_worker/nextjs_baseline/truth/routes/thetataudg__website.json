@@ -1,0 +1,1517 @@
+[
+ {
+  "method": "GET",
+  "path": "/.well-known/apple-app-site-association",
+  "file": "app/.well-known/apple-app-site-association/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/apple-developer-merchantid-domain-association",
+  "file": "app/.well-known/apple-developer-merchantid-domain-association/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-authorization-server",
+  "file": "app/.well-known/oauth-authorization-server/route.ts"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/oauth-authorization-server",
+  "file": "app/.well-known/oauth-authorization-server/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-protected-resource",
+  "file": "app/.well-known/oauth-protected-resource/route.ts"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/oauth-protected-resource",
+  "file": "app/.well-known/oauth-protected-resource/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "file": "app/.well-known/oauth-protected-resource/api/mcp/route.ts"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/.well-known/oauth-protected-resource/api/mcp",
+  "file": "app/.well-known/oauth-protected-resource/api/mcp/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/app-version",
+  "file": "app/api/admin/app-version/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/app-version",
+  "file": "app/api/admin/app-version/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/groups/sync",
+  "file": "app/api/admin/groups/sync/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/groups/sync",
+  "file": "app/api/admin/groups/sync/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/lockdown",
+  "file": "app/api/admin/lockdown/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/mail-accounts",
+  "file": "app/api/admin/mail-accounts/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/mail-accounts/{id}",
+  "file": "app/api/admin/mail-accounts/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/mail-accounts/{id}",
+  "file": "app/api/admin/mail-accounts/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/notification-center",
+  "file": "app/api/admin/notification-center/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/notification-center/history",
+  "file": "app/api/admin/notification-center/history/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/notification-center/history/{id}",
+  "file": "app/api/admin/notification-center/history/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/notification-center/images",
+  "file": "app/api/admin/notification-center/images/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/notification-center/send",
+  "file": "app/api/admin/notification-center/send/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/sessions",
+  "file": "app/api/admin/sessions/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/sessions/{sessionId}",
+  "file": "app/api/admin/sessions/[sessionId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/app-version",
+  "file": "app/api/app-version/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/appstore/webhook",
+  "file": "app/api/appstore/webhook/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/appstore/webhook",
+  "file": "app/api/appstore/webhook/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/availability",
+  "file": "app/api/availability/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/availability",
+  "file": "app/api/availability/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/availability/cron",
+  "file": "app/api/availability/cron/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/availability/cron",
+  "file": "app/api/availability/cron/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/availability/resolve",
+  "file": "app/api/availability/resolve/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/availability/{id}",
+  "file": "app/api/availability/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/availability/{id}",
+  "file": "app/api/availability/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/availability/{id}",
+  "file": "app/api/availability/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/availability/{id}/remind",
+  "file": "app/api/availability/[id]/remind/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/availability/{id}/response",
+  "file": "app/api/availability/[id]/response/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/availability/{id}/schedule",
+  "file": "app/api/availability/[id]/schedule/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/availability/{id}/suggestions",
+  "file": "app/api/availability/[id]/suggestions/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets",
+  "file": "app/api/budgets/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/close",
+  "file": "app/api/budgets/close/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/close",
+  "file": "app/api/budgets/close/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/committee/{committeeId}",
+  "file": "app/api/budgets/committee/[committeeId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/entries/{id}",
+  "file": "app/api/budgets/entries/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/events",
+  "file": "app/api/budgets/events/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/export",
+  "file": "app/api/budgets/export/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/budgets/ledger/{budgetId}",
+  "file": "app/api/budgets/ledger/[budgetId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/ledger/{budgetId}",
+  "file": "app/api/budgets/ledger/[budgetId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/packages",
+  "file": "app/api/budgets/packages/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/packages",
+  "file": "app/api/budgets/packages/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/budgets/packages/{id}",
+  "file": "app/api/budgets/packages/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/proposals",
+  "file": "app/api/budgets/proposals/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/proposals/{committeeId}",
+  "file": "app/api/budgets/proposals/[committeeId]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/budgets/proposals/{committeeId}",
+  "file": "app/api/budgets/proposals/[committeeId]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/budgets/proposals/{committeeId}",
+  "file": "app/api/budgets/proposals/[committeeId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/requests",
+  "file": "app/api/budgets/requests/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/requests",
+  "file": "app/api/budgets/requests/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/budgets/requests/{id}",
+  "file": "app/api/budgets/requests/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/budgets/terms",
+  "file": "app/api/budgets/terms/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/budgets/terms",
+  "file": "app/api/budgets/terms/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/calendar/cron",
+  "file": "app/api/calendar/cron/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/calendar/cron",
+  "file": "app/api/calendar/cron/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/calendar/feed",
+  "file": "app/api/calendar/feed/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/calendar/force-sync",
+  "file": "app/api/calendar/force-sync/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/calendar/subscription",
+  "file": "app/api/calendar/subscription/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/checkin-code",
+  "file": "app/api/checkin-code/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/checkin/booth",
+  "file": "app/api/checkin/booth/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/checkin/terminal",
+  "file": "app/api/checkin/terminal/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/checkin/terminal/beacons",
+  "file": "app/api/checkin/terminal/beacons/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/checkin/terminal/nearby",
+  "file": "app/api/checkin/terminal/nearby/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/clerk/webhook",
+  "file": "app/api/clerk/webhook/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees",
+  "file": "app/api/committees/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/committees",
+  "file": "app/api/committees/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees/bot",
+  "file": "app/api/committees/bot/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees/public-heads",
+  "file": "app/api/committees/public-heads/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees/public-member/{rollNo}",
+  "file": "app/api/committees/public-member/[rollNo]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/committees/{id}",
+  "file": "app/api/committees/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees/{id}",
+  "file": "app/api/committees/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/committees/{id}",
+  "file": "app/api/committees/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/committees/{id}/attendance",
+  "file": "app/api/committees/[id]/attendance/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/credit/me",
+  "file": "app/api/credit/me/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/credit/payouts",
+  "file": "app/api/credit/payouts/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/devices",
+  "file": "app/api/devices/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/devices",
+  "file": "app/api/devices/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/discord/link",
+  "file": "app/api/discord/link/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/discord/link/callback",
+  "file": "app/api/discord/link/callback/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/donations",
+  "file": "app/api/donations/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/donations/config",
+  "file": "app/api/donations/config/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/donations/export",
+  "file": "app/api/donations/export/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/donations/intents",
+  "file": "app/api/donations/intents/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/donations/{id}",
+  "file": "app/api/donations/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues",
+  "file": "app/api/dues/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues",
+  "file": "app/api/dues/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/cron",
+  "file": "app/api/dues/cron/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/cron",
+  "file": "app/api/dues/cron/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/export",
+  "file": "app/api/dues/export/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/history/me",
+  "file": "app/api/dues/history/me/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/history/{rollNo}",
+  "file": "app/api/dues/history/[rollNo]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/me",
+  "file": "app/api/dues/me/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/payments/config",
+  "file": "app/api/dues/payments/config/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/payments/intents",
+  "file": "app/api/dues/payments/intents/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/payments/{id}",
+  "file": "app/api/dues/payments/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/payments/{id}",
+  "file": "app/api/dues/payments/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/plans",
+  "file": "app/api/dues/plans/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/plans",
+  "file": "app/api/dues/plans/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/dues/plans/{id}",
+  "file": "app/api/dues/plans/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/reminders",
+  "file": "app/api/dues/reminders/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/reminders",
+  "file": "app/api/dues/reminders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/dues/submissions",
+  "file": "app/api/dues/submissions/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/dues/submissions",
+  "file": "app/api/dues/submissions/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/dues/submissions/{id}",
+  "file": "app/api/dues/submissions/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/dues/submissions/{id}",
+  "file": "app/api/dues/submissions/[id]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/dues/{id}",
+  "file": "app/api/dues/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/dues/{id}",
+  "file": "app/api/dues/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events",
+  "file": "app/api/events/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/events",
+  "file": "app/api/events/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/attendance",
+  "file": "app/api/events/attendance/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/events/{id}",
+  "file": "app/api/events/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/{id}",
+  "file": "app/api/events/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/events/{id}",
+  "file": "app/api/events/[id]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/events/{id}/booth",
+  "file": "app/api/events/[id]/booth/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/{id}/booth",
+  "file": "app/api/events/[id]/booth/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/events/{id}/booth",
+  "file": "app/api/events/[id]/booth/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/events/{id}/check-in",
+  "file": "app/api/events/[id]/check-in/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/events/{id}/manual-check-in",
+  "file": "app/api/events/[id]/manual-check-in/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/events/{id}/manual-check-in",
+  "file": "app/api/events/[id]/manual-check-in/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/{id}/rsvp",
+  "file": "app/api/events/[id]/rsvp/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/events/{id}/rsvp",
+  "file": "app/api/events/[id]/rsvp/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/events/{id}/terminals",
+  "file": "app/api/events/[id]/terminals/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/{id}/terminals",
+  "file": "app/api/events/[id]/terminals/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/events/{id}/terminals",
+  "file": "app/api/events/[id]/terminals/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/gem/status",
+  "file": "app/api/gem/status/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/gem/status",
+  "file": "app/api/gem/status/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/live",
+  "file": "app/api/live/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/lockdown",
+  "file": "app/api/lockdown/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/lockdown",
+  "file": "app/api/lockdown/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/lockdown",
+  "file": "app/api/lockdown/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mail/account",
+  "file": "app/api/mail/account/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/account",
+  "file": "app/api/mail/account/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/account",
+  "file": "app/api/mail/account/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/attachments/{messageId}/{index}",
+  "file": "app/api/mail/attachments/[messageId]/[index]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/availability",
+  "file": "app/api/mail/availability/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/drafts",
+  "file": "app/api/mail/drafts/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/filters",
+  "file": "app/api/mail/filters/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/filters",
+  "file": "app/api/mail/filters/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mail/filters/{id}",
+  "file": "app/api/mail/filters/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/mail/filters/{id}",
+  "file": "app/api/mail/filters/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/labels",
+  "file": "app/api/mail/labels/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/labels",
+  "file": "app/api/mail/labels/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mail/labels/{id}",
+  "file": "app/api/mail/labels/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/mail/labels/{id}",
+  "file": "app/api/mail/labels/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/mailbox",
+  "file": "app/api/mail/mailbox/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/messages",
+  "file": "app/api/mail/messages/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/messages/bulk",
+  "file": "app/api/mail/messages/bulk/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mail/messages/{id}",
+  "file": "app/api/mail/messages/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/messages/{id}",
+  "file": "app/api/mail/messages/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/mail/messages/{id}",
+  "file": "app/api/mail/messages/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/requests",
+  "file": "app/api/mail/requests/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/mail/requests/{id}",
+  "file": "app/api/mail/requests/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/send",
+  "file": "app/api/mail/send/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/signature-images",
+  "file": "app/api/mail/signature-images/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/signature-images/{token}/{filename}",
+  "file": "app/api/mail/signature-images/[token]/[filename]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/signatures",
+  "file": "app/api/mail/signatures/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/signatures",
+  "file": "app/api/mail/signatures/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/mail/signatures",
+  "file": "app/api/mail/signatures/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mail/signatures/{id}",
+  "file": "app/api/mail/signatures/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/mail/signatures/{id}",
+  "file": "app/api/mail/signatures/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mail/unread",
+  "file": "app/api/mail/unread/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/uploads",
+  "file": "app/api/mail/uploads/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mail/webhook",
+  "file": "app/api/mail/webhook/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/maps/token",
+  "file": "app/api/maps/token/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/mcp",
+  "file": "app/api/mcp/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mcp",
+  "file": "app/api/mcp/route.ts"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/mcp",
+  "file": "app/api/mcp/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/mcp",
+  "file": "app/api/mcp/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members",
+  "file": "app/api/members/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members",
+  "file": "app/api/members/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/family-tree",
+  "file": "app/api/members/family-tree/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/family-tree/import",
+  "file": "app/api/members/family-tree/import/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/invitations",
+  "file": "app/api/members/invitations/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/invitations",
+  "file": "app/api/members/invitations/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/members/invitations/{invitationId}",
+  "file": "app/api/members/invitations/[invitationId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/me",
+  "file": "app/api/members/me/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/members/me",
+  "file": "app/api/members/me/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/members/me/account-deletion",
+  "file": "app/api/members/me/account-deletion/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/me/account-deletion",
+  "file": "app/api/members/me/account-deletion/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/members/me/membership-request",
+  "file": "app/api/members/me/membership-request/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/onboard",
+  "file": "app/api/members/onboard/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/pending",
+  "file": "app/api/members/pending/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/pending/count",
+  "file": "app/api/members/pending/count/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/members/pending/{id}",
+  "file": "app/api/members/pending/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/phone-sync",
+  "file": "app/api/members/phone-sync/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/members/quick-tools",
+  "file": "app/api/members/quick-tools/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/members/{rollNo}",
+  "file": "app/api/members/[rollNo]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/members/{rollNo}",
+  "file": "app/api/members/[rollNo]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/members/{rollNo}",
+  "file": "app/api/members/[rollNo]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/minutes",
+  "file": "app/api/minutes/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/minutes",
+  "file": "app/api/minutes/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/minutes/{date}",
+  "file": "app/api/minutes/[date]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/minutes/{date}",
+  "file": "app/api/minutes/[date]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/minutes/{date}",
+  "file": "app/api/minutes/[date]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/newsletters",
+  "file": "app/api/newsletters/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/newsletters",
+  "file": "app/api/newsletters/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/newsletters/images",
+  "file": "app/api/newsletters/images/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/newsletters/{slug}",
+  "file": "app/api/newsletters/[slug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/newsletters/{slug}",
+  "file": "app/api/newsletters/[slug]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/newsletters/{slug}",
+  "file": "app/api/newsletters/[slug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/newsletters/{slug}/cover",
+  "file": "app/api/newsletters/[slug]/cover/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/notification-images/{id}",
+  "file": "app/api/notification-images/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/notifications",
+  "file": "app/api/notifications/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/notifications",
+  "file": "app/api/notifications/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/reimbursements",
+  "file": "app/api/reimbursements/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/reimbursements",
+  "file": "app/api/reimbursements/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/reimbursements/receipts",
+  "file": "app/api/reimbursements/receipts/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/reimbursements/{id}",
+  "file": "app/api/reimbursements/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/report",
+  "file": "app/api/report/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/report",
+  "file": "app/api/report/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/report/similar",
+  "file": "app/api/report/similar/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/report/triage",
+  "file": "app/api/report/triage/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/report/upload",
+  "file": "app/api/report/upload/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/report/{ref}",
+  "file": "app/api/report/[ref]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/report/{ref}",
+  "file": "app/api/report/[ref]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/report/{ref}/accept",
+  "file": "app/api/report/[ref]/accept/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/report/{ref}/messages",
+  "file": "app/api/report/[ref]/messages/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/report/{ref}/screenshots/{key}",
+  "file": "app/api/report/[ref]/screenshots/[...key]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/rush",
+  "file": "app/api/rush/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/rush",
+  "file": "app/api/rush/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/rush/poster",
+  "file": "app/api/rush/poster/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/rush/poster/{key}",
+  "file": "app/api/rush/poster/[...key]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/rush/restore",
+  "file": "app/api/rush/restore/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/session-revoked",
+  "file": "app/api/session-revoked/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/session-revoked",
+  "file": "app/api/session-revoked/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stripe/webhook",
+  "file": "app/api/stripe/webhook/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks",
+  "file": "app/api/tasks/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks",
+  "file": "app/api/tasks/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/autosort",
+  "file": "app/api/tasks/autosort/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks/cron",
+  "file": "app/api/tasks/cron/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/cron",
+  "file": "app/api/tasks/cron/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/suggest",
+  "file": "app/api/tasks/suggest/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks/summary",
+  "file": "app/api/tasks/summary/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks/tags",
+  "file": "app/api/tasks/tags/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/tags",
+  "file": "app/api/tasks/tags/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/tasks/tags/{id}",
+  "file": "app/api/tasks/tags/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/tasks/tags/{id}",
+  "file": "app/api/tasks/tags/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks/team",
+  "file": "app/api/tasks/team/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/tasks/{key}",
+  "file": "app/api/tasks/[key]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/tasks/{key}",
+  "file": "app/api/tasks/[key]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/tasks/{key}",
+  "file": "app/api/tasks/[key]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/{key}/comments",
+  "file": "app/api/tasks/[key]/comments/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/tasks/{key}/comments/{id}",
+  "file": "app/api/tasks/[key]/comments/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/tasks/{key}/comments/{id}",
+  "file": "app/api/tasks/[key]/comments/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/{key}/reorder",
+  "file": "app/api/tasks/[key]/reorder/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/tasks/{key}/share",
+  "file": "app/api/tasks/[key]/share/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/assign",
+  "file": "app/api/terminal/assign/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/checkin",
+  "file": "app/api/terminal/checkin/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/terminal/config",
+  "file": "app/api/terminal/config/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/connection_token",
+  "file": "app/api/terminal/connection_token/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/terminal/payments",
+  "file": "app/api/terminal/payments/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/payments",
+  "file": "app/api/terminal/payments/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/terminal/payments/{id}",
+  "file": "app/api/terminal/payments/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/terminal/payments/{id}",
+  "file": "app/api/terminal/payments/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/payments/{id}/refund",
+  "file": "app/api/terminal/payments/[id]/refund/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/payments/{id}/sync",
+  "file": "app/api/terminal/payments/[id]/sync/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/report",
+  "file": "app/api/terminal/report/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/terminal/state",
+  "file": "app/api/terminal/state/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminal/unassign",
+  "file": "app/api/terminal/unassign/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/terminals",
+  "file": "app/api/terminals/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminals/pair/claim",
+  "file": "app/api/terminals/pair/claim/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminals/pair/poll",
+  "file": "app/api/terminals/pair/poll/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/terminals/pair/start",
+  "file": "app/api/terminals/pair/start/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/terminals/{id}",
+  "file": "app/api/terminals/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/terminals/{id}",
+  "file": "app/api/terminals/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/test-db",
+  "file": "app/api/test-db/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/upload-file",
+  "file": "app/api/upload-file/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote",
+  "file": "app/api/vote/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote",
+  "file": "app/api/vote/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/vote/ballots",
+  "file": "app/api/vote/ballots/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote/ballots",
+  "file": "app/api/vote/ballots/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/ballots",
+  "file": "app/api/vote/ballots/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/vote/ballots",
+  "file": "app/api/vote/ballots/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote/location",
+  "file": "app/api/vote/location/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/vote/manage",
+  "file": "app/api/vote/manage/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote/manage",
+  "file": "app/api/vote/manage/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/vote/manage",
+  "file": "app/api/vote/manage/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/manage",
+  "file": "app/api/vote/manage/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/vote/options",
+  "file": "app/api/vote/options/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/options",
+  "file": "app/api/vote/options/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote/pledge-cons",
+  "file": "app/api/vote/pledge-cons/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/pledge-cons",
+  "file": "app/api/vote/pledge-cons/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/vote/proxy",
+  "file": "app/api/vote/proxy/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/vote/proxy",
+  "file": "app/api/vote/proxy/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/vote/proxy",
+  "file": "app/api/vote/proxy/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/proxy",
+  "file": "app/api/vote/proxy/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/vote/snap-bid",
+  "file": "app/api/vote/snap-bid/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wallet/apple-pass",
+  "file": "app/api/wallet/apple-pass/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/wallet/apple-pass/admin/mark-all-updated",
+  "file": "app/api/wallet/apple-pass/admin/mark-all-updated/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wallet/apple-pass/debug",
+  "file": "app/api/wallet/apple-pass/debug/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/wallet/apple-pass/nfc/resolve",
+  "file": "app/api/wallet/apple-pass/nfc/resolve/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wallet/apple-pass/v1/devices/{deviceLibraryIdentifier}/registrations/{passTypeIdentifier}",
+  "file": "app/api/wallet/apple-pass/v1/devices/[deviceLibraryIdentifier]/registrations/[passTypeIdentifier]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/wallet/apple-pass/v1/devices/{deviceLibraryIdentifier}/registrations/{passTypeIdentifier}/{serialNumber}",
+  "file": "app/api/wallet/apple-pass/v1/devices/[deviceLibraryIdentifier]/registrations/[passTypeIdentifier]/[serialNumber]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/wallet/apple-pass/v1/devices/{deviceLibraryIdentifier}/registrations/{passTypeIdentifier}/{serialNumber}",
+  "file": "app/api/wallet/apple-pass/v1/devices/[deviceLibraryIdentifier]/registrations/[passTypeIdentifier]/[serialNumber]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/wallet/apple-pass/v1/log",
+  "file": "app/api/wallet/apple-pass/v1/log/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wallet/apple-pass/v1/passes/{passTypeIdentifier}/{serialNumber}",
+  "file": "app/api/wallet/apple-pass/v1/passes/[passTypeIdentifier]/[serialNumber]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/apple-app-site-association",
+  "file": "app/apple-app-site-association/route.ts"
+ }
+]

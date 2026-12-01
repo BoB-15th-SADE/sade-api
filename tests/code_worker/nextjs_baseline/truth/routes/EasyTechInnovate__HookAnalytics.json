@@ -1,0 +1,77 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/events",
+  "file": "app/api/events/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/recent",
+  "file": "app/api/events/recent/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/stream",
+  "file": "app/api/events/stream/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/events/{id}/details",
+  "file": "app/api/events/[id]/details/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/forgot-password",
+  "file": "app/api/(auth)/forgot-password/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/health",
+  "file": "app/api/health/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/me",
+  "file": "app/api/me/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/me/webhook",
+  "file": "app/api/me/webhook/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/reset-password",
+  "file": "app/api/(auth)/reset-password/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/signin",
+  "file": "app/api/(auth)/signin/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/signout",
+  "file": "app/api/(auth)/signout/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/signup",
+  "file": "app/api/(auth)/signup/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stats",
+  "file": "app/api/stats/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/verify-email",
+  "file": "app/api/(auth)/verify-email/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhook/{token}",
+  "file": "app/api/webhook/[token]/route.js"
+ }
+]

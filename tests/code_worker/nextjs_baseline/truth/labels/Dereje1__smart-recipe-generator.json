@@ -1,0 +1,428 @@
+{
+  "repo": "Dereje1__smart-recipe-generator",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "GET",
+      "path": "/api/get-notifications",
+      "file": "src/pages/api/get-notifications.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [
+          {
+            "name": "next-auth.session-token",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "_id",
+            "userId",
+            "initiatorId",
+            "type",
+            "recipeId",
+            "message",
+            "read",
+            "createdAt",
+            "updatedAt",
+            "__v"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {
+          "collection": "Notification",
+          "operation": "read"
+        }
+      ],
+      "notes": "쿠키는 인증용(apiMiddleware의 getServerSession; HTTPS에서는 __Secure-next-auth.session-token). 응답은 Notification 문서 배열(lean)이라 요소 필드를 적음. 조회 조건 userId=session.user.id라 owner_check true. 세션 전략이 database(MongoDBAdapter)라 세션 확인 때 adapter가 sessions/users 컬렉션을 읽지만 db에는 핸들러 모델만 적음."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/like-recipe",
+      "file": "src/pages/api/like-recipe.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [
+          {
+            "name": "next-auth.session-token",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "body": {
+          "media": "application/json",
+          "fields": [
+            {
+              "name": "recipeId",
+              "type": "string",
+              "required": true
+            }
+          ]
+        }
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "_id",
+            "owner",
+            "owner._id",
+            "owner.name",
+            "owner.image",
+            "name",
+            "ingredients",
+            "ingredients._id",
+            "ingredients.name",
+            "ingredients.quantity",
+            "instructions",
+            "dietaryPreference",
+            "additionalInformation",
+            "additionalInformation.tips",
+            "additionalInformation.variations",
+            "additionalInformation.servingSuggestions",
+            "additionalInformation.nutritionalInformation",
+            "imgLink",
+            "openaiPromptId",
+            "likedBy",
+            "likedBy._id",
+            "likedBy.name",
+            "likedBy.image",
+            "comments",
+            "comments._id",
+            "comments.user",
+            "comments.comment",
+            "comments.createdAt",
+            "comments.updatedAt",
+            "tags",
+            "tags._id",
+            "tags.tag",
+            "audio",
+            "createdAt",
+            "updatedAt",
+            "__v",
+            "owns",
+            "liked"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [
+        "owner.name",
+        "likedBy.name",
+        "comments.user"
+      ],
+      "db": [
+        {
+          "collection": "Recipe",
+          "operation": "read"
+        },
+        {
+          "collection": "Recipe",
+          "operation": "write"
+        },
+        {
+          "collection": "Notification",
+          "operation": "write"
+        },
+        {
+          "collection": "User",
+          "operation": "read"
+        }
+      ],
+      "notes": "쿠키는 인증용. recipeId가 ObjectId 형식이 아니면 400이라 required true. 레시피가 없으면 res.end로 상태 200 텍스트를 돌려줌. 응답은 filterResults로 owner/likedBy를 _id,name,image로 줄이지만 populate된 comments.user는 그대로라 User 전체(name, email, image 등)가 노출됨. 좋아요 토글은 본인 id로 하는 것이라 자원 소유자 검사는 없음(owner_check false). User read는 populate."
+    },
+    {
+      "method": "*",
+      "path": "/api/auth/{nextauth}",
+      "file": "src/pages/api/auth/[...nextauth].ts",
+      "request": {
+        "path": [
+          {
+            "name": "nextauth",
+            "type": "array"
+          }
+        ],
+        "query": [
+          {
+            "name": "callbackUrl",
+            "type": "string",
+            "required": false
+          },
+          {
+            "name": "error",
+            "type": "string",
+            "required": false
+          }
+        ],
+        "header": [],
+        "cookie": [
+          {
+            "name": "next-auth.session-token",
+            "type": "string",
+            "required": false
+          },
+          {
+            "name": "next-auth.csrf-token",
+            "type": "string",
+            "required": false
+          },
+          {
+            "name": "next-auth.callback-url",
+            "type": "string",
+            "required": false
+          }
+        ],
+        "body": {
+          "media": "application/x-www-form-urlencoded",
+          "fields": []
+        }
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "?"
+          ]
+        }
+      ],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [
+        "email",
+        "name",
+        "image"
+      ],
+      "db": [
+        {
+          "collection": "users",
+          "operation": "read"
+        },
+        {
+          "collection": "users",
+          "operation": "write"
+        },
+        {
+          "collection": "accounts",
+          "operation": "read"
+        },
+        {
+          "collection": "accounts",
+          "operation": "write"
+        },
+        {
+          "collection": "sessions",
+          "operation": "read"
+        },
+        {
+          "collection": "sessions",
+          "operation": "write"
+        }
+      ],
+      "notes": "NextAuth(authOptions) 기본 핸들러라 파일 안에 메서드 검사가 없음(NextAuth 내부에서 GET/POST 처리). path 이름은 catch-all이라 배열. query/cookie/body(csrfToken, callbackUrl 등)는 NextAuth 내부 동작이라 코드에서 직접 읽지 않음; fields 빈 목록. Google 프로필에서 name, email, image를 만들고 session 콜백이 user.id를 붙임. MongoDBAdapter의 기본 컬렉션(users, accounts, sessions) 접근. 로그인 엔드포인트 자체라 auth none(/session 등은 세션이 없어도 진행)."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/read-notification",
+      "file": "src/pages/api/read-notification.ts",
+      "request": {
+        "path": [],
+        "query": [
+          {
+            "name": "id",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "header": [],
+        "cookie": [
+          {
+            "name": "next-auth.session-token",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "_id",
+            "userId",
+            "initiatorId",
+            "type",
+            "recipeId",
+            "message",
+            "read",
+            "createdAt",
+            "updatedAt",
+            "__v"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {
+          "collection": "Notification",
+          "operation": "write"
+        }
+      ],
+      "notes": "쿠키는 인증용. id가 없거나 문자열이 아니면 400. findOneAndUpdate 조건에 userId=session.user.id가 있어 owner_check true. 응답은 갱신된 Notification 문서."
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/delete-recipe",
+      "file": "src/pages/api/delete-recipe.ts",
+      "request": {
+        "path": [],
+        "query": [
+          {
+            "name": "recipeId",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "header": [],
+        "cookie": [
+          {
+            "name": "next-auth.session-token",
+            "type": "string",
+            "required": true
+          }
+        ],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "message"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {
+          "collection": "Recipe",
+          "operation": "read"
+        },
+        {
+          "collection": "Recipe",
+          "operation": "write"
+        }
+      ],
+      "notes": "쿠키는 인증용. recipeId가 없거나 ObjectId가 아니면 400. recipe.owner와 session.user.id를 비교해 다르면 403(owner_check true)."
+    }
+  ],
+  "routes": [
+    {
+      "method": "*",
+      "path": "/api/auth/{nextauth}",
+      "file": "src/pages/api/auth/[...nextauth].ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat-assistant",
+      "file": "src/pages/api/chat-assistant.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/delete-recipe",
+      "file": "src/pages/api/delete-recipe.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/generate-recipes",
+      "file": "src/pages/api/generate-recipes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/get-ingredients",
+      "file": "src/pages/api/get-ingredients.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/get-notifications",
+      "file": "src/pages/api/get-notifications.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/get-recipes",
+      "file": "src/pages/api/get-recipes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/get-single-recipe",
+      "file": "src/pages/api/get-single-recipe.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/get-user-activity",
+      "file": "src/pages/api/get-user-activity.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/like-recipe",
+      "file": "src/pages/api/like-recipe.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/profile",
+      "file": "src/pages/api/profile.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/read-notification",
+      "file": "src/pages/api/read-notification.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/save-recipes",
+      "file": "src/pages/api/save-recipes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/search-recipes",
+      "file": "src/pages/api/search-recipes.ts"
+    },
+    {
+      "method": "*",
+      "path": "/api/test-login",
+      "file": "src/pages/api/test-login.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/tts",
+      "file": "src/pages/api/tts.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/validate-ingredient",
+      "file": "src/pages/api/validate-ingredient.ts"
+    }
+  ],
+  "notes": "apiMiddleware(allowedMethods, handler)가 메서드가 목록에 없으면 405, 세션이 없으면 401을 돌려줌. 메서드 검사가 없는 파일: auth/[...nextauth].ts(NextAuth 기본 핸들러, 내부적으로 GET/POST), test-login.ts(인증 없이 가짜 세션 쿠키를 심는 테스트용 라우트). 헬퍼 파일 없음. 샘플: 17개 라우트를 (path, method)로 정렬 후 random.Random(20261202).sample(정렬 목록, 5)."
+}

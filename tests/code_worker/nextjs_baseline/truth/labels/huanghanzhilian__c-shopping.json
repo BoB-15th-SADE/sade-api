@@ -1,0 +1,130 @@
+{
+  "repo": "huanghanzhilian__c-shopping",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "DELETE",
+      "path": "/api/category/{id}",
+      "file": "app/api/category/[id]/route.js",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["code", "message", "data"]}],
+      "auth": "required",
+      "roles": ["root"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "Product", "operation": "read"},
+        {"collection": "Category", "operation": "read"},
+        {"collection": "Category", "operation": "write"}
+      ],
+      "notes": "인증용: authorization 헤더 값을 Bearer 접두어 없이 그대로 jwt.verify(helpers/auth.js). apiHandler 옵션 isJwt: true, identity: 'root' -> jwtMiddleware가 검증 실패 시 throw(JsonWebTokenError는 401, TokenExpiredError는 이름이 달라 500), identityMiddleware가 usersRepo.getOne으로 User를 읽고 user.root(boolean)가 아니면 throw('无权操作...') -> 400. 역할 값은 root 플래그. categoryRepo.delete가 Product.findOne({category:id})로 연결 상품 있으면 400. 응답은 setJson({message}) -> {code:0, message, data:null}. 모델 등록 이름은 소문자(user, product, category)."
+    },
+    {
+      "method": "GET",
+      "path": "/api/slider/{id}",
+      "file": "app/api/slider/[id]/route.js",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "authorization", "type": "string", "required": false}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["code", "message", "data", "data._id", "data.category_id", "data.image", "data.title", "data.uri", "data.isPublic", "data.createdAt", "data.updatedAt"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Slider", "operation": "read"}
+      ],
+      "notes": "apiHandler 옵션 없음(isJwt false, identity 'user'). jwtMiddleware가 authorization 헤더를 읽어 검증하지만 실패해도 예외를 삼키고 진행, identityMiddleware는 바로 return -> 실제 인증 없음(토큰을 읽기만 해서 optional로 볼 여지도 있으나 결과에 쓰지 않아 none). data는 Slider 문서(timestamps 포함, toJSON virtuals:false라 id 없음, __v도 포함될 수 있음). 없으면 '数据不存在' -> 400."
+    },
+    {
+      "method": "POST",
+      "path": "/api/order",
+      "file": "app/api/order/route.js",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [{"name": "authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "address", "type": "object", "required": true},
+          {"name": "mobile", "type": "string", "required": false},
+          {"name": "cart", "type": "array", "required": true},
+          {"name": "totalItems", "type": "number", "required": true},
+          {"name": "totalPrice", "type": "number", "required": true},
+          {"name": "totalDiscount", "type": "number", "required": true},
+          {"name": "paymentMethod", "type": "string", "required": true}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["code", "message", "data"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["address", "mobile"],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "Order", "operation": "write"},
+        {"collection": "Product", "operation": "write"}
+      ],
+      "notes": "인증용: authorization 헤더(Bearer 없이 원시 JWT). isJwt: true라 토큰 실패 시 throw. identity 기본값 'user'지만 isJwt가 true라 identityMiddleware가 return하지 않고 User를 읽음(역할 검사는 없음). joi 스키마(stripUnknown)로 본문 검증, 실패 시 400. orderRepo.create가 {user: userId, ...body}로 Order 저장 - 소유자를 로그인 사용자로 지정할 뿐 확인은 아니어서 owner_check false. cart 요소의 productID/quantity/inStock/sold를 읽어 Product.findByIdAndUpdate로 재고를 클라이언트 값으로 덮어씀. 응답 data는 null."
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/login",
+      "file": "app/api/auth/login/route.js",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "email", "type": "string", "required": false},
+          {"name": "password", "type": "string", "required": false}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["code", "message", "data", "data.user", "data.token"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["email", "password", "token", "name"],
+      "db": [
+        {"collection": "User", "operation": "read"}
+      ],
+      "notes": "'POST:/api/auth/login'이 api-handler.js isPublicPath 목록에 있어 jwt/identity/validate 미들웨어를 모두 건너뜀 -> 라우트에 선언된 joi 스키마(email required, password min 6 required)는 실제로 적용되지 않음. 그래서 required false로 둠(값이 없으면 bcrypt.compare 예외로 500이 나지만 의도된 검증은 아님). usersRepo.authenticate가 email/password를 구조 분해. data.user는 {name, email, role, root}(한 단계 아래만 적어 data.user까지), data.token은 JWT. 없는 사용자는 '用户不存在' 400으로 계정 존재 여부가 드러남."
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/user/{id}",
+      "file": "app/api/user/[id]/route.js",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "role", "type": "string", "required": true}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["code", "message", "data"]}],
+      "auth": "required",
+      "roles": ["root"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"}
+      ],
+      "notes": "인증용: authorization 헤더(원시 JWT). isJwt: true, identity: 'root' -> user.root가 아니면 400. joi로 role 필수, 값은 'user'|'admin'만 허용(stripUnknown이라 다른 필드는 제거됨). usersRepo.update가 findById(id) 후 Object.assign + save. 대상 id는 임의 사용자(관리 기능)라 소유자 확인 없음."
+    }
+  ]
+}

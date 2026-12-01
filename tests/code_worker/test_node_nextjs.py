@@ -209,6 +209,24 @@ def test_app_router_routes_are_listed_with_fields_auth_and_mongoose_collections(
     validate_flow(flow, [])
 
 
+def test_mongodb_whose_address_is_outside_the_source_is_a_candidate_node_with_its_collections():
+    files = {path: text for path, text in APP.items() if path != "docker-compose.yml"}     # MONGODB_URI only in .env
+    artifacts = _scan(files)
+    flow = artifacts["code_flow.json"]
+    database = {key: node for key, node in flow["nodes"].items() if node["kind"] == "database"}
+    assert [(node["system"], node["name"], node["host"]) for node in database.values()] == [("mongodb", None, None)]
+    reached = {(e["entry_api"]["path"], e["database"]["operation"], e["database"]["tables"][0]["name"], e["resolution"])
+               for e in flow["edges"] if e["kind"] == "database_access" and e["to"] in database}
+    assert {("/api/signup", "write", "User", "candidate"), ("/api/notes", "read", "Note", "candidate")} <= reached
+    assert "DATABASE_CANDIDATE" in [i["code"] for i in flow["scan"]["issues"]]
+    validate_flow(flow, [])
+    # an uploaded working folder may hold the .env Next.js loads by itself: the address is then known
+    files[".env.local"] = "MONGODB_URI=mongodb://db.internal:27017/notes\n"
+    flow = _scan(files)["code_flow.json"]
+    assert [(n["system"], n["host"], n["name"]) for n in flow["nodes"].values() if n["kind"] == "database"] == [
+        ("mongodb", "db.internal", "notes")]
+
+
 def test_next_app_reads_routes_and_the_server_code_they_import_not_ui():
     paths = sorted(APP) + [".next/server/app/api/notes/route.js", "node_modules/next/package.json", "public/robots.txt"]
     read = []
@@ -518,6 +536,15 @@ export async function POST(req: Request) {
   return new Response('ok');
 }
 """,
+        "app/api/orders/[id]/route.ts": """import User from '@/models/User';
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { status } = await req.json();
+  const order: any = await User.findById((await params).id);
+  order.status = status;
+  console.log('notify', order.customerInfo.email);
+  return Response.json({ ok: true });
+}
+""",
         "app/api/users/[email]/route.ts": """import User from '@/models/User';
 export async function GET(_req: Request, { params }: { params: Promise<{ email: string }> }) {
   const { email } = await params;
@@ -533,6 +560,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ email: 
     assert _flows(apis[("GET", "/api/lookup")]) == ("complete", {("email", "http", "api.example.com"), ("email", "response", "")})
     assert _flows(apis[("POST", "/api/contact")]) == ("complete", {("phone", "database", "User")})
     assert _flows(apis[("GET", "/api/users/{email}")]) == ("complete", {("email", "database", "User")})
+    # the request's status sits in order.status: the order's other members (a stored email) are not request values
+    assert not _flows(apis[("PATCH", "/api/orders/{id}")])[1]
     # the whole document goes back: the model's fields, password included, are the response
     user = apis[("GET", "/api/users/{email}")]["fields"]["responses"][0]["body"]["content"][0]["schema"]
     assert user == {"$ref": "#/$defs/User"}

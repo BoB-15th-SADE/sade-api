@@ -11,8 +11,18 @@ GRAPH_SCOPE = ("Calls declared in source from API handlers, resolved by static e
                "TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.")
 
 
+# client libraries that name their database system by themselves
+UNADDRESSED_SYSTEMS = {"mongoose": "mongodb", "mongodb": "mongodb"}
+
+
 def _slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "_", value).strip("_")
+
+
+def next_package(adapter, directory: str) -> bool:
+    """The service directory is a Next.js app (`next` in its package.json)."""
+    data = adapter.ix.packages.get(directory)
+    return isinstance(data, dict) and any("next" in (data.get(key) or {}) for key in ("dependencies", "devDependencies"))
 
 
 class _DatabaseFlowTracer(FlowTracer):
@@ -128,7 +138,25 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                 detail["entity_type"] = sink.entity
             if sink.query:
                 detail["query"] = {"language": "sql", "statement": sink.query[:4000]}
-            if not targets:
+            system = UNADDRESSED_SYSTEMS.get(sink.library)
+            if not targets and system and next_package(adapter, directory):
+                # Next.js: the client library fixes the database system (mongoose -> MongoDB) while the address
+                # lives in an env file outside the source. One node per service and system, address unknown, so
+                # the collections each API reaches stay on the graph; a candidate, never a guessed host or name.
+                target = "database_" + _slug(f"{directory}_{system}_address_unknown")
+                connection = found[0].evidence if len(found) == 1 else site
+                nodes.setdefault(target, {"kind": "database", "system": system, "name": None, "host": None,
+                                          "port": None, "evidence": [connection]})
+                edges.append({**base, "to": target, "kind": "database_access", "resolution": "candidate",
+                              "basis": "code_reference", "evidence": [site, connection], "database": detail})
+                if (directory, sink.library, "unaddressed") not in reported:
+                    reported.add((directory, sink.library, "unaddressed"))
+                    problems = "; ".join(database.problem for database in found if database.problem)
+                    issues.append({"code": "DATABASE_CANDIDATE", "at": "/nodes",
+                                   "detail": f"{sink.library} datasource of {service}: {system} from the client library, "
+                                             f"host and database name not in the scanned deployment settings"
+                                             + (f" ({problems})" if problems else "")})
+            elif not targets:
                 edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved", "database": detail})
                 key = (directory, sink.library)
                 if key not in unresolved:

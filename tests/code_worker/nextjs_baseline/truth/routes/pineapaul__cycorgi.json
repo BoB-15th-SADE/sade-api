@@ -1,0 +1,427 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/approvals",
+  "file": "app/api/approvals/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/approvals",
+  "file": "app/api/approvals/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/approvals/{id}",
+  "file": "app/api/approvals/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/approvals/{id}",
+  "file": "app/api/approvals/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/approvals/{id}",
+  "file": "app/api/approvals/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/calendar-tasks",
+  "file": "app/api/calendar-tasks/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/calendar-tasks",
+  "file": "app/api/calendar-tasks/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/calendar-tasks/{id}",
+  "file": "app/api/calendar-tasks/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/calendar-tasks/{id}",
+  "file": "app/api/calendar-tasks/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/calendar-tasks/{id}",
+  "file": "app/api/calendar-tasks/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/compliance/soa",
+  "file": "app/api/compliance/soa/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/compliance/soa",
+  "file": "app/api/compliance/soa/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/compliance/soa",
+  "file": "app/api/compliance/soa/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/compliance/soa/{id}",
+  "file": "app/api/compliance/soa/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/compliance/soa/{id}",
+  "file": "app/api/compliance/soa/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/compliance/soa/{id}/related-risks",
+  "file": "app/api/compliance/soa/[id]/related-risks/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/corrective-actions",
+  "file": "app/api/corrective-actions/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/corrective-actions",
+  "file": "app/api/corrective-actions/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/corrective-actions/{id}",
+  "file": "app/api/corrective-actions/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/corrective-actions/{id}",
+  "file": "app/api/corrective-actions/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/corrective-actions/{id}",
+  "file": "app/api/corrective-actions/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/export-pdf",
+  "file": "app/api/export-pdf/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/improvements",
+  "file": "app/api/improvements/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/improvements",
+  "file": "app/api/improvements/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/improvements/{id}",
+  "file": "app/api/improvements/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/improvements/{id}",
+  "file": "app/api/improvements/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/improvements/{id}",
+  "file": "app/api/improvements/[id]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/incidents",
+  "file": "app/api/incidents/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/incidents",
+  "file": "app/api/incidents/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/incidents",
+  "file": "app/api/incidents/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/incidents",
+  "file": "app/api/incidents/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/information-assets",
+  "file": "app/api/information-assets/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/information-assets",
+  "file": "app/api/information-assets/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/information-assets/list",
+  "file": "app/api/information-assets/list/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/information-assets/{id}",
+  "file": "app/api/information-assets/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/information-assets/{id}",
+  "file": "app/api/information-assets/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/information-assets/{id}",
+  "file": "app/api/information-assets/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/mitre-attack/techniques",
+  "file": "app/api/mitre-attack/techniques/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/risks",
+  "file": "app/api/risks/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/risks",
+  "file": "app/api/risks/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/risks",
+  "file": "app/api/risks/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/risks/next-id",
+  "file": "app/api/risks/next-id/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/risks/{id}",
+  "file": "app/api/risks/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/risks/{id}",
+  "file": "app/api/risks/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/risks/{id}",
+  "file": "app/api/risks/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/risks/{id}/comments",
+  "file": "app/api/risks/[id]/comments/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/risks/{id}/comments",
+  "file": "app/api/risks/[id]/comments/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/risks/{id}/comments/{commentId}/replies",
+  "file": "app/api/risks/[id]/comments/[commentId]/replies/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/soa-controls/by-risk/{riskId}",
+  "file": "app/api/soa-controls/by-risk/[riskId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/system-settings",
+  "file": "app/api/system-settings/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/system-settings",
+  "file": "app/api/system-settings/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/system-settings",
+  "file": "app/api/system-settings/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/third-parties",
+  "file": "app/api/third-parties/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/third-parties",
+  "file": "app/api/third-parties/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/third-parties/{id}",
+  "file": "app/api/third-parties/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/third-parties/{id}",
+  "file": "app/api/third-parties/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/third-parties/{id}",
+  "file": "app/api/third-parties/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/threats",
+  "file": "app/api/threats/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/threats",
+  "file": "app/api/threats/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/threats/{id}",
+  "file": "app/api/threats/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/treatments",
+  "file": "app/api/treatments/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/treatments",
+  "file": "app/api/treatments/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/treatments/treatment/{id}",
+  "file": "app/api/treatments/treatment/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/treatments/treatment/{id}",
+  "file": "app/api/treatments/treatment/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/treatments/treatment/{id}",
+  "file": "app/api/treatments/treatment/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/treatments/{riskId}",
+  "file": "app/api/treatments/[riskId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/treatments/{riskId}/{treatmentId}",
+  "file": "app/api/treatments/[riskId]/[treatmentId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/treatments/{riskId}/{treatmentId}/extensions",
+  "file": "app/api/treatments/[riskId]/[treatmentId]/extensions/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user-roles",
+  "file": "app/api/user-roles/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/user-roles",
+  "file": "app/api/user-roles/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/user-roles/{id}",
+  "file": "app/api/user-roles/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/user-roles/{id}",
+  "file": "app/api/user-roles/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users",
+  "file": "app/api/users/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/users",
+  "file": "app/api/users/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/users",
+  "file": "app/api/users/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users/draft-reviewers",
+  "file": "app/api/users/draft-reviewers/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users/{id}",
+  "file": "app/api/users/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/workshops",
+  "file": "app/api/workshops/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/workshops",
+  "file": "app/api/workshops/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/workshops/{id}",
+  "file": "app/api/workshops/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/workshops/{id}",
+  "file": "app/api/workshops/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/workshops/{id}",
+  "file": "app/api/workshops/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/workshops/{id}/agenda",
+  "file": "app/api/workshops/[id]/agenda/route.ts"
+ }
+]

@@ -1,0 +1,182 @@
+{
+  "repo": "anhpt-bss__nextjs-tailwind-starter",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "GET",
+      "path": "/api/blogs/{detail}",
+      "file": "app/api/blogs/[detail]/route.ts",
+      "request": {
+        "path": [{"name": "detail", "type": "string"}],
+        "query": [
+          {"name": "id", "type": "string", "required": false},
+          {"name": "slug", "type": "string", "required": false}
+        ],
+        "header": [],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "success", "message", "data",
+            "data._id", "data.title", "data.summary", "data.slug", "data.banner", "data.content",
+            "data.is_published", "data.created_by", "data.created_time", "data.createdAt", "data.updatedAt",
+            "data.__v", "data.banner_resource"
+          ]
+        }
+      ],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Blog", "operation": "read"},
+        {"collection": "Resource", "operation": "read"}
+      ],
+      "notes": "GET은 withAuth로 감싸지 않음(PUT, DELETE만 감쌈). 경로 변수 detail은 GET에서 쓰지 않고 쿼리 id 또는 slug로 조회(getBlogById/getBlogBySlug). 둘 다 없으면 404(400 아님)라 required=false. 응답 data는 aggregate 결과라 Blog 스키마 필드 + timestamps + $lookup으로 붙는 banner_resource(resources 컬렉션). is_published 필터가 없어 비공개 글도 조회됨. 루트 middleware.ts 없음."
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/users/{id}",
+      "file": "app/api/users/[id]/route.ts",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "secret-key", "type": "string", "required": false}],
+        "cookie": [{"name": "token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "success", "message", "data",
+            "data._id", "data.avatar", "data.name", "data.email", "data.password", "data.is_admin",
+            "data.phone_number", "data.address", "data.gender", "data.birthday", "data.created_by",
+            "data.created_time", "data.__v"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["name", "email", "password", "phone_number", "address", "birthday", "gender"],
+      "db": [{"collection": "User", "operation": "write"}],
+      "notes": "인증용: withAuth(middlewares/auth.ts)가 쿠키 token(JWT)을 검증, 없거나 무효면 401. 헤더 secret-key가 SECRET_KEY 환경변수와 같으면 인증 없이 통과(우회 경로, 인증용). 역할 검사와 소유자 검사가 없어 로그인한 누구나 아무 사용자나 삭제 가능. findByIdAndDelete().lean() 결과를 그대로 돌려주며 select로 password를 빼지 않으므로 해시된 password가 응답에 포함. 사용자 스키마에 timestamps 없음."
+    },
+    {
+      "method": "PUT",
+      "path": "/api/file/{id}",
+      "file": "app/api/file/[id]/route.ts",
+      "request": {
+        "path": [{"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "secret-key", "type": "string", "required": false}],
+        "cookie": [{"name": "token", "type": "string", "required": true}],
+        "body": {
+          "media": "application/json",
+          "fields": [
+            {"name": "storage", "type": "string", "required": true},
+            {"name": "file_name", "type": "string", "required": true},
+            {"name": "file_path", "type": "string", "required": true},
+            {"name": "file_extension", "type": "string", "required": false},
+            {"name": "content_type", "type": "string", "required": false},
+            {"name": "size", "type": "number", "required": false},
+            {"name": "sha", "type": "string", "required": true},
+            {"name": "download_url", "type": "string", "required": true},
+            {"name": "preview_url", "type": "string", "required": false},
+            {"name": "uploaded_by", "type": "string", "required": false},
+            {"name": "platform", "type": "string", "required": false},
+            {"name": "metadata", "type": "unknown", "required": false}
+          ]
+        }
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "success", "message", "data",
+            "data._id", "data.storage", "data.file_name", "data.file_path", "data.file_extension",
+            "data.content_type", "data.size", "data.sha", "data.download_url", "data.preview_url",
+            "data.uploaded_by", "data.platform", "data.metadata", "data.created_at", "data.updated_at", "data.__v"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": ["token"],
+      "db": [
+        {"collection": "StoredFile", "operation": "read"},
+        {"collection": "StoredFile", "operation": "write"},
+        {"collection": "Storage", "operation": "read"}
+      ],
+      "notes": "인증용: withAuth가 쿠키 token 검증(없으면 401), 헤더 secret-key 일치 시 우회(인증용). 본문은 storedFileSchema(zod)로 검증하므로 필수 필드가 없으면 400 → 스키마 필드를 모두 적음. 실제로 저장에 쓰는 것은 body.metadata 하나뿐(updateFileMetadata). 소유자 검사: services/storedFile.service.ts에서 String(file.storage.user) !== userId 이면 null → 404. secret-key 우회 시 userId가 없어 항상 404. 응답 data.storage는 populate된 Storage 문서라 그 아래에 user, owner, repo, token(암호화된 GitHub 토큰)이 포함됨(두 단계 아래라 fields에는 data.storage까지만 적음)."
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/admin/blog",
+      "file": "app/api/admin/blog/route.js",
+      "request": {
+        "path": [],
+        "query": [{"name": "slug", "type": "string", "required": true}],
+        "header": [{"name": "secret-key", "type": "string", "required": false}],
+        "cookie": [{"name": "token", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["success", "slug"]}],
+      "auth": "required",
+      "roles": ["isAdmin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [],
+      "notes": "인증용: withAuth가 쿠키 token(JWT) 검증, 이후 파일 안의 auth(req)가 req.userId && req.isAdmin(JWT 페이로드의 isAdmin)을 요구해 아니면 401. secret-key 헤더 우회 시에는 userId/isAdmin이 설정되지 않아 auth(req)에서 401이 되므로 실질 우회 안 됨. slug가 없으면 400. DB 대신 data/blog/<slug>.mdx 파일을 fs.unlinkSync로 삭제(slug 경로 검증 없음 → 경로 조작 위험)."
+    },
+    {
+      "method": "POST",
+      "path": "/api/blogs",
+      "file": "app/api/blogs/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [
+          {"name": "secret-key", "type": "string", "required": false},
+          {"name": "content-type", "type": "string", "required": false}
+        ],
+        "cookie": [{"name": "token", "type": "string", "required": true}],
+        "body": {
+          "media": "application/json",
+          "fields": [
+            {"name": "title", "type": "string", "required": true},
+            {"name": "summary", "type": "string", "required": true},
+            {"name": "content", "type": "string", "required": true},
+            {"name": "banner", "type": "string", "required": true},
+            {"name": "is_published", "type": "boolean", "required": false}
+          ]
+        }
+      },
+      "responses": [
+        {
+          "status": "200",
+          "fields": [
+            "success", "message", "data",
+            "data._id", "data.title", "data.summary", "data.slug", "data.banner", "data.content",
+            "data.is_published", "data.created_by", "data.created_time", "data.createdAt", "data.updatedAt", "data.__v"
+          ]
+        }
+      ],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Blog", "operation": "write"},
+        {"collection": "Resource", "operation": "read"},
+        {"collection": "Resource", "operation": "write"}
+      ],
+      "notes": "인증용: withAuth가 쿠키 token 검증(없으면 401), secret-key 헤더 일치 시 우회(인증용, 이 경우 created_by가 비어 Blog 필수 검증 실패로 500). content-type 헤더로 분기: multipart/form-data면 formData의 title, summary, content, is_published('true' 문자열), banner(File 또는 문자열 id)를 읽고, File이면 uploadResourceFile로 public/uploads에 저장하고 Resource 조회/생성. JSON이면 blogCrudSchema(zod) 검증 후 body 전체를 펼쳐 createBlog에 넘김(created_by만 덮어씀) → slug 등 스키마 밖 필드도 대량 할당 가능. banner는 multipart에서 File일 수 있어 JSON 기준 string으로 적음. 역할 검사 없음(로그인한 누구나 글 작성)."
+    }
+  ]
+}

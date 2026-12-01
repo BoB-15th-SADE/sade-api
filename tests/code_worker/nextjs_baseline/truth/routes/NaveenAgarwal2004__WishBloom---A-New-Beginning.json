@@ -1,0 +1,162 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/admin/gsc",
+  "file": "app/api/admin/gsc/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/ai/generate",
+  "file": "app/api/ai/generate/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/analytics/vitals",
+  "file": "app/api/analytics/vitals/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/signup",
+  "file": "app/api/auth/signup/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/blog",
+  "file": "app/api/blog/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/blog",
+  "file": "app/api/blog/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/blog/{slug}",
+  "file": "app/api/blog/[slug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/blog/{slug}",
+  "file": "app/api/blog/[slug]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/blog/{slug}",
+  "file": "app/api/blog/[slug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drafts",
+  "file": "app/api/drafts/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drafts",
+  "file": "app/api/drafts/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/drafts/{id}",
+  "file": "app/api/drafts/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drafts/{id}",
+  "file": "app/api/drafts/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/drafts/{id}/publish",
+  "file": "app/api/drafts/[id]/publish/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/email",
+  "file": "app/api/email/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/guestbook",
+  "file": "app/api/guestbook/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/guestbook",
+  "file": "app/api/guestbook/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stats/blooms",
+  "file": "app/api/stats/blooms/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/upload",
+  "file": "app/api/upload/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wishblooms",
+  "file": "app/api/wishblooms/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/wishblooms",
+  "file": "app/api/wishblooms/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/wishblooms/{id}",
+  "file": "app/api/wishblooms/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/wishblooms/{id}",
+  "file": "app/api/wishblooms/[id]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/wishblooms/{id}",
+  "file": "app/api/wishblooms/[id]/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/{path}",
+  "file": "app/api/[[...path]]/route.js"
+ }
+]

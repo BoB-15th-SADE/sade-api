@@ -1,0 +1,129 @@
+{
+  "repo": "CzzzzzzJ__mdldm-knowledge-kit",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "POST", "path": "/api/admin/operations/failures/{failureId}/resolve", "file": "app/api/admin/operations/failures/[failureId]/resolve/route.ts",
+      "request": {
+        "path": [{"name": "failureId", "type": "string"}],
+        "query": [],
+        "header": [
+          {"name": "origin", "type": "string", "required": true},
+          {"name": "host", "type": "string", "required": false},
+          {"name": "x-forwarded-host", "type": "string", "required": false},
+          {"name": "x-forwarded-proto", "type": "string", "required": false}
+        ],
+        "cookie": [{"name": "mdldm_session", "type": "string", "required": true}],
+        "body": {"media": "application/json", "fields": [{"name": "note", "type": "string", "required": true}]}
+      },
+      "responses": [{"status": "200", "fields": ["resolved"]}],
+      "auth": "required",
+      "roles": ["admin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [{"collection": "Session", "operation": "read"}, {"collection": "User", "operation": "read"}, {"collection": "OperationFailure", "operation": "write"}],
+      "notes": "authorizeAdminMutation: 먼저 rejectCrossOriginMutation(origin 헤더가 기대 origin과 같아야 함, 없으면 403), 그다음 requireAdmin(세션 쿠키 → Session/User 조회, role==='admin', requiresPasswordChange 아님, 아니면 403). host/x-forwarded-host/x-forwarded-proto는 production이 아닐 때만 기대 origin 계산에 쓰임(production은 APP_URL). 쿠키 이름은 env SESSION_COOKIE_NAME 기본값 mdldm_session, 인증용. note는 zod trim min2 max500, strict 객체(다른 필드 있으면 400). failureId가 ObjectId 아니면 404. middleware.ts 없음."
+    },
+    {
+      "method": "GET", "path": "/api/orders", "file": "app/api/orders/route.ts",
+      "request": {
+        "path": [], "query": [], "header": [],
+        "cookie": [{"name": "mdldm_session", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["orders", "orders.id", "orders.orderNumber", "orders.status", "orders.fulfillmentStatus", "orders.provider", "orders.paymentMethod", "orders.amountInMinorUnits", "orders.currency", "orders.expiresAt", "orders.paidAt", "orders.fulfilledAt", "orders.createdAt", "orders.items"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [{"collection": "Session", "operation": "read"}, {"collection": "User", "operation": "read"}, {"collection": "Order", "operation": "read"}, {"collection": "OrderItem", "operation": "read"}],
+      "notes": "getCurrentUser가 null이면 401. Order.find({ userId })로 본인 주문만 조회(최대 100개). 라우트가 필드를 골라 다시 매핑하므로 serializeOrders의 titles, items.entitlementGranted는 응답에서 빠짐. orders.items 요소는 sku, title, quantity, entitlementType. 쿠키 이름은 기본값 mdldm_session, 인증용."
+    },
+    {
+      "method": "POST", "path": "/api/admin/setup/launch", "file": "app/api/admin/setup/launch/route.ts",
+      "request": {
+        "path": [], "query": [],
+        "header": [
+          {"name": "origin", "type": "string", "required": true},
+          {"name": "host", "type": "string", "required": false},
+          {"name": "x-forwarded-host", "type": "string", "required": false},
+          {"name": "x-forwarded-proto", "type": "string", "required": false}
+        ],
+        "cookie": [{"name": "mdldm_session", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["status", "launchedAt"]}],
+      "auth": "required",
+      "roles": ["admin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Session", "operation": "read"},
+        {"collection": "User", "operation": "read"},
+        {"collection": "SiteInitialization", "operation": "read"},
+        {"collection": "SiteInitialization", "operation": "write"},
+        {"collection": "SiteSetting", "operation": "read"},
+        {"collection": "Course", "operation": "read"},
+        {"collection": "Product", "operation": "read"}
+      ],
+      "notes": "authorizeAdminMutation(origin 검사 + requireAdmin). 본문은 읽지 않음. launchSite: ensureSiteInitializationForAdmin(upsert, ownerAdminId 설정) → getSetupReadiness(User.exists, SiteSetting, Course/Product countDocuments) → 준비 안 되면 409 → SiteInitialization status=live 갱신. 쿠키 이름은 기본값 mdldm_session, 인증용."
+    },
+    {
+      "method": "GET", "path": "/api/admin/agent-context", "file": "app/api/admin/agent-context/route.ts",
+      "request": {
+        "path": [], "query": [], "header": [],
+        "cookie": [{"name": "mdldm_session", "type": "string", "required": true}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": [
+        "schemaVersion", "scope", "status", "generatedAt",
+        "project", "project.name", "project.version",
+        "lifecycle", "lifecycle.status", "lifecycle.hasAdmin", "lifecycle.completedSetupLessons", "lifecycle.totalSetupLessons", "lifecycle.source",
+        "runtime", "runtime.environment", "runtime.providers",
+        "capabilities", "capabilities.storage", "capabilities.email", "capabilities.payment", "capabilities.transcode", "capabilities.observability",
+        "verification", "verification.lifecycle", "verification.providers", "verification.externalL2L3",
+        "agent", "agent.taskGuide", "agent.qualityCommands", "agent.externalApprovalRequired", "agent.recommendedTask", "agent.humanActionRequired"
+      ]}],
+      "auth": "required",
+      "roles": ["admin"],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [{"collection": "Session", "operation": "read"}, {"collection": "User", "operation": "read"}, {"collection": "SiteInitialization", "operation": "read"}],
+      "notes": "GET이라 origin 검사는 없고 requireAdmin만(실패 시 403). 응답은 createAgentContextReport 반환 객체 그대로. capabilities 키는 agentProviderKinds(storage, email, payment, transcode, observability); 여기서 email은 이메일 provider 이름이지 개인정보 아님. 쿠키 이름은 기본값 mdldm_session, 인증용."
+    },
+    {
+      "method": "POST", "path": "/api/setup/initialize", "file": "app/api/setup/initialize/route.ts",
+      "request": {
+        "path": [], "query": [],
+        "header": [
+          {"name": "origin", "type": "string", "required": true},
+          {"name": "host", "type": "string", "required": false},
+          {"name": "x-forwarded-host", "type": "string", "required": false},
+          {"name": "x-forwarded-proto", "type": "string", "required": false},
+          {"name": "x-forwarded-for", "type": "string", "required": false},
+          {"name": "x-real-ip", "type": "string", "required": false}
+        ],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "email", "type": "string", "required": true},
+          {"name": "emailConfirmation", "type": "string", "required": true},
+          {"name": "setupToken", "type": "string", "required": false}
+        ]}
+      },
+      "responses": [{"status": "201", "fields": ["user", "user.id", "user.name", "user.email", "user.role", "temporaryPassword", "sessionCreated", "next"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["email", "emailConfirmation", "setupToken", "temporaryPassword", "name"],
+      "db": [
+        {"collection": "RateLimitBucket", "operation": "read"},
+        {"collection": "RateLimitBucket", "operation": "write"},
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"},
+        {"collection": "SiteInitialization", "operation": "write"},
+        {"collection": "Session", "operation": "write"}
+      ],
+      "notes": "로그인 인증 없음(첫 관리자 생성). 보호 장치는 origin 동일 출처 검사(403), IP당 시간당 5회 rate limit(x-forwarded-for → x-real-ip), AUTH_SECRET 설정 확인(503), 그리고 production이거나 INITIAL_SETUP_TOKEN이 설정되면 setupToken 일치 검사(403). setupToken은 스키마상 optional이지만 production에서는 사실상 필요 → required=false로 두고 메모. email/emailConfirmation은 같은 값이어야 함, strict 객체. 성공 시 createSession이 세션 쿠키(mdldm_session)를 설정(요청 쿠키는 읽지 않음). 응답에 임시 비밀번호 평문 포함. user.name은 고정값 '管理员 1 号'이지만 사용자 이름 필드라 민감 필드에 넣음."
+    }
+  ]
+}

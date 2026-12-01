@@ -1,0 +1,108 @@
+{
+  "repo": "lujakob__nestjs-realworld",
+  "labeled_by": "manual reading",
+  "sample_rule": "routes를 (path, method) 튜플로 정렬하고 OPTIONS/HEAD를 뺀 21개 목록에 Python random.Random(20261202).sample(목록, 5) 적용. 뽑힌 순서: GET /api/articles/{slug}, POST /api/users/login, DELETE /api/articles/{slug}/comments/{id}, GET /api, DELETE /api/articles/{slug}",
+  "routes_notes": "main.ts의 app.setGlobalPrefix('api')를 모든 컨트롤러에 붙임. 제외: SwaggerModule.setup('/docs') 문서 화면(API 아님). src/ 밖의 prisma 폴더는 앱 모듈에 연결되지 않아 제외. 인증 미들웨어는 각 모듈의 forRoutes로 붙음(Nest 7은 전역 prefix를 미들웨어 경로에도 적용).",
+  "routes": [
+    {"method": "GET", "path": "/api", "file": "src/app.controller.ts"},
+    {"method": "GET", "path": "/api/articles", "file": "src/article/article.controller.ts"},
+    {"method": "GET", "path": "/api/articles/feed", "file": "src/article/article.controller.ts"},
+    {"method": "GET", "path": "/api/articles/{slug}", "file": "src/article/article.controller.ts"},
+    {"method": "GET", "path": "/api/articles/{slug}/comments", "file": "src/article/article.controller.ts"},
+    {"method": "POST", "path": "/api/articles", "file": "src/article/article.controller.ts"},
+    {"method": "PUT", "path": "/api/articles/{slug}", "file": "src/article/article.controller.ts"},
+    {"method": "DELETE", "path": "/api/articles/{slug}", "file": "src/article/article.controller.ts"},
+    {"method": "POST", "path": "/api/articles/{slug}/comments", "file": "src/article/article.controller.ts"},
+    {"method": "DELETE", "path": "/api/articles/{slug}/comments/{id}", "file": "src/article/article.controller.ts"},
+    {"method": "POST", "path": "/api/articles/{slug}/favorite", "file": "src/article/article.controller.ts"},
+    {"method": "DELETE", "path": "/api/articles/{slug}/favorite", "file": "src/article/article.controller.ts"},
+    {"method": "GET", "path": "/api/profiles/{username}", "file": "src/profile/profile.controller.ts"},
+    {"method": "POST", "path": "/api/profiles/{username}/follow", "file": "src/profile/profile.controller.ts"},
+    {"method": "DELETE", "path": "/api/profiles/{username}/follow", "file": "src/profile/profile.controller.ts"},
+    {"method": "GET", "path": "/api/tags", "file": "src/tag/tag.controller.ts"},
+    {"method": "GET", "path": "/api/user", "file": "src/user/user.controller.ts"},
+    {"method": "PUT", "path": "/api/user", "file": "src/user/user.controller.ts"},
+    {"method": "POST", "path": "/api/users", "file": "src/user/user.controller.ts"},
+    {"method": "DELETE", "path": "/api/users/{slug}", "file": "src/user/user.controller.ts"},
+    {"method": "POST", "path": "/api/users/login", "file": "src/user/user.controller.ts"}
+  ],
+  "apis": [
+    {
+      "method": "GET", "path": "/api/articles/{slug}", "file": "src/article/article.controller.ts",
+      "request": {
+        "path": [{"name": "slug", "type": "string"}],
+        "query": [], "header": [], "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["article", "article.id", "article.slug", "article.title", "article.description", "article.body", "article.created", "article.updated", "article.tagList", "article.comments", "article.favoriteCount"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [{"collection": "ArticleEntity", "operation": "read"}, {"collection": "Comment", "operation": "read"}],
+      "notes": "AuthMiddleware 대상 아님, @User도 안 씀. ArticleEntity를 그대로 반환. comments는 eager 관계라 함께 읽힘, author(ManyToOne)는 eager가 아니라 응답에 없음. slug 타입은 선언 없음(경로 값이라 string)."
+    },
+    {
+      "method": "POST", "path": "/api/users/login", "file": "src/user/user.controller.ts",
+      "request": {
+        "path": [], "query": [], "header": [], "cookie": [],
+        "body": {"media": "application/json", "fields": [{"name": "user", "type": "object", "required": true}]}
+      },
+      "responses": [{"status": "201", "fields": ["user", "user.email", "user.token", "user.username", "user.bio", "user.image"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["email", "password", "token"],
+      "db": [{"collection": "UserEntity", "operation": "read"}],
+      "notes": "@Body('user') + 사용자 정의 ValidationPipe: user가 없으면 400('No data submitted'). 안쪽 user.email, user.password는 LoginUserDto의 @IsNotEmpty로 필수(최상위만 적는 규칙이라 fields에는 user만). 비밀번호 틀리면 401. POST라 Nest 기본 상태 201. 응답의 token은 JWT."
+    },
+    {
+      "method": "DELETE", "path": "/api/articles/{slug}/comments/{id}", "file": "src/article/article.controller.ts",
+      "request": {
+        "path": [{"name": "slug", "type": "string"}, {"name": "id", "type": "string"}],
+        "query": [],
+        "header": [{"name": "Authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["article", "article.id", "article.slug", "article.title", "article.description", "article.body", "article.created", "article.updated", "article.tagList", "article.comments", "article.favoriteCount"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [{"collection": "UserEntity", "operation": "read"}, {"collection": "ArticleEntity", "operation": "read"}, {"collection": "ArticleEntity", "operation": "write"}, {"collection": "Comment", "operation": "read"}, {"collection": "Comment", "operation": "write"}],
+      "notes": "Authorization은 인증용: ArticleModule의 AuthMiddleware가 이 경로에 붙어 헤더 없으면 401, UserEntity를 findById로 읽음. 핸들러는 로그인 사용자를 쓰지 않아 댓글/글 작성자 확인 없음(아무 로그인 사용자나 삭제 가능). 댓글이 글에 없으면 삭제 없이 article만 반환."
+    },
+    {
+      "method": "GET", "path": "/api", "file": "src/app.controller.ts",
+      "request": {
+        "path": [], "query": [], "header": [], "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": []}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [],
+      "notes": "@Controller() + @Get()에 전역 prefix 'api'가 붙어 /api. 문자열 'Hello World!'를 반환하므로 응답 필드 없음."
+    },
+    {
+      "method": "DELETE", "path": "/api/articles/{slug}", "file": "src/article/article.controller.ts",
+      "request": {
+        "path": [{"name": "slug", "type": "string"}],
+        "query": [],
+        "header": [{"name": "Authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["raw", "affected"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": [],
+      "db": [{"collection": "UserEntity", "operation": "read"}, {"collection": "ArticleEntity", "operation": "write"}],
+      "notes": "Authorization은 인증용(AuthMiddleware, UserEntity read). 핸들러는 slug로 바로 delete하며 작성자 확인 없음. 응답은 TypeORM DeleteResult(raw, affected)."
+    }
+  ]
+}

@@ -1,0 +1,237 @@
+[
+ {
+  "method": "POST",
+  "path": "/api/auth/login",
+  "file": "app/api/auth/login/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/register",
+  "file": "app/api/auth/register/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/user",
+  "file": "app/api/auth/user/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/banner",
+  "file": "app/api/banner/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/banner",
+  "file": "app/api/banner/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/banner/{id}",
+  "file": "app/api/banner/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/banner/{id}",
+  "file": "app/api/banner/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/banner/{id}",
+  "file": "app/api/banner/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/category",
+  "file": "app/api/category/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/category",
+  "file": "app/api/category/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/category/{id}",
+  "file": "app/api/category/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/category/{id}",
+  "file": "app/api/category/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/details",
+  "file": "app/api/details/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/details",
+  "file": "app/api/details/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/details/{id}",
+  "file": "app/api/details/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/details/{id}",
+  "file": "app/api/details/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/details/{id}",
+  "file": "app/api/details/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/feed",
+  "file": "app/api/feed/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/order",
+  "file": "app/api/order/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/order",
+  "file": "app/api/order/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/order/list",
+  "file": "app/api/order/list/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/order/{id}",
+  "file": "app/api/order/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/order/{id}",
+  "file": "app/api/order/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products",
+  "file": "app/api/products/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/products",
+  "file": "app/api/products/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products/itemDetail",
+  "file": "app/api/products/itemDetail/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/products/{id}",
+  "file": "app/api/products/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products/{id}",
+  "file": "app/api/products/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/products/{id}",
+  "file": "app/api/products/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/reviews",
+  "file": "app/api/reviews/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/reviews",
+  "file": "app/api/reviews/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/reviews/list",
+  "file": "app/api/reviews/list/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/reviews/product/{id}",
+  "file": "app/api/reviews/product/[id]/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/reviews/{id}",
+  "file": "app/api/reviews/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/reviews/{id}",
+  "file": "app/api/reviews/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/reviews/{id}",
+  "file": "app/api/reviews/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/slider",
+  "file": "app/api/slider/route.js"
+ },
+ {
+  "method": "POST",
+  "path": "/api/slider",
+  "file": "app/api/slider/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/slider/{id}",
+  "file": "app/api/slider/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/slider/{id}",
+  "file": "app/api/slider/[id]/route.js"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/slider/{id}",
+  "file": "app/api/slider/[id]/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/upload/getToken",
+  "file": "app/api/upload/getToken/route.js"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user",
+  "file": "app/api/user/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/user",
+  "file": "app/api/user/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/user/reset-password",
+  "file": "app/api/user/reset-password/route.js"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/user/{id}",
+  "file": "app/api/user/[id]/route.js"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/user/{id}",
+  "file": "app/api/user/[id]/route.js"
+ }
+]

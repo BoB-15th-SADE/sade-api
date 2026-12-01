@@ -1,0 +1,283 @@
+{
+  "repo": "EddieHubCommunity__BioDrop",
+  "labeled_by": "manual reading",
+  "apis": [],
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/account/account",
+      "file": "pages/api/account/account.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/account/manage/event/{data}",
+      "file": "pages/api/account/manage/event/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/event/{data}",
+      "file": "pages/api/account/manage/event/[[...data]].js"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/account/manage/event/{data}",
+      "file": "pages/api/account/manage/event/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/events",
+      "file": "pages/api/account/manage/events.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/account/manage/link/{data}",
+      "file": "pages/api/account/manage/link/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/link/{data}",
+      "file": "pages/api/account/manage/link/[[...data]].js"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/manage/link/{data}",
+      "file": "pages/api/account/manage/link/[[...data]].js"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/account/manage/link/{data}",
+      "file": "pages/api/account/manage/link/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/links",
+      "file": "pages/api/account/manage/links.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/account/manage/links",
+      "file": "pages/api/account/manage/links.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/account/manage/milestone/{data}",
+      "file": "pages/api/account/manage/milestone/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/milestone/{data}",
+      "file": "pages/api/account/manage/milestone/[[...data]].js"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/account/manage/milestone/{data}",
+      "file": "pages/api/account/manage/milestone/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/milestones",
+      "file": "pages/api/account/manage/milestones.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/profile",
+      "file": "pages/api/account/manage/profile.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/account/manage/profile",
+      "file": "pages/api/account/manage/profile.js"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/account/manage/repo/{data}",
+      "file": "pages/api/account/manage/repo/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/repo/{data}",
+      "file": "pages/api/account/manage/repo/[[...data]].js"
+    },
+    {
+      "method": "POST",
+      "path": "/api/account/manage/repo/{data}",
+      "file": "pages/api/account/manage/repo/[[...data]].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/repos",
+      "file": "pages/api/account/manage/repos.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/account/manage/repos",
+      "file": "pages/api/account/manage/repos.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/settings",
+      "file": "pages/api/account/manage/settings.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/account/manage/settings",
+      "file": "pages/api/account/manage/settings.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/manage/testimonials",
+      "file": "pages/api/account/manage/testimonials.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/account/manage/testimonials",
+      "file": "pages/api/account/manage/testimonials.js"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/account/manage/testimonials",
+      "file": "pages/api/account/manage/testimonials.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/statistics",
+      "file": "pages/api/account/statistics/index.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/statistics/link/{id}",
+      "file": "pages/api/account/statistics/link/[id].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/changelog",
+      "file": "pages/api/admin/changelog.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/events",
+      "file": "pages/api/admin/events.js"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/events/{id}",
+      "file": "pages/api/admin/events/[...id].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/profiles",
+      "file": "pages/api/admin/profiles.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/stats",
+      "file": "pages/api/admin/stats.js"
+    },
+    {
+      "method": "*",
+      "path": "/api/auth/{nextauth}",
+      "file": "pages/api/auth/[...nextauth].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/discover/profiles",
+      "file": "pages/api/discover/profiles.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/discover/random",
+      "file": "pages/api/discover/random.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/discover/tags",
+      "file": "pages/api/discover/tags.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/events",
+      "file": "pages/api/events.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/icons",
+      "file": "pages/api/icons.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/profiles",
+      "file": "pages/api/profiles/index.js"
+    },
+    {
+      "method": "*",
+      "path": "/api/profiles/{username}",
+      "file": "pages/api/profiles/[username]/index.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/profiles/{username}/links/{_id}",
+      "file": "pages/api/profiles/[username]/links/[_id].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/repos",
+      "file": "pages/api/repos.js"
+    },
+    {
+      "method": "*",
+      "path": "/api/revalidate",
+      "file": "pages/api/revalidate.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/search",
+      "file": "pages/api/search/index.js"
+    },
+    {
+      "method": "*",
+      "path": "/api/search/{domain}",
+      "file": "pages/api/search/[domain].js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/statistics/today",
+      "file": "pages/api/statistics/today.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/statistics/totals",
+      "file": "pages/api/statistics/totals.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/stripe",
+      "file": "pages/api/stripe.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system/github",
+      "file": "pages/api/system/github.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system/reload",
+      "file": "pages/api/system/reload.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system/stats",
+      "file": "pages/api/system/stats.js"
+    },
+    {
+      "method": "POST",
+      "path": "/api/system/stripe",
+      "file": "pages/api/system/stripe.js"
+    },
+    {
+      "method": "GET",
+      "path": "/api/system/testimonials-forms",
+      "file": "pages/api/system/testimonials-forms.js"
+    }
+  ],
+  "notes": "헬퍼 파일: pages/api/auth/db-adapter.js(기본 내보내기가 DbAdapter(client) 어댑터 팩토리라 라우트 핸들러가 아님; Next.js가 /api/auth/db-adapter로 노출은 하겠지만 응답을 돌려주지 않음) - routes에서 제외. 메서드 검사가 없는 파일(*): auth/[...nextauth].js(NextAuth 기본 핸들러), profiles/[username]/index.js, revalidate.js(query secret만 검사), search/[domain].js. 메서드 검사 뒤 else로 나머지를 처리하는 경우는 없음; 모두 허용 목록 밖이면 400(405 아님)을 돌려줌. [[...data]] 라우트는 선택적 catch-all이라 /api/account/manage/event 처럼 data 없이도 매칭되며, event/milestone의 PUT은 data[0]이 없으면 추가(add), 있으면 수정(update)으로 분기(메서드가 아니라 경로 값 분기). link는 POST가 추가. system/stripe.js는 cors(webhookHandler)(micro-cors allowMethods POST,HEAD)로 감싸지만 핸들러가 POST만 통과시키므로 POST로 적음(OPTIONS 사전 요청은 micro-cors가 처리). system/reload.js, system/testimonials-forms.js는 GET이면서 query secret 검사. system/github.js, system/stats.js는 GET 아니면 400."
+}

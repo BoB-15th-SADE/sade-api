@@ -1,0 +1,452 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/account/messages",
+  "file": "app/api/account/messages/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/account/orders",
+  "file": "app/api/account/orders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/analytics",
+  "file": "app/api/admin/analytics/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/orders",
+  "file": "app/api/admin/orders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/plan-requests",
+  "file": "app/api/admin/plan-requests/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/plan-requests",
+  "file": "app/api/admin/plan-requests/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/products",
+  "file": "app/api/admin/products/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/stores",
+  "file": "app/api/admin/stores/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/stores/bulk",
+  "file": "app/api/admin/stores/bulk/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/stores/{storeId}",
+  "file": "app/api/admin/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/stores/{storeId}",
+  "file": "app/api/admin/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/stores/{storeId}",
+  "file": "app/api/admin/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/sync-users",
+  "file": "app/api/admin/sync-users/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/users",
+  "file": "app/api/admin/users/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/users/bulk",
+  "file": "app/api/admin/users/bulk/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/users/{userId}",
+  "file": "app/api/admin/users/[userId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/users/{userId}",
+  "file": "app/api/admin/users/[userId]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/users/{userId}",
+  "file": "app/api/admin/users/[userId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/users/{userId}/plan",
+  "file": "app/api/admin/users/[userId]/plan/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/users/{userId}/plan",
+  "file": "app/api/admin/users/[userId]/plan/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/ai/generate",
+  "file": "app/api/ai/generate/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/analytics",
+  "file": "app/api/analytics/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/app/billing",
+  "file": "app/api/(platform)/app/billing/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/cart",
+  "file": "app/api/cart/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/cart",
+  "file": "app/api/cart/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/checkout/create-session",
+  "file": "app/api/checkout/create-session/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/checkout/order/{orderId}",
+  "file": "app/api/checkout/order/[orderId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/customers",
+  "file": "app/api/customers/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/delivery/rates",
+  "file": "app/api/delivery/rates/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/health/database",
+  "file": "app/api/health/database/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/health/database",
+  "file": "app/api/health/database/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/health/rate-limits",
+  "file": "app/api/health/rate-limits/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/messages",
+  "file": "app/api/messages/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/messages",
+  "file": "app/api/messages/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/messages/{messageId}",
+  "file": "app/api/messages/[messageId]/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/messages/{messageId}",
+  "file": "app/api/messages/[messageId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/messages/{messageId}/reply",
+  "file": "app/api/messages/[messageId]/reply/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/onboarding",
+  "file": "app/api/onboarding/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/orders",
+  "file": "app/api/orders/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/orders/{orderId}/status",
+  "file": "app/api/orders/[orderId]/status/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/payment-status",
+  "file": "app/api/payment-status/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payment/execute",
+  "file": "app/api/payment/execute/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/payments/history",
+  "file": "app/api/payments/history/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payments/lemonsqueezy/create-checkout",
+  "file": "app/api/payments/lemonsqueezy/create-checkout/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payments/stripe/create-intent",
+  "file": "app/api/payments/stripe/create-intent/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payments/webxpay/create-payment",
+  "file": "app/api/payments/webxpay/create-payment/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/plan-change-request",
+  "file": "app/api/plan-change-request/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/plan-change-request",
+  "file": "app/api/plan-change-request/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/check-domain",
+  "file": "app/api/public/check-domain/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/invoice/{orderId}",
+  "file": "app/api/public/invoice/[orderId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/public/lead",
+  "file": "app/api/public/lead/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/product/{productId}",
+  "file": "app/api/public/product/[productId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/registered-user",
+  "file": "app/api/public/registered-user/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/store/{storeSlug}",
+  "file": "app/api/public/store/[storeSlug]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/public/store/{storeSlug}/products",
+  "file": "app/api/public/store/[storeSlug]/products/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/resend/send",
+  "file": "app/api/resend/send/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/setup/admin",
+  "file": "app/api/setup/admin/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/setup/admin",
+  "file": "app/api/setup/admin/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/setup/env-check",
+  "file": "app/api/setup/env-check/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/setup/env-check",
+  "file": "app/api/setup/env-check/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores",
+  "file": "app/api/stores/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stores",
+  "file": "app/api/stores/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/check-slug",
+  "file": "app/api/stores/check-slug/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/stores/{storeId}",
+  "file": "app/api/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}",
+  "file": "app/api/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/stores/{storeId}",
+  "file": "app/api/stores/[storeId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/customers",
+  "file": "app/api/stores/[storeId]/customers/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stores/{storeId}/customers",
+  "file": "app/api/stores/[storeId]/customers/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/stores/{storeId}/customers/{customerId}",
+  "file": "app/api/stores/[storeId]/customers/[customerId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/customers/{customerId}",
+  "file": "app/api/stores/[storeId]/customers/[customerId]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/stores/{storeId}/customers/{customerId}",
+  "file": "app/api/stores/[storeId]/customers/[customerId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/messages",
+  "file": "app/api/stores/[storeId]/messages/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/orders",
+  "file": "app/api/stores/[storeId]/orders/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stores/{storeId}/orders",
+  "file": "app/api/stores/[storeId]/orders/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/stores/{storeId}/orders/{orderId}",
+  "file": "app/api/stores/[storeId]/orders/[orderId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/orders/{orderId}",
+  "file": "app/api/stores/[storeId]/orders/[orderId]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/stores/{storeId}/orders/{orderId}",
+  "file": "app/api/stores/[storeId]/orders/[orderId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/products",
+  "file": "app/api/stores/[storeId]/products/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stores/{storeId}/products",
+  "file": "app/api/stores/[storeId]/products/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/stores/{storeId}/products/{productId}",
+  "file": "app/api/stores/[storeId]/products/[productId]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stores/{storeId}/products/{productId}",
+  "file": "app/api/stores/[storeId]/products/[productId]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/stores/{storeId}/products/{productId}",
+  "file": "app/api/stores/[storeId]/products/[productId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/stripe/checkout",
+  "file": "app/api/stripe/checkout/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/uploadthing",
+  "file": "app/api/uploadthing/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/uploadthing",
+  "file": "app/api/uploadthing/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/user/plan",
+  "file": "app/api/user/plan/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/user/plan",
+  "file": "app/api/user/plan/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhook/lemonsqueezy",
+  "file": "app/api/webhook/lemonsqueezy/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhook/stripe",
+  "file": "app/api/webhook/stripe/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/webhook/webxpay",
+  "file": "app/api/webhook/webxpay/route.ts"
+ }
+]

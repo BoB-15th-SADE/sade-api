@@ -1,0 +1,237 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/admin/agent-context",
+  "file": "app/api/admin/agent-context/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/courses",
+  "file": "app/api/admin/courses/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/courses/{courseId}",
+  "file": "app/api/admin/courses/[courseId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/courses/{courseId}/publish",
+  "file": "app/api/admin/courses/[courseId]/publish/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/export",
+  "file": "app/api/admin/export/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/materials",
+  "file": "app/api/admin/materials/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/media",
+  "file": "app/api/admin/media/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/media/upload-ticket",
+  "file": "app/api/admin/media/upload-ticket/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/media/{assetId}/complete",
+  "file": "app/api/admin/media/[assetId]/complete/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/operations/failures",
+  "file": "app/api/admin/operations/failures/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/operations/failures/{failureId}/resolve",
+  "file": "app/api/admin/operations/failures/[failureId]/resolve/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/operations/summary",
+  "file": "app/api/admin/operations/summary/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/orders",
+  "file": "app/api/admin/orders/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/orders/{orderId}/confirm",
+  "file": "app/api/admin/orders/[orderId]/confirm/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/orders/{orderId}/retry",
+  "file": "app/api/admin/orders/[orderId]/retry/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/products",
+  "file": "app/api/admin/products/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/products",
+  "file": "app/api/admin/products/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/products/{productId}",
+  "file": "app/api/admin/products/[productId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/series",
+  "file": "app/api/admin/series/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/setup/launch",
+  "file": "app/api/admin/setup/launch/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/setup/progress",
+  "file": "app/api/admin/setup/progress/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/site",
+  "file": "app/api/admin/site/route.ts"
+ },
+ {
+  "method": "PATCH",
+  "path": "/api/admin/site",
+  "file": "app/api/admin/site/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/change-password",
+  "file": "app/api/auth/change-password/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/forgot-password",
+  "file": "app/api/auth/forgot-password/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/login",
+  "file": "app/api/auth/login/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/logout",
+  "file": "app/api/auth/logout/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "file": "app/api/auth/me/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/register",
+  "file": "app/api/auth/register/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/resend-verification",
+  "file": "app/api/auth/resend-verification/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/reset-password",
+  "file": "app/api/auth/reset-password/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/verify-email",
+  "file": "app/api/auth/verify-email/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/checkout",
+  "file": "app/api/checkout/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/courses/{courseId}/progress",
+  "file": "app/api/courses/[courseId]/progress/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/courses/{courseId}/progress",
+  "file": "app/api/courses/[courseId]/progress/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/entitlements/redeem",
+  "file": "app/api/entitlements/redeem/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/health",
+  "file": "app/api/health/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/materials/{materialId}/download",
+  "file": "app/api/materials/[materialId]/download/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/media/{assetId}/stream",
+  "file": "app/api/media/[assetId]/stream/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/orders",
+  "file": "app/api/orders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/orders/{orderId}",
+  "file": "app/api/orders/[orderId]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payments/mock/{orderId}/confirm",
+  "file": "app/api/payments/mock/[orderId]/confirm/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/payments/webhooks/xorpay",
+  "file": "app/api/payments/webhooks/xorpay/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products",
+  "file": "app/api/products/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/series/{seriesId}/progress",
+  "file": "app/api/series/[seriesId]/progress/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/setup/activate-admin",
+  "file": "app/api/setup/activate-admin/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/setup/initialize",
+  "file": "app/api/setup/initialize/route.ts"
+ }
+]

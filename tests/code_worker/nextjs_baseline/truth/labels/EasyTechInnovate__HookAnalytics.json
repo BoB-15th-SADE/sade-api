@@ -1,0 +1,154 @@
+{
+  "repo": "EasyTechInnovate__HookAnalytics",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "GET",
+      "path": "/api/events/stream",
+      "file": "app/api/events/stream/route.js",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [{"name": "authorization", "type": "string", "required": false}],
+        "cookie": [{"name": "auth-token", "type": "string", "required": false}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["type", "message", "data", "data.id", "data.eventType", "data.action", "data.repository", "data.sender", "data.metadata", "data.timestamp", "data.deliveryId"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "WebhookEvent", "operation": "read"}
+      ],
+      "notes": "인증용: auth-token 쿠키 또는 Authorization: Bearer 중 하나만 있으면 됨(lib/auth.js extractToken), 둘 다 없으면 401이므로 각각은 required false. getAuthenticatedUser만 써서 emailVerified 검사는 없음. 응답은 JSON이 아니라 text/event-stream(SSE)이며 fields는 각 이벤트의 JSON 내용(연결 메시지 {type,message}, 새 이벤트 {type,data=formatEventForFrontend}). WebhookEvent 조회 조건에 userId: user.id를 넣으므로 owner_check true. middleware.js는 /api/를 그냥 통과시킴."
+    },
+    {
+      "method": "POST",
+      "path": "/api/signin",
+      "file": "app/api/(auth)/signin/route.js",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [
+          {"name": "x-forwarded-for", "type": "string", "required": false},
+          {"name": "x-real-ip", "type": "string", "required": false},
+          {"name": "user-agent", "type": "string", "required": false}
+        ],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "email", "type": "string", "required": true},
+          {"name": "password", "type": "string", "required": true},
+          {"name": "rememberMe", "type": "boolean", "required": false}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["message", "user", "user.id", "user.name", "user.email", "user.plan", "user.emailVerified"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["email", "password", "name"],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"},
+        {"collection": "AuthLog", "operation": "write"}
+      ],
+      "notes": "email/password 없으면 400. x-forwarded-for, x-real-ip는 getClientIP(레이트리밋 키), user-agent는 logAuthEvent에서 읽음. 성공 시 createAuthResponse가 JWT를 auth-token 쿠키(httpOnly)로 Set-Cookie 함(응답 본문에는 토큰 없음). rememberMe는 타입 검사 없이 truthy만 봄. IP 기준 15분 5회 레이트리밋(429). 없는 사용자 401에서 'User not found'로 계정 존재 여부가 드러남."
+    },
+    {
+      "method": "POST",
+      "path": "/api/forgot-password",
+      "file": "app/api/(auth)/forgot-password/route.js",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [
+          {"name": "x-forwarded-for", "type": "string", "required": false},
+          {"name": "x-real-ip", "type": "string", "required": false},
+          {"name": "user-agent", "type": "string", "required": false}
+        ],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "email", "type": "string", "required": true}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["message"]}],
+      "auth": "none",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["email"],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"},
+        {"collection": "AuthLog", "operation": "write"}
+      ],
+      "notes": "email 없거나 형식 틀리면 400. 사용자가 없어도 같은 200 메시지. passwordResetToken/passwordResetExpiry를 User에 저장하고 lib/email.js sendPasswordResetEmail로 메일 발송(DB 아님). IP 기준 15분 3회 레이트리밋."
+    },
+    {
+      "method": "GET",
+      "path": "/api/events",
+      "file": "app/api/events/route.js",
+      "request": {
+        "path": [],
+        "query": [
+          {"name": "page", "type": "integer", "required": false},
+          {"name": "limit", "type": "integer", "required": false},
+          {"name": "eventType", "type": "string", "required": false},
+          {"name": "repository", "type": "string", "required": false}
+        ],
+        "header": [{"name": "authorization", "type": "string", "required": false}],
+        "cookie": [{"name": "auth-token", "type": "string", "required": false}],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["events", "events.id", "events.eventType", "events.action", "events.repository", "events.sender", "events.metadata", "events.timestamp", "events.deliveryId", "totalPages", "currentPage", "total"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "WebhookEvent", "operation": "read"}
+      ],
+      "notes": "인증용: auth-token 쿠키 또는 Authorization: Bearer(requireAuth). 토큰 없으면 401, 이메일 미인증이면 403. 필터 { userId: user.id }로 본인 이벤트만 조회해 owner_check true. page/limit은 parseInt, limit 상한 없음."
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhook/{token}",
+      "file": "app/api/webhook/[token]/route.js",
+      "request": {
+        "path": [{"name": "token", "type": "string"}],
+        "query": [],
+        "header": [
+          {"name": "x-hub-signature-256", "type": "string", "required": false},
+          {"name": "x-github-event", "type": "string", "required": false},
+          {"name": "x-github-delivery", "type": "string", "required": false},
+          {"name": "x-forwarded-for", "type": "string", "required": false},
+          {"name": "user-agent", "type": "string", "required": false}
+        ],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "repository", "type": "object", "required": false},
+          {"name": "sender", "type": "object", "required": false},
+          {"name": "action", "type": "string", "required": false},
+          {"name": "ref", "type": "string", "required": false},
+          {"name": "head_commit", "type": "object", "required": false},
+          {"name": "pull_request", "type": "object", "required": false},
+          {"name": "review", "type": "object", "required": false},
+          {"name": "comment", "type": "object", "required": false},
+          {"name": "issue", "type": "object", "required": false}
+        ]}
+      },
+      "responses": [{"status": "200", "fields": ["message"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["token"],
+      "db": [
+        {"collection": "User", "operation": "read"},
+        {"collection": "User", "operation": "write"},
+        {"collection": "WebhookEvent", "operation": "write"}
+      ],
+      "notes": "로그인 세션이 아니라 경로의 webhook token(비밀값)으로 사용자를 찾고 없으면 401이라 auth를 required로 둠(애매). x-hub-signature-256은 있을 때만 HMAC 검증하므로 서명 없이 보내면 token만으로 통과. ref/head_commit/pull_request/review/comment/issue는 lib/webhook-utils.js extractMetadata가 이벤트 종류별로 읽음. 본문 전체도 payload로 그대로 저장. user.incrementUsage가 user.save()로 User 쓰기. 한도 초과 시 429. DB 저장 실패(중복 deliveryId 등)도 200 OK."
+    }
+  ]
+}

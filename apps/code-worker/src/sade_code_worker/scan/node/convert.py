@@ -34,6 +34,10 @@ ISSUE_CODES = {
     "UPLOAD_FIELD_NAME_ASSUMED": "PARAMETERS_PARTIAL", "DYNAMIC_QUERY": "PARAMETERS_PARTIAL",
     "RESPONSE_HELPER_UNRESOLVED": "TYPE_UNRESOLVED", "RESPONSE_INTERCEPTOR": "TYPE_UNRESOLVED",
     "NEST_RES_LIBRARY_MODE": "TYPE_UNRESOLVED", "SCHEMA_ASSUMED": "TYPE_UNRESOLVED",
+    # Next.js: a basePath or pageExtensions not read changes every path; a library-made handler hides its request.
+    # Middleware the scan cannot place is kept per API in auth_evidence.conditions, not raised for the whole scan.
+    "NEXT_BASE_PATH_DYNAMIC": "PATH_PREFIX_UNRESOLVED", "NEXT_PAGE_EXTENSIONS_DYNAMIC": "API_MAPPING_UNRESOLVED",
+    "NEXT_HANDLER_OPAQUE": "PARAMETERS_PARTIAL",
 }
 # access wrappers that only document or tune a route; they are not access control
 NOT_ACCESS = {"documented-security", "rate_limit", "rate_limit-skip", "validation", "upload", "infrastructure", None}

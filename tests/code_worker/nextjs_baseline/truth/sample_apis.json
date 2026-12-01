@@ -1,0 +1,222 @@
+{
+ "seed": 20261202,
+ "rule": "random.Random(seed).sample(routes without OPTIONS/HEAD, 5)",
+ "apis": {
+  "anhpt-bss__nextjs-tailwind-starter": [
+   {
+    "method": "GET",
+    "path": "/api/blogs/{detail}",
+    "file": "app/api/blogs/[detail]/route.ts"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/users/{id}",
+    "file": "app/api/users/[id]/route.ts"
+   },
+   {
+    "method": "PUT",
+    "path": "/api/file/{id}",
+    "file": "app/api/file/[id]/route.ts"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/admin/blog",
+    "file": "app/api/admin/blog/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/blogs",
+    "file": "app/api/blogs/route.ts"
+   }
+  ],
+  "basir__next-amazona-v2": [
+   {
+    "method": "DELETE",
+    "path": "/api/admin/products/{id}",
+    "file": "app/api/admin/products/[id]/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/orders/{id}",
+    "file": "app/api/orders/[id]/route.ts"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/admin/users/{id}",
+    "file": "app/api/admin/users/[id]/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/admin/orders",
+    "file": "app/api/admin/orders/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/products/seed",
+    "file": "app/api/products/seed/route.ts"
+   }
+  ],
+  "corsfix__corsfix": [
+   {
+    "method": "POST",
+    "path": "/api/api-key",
+    "file": "app/app/api/api-key/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/metrics",
+    "file": "app/app/api/metrics/route.ts"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/applications/{id}",
+    "file": "app/app/api/applications/[id]/route.ts"
+   },
+   {
+    "method": "DELETE",
+    "path": "/api/api-key",
+    "file": "app/app/api/api-key/route.ts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/webhook/polar",
+    "file": "app/app/api/webhook/polar/route.ts"
+   }
+  ],
+  "CzzzzzzJ__mdldm-knowledge-kit": [
+   {
+    "method": "POST",
+    "path": "/api/admin/operations/failures/{failureId}/resolve",
+    "file": "app/api/admin/operations/failures/[failureId]/resolve/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/orders",
+    "file": "app/api/orders/route.ts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/admin/setup/launch",
+    "file": "app/api/admin/setup/launch/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/admin/agent-context",
+    "file": "app/api/admin/agent-context/route.ts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/setup/initialize",
+    "file": "app/api/setup/initialize/route.ts"
+   }
+  ],
+  "EasyTechInnovate__HookAnalytics": [
+   {
+    "method": "GET",
+    "path": "/api/events/stream",
+    "file": "app/api/events/stream/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/signin",
+    "file": "app/api/(auth)/signin/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/forgot-password",
+    "file": "app/api/(auth)/forgot-password/route.js"
+   },
+   {
+    "method": "GET",
+    "path": "/api/events",
+    "file": "app/api/events/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/webhook/{token}",
+    "file": "app/api/webhook/[token]/route.js"
+   }
+  ],
+  "huanghanzhilian__c-shopping": [
+   {
+    "method": "DELETE",
+    "path": "/api/category/{id}",
+    "file": "app/api/category/[id]/route.js"
+   },
+   {
+    "method": "GET",
+    "path": "/api/slider/{id}",
+    "file": "app/api/slider/[id]/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/order",
+    "file": "app/api/order/route.js"
+   },
+   {
+    "method": "POST",
+    "path": "/api/auth/login",
+    "file": "app/api/auth/login/route.js"
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/user/{id}",
+    "file": "app/api/user/[id]/route.js"
+   }
+  ],
+  "thishakyawmh__sello-v.1": [
+   {
+    "method": "GET",
+    "path": "/api/analytics",
+    "file": "app/api/analytics/route.ts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/stores/{storeId}/products",
+    "file": "app/api/stores/[storeId]/products/route.ts"
+   },
+   {
+    "method": "PATCH",
+    "path": "/api/orders/{orderId}/status",
+    "file": "app/api/orders/[orderId]/status/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/account/orders",
+    "file": "app/api/account/orders/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/admin/users/{userId}",
+    "file": "app/api/admin/users/[userId]/route.ts"
+   }
+  ],
+  "thetataudg__website": [
+   {
+    "method": "POST",
+    "path": "/api/donations/intents",
+    "file": "app/api/donations/intents/route.ts"
+   },
+   {
+    "method": "POST",
+    "path": "/api/mail/signatures",
+    "file": "app/api/mail/signatures/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/admin/app-version",
+    "file": "app/api/admin/app-version/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/committees",
+    "file": "app/api/committees/route.ts"
+   },
+   {
+    "method": "GET",
+    "path": "/api/terminal/state",
+    "file": "app/api/terminal/state/route.ts"
+   }
+  ]
+ }
+}

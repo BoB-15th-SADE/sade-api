@@ -1,0 +1,122 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/admin/orders",
+  "file": "app/api/admin/orders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/orders/summary",
+  "file": "app/api/admin/orders/summary/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/orders/{id}/deliver",
+  "file": "app/api/admin/orders/[id]/deliver/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/products",
+  "file": "app/api/admin/products/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/admin/products",
+  "file": "app/api/admin/products/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/products/{id}",
+  "file": "app/api/admin/products/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/products/{id}",
+  "file": "app/api/admin/products/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/products/{id}",
+  "file": "app/api/admin/products/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/users",
+  "file": "app/api/admin/users/route.ts"
+ },
+ {
+  "method": "DELETE",
+  "path": "/api/admin/users/{id}",
+  "file": "app/api/admin/users/[id]/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/admin/users/{id}",
+  "file": "app/api/admin/users/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/admin/users/{id}",
+  "file": "app/api/admin/users/[id]/route.ts"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/auth/profile",
+  "file": "app/api/auth/profile/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/register",
+  "file": "app/api/auth/register/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/auth/{nextauth}",
+  "file": "app/api/auth/[...nextauth]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/cloudinary-sign",
+  "file": "app/api/cloudinary-sign/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/orders",
+  "file": "app/api/orders/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/orders/mine",
+  "file": "app/api/orders/mine/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/orders/{id}",
+  "file": "app/api/orders/[id]/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/orders/{id}/capture-paypal-order",
+  "file": "app/api/orders/[id]/capture-paypal-order/route.ts"
+ },
+ {
+  "method": "POST",
+  "path": "/api/orders/{id}/create-paypal-order",
+  "file": "app/api/orders/[id]/create-paypal-order/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products/categories",
+  "file": "app/api/products/categories/route.ts"
+ },
+ {
+  "method": "GET",
+  "path": "/api/products/seed",
+  "file": "app/api/products/seed/route.ts"
+ }
+]

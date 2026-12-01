@@ -1,0 +1,140 @@
+{
+  "repo": "thetataudg__website",
+  "labeled_by": "manual reading",
+  "apis": [
+    {
+      "method": "POST", "path": "/api/donations/intents", "file": "app/api/donations/intents/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [
+          {"name": "x-forwarded-for", "type": "string", "required": false},
+          {"name": "x-real-ip", "type": "string", "required": false},
+          {"name": "x-nf-client-connection-ip", "type": "string", "required": false},
+          {"name": "user-agent", "type": "string", "required": false}
+        ],
+        "cookie": [],
+        "body": {"media": "application/json", "fields": [
+          {"name": "amountCents", "type": "number", "required": false},
+          {"name": "amount", "type": "number", "required": false},
+          {"name": "designation", "type": "string", "required": false},
+          {"name": "donorName", "type": "string", "required": false},
+          {"name": "donorEmail", "type": "string", "required": false},
+          {"name": "message", "type": "string", "required": false},
+          {"name": "isAnonymous", "type": "boolean", "required": false},
+          {"name": "channel", "type": "string", "required": false}
+        ]}
+      },
+      "responses": [{"status": "201", "fields": ["donation", "clientSecret", "publishableKey", "merchantIdentifier", "merchantCountryCode", "donation._id", "donation.amountCents", "donation.currency", "donation.designation", "donation.designationLabel", "donation.message", "donation.isAnonymous", "donation.channel", "donation.donorName", "donation.donorEmail", "donation.donorMemberId", "donation.status", "donation.paidAt", "donation.createdAt", "donation.refundedCents", "donation.acknowledgedAt", "donation.receiptSentAt", "donation.canEmail"]}],
+      "auth": "optional",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["donorName", "donorEmail", "clientSecret"],
+      "db": [
+        {"collection": "Donation", "operation": "write"},
+        {"collection": "Member", "operation": "read"},
+        {"collection": "Member", "operation": "write"}
+      ],
+      "notes": "requireAuth를 try/catch로 감싸 로그인은 선택(로그인 시 donorMemberId 연결). 금액은 readAmountCents(lib/dues)가 amountCents 또는 amount(달러) 중 하나를 읽음: 둘 다 없으면 400이지만 각각 단독으로는 필수가 아니라 둘 다 false로 적음. designation은 기본값 'general'이고 목록 밖 값이면 400. 헤더 x-forwarded-for/x-real-ip/x-nf-client-connection-ip는 rateLimit용 clientKey, user-agent는 로그인 시 recordPresence(Member updateOne)가 읽음. Clerk 세션은 라이브러리가 암묵적으로 읽음(인증용, 적지 않음). Stripe PaymentIntent 생성 외부 호출. 실패 시 Donation 삭제."
+    },
+    {
+      "method": "POST", "path": "/api/mail/signatures", "file": "app/api/mail/signatures/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [
+          {"name": "x-chapter-mailbox", "type": "string", "required": false},
+          {"name": "user-agent", "type": "string", "required": false}
+        ],
+        "cookie": [{"name": "chapter_mailbox", "type": "string", "required": false}],
+        "body": {"media": "application/json", "fields": [
+          {"name": "name", "type": "string", "required": true},
+          {"name": "html", "type": "string", "required": false},
+          {"name": "includeSeparator", "type": "boolean", "required": false}
+        ]}
+      },
+      "responses": [{"status": "201", "fields": ["signature", "signature.id", "signature.name", "signature.html", "signature.includeSeparator", "signatures", "signatures.id", "signatures.name", "signatures.html", "signatures.includeSeparator", "defaults", "defaults.newMail", "defaults.reply"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": true,
+      "sensitive_fields": [],
+      "db": [
+        {"collection": "Member", "operation": "read"},
+        {"collection": "Member", "operation": "write"},
+        {"collection": "MailAccount", "operation": "read"},
+        {"collection": "MailAccount", "operation": "write"},
+        {"collection": "MailSignature", "operation": "read"},
+        {"collection": "MailSignature", "operation": "write"},
+        {"collection": "Committee", "operation": "read"}
+      ],
+      "notes": "requireMailbox(lib/mail/session): Clerk userId 없으면 401, Member 없으면 403, member.status가 Active/Alumni가 아니면 403, 메일함 없으면 403. 상태 검사는 역할이 아니라서 roles는 비움. 메일함은 x-chapter-mailbox 헤더 또는 chapter_mailbox 쿠키로 고르지만 본인(memberId) 메일함 중에서만 고르므로 owner_check true. name은 없거나 공백이면 400. 서명 20개 제한(400), 이름 중복 409. syncCommitteeMailboxes가 Committee를 읽고 MailAccount를 만들거나 고치며 알림을 보낼 수 있음(그 안의 알림 쪽 DB 접근은 끝까지 추적하지 않음). user-agent는 recordPresence가 읽음."
+    },
+    {
+      "method": "GET", "path": "/api/admin/app-version", "file": "app/api/admin/app-version/route.ts",
+      "request": {
+        "path": [],
+        "query": [],
+        "header": [{"name": "user-agent", "type": "string", "required": false}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["current", "current.version", "current.isCustom", "current.updatedBy", "current.updatedByName", "current.updatedAt", "codeDefault", "latest", "breakdown", "breakdown.version", "breakdown.devices"]}],
+      "auth": "required",
+      "roles": ["superadmin", "admin", "Regent", "Vice Regent"],
+      "owner_check": false,
+      "sensitive_fields": ["updatedByName"],
+      "db": [
+        {"collection": "Member", "operation": "read"},
+        {"collection": "Member", "operation": "write"},
+        {"collection": "AppVersionSetting", "operation": "read"},
+        {"collection": "DeviceToken", "operation": "read"}
+      ],
+      "notes": "requireChapterToolSubmitter(lib/chapterTools): requireAuth 후 Member.findOne({clerkId, $or: [role in superadmin/admin, isECouncil=true이고 ecouncilPosition in Regent/Vice Regent]}) 없으면 403. Regent/Vice Regent는 역할이 아니라 직책 값이지만 권한 검사 값이라 roles에 넣음. current는 resolveMinimumIosVersion이 돌려주는 객체(사용자 정의 값이 없으면 version/isCustom만). updatedBy는 Clerk id, updatedByName은 사람 이름. user-agent는 recordPresence가 읽음."
+    },
+    {
+      "method": "GET", "path": "/api/committees", "file": "app/api/committees/route.ts",
+      "request": {
+        "path": [],
+        "query": [{"name": "memberId", "type": "string", "required": false}],
+        "header": [{"name": "user-agent", "type": "string", "required": false}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["_id", "name", "description", "committeeHeadId", "committeeMembers", "events", "color", "isTechCommittee", "isRushCommittee", "taskPrefix", "taskCounter", "taskDigestSentAt", "createdAt", "updatedAt", "committeeHeadId._id", "committeeHeadId.fName", "committeeHeadId.lName", "committeeHeadId.rollNo", "committeeMembers._id", "committeeMembers.fName", "committeeMembers.lName", "committeeMembers.rollNo"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["fName", "lName"],
+      "db": [
+        {"collection": "Committee", "operation": "read"},
+        {"collection": "Committee", "operation": "write"},
+        {"collection": "Member", "operation": "read"},
+        {"collection": "Member", "operation": "write"}
+      ],
+      "notes": "requireAuth만(역할 없음). 응답은 Committee 문서 배열을 그대로(lean) 반환, committeeHeadId/committeeMembers는 fName lName rollNo로 populate. listCommittees가 읽는 중에 색 backfill(Committee updateOne)과 비활성 회원 정리(Member 읽기, Committee updateMany, Member updateOne)를 함. Member 쓰기는 recordPresence와 정리 둘 다. memberId 쿼리는 위원장 또는 위원으로 필터(본인 확인 아님)."
+    },
+    {
+      "method": "GET", "path": "/api/terminal/state", "file": "app/api/terminal/state/route.ts",
+      "request": {
+        "path": [],
+        "query": [{"name": "since", "type": "string", "required": false}],
+        "header": [{"name": "authorization", "type": "string", "required": true}],
+        "cookie": [],
+        "body": null
+      },
+      "responses": [{"status": "200", "fields": ["serverTime", "pollSeconds", "terminal", "terminal.id", "terminal.name", "terminal.beaconMajor", "terminal.beaconUuid", "terminal.serviceUuid32", "terminal.bluetoothWindowSeconds", "events", "events.id", "events.name", "events.startTime", "events.endTime", "events.status", "events.location", "events.closesAt", "events.open", "events.closedReason", "event", "event.id", "event.name", "event.startTime", "event.endTime", "event.status", "event.location", "event.closesAt", "event.open", "event.closedReason", "event.attendeeCount", "tag", "tag.url", "tag.rotatesAt", "beacon", "beacon.active", "welcomes", "welcomes.name", "welcomes.firstName", "welcomes.avatarUrl", "welcomes.at", "recentArrivals", "recentArrivals.name", "recentArrivals.firstName", "recentArrivals.avatarUrl", "recentArrivals.at"]}],
+      "auth": "required",
+      "roles": [],
+      "owner_check": false,
+      "sensitive_fields": ["authorization", "name", "firstName", "avatarUrl"],
+      "db": [
+        {"collection": "Terminal", "operation": "read"},
+        {"collection": "Terminal", "operation": "write"},
+        {"collection": "Event", "operation": "read"},
+        {"collection": "Event", "operation": "write"},
+        {"collection": "Member", "operation": "read"}
+      ],
+      "notes": "사용자 로그인이 아니라 기기 인증: authenticateTerminal이 Authorization: 'Terminal <24자 id>.<secret>' 헤더를 읽어 Terminal(status active) 조회 후 HMAC secret 비교, 실패 시 401(인증용 헤더). 배정된 이벤트가 없으면 event=null, welcomes=[]이고 recentArrivals는 빠짐(event 있을 때만). Event는 Event.collection으로 직접 읽고(findOne, find) currentTagUrl/clearAssignment가 checkInBooths를 $pull/$push로 씀. Terminal은 lastSeenAt 갱신과 배정 해제로 씀. welcomes/recentArrivals의 name/firstName은 회원 이름, avatarUrl은 프로필 사진 presigned URL."
+    }
+  ]
+}

@@ -43,7 +43,8 @@
       "host": "<string|null>",              // 필수: 선언된 접속 호스트
       "port": "<integer|null>",             // 필수: 1~65535
       "evidence": ["<Source>"]              // 필수: 위와 같은 Source 객체 1개 이상
-      // name 또는 host 중 하나 이상은 확인되어야 함
+      // name 또는 host 중 하나 이상은 확인되어야 함. 둘 다 모르면 system이 있어야 하고(예: mongoose 클라이언트의
+      // mongodb, 주소는 저장소 밖 env에 있음), 이 노드로 가는 간선은 resolution=candidate다.
     },
 
     "<http_endpoint_node_id>": {
