@@ -7,6 +7,8 @@ Expected non-flows: patterns that should NOT appear (false positive guards).
 Run with:  pytest tests/code_worker/test_taint_accuracy.py -v
 """
 import textwrap
+
+import pytest
 from dataclasses import dataclass
 
 from sade_code_worker.github_source_reader import SourceSnapshot
@@ -707,3 +709,120 @@ def test_switch_cases_and_for_each_variables_are_followed():
             @PostMapping("/x") void x(@RequestBody Req req) { for (String e : req.getEmail()) { log.info(e); } }
         }'''}
     assert ("email", ("email",), "log", "C.x") in _flows(_scan(files))
+
+
+# The first five scenarios written as idiomatic Kotlin: the same flows, found through kotlin_bridge.
+KOTLIN_SCENARIOS = [
+    Scenario(
+        name="kotlin_direct_param_to_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/SearchController.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            @RestController
+            class SearchController {
+                private val log = LoggerFactory.getLogger(SearchController::class.java)
+                @GetMapping("/search")
+                fun search(@RequestParam email: String, @RequestParam query: String): String {
+                    log.info("searching for {}", email)
+                    return query
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SearchController.search")},
+        expected_absent={("query", ("email",), "log", "SearchController.search")},
+    ),
+    Scenario(
+        name="kotlin_multihop_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Reg.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.springframework.data.jpa.repository.JpaRepository
+            data class RegRequest(val email: String, val plan: String)
+            @RestController
+            class RegController(private val service: RegService) {
+                @PostMapping("/register")
+                fun register(@RequestBody req: RegRequest): String {
+                    val mail = req.email
+                    service.save(mail)
+                    return "ok"
+                }
+            }
+            class RegService(private val repo: UserRepo) {
+                fun save(email: String) = repo.save(User(email = email))
+            }
+            interface UserRepo : JpaRepository<User, Long>
+            @jakarta.persistence.Entity
+            class User(var email: String? = null)
+        """},
+        expected_flows={("email", ("email",), "database", "RegService.save")},
+        expected_absent={("plan", ("email",), "database", "RegService.save")},
+    ),
+    Scenario(
+        name="kotlin_response_sink",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Profile.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            data class ProfileDto(val phoneNumber: String?, val nickname: String?)
+            @RestController
+            class ProfileController {
+                @PostMapping("/profile")
+                fun update(@RequestBody dto: ProfileDto): ProfileDto = dto
+            }
+        """},
+        expected_flows={("phoneNumber", ("phone",), "response", "ProfileController.update")},
+        expected_absent={("nickname", ("phone",), "response", "ProfileController.update")},
+    ),
+    Scenario(
+        name="kotlin_request_bag_source",
+        files={"pom.xml": POM, "src/main/kotlin/truth/LegacyController.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            import javax.servlet.http.HttpServletRequest
+            @RestController
+            class LegacyController {
+                private val log = LoggerFactory.getLogger(LegacyController::class.java)
+                @PostMapping("/legacy")
+                fun legacy(request: HttpServletRequest): String {
+                    request.getParameter("email")?.let { log.info("email {}", it) }
+                    log.info("action ${request.getParameter("action")}")
+                    return ""
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "LegacyController.legacy")},
+        expected_absent={("action", ("email",), "log", "LegacyController.legacy")},
+    ),
+    Scenario(
+        name="kotlin_non_person_precision",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Item.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            data class ItemRequest(val name: String, val email: String, val sku: String)
+            @RestController
+            class ItemController {
+                private val log = LoggerFactory.getLogger(ItemController::class.java)
+                @PostMapping("/items")
+                fun create(@RequestBody req: ItemRequest): String {
+                    with(req) { log.info("item {} by {}", name, email) }
+                    log.info("sku {}", req.sku)
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "ItemController.create")},
+        expected_absent={
+            ("name", ("name",), "log", "ItemController.create"),
+            ("sku", ("email",), "log", "ItemController.create"),
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", KOTLIN_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_kotlin_scenarios_find_the_same_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
