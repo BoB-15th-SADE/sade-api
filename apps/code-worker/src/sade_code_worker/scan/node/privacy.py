@@ -119,6 +119,9 @@ ONE_WAY_PACKAGE_CALLS = {"hash", "hashSync", "compare", "compareSync", "verify",
 LODASH_PASS = {"pick", "omit", "get", "merge", "cloneDeep", "clone", "assign", "defaults", "pickBy", "omitBy",
                "uniq", "uniqBy", "compact", "flatten", "flattenDeep", "groupBy", "keyBy", "sortBy", "orderBy", "first",
                "last", "head"}
+# Set methods (ES2024) on a personal Set: those giving a Set of its elements, those answering a question
+SET_ALGEBRA = {"difference", "intersection", "union", "symmetricDifference"}
+SET_TESTS = {"isSubsetOf", "isSupersetOf", "isDisjointFrom"}
 COMPARISONS = {"===", "!==", "==", "!=", "<", ">", "<=", ">=", "instanceof", "in"}
 # run the callback later with the extra arguments: setTimeout(fn, ms, a, b) calls fn(a, b)
 CALLBACK_RUNNERS = {"setTimeout", "setInterval", "setImmediate", "queueMicrotask", "process.nextTick"}
@@ -579,8 +582,10 @@ class _Review:
             return frozenset()
         if receiver and not carried:
             # a method of a personal value the scan does not model: what it returns is not known, never dropped quietly
-            if method in VALUE_TESTS:
+            if method in VALUE_TESTS or method in SET_TESTS:
                 return frozenset()                     # email.includes('@'): a boolean / position, not the value
+            if method in SET_ALGEBRA:
+                return receiver                        # ids.difference(owned): a Set of the values it held
             if method == "catch":
                 return receiver                        # promise.catch(handler): the value it settles with passes on
             self.unresolved.add("call_target_unresolved")

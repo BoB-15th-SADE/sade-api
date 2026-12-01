@@ -353,3 +353,11 @@ def test_nested_member_listed_as_personal_is_read_by_name():
         extra={"src/signup.dto.ts": files["src/signup.dto.ts"]})
     # flattening the body lists people.name as personal; reading it by its name must agree
     assert _sinks(taint) == [("people.name", "log")]
+
+
+def test_set_algebra_on_personal_values_keeps_them():
+    taint = _typed("interface Invite { email: string[] }\n"
+                   "app.post('/x', (req: { body: Invite }, res) => {\n"
+                   "  const known = new Set<string>(['a@b.c']);\n  const fresh = new Set(req.body.email).difference(known);\n"
+                   "  console.log([...fresh].join(',')); res.end(); });\n")
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
