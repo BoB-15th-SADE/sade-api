@@ -204,12 +204,12 @@ def test_code_around_every_handler_keeps_the_result_partial():
         "filter_not_traced": """
             package demo;
             import org.springframework.web.filter.OncePerRequestFilter;
-            public class AuditFilter extends OncePerRequestFilter { }
+            public class AuditFilter extends OncePerRequestFilter { protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c) { lib.Audit.send(q.getParameter("email")); } }
             """,
         "interceptor_not_traced": """
             package demo;
             import org.springframework.web.servlet.*;
-            public class AuditInterceptor implements HandlerInterceptor { }
+            public class AuditInterceptor implements HandlerInterceptor { public boolean preHandle(HttpServletRequest q, HttpServletResponse r, Object h) { lib.Audit.send(q.getParameter("email")); return true; } }
             """,
         "aspect_not_traced": """
             package demo;
@@ -225,7 +225,7 @@ def test_code_around_every_handler_keeps_the_result_partial():
             @org.springframework.web.bind.annotation.RestControllerAdvice
             public class Errors {
                 @org.springframework.web.bind.annotation.ExceptionHandler(RuntimeException.class)
-                String failed(RuntimeException e) { return "x"; }
+                String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
             }
             """,
         "request_logger_not_traced": """
@@ -273,7 +273,7 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         import org.springframework.web.bind.annotation.*;
         @RestControllerAdvice(assignableTypes = demo.admin.AdminController.class)
         public class Errors {
-            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
         }
         """})
     assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"]
@@ -290,7 +290,7 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         import org.springframework.web.bind.annotation.*;
         @RestControllerAdvice(basePackages = Packages.WEB)
         public class Errors {
-            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
         }
         """})
     assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"] & got["/signup"]
@@ -325,7 +325,7 @@ def test_pointcut_annotation_bean_and_negation_select_the_controllers():
 _FILTER = """
     package demo;
     ANNOTATION
-    public class AuditFilter extends org.springframework.web.filter.OncePerRequestFilter { }
+    public class AuditFilter extends org.springframework.web.filter.OncePerRequestFilter { protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c) { lib.Audit.send(q.getParameter("email")); } }
     """
 
 
@@ -356,7 +356,7 @@ def test_servlet_filter_url_patterns_select_the_apis():
 def _interceptor(chain):
     return {"src/main/java/demo/AuditInterceptor.java": """
         package demo;
-        public class AuditInterceptor implements org.springframework.web.servlet.HandlerInterceptor { }
+        public class AuditInterceptor implements org.springframework.web.servlet.HandlerInterceptor { public boolean preHandle(HttpServletRequest q, HttpServletResponse r, Object h) { lib.Audit.send(q.getParameter("email")); return true; } }
         """, "src/main/java/demo/WebConfig.java": f"""
         package demo;
         import org.springframework.web.servlet.config.annotation.*;

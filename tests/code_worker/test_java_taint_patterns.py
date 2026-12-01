@@ -204,3 +204,100 @@ def test_a_model_and_view_is_not_the_json_body():
 def test_a_json_body_is_still_the_response():
     flows, _ = _app('@PostMapping("/x") String x(@RequestParam String email) { return email; }')
     assert ("email", ("email",), "response", "C.x") in flows
+
+
+# ----- filters and exception handlers -----
+_SERVLET = "import jakarta.servlet.*;\nimport jakarta.servlet.http.*;\n"
+
+
+def test_a_filter_that_reads_a_personal_header_gives_a_finding_on_the_api():
+    flows, taint = _app('@PostMapping("/x") String x(@RequestParam String email) { return "ok"; }',
+                        """class Audit extends org.springframework.web.filter.OncePerRequestFilter {
+                            private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Audit.class);
+                            protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c)
+                                    throws ServletException, java.io.IOException {
+                                log.info("user {}", q.getHeader("email")); c.doFilter(q, r); } }""",
+                        imports=_SERVLET)
+    assert ("email", ("email",), "log", "Audit.doFilterInternal") in flows
+    assert "filter_not_traced" not in _reasons(taint)
+
+
+def test_a_filter_that_hands_the_request_to_unread_code_keeps_filter_not_traced():
+    _, taint = _app('@PostMapping("/x") String x(@RequestParam String email) { return "ok"; }',
+                    """class Audit extends org.springframework.web.filter.OncePerRequestFilter {
+                        protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c)
+                                throws ServletException, java.io.IOException { lib.Audit.record(q); c.doFilter(q, r); } }""",
+                    imports=_SERVLET)
+    assert "filter_not_traced" in _reasons(taint)
+
+
+def test_a_custom_form_login_filter_reads_the_credentials():
+    flows, _ = _app('@PostMapping("/x") String x(@RequestParam String email) { return "ok"; }',
+                    """class Login extends org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter {
+                        private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Login.class);
+                        public org.springframework.security.core.Authentication attemptAuthentication(
+                                HttpServletRequest q, HttpServletResponse r) {
+                            log.debug("login {} {}", obtainUsername(q), obtainPassword(q)); return null; } }""",
+                    imports=_SERVLET)
+    assert ("password", ("password",), "log", "Login.attemptAuthentication") in flows
+
+
+_ADVICE = """@RestControllerAdvice class Errors {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Errors.class);
+    @ExceptionHandler(Missing.class) String missing(Missing e) { log.warn(e.getMessage()); return "missing"; }
+    @ExceptionHandler(MethodArgumentNotValidException.class) String invalid(MethodArgumentNotValidException e) {
+        return e.getBindingResult().getFieldErrors().stream().map(f -> f.getField() + " " + f.getDefaultMessage())
+            .toList().toString(); } }
+class Missing extends RuntimeException { Missing(String m) { super(m); } }"""
+_ADVICE_IMPORTS = "import org.springframework.web.bind.MethodArgumentNotValidException;\n"
+
+
+def test_an_exception_built_with_a_personal_value_reaches_the_handler_log():
+    flows, taint = _app('@PostMapping("/x") String x(@RequestParam String email) { throw new Missing("no " + email); }',
+                        _ADVICE, imports=_ADVICE_IMPORTS)
+    assert ("email", ("email",), "log", "Errors.missing") in flows
+    assert taint["status"] == "complete"
+
+
+def test_field_names_and_default_messages_of_validation_errors_are_not_values():
+    flows, taint = _app('@PostMapping("/x") String x(@jakarta.validation.Valid @RequestBody Req r) { return "ok"; }',
+                        _ADVICE, "class Req { String email; }", imports=_ADVICE_IMPORTS)
+    assert not flows and taint["status"] == "complete"
+
+
+def test_a_handler_that_hands_the_exception_to_unread_code_keeps_the_reason():
+    _, taint = _app('@PostMapping("/x") String x(@RequestParam String email) { throw new Missing(email); }',
+                    _ADVICE.replace("log.warn(e.getMessage());", "lib.Report.send(e, lib.Report.now());"),
+                    imports=_ADVICE_IMPORTS)
+    assert "exception_handler_not_traced" in _reasons(taint)
+
+
+def test_a_specific_handler_shadows_the_generic_one():
+    advice = _ADVICE.replace("log.warn(e.getMessage()); return \"missing\";", "return \"missing\";") + """
+    @RestControllerAdvice class Fallback {
+        private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(Fallback.class);
+        @ExceptionHandler(Exception.class) String any(Exception e) { log.error(e.getMessage()); return "error"; } }"""
+    flows, taint = _app('@PostMapping("/x") String x(@RequestParam String email) { throw new Missing(email); }',
+                        advice, imports=_ADVICE_IMPORTS)
+    assert not flows and taint["status"] == "complete"
+    flows, _ = _app('@PostMapping("/x") String x(@RequestParam String email) { throw new IllegalStateException(email); }',
+                    advice, imports=_ADVICE_IMPORTS)
+    assert ("email", ("email",), "log", "Fallback.any") in flows
+
+
+def test_a_branch_guarded_by_a_parameter_given_null_is_skipped():
+    flows, _ = _app('@PostMapping("/x") void x(@RequestParam String email) { note(null, email); note("k", "fixed"); }'
+                    'void note(String key, String value) { if (key != null) log.info(value); }')
+    assert not flows
+    flows, _ = _app('@PostMapping("/x") void x(@RequestParam String email) { note("k", email); }'
+                    'void note(String key, String value) { if (key != null) log.info(value); }')
+    assert ("email", ("email",), "log", "C.note") in flows
+
+
+def test_a_binding_error_shows_a_field_only_a_non_empty_value_can_fail():
+    advice = _ADVICE.replace('return e.getBindingResult()', 'log.warn(e.getMessage()); return e.getBindingResult()')
+    flows, _ = _app('@PostMapping("/x") String x(@jakarta.validation.Valid @RequestBody Req r) { return "ok"; }',
+                    advice, "class Req { @jakarta.validation.constraints.Email String email; "
+                            "@jakarta.validation.constraints.NotBlank String phone; }", imports=_ADVICE_IMPORTS)
+    assert ("email", ("email",), "log", "Errors.invalid") in flows
+    assert not any(flow[0] == "phone" for flow in flows)
