@@ -4,6 +4,7 @@ import io
 import stat
 import zipfile
 
+from sade_code_worker.analysis.sensitive.validation import covered
 from sade_code_worker.upload_source_reader import UploadSourceReader
 
 
@@ -29,6 +30,8 @@ def test_an_uploaded_zip_is_read_like_a_repository_without_its_top_folder(tmp_pa
     assert snapshot.fetch == {"method": "upload", "identified": 1, "read": 1, "unread": 0, "unread_examples": []}
     # the same blob SHA Git gives the file
     assert snapshot.blob_shas["src/main/java/A.java"] == hashlib.sha1(b"blob 11\0class A {}\n").hexdigest()
+    # The sensitive analysis refuses a null commit unless an issue says why it is unknown.
+    assert covered({"issues": snapshot.issues}, "/repo/commit")
 
 
 def test_a_zip_whose_code_starts_at_src_keeps_src(tmp_path):
