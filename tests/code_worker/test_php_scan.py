@@ -1,0 +1,151 @@
+"""PHP code scan as a whole: which files are read, which repository goes to the PHP analyzer, and that Spring and
+Node.js results do not change (small hand-written projects, no customer code)."""
+
+import dataclasses
+import io
+import tarfile
+import zipfile
+
+import httpx
+import pytest
+
+from sade_code_worker import php_sources
+from sade_code_worker.analysis.sensitive import validation
+from sade_code_worker.github_source_reader import GitHubSourceReader, SourceSnapshot
+from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.upload_source_reader import UploadSourceReader
+
+SLIM = {
+    "composer.json": '{"require": {"slim/slim": "^4.12"}}',
+    "public/index.php": "<?php\nuse Slim\\Factory\\AppFactory;\n$app = AppFactory::create();\n"
+                        "$app->get('/ping', fn ($request, $response) => $response);\n",
+}
+SPRING = {"src/main/java/demo/HelloController.java": """package demo;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class HelloController { @GetMapping("/hello") public String hello() { return "hi"; } }
+"""}
+KOTLIN = {"src/main/kotlin/demo/Hello.kt": """package demo
+import org.springframework.web.bind.annotation.*
+@RestController
+class Hello { @GetMapping("/kt") fun hello() = "hi" }
+"""}
+NODE = {"package.json": '{"name": "api", "dependencies": {"express": "^4"}}',
+        "index.js": "const app = require('express')();\napp.get('/ping', (req, res) => res.json({}));\napp.listen(3000);\n"}
+
+
+def snapshot(files: dict[str, str], php: frozenset[str] = frozenset()) -> SourceSnapshot:
+    return SourceSnapshot("acme/app", "https://github.com/acme/app", "a" * 40, None, dict(files), php_paths=php)
+
+
+def php_paths(files: dict[str, str]) -> frozenset[str]:
+    return frozenset(path for path in files if path.endswith(".php") or path.endswith("composer.json"))
+
+
+def test_php_file_selection():
+    paths = ["composer.json", "vendor/x/composer.json", "vendor/x/a.php", "app/A.php", "tests/T.php",
+             "resources/views/w.blade.php", "routes/api.php", "database/migrations/m.php", "storage/c.php",
+             "svc/composer.json", "svc/src/C.php", "package.json", "src/Kernel.php"]
+    read = []
+    php_sources.plan(paths, None, lambda path: read.append(path) or "x")
+    assert read == ["composer.json", "svc/composer.json", "app/A.php", "routes/api.php", "src/Kernel.php",
+                    "svc/src/C.php"]
+    read = []
+    php_sources.plan(paths, "svc", lambda path: read.append(path) or "x")
+    assert read == ["svc/composer.json", "svc/src/C.php"]
+    read = []
+    php_sources.plan(["app/A.php", "index.php"], None, lambda path: read.append(path) or "x")
+    assert read == []                                   # no composer.json: not read
+
+
+def test_archive_reader_keeps_php_files_apart():
+    contents = {**{path: text.encode() for path, text in SLIM.items()}, "vendor/slim/slim/App.php": b"<?php\n",
+                ".env": b"APP_ENV=prod\n"}
+    archive_bytes = io.BytesIO()
+    with tarfile.open(fileobj=archive_bytes, mode="w:gz") as archive:
+        for path, data in contents.items():
+            member = tarfile.TarInfo("acme-app-commit/" + path)
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+
+    def respond(request):
+        if request.url.host == "api.github.com":
+            return httpx.Response(302, headers={"Location": "https://codeload.github.com/acme/app/archive.tar.gz"})
+        return httpx.Response(200, content=archive_bytes.getvalue())
+
+    reader = GitHubSourceReader("https://api.github.com", "", client=httpx.Client(transport=httpx.MockTransport(respond)))
+    read = reader.read("acme/app", "a" * 40)
+    assert read.php_paths == frozenset(SLIM) and not read.node_paths
+    assert set(read.files) == {*SLIM, ".env"}
+    apis = scan_snapshot(read, "scan-1")["code_inventory.json"]["apis"]
+    assert [(api["method"], api["path"], api["code"]["framework"]) for api in apis] == [("GET", "/ping", "slim")]
+
+
+def test_upload_reader_keeps_php_files_apart(tmp_path):
+    path = tmp_path / "code.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, text in SLIM.items():
+            archive.writestr("shop/" + name, text)
+    read = UploadSourceReader(path).read("upload/shop")
+    assert read.php_paths == frozenset(SLIM)
+    assert [api["path"] for api in scan_snapshot(read, "scan-1")["code_inventory.json"]["apis"]] == ["/ping"]
+
+
+@pytest.mark.parametrize("files", [SPRING, KOTLIN, NODE], ids=["spring", "kotlin", "node"])
+def test_php_files_leave_spring_kotlin_and_node_scans_unchanged(files):
+    plain = scan_snapshot(snapshot(files), "scan-1")
+    mixed = scan_snapshot(snapshot({**files, **SLIM}, php_paths(SLIM)), "scan-1")
+    assert mixed == plain
+    assert plain["code_inventory.json"]["apis"]
+
+
+def test_unsupported_and_missing_frameworks_are_reported():
+    for require, expected in (('{"laravel/lumen-framework": "^10"}', "Lumen"), ('{"yiisoft/yii2": "~2"}', "Yii"),
+                              ('{"api-platform/core": "^3"}', "API Platform"),
+                              ('{"monolog/monolog": "^3"}', "requires Laravel, Symfony or Slim")):
+        files = {"composer.json": '{"require": %s}' % require, "src/A.php": "<?php\nclass A {}\n"}
+        artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+        validate_artifacts(artifacts)
+        details = [i["detail"] for i in artifacts["code_inventory.json"]["scan"]["issues"]
+                   if i["code"] == "FRAMEWORK_UNSUPPORTED"]
+        assert any(expected in d for d in details), details
+        assert artifacts["code_inventory.json"]["apis"] == []
+
+
+def test_service_names():
+    def name(files):
+        files = {**SLIM, **files}
+        return scan_snapshot(snapshot(files, php_paths(files)), "s")["code_inventory.json"]["apis"][0]["service"]["name"]
+    assert name({"composer.json": '{"name": "acme/orders", "require": {"slim/slim": "^4"}}'}) == "orders"
+    assert name({"composer.json": '{"name": "slim/slim-skeleton", "require": {"slim/slim": "^4"}}'}) == "service"
+    assert name({"compose.yaml": "services:\n  orders-api:\n    build: .\n"}) == "orders-api"
+
+
+def test_parse_errors_and_contract_values():
+    files = {**SLIM, "src/Broken.php": "<?php\nclass {\n"}
+    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    validate_artifacts(artifacts)
+    validation.validate("inventory", artifacts["code_inventory.json"])
+    inventory = artifacts["code_inventory.json"]
+    assert any(i["code"] == "PHP_PARSE" and "src/Broken.php" in i["detail"] for i in inventory["scan"]["issues"])
+    api = inventory["apis"][0]
+    assert (api["code"]["language"], api["code"]["framework"]) == ("php", "slim")
+    assert api["fields"]["responses"] is None
+    assert any(i["code"] == "RESPONSES_UNRESOLVED" and i["at"] == "/apis/0/fields/responses"
+               for i in inventory["scan"]["issues"])
+    assert "OpenAPI/service.json" in artifacts
+
+
+def test_duplicate_routes_are_reported():
+    files = {**SLIM, "public/index.php": SLIM["public/index.php"] + "$app->get('/ping', fn ($q, $r) => $r);\n"}
+    issues = scan_snapshot(snapshot(files, php_paths(files)), "s")["code_inventory.json"]["scan"]["issues"]
+    assert any(i["code"] == "API_DUPLICATE" and i["at"] == "/apis/1" for i in issues)
+
+
+def test_scan_root_limits_projects():
+    files = {**{"api/" + k: v for k, v in SLIM.items()},
+             "other/composer.json": '{"require": {"laravel/framework": "^11"}}'}
+    read = dataclasses.replace(snapshot(files, php_paths(files)), scan_root="api")
+    apis = scan_snapshot(read, "s")["code_inventory.json"]["apis"]
+    assert [(a["path"], a["code"]["file"]) for a in apis] == [("/ping", "api/public/index.php")]

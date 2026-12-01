@@ -14,6 +14,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from sade_code_worker import php_sources
 from sade_code_worker.github_source_reader import (EXTERNAL_CONFIG_PREFIX, GitHubSourceReader, SourceSnapshot,
                                                    _fetch_report, _read_order, _skipped_issue)
 
@@ -126,7 +127,10 @@ class UploadSourceReader:
             issues.extend(_skipped_issue(skipped))
             node_paths, node_issues = self._rules._node_phase(sorted(members), scan_root, files, fetch) if not only \
                 else (frozenset(), [])
+            php_paths, php_issues = self._rules._node_phase(sorted(members), scan_root, files, fetch,
+                                                            php_sources.plan) if not only else (frozenset(), [])
         if on_progress:
             on_progress(1.0)
         return SourceSnapshot(repo, f"upload://{repo}", None, scan_root, files, issues, blob_shas, node_paths, node_issues,
+                              php_paths=php_paths, php_issues=php_issues,
                               fetch=_fetch_report("upload", wanted, files))

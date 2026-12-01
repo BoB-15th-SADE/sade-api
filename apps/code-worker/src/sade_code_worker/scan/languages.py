@@ -86,6 +86,33 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     return artifacts
 
 
+def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
+                  on_progress: Callable[[float], None] | None = None, *,
+                  history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
+                  build: dict | None = None, profiles: dict[str, list[str]] | None = None,
+                  routing_declaration: str | None = None) -> dict[str, dict]:
+    """A scan of PHP projects (no Node.js backend, no Java / Kotlin sources). Privacy flows are not traced for PHP,
+    so sensitive_rules is not used here."""
+    from sade_code_worker.scan.php import analyze_php
+    snapshot = dataclasses.replace(
+        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.node_paths},
+        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},
+        node_paths=frozenset(), node_issues=[])
+    compose = analyze_compose(snapshot.files)
+    analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles)
+    if on_progress:
+        on_progress(0.8)
+    analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
+                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration)
+    enrich_api_provenance(snapshot, analysis, history_reader)
+    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.php_issues])
+    artifacts = build_artifacts(full, scan_id, analysis, build_evidence=[])
+    artifacts["code_evidence.json"] = build_code_artifact(full, scan_id, analysis, build)
+    if on_progress:
+        on_progress(1.0)
+    return artifacts
+
+
 def _rewrite_refs(value, renames: dict[str, str]):
     if isinstance(value, dict):
         result = {}
