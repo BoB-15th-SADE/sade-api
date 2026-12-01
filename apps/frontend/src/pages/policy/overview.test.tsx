@@ -60,6 +60,19 @@ it('shows stored asset counts and priority with no compliance claim or global fi
   noLegacyRequests(requests());
 });
 
+it('shows estimated outside access apart from the confirmed count, and only when it is more', async () => {
+  answer({ ...snapshot(), access_scope_counts: { public: 0, partner: 0, internal: 0, unknown: 12 }, exposure_counts: { public: 4, partner: 1, internal: 0, unknown: 7 } });
+  renderApp('/overview'); await ready();
+  expect(screen.getByRole('link', { name: 'External Access APIs: 0' })).toBeVisible();
+  expect(screen.getByRole('link', { name: '5 estimated, not confirmed' })).toHaveAttribute('href', expect.stringContaining('exposure=public,partner'));
+});
+
+it('hides the estimate when confirmed access already covers it', async () => {
+  answer({ ...snapshot(), exposure_counts: { public: 1, partner: 1, internal: 9, unknown: 1 } });
+  renderApp('/overview'); await ready();
+  expect(screen.queryByRole('link', { name: /estimated, not confirmed/ })).toBeNull();
+});
+
 it('treats all APIs from older summaries as unknown', async () => {
   const { access_scope_counts: _missing, ...legacy } = snapshot();
   server.use(http.get('/api/v1/overview/assets', () => HttpResponse.json(legacy)));

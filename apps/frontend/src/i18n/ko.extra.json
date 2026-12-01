@@ -1299,6 +1299,8 @@
   "the explore view": "연결 그래프",
   "flows": "Flow",
   "Nothing in These Layers": "선택한 레이어에 표시할 항목이 없습니다",
+  "{n} estimated, not confirmed": "추정 {n}개, 확정 전",
+  "Log client IPs, gateway routes or spec servers suggest outside access. Confirming it needs an access log with its environment.": "로그의 클라이언트 IP, 게이트웨이 라우트, 명세의 서버 주소로 본 추정입니다. 확정하려면 환경 이름이 있는 접근 로그가 필요합니다.",
   "No Flow in This Run": "이번 결과에 Flow가 없습니다",
   "Turn on more layers to see nodes and connections.": "레이어를 더 켜면 노드와 연결이 표시됩니다.",
   "This run has no nodes or connections yet.": "이번 결과에는 아직 노드와 연결이 없습니다.",
