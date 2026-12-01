@@ -436,6 +436,7 @@ function walk(focus: string, edges: FlowEdge[], depth: number, down: boolean) {
 const TRACE_PAGE = 3;
 
 export const handlers = [
+  http.get(`${BASE}/sources/code/auth`, () => HttpResponse.json({ required: false, authenticated: true })),
   ...aiHandlers,
   http.get(`${BASE}/assessment-evidence/availability`, () => HttpResponse.json({ enabled: false })),
   // Log Sources (/api/logs and /api/v1/inputs/log) come before the /api/v1 catch-all below.

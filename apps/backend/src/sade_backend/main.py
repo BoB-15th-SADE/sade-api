@@ -4,9 +4,9 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 
-from sade_backend import db, problems
+from sade_backend import code_scan_auth, db, problems
 from sade_backend.api import ai, assessment_evidence, logs, policy, red_agent, results, settings, sensitive
 from sade_backend.services import log_daily
 from sade_common import settings as common_settings
@@ -88,13 +88,15 @@ def health_v1() -> dict:
     return health()
 
 
-@app.get("/api/v1/jobs/{job_id}")
-def get_job(job_id: UUID):
+@app.get("/api/v1/jobs/{job_id}", responses=problems.responses(401, 503), openapi_extra={"security": [{}]})
+def get_job(job_id: UUID, request: Request, response: Response, credentials: code_scan_auth.Credentials):
     with common_db.connect() as conn:
         row = conn.execute("""SELECT id,kind,status,stage,progress,error,created_at,
             started_at,finished_at,result_ref FROM ops.jobs WHERE id=%s""", (job_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Job not found")
+    if row[1] == "code_scan":
+        code_scan_auth.require_access(request, response, credentials)
     keys = ("job_id", "kind", "status", "stage", "progress", "error", "created_at",
             "started_at", "finished_at", "result_ref")
     return dict(zip(keys, row))

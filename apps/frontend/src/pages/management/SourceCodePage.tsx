@@ -1,10 +1,10 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useJob } from '../../api/hooks';
-import { ApiError, request } from '../../api/client';
-import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow } from '../../api/management';
+import { apiGet, ApiError, request } from '../../api/client';
+import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow, type CodeScanAuth } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { PageHead } from '../../layout/Shell';
@@ -283,7 +283,49 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
   </Editor>;
 }
 
+const CODE_SCAN_AUTH = '/sources/code/auth';
+
 export function SourceCodePage() {
+  const t = useT(), client = useQueryClient();
+  const [pending, setPending] = useState(false), [error, setError] = useState<unknown>(null);
+  const [token, setToken] = useState('');
+  const auth = useQuery({ queryKey: [CODE_SCAN_AUTH], queryFn: ({ signal }) => apiGet<CodeScanAuth>(CODE_SCAN_AUTH, undefined, signal),
+    refetchInterval: 30_000 });
+
+  async function changeSession(method: 'POST' | 'DELETE') {
+    const bearerToken = token.trim();
+    setToken('');
+    setPending(true);
+    setError(null);
+    try {
+      await request(method, CODE_SCAN_AUTH, method === 'POST' ? { bearerToken } : {});
+      await client.cancelQueries({ queryKey: [CODE_SCAN_AUTH] });
+      const status = method === 'POST' ? await apiGet<CodeScanAuth>(CODE_SCAN_AUTH) : { required: true, authenticated: false };
+      client.setQueryData([CODE_SCAN_AUTH], status);
+      client.removeQueries({ queryKey: ['management'] });
+      if (method === 'POST' && !status.authenticated) throw new Error(t('Open SADE over HTTPS so your browser can start a secure session.'));
+    } catch (err) { setError(err); }
+    finally { setPending(false); }
+  }
+
+  if (auth.data?.authenticated && !auth.error) {
+    return <SourceCodeContent actions={auth.data.required && <Button variant="outline" disabled={pending}
+      onClick={() => void changeSession('DELETE')}>{t('Sign out of CodeScan')}</Button>}
+      sessionError={error} />;
+  }
+
+  return <><PageHead title={t('Source Code')} /><Section>
+    {auth.isLoading ? <Loading rows={2} /> : auth.error ? <ErrorState error={auth.error} what="CodeScan authentication" onRetry={() => void auth.refetch()} /> :
+      <form className="grid max-w-lg gap-4 p-5" onSubmit={event => { event.preventDefault(); void changeSession('POST'); }}>
+        <Field label="CodeScan API token"><Input type="password" autoComplete="off" required maxLength={128}
+          value={token} onChange={event => setToken(event.target.value)} /></Field>
+        <div><Button type="submit" disabled={pending || !token.trim()}>{t('Unlock CodeScan')}</Button></div>
+        {error != null && <ErrorState error={error} what="CodeScan authentication" flush />}
+      </form>}
+  </Section></>;
+}
+
+function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; sessionError: unknown }) {
   const t = useT(), sources = useManagement<Connections>('/sources/code'), scans = useManagement<Scans>('/sources/code/scans',undefined,true,true);
   const inputs = useManagement<Inventories>('/sources/code/inventories',undefined,true,true), [scan,setScan] = useState<ScanRef | null>(null);
   const removeInventories = useManagementWrite<{ deleted: number }>('DELETE', '/sources/code/inventories/batch');
@@ -304,7 +346,8 @@ export function SourceCodePage() {
   const [params, setParams] = useSearchParams();
   const view = ['inventories', 'routes'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'repositories';
   const setView = (value: string) => setParams(value === 'repositories' ? {} : { tab: value }, { replace: true });
-  return <MotionConfig reducedMotion="user"><PageHead title={t('Source Code')} />
+  return <MotionConfig reducedMotion="user"><PageHead title={t('Source Code')} actions={actions} />
+    {sessionError != null && <ErrorState error={sessionError} what="CodeScan authentication" />}
     <Section><Tabs value={view} onValueChange={setView} className="gap-0">
       <PageTabsList aria-label={t('Source code views')} className="overflow-x-auto overflow-y-hidden">
         <PageTabsTrigger value="repositories">{t('Repositories')}</PageTabsTrigger>

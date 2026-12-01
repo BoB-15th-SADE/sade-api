@@ -181,7 +181,7 @@ describe('Management dashboard', () => {
       }),
     );
     renderApp('/code');
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     expect(await screen.findByText('first')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all shown inventories' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select code inventory acme/second scan-second' }));
@@ -248,6 +248,41 @@ describe('Management dashboard', () => {
     await choose('Branch acme/app', 'dev');
     fireEvent.click(screen.getByRole('button', { name: 'Scan selected' }));
     await waitFor(() => expect(writes[1]).toEqual({ repo: 'acme/app', branch: 'dev' }));
+  });
+
+  it('unlocks CodeScan with a bearer token and locks it again at sign out', async () => {
+    let authenticated = false, reads = 0;
+    server.use(
+      http.get('/api/v1/sources/code/auth', () => HttpResponse.json({ required: true, authenticated })),
+      http.post('/api/v1/sources/code/auth', async ({ request }) => {
+        expect(request.headers.get('authorization')).toBe('Bearer test-code-scan-token');
+        expect(await request.text()).toBe('');
+        authenticated = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.delete('/api/v1/sources/code/auth', () => {
+        authenticated = false;
+        return new HttpResponse(null, { status: 204 });
+      }),
+      http.get('/api/v1/sources/code', ({ request }) => {
+        expect(authenticated).toBe(true);
+        expect(request.headers.has('authorization')).toBe(false);
+        reads++;
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+    );
+    renderApp('/code');
+    const field = await screen.findByLabelText('CodeScan API token');
+    expect(reads).toBe(0);
+    fireEvent.change(field, { target: { value: 'test-code-scan-token' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock CodeScan' }));
+    expect(await screen.findByRole('heading', { name: 'Add GitHub connection' })).toBeInTheDocument();
+    expect(reads).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out of CodeScan' }));
+    expect(await screen.findByLabelText('CodeScan API token')).toHaveValue('');
+    expect(screen.queryByRole('heading', { name: 'Add GitHub connection' })).not.toBeInTheDocument();
   });
 
   it('generates a downloadable CI workflow for the selected repository branch', async () => {

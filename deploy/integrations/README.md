@@ -2,6 +2,14 @@
 
 Keep your existing build and deployment jobs. Have them produce `sade-build-evidence.json` records and upload those files as GitHub Actions artifacts. The version 3 format works with any build artifact whose SHA-256 you can measure, such as a binary, an archive, or an OCI image manifest. Each report describes one service. SADE accepts the existing Spring Boot reports alongside this format.
 
+## Authenticate to CodeScan
+
+For a shared deployment, generate a random token with `python3 -c 'import secrets; print(secrets.token_urlsafe(32))'`. Set it as `SADE_CODE_SCAN_API_TOKEN` in the SADE server's `.env` or backend environment and recreate the backend (`docker compose up -d --force-recreate backend`). An empty value keeps local development mode. A malformed nonempty value fails closed.
+
+In the repository that calls SADE, save the same value under **Settings → Secrets and variables → Actions → Secrets → New repository secret** as `SADE_CODE_SCAN_API_TOKEN`. Pass `${{ secrets.SADE_CODE_SCAN_API_TOKEN }}` to the scan step and send `Authorization: Bearer <token>` on each HTTPS request to create a scan, poll `/api/v1/jobs/{job_id}`, read scan details and inventories, or download its artifacts. Use the CA certificate trusted by the runner for a private HTTPS installation. This server token is separate from the GitHub connection token used by SADE to read repository content and Actions artifacts.
+
+On the dashboard, open **Source Code** over HTTPS and enter the token to start a one-hour session. Replacing the server token revokes sessions issued with the previous token. This setting protects CodeScan routes, CodeScan job status and generated OpenAPI downloads. Deployments that expose other dashboard APIs need their own access controls.
+
 ## CI
 
 After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.

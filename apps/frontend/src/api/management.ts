@@ -18,6 +18,7 @@ export type Inventories = Models['CodeInventoriesView'];
 export type Connections = Models['ConnectionsView'];
 export type Repositories = Models['RepositoriesView'];
 export type CiWorkflow = Models['CiWorkflowView'];
+export type CodeScanAuth = Models['CodeScanAuthView'];
 export type Scans = Models['ScansView'];
 export type Specifications = Models['SpecificationsView'];
 
