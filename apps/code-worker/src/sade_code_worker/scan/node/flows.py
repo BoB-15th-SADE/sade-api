@@ -563,6 +563,7 @@ class FlowTracer:
         seen: set = set()
         functions = set()
         emitted = set()
+        entry_nodes = {item[0].node for item in queue}    # handler, wrapper and hooks: the framework calls them
         clients = ClientInitializations(self)
         while queue:
             fv, via, ctx, signature, inherited_condition = queue.pop(0)
@@ -659,6 +660,8 @@ class FlowTracer:
                     self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                                "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
                                                          f"({text(fn, fv.file.src)[:80]})"})
+                elif fv.node in entry_nodes and _framework_param(value, fv):
+                    call_probe.note("node", "library", *where, said)   # res.json() / next(): the framework's objects
                 else:
                     call_probe.note("node", "type_unknown", *where, said)   # a built-in or a value the evaluator does not know
 
@@ -901,3 +904,15 @@ def http_target(url: str | None):
     if url.startswith("/"):
         return None, None, None, url.split("?", 1)[0]
     return None, None, None, None
+
+
+def _framework_param(value, fv: FuncV) -> bool:
+    """A member or call of the response / next parameter (2nd and later) of a function the framework calls with its own
+    objects (route handler, middleware, hook): res.json(), reply.send(), next(). Only for counting call outcomes."""
+    while isinstance(value, (MemberV, CallV)):
+        value = value.base if isinstance(value, MemberV) else value.callee
+    if not isinstance(value, Unknown) or not str(value.reason).startswith("param "):
+        return False
+    names = [text(pattern, fv.file.src) if pattern is not None and pattern.type == "identifier" else None
+             for _, pattern, *_ in param_patterns(fv.node)]
+    return str(value.reason)[6:] in names[1:]

@@ -184,3 +184,25 @@ def test_a_profile_or_conditional_implementation_keeps_its_condition_on_the_path
     assert any(part.get("profile") == "jdbc" for part in via["jdbc_items"])
     assert any("ConditionalOnProperty" in part.get("handler", "") for part in via["memory_items"])
     assert not any(part.get("profile") for part in via["memory_items"])
+
+
+def test_node_framework_parameters_count_as_library_calls(tmp_path: Path):
+    root = tmp_path / "api"
+    (root / "src").mkdir(parents=True)
+    (root / "package.json").write_text('{"name": "api", "dependencies": {"express": "4"}}', encoding="utf-8")
+    (root / "src/app.js").write_text(textwrap.dedent("""
+        const express = require('express');
+        const app = express();
+        function helper(thing) { return thing.go(); }
+        app.get('/x', (req, res, next) => {
+            helper(req.query);
+            req.custom.run();
+            res.status(200).json({ ok: true });
+            next();
+        });
+        app.listen(3000);
+        """), encoding="utf-8")
+    report = measure(root)
+    unresolved = {site.split(" ", 2)[2] for site in report["unresolved_sites"]}
+    # res and next come from the framework; req's own members and a helper's parameter stay unknown
+    assert unresolved == {"req.custom.run", "thing.go"}

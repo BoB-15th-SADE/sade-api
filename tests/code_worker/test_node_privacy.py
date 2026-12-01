@@ -415,3 +415,29 @@ def test_nest_privacy_follows_every_provider_behind_an_abstract_class():
     taint = _taint(files)[0][("POST", "/users")]
     assert taint["status"] == "complete"
     assert _sinks(taint) == [("email", "log")]
+
+
+def _model_app(key):
+    loader = ("const fs = require('fs');\nconst path = require('path');\nconst Sequelize = require('sequelize');\n"
+              "const sequelize = new Sequelize('postgres://db:5432/app');\nconst db = {};\n"
+              "fs.readdirSync(__dirname).filter((file) => file !== 'index.js' && file.slice(-3) === '.js')\n"
+              "  .forEach((file) => {\n    const model = require(path.join(__dirname, file))(sequelize, Sequelize.DataTypes);\n"
+              f"    db[{key}] = model;\n  }});\nmodule.exports = db;\n")
+    return {"package.json": json.dumps({"name": "m", "dependencies": {"express": "4", "sequelize": "6"}}),
+            "src/models/index.js": loader,
+            "src/models/User.js": ("const { Model } = require('sequelize');\nmodule.exports = (sequelize, DataTypes) => {\n"
+                                   "  class User extends Model {}\n  User.init({ email: DataTypes.STRING }, { sequelize });\n"
+                                   "  return User;\n};\n"),
+            "src/app.js": ("const express = require('express');\nconst { User } = require('./models');\nconst app = express();\n"
+                           "app.post('/users', async (req, res) => {\n"
+                           "  const user = await User.findOne({ where: { email: req.body.email } });\n  res.json({ id: user.id });\n});\n"
+                           "app.listen(3000);\n")}
+
+
+def test_models_an_auto_loader_files_under_their_class_names_are_followed():
+    taints, _ = _taint(_model_app("model.name"))
+    assert _sinks(taints[("POST", "/users")]) == [("email", "database")]
+    # a key the scan cannot compute: the model is not known, the call stays unresolved
+    taints, _ = _taint(_model_app("model.name + Math.random()"))
+    assert taints[("POST", "/users")]["status"] == "partial"
+    assert "call_target_unresolved" in taints[("POST", "/users")]["unresolved"]
