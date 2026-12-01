@@ -2888,7 +2888,16 @@
   "{n} files could not be read": "읽지 못한 파일 {n}개",
   "Source read": "읽은 소스",
   "Files that could not be read": "읽지 못한 파일",
-  "Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.": "읽기 상한을 넘었거나 Git LFS에 있거나 UTF-8이 아닌 파일입니다. 이 파일의 API는 결과에서 빠졌습니다."
+  "Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.": "읽기 상한을 넘었거나 Git LFS에 있거나 UTF-8이 아닌 파일입니다. 이 파일의 API는 결과에서 빠졌습니다.",
+  "Configuration repository (optional)": "설정 저장소(선택)",
+  "Configuration repository": "설정 저장소",
+  "Pick the repository that holds the app's configuration files (application.yml and so on). It is read together with the checked repositories. Leave it empty to use only each app's own settings.": "앱 설정 파일(application.yml 등)이 들어 있는 저장소를 고르세요. 위에서 체크한 저장소와 함께 읽어요. 비워 두면 각 앱 안의 설정만 써요.",
+  "Add configuration repository": "설정 저장소 추가",
+  "Close configuration repository": "설정 저장소 닫기",
+  "{n} selected": "{n}개 선택됨",
+  "Configuration source": "설정",
+  "{source}, profile {profiles}": "{source}, 프로필 {profiles}",
+  "The configuration repository could not be read, so only the app settings were analyzed.": "설정 저장소를 읽지 못해 앱 설정만으로 분석함"
  },
  "patterns": [
   [
