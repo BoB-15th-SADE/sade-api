@@ -80,7 +80,25 @@ def _callsite_index(snapshot, methods, module, *, scoped=False):
                                  {"source_sha256": sha256(data).hexdigest(), "source_blob_hash": computed})
         provenance = files[owner.file]
         body = method.node.child_by_field_name("body")
+        if owner.language == "kotlin":
+            from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
+            body = kotlin_child(method.node, "function_body")
         if provenance is None or body is None:
+            continue
+        if owner.language == "kotlin":
+            from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
+            for call in kotlin_calls(body, owner.source):
+                if call.receiver is None:
+                    continue
+                position = _source_callsite(owner, call.node, call.name, snapshot)
+                if position is None:
+                    continue
+                key = (owner.file, *position)
+                if key in anchors:
+                    conflicts.add(key)
+                anchors[key] = {**provenance, "method": call.name, "language": "kotlin"}
+                callers[key] = _method_location(owner, method)
+                offsets[key] = call.site_byte
             continue
         for node in _walk(body):
             if node.type != "method_invocation" or node.child_by_field_name("object") is None:
