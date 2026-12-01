@@ -424,7 +424,10 @@ def get_scan(scan_id: str):
     return {"scan_id": scan_id, "job_id": str(job_id),
             "repo": {"name": payload["repo"], "commit": payload.get("commit"),
                      "url": artifact_repo.get("url") if artifact_repo else None,
-                     "scan_root": payload.get("scan_root")},
+                     "scan_root": payload.get("scan_root"),
+                     # the configuration repository read with the app: its commit, profiles, readable
+                     **({"config_source": artifact_repo["config_source"]}
+                        if artifact_repo and artifact_repo.get("config_source") else {})},
             "scan_status": overall_status,
             "issues": issues,
             "artifacts": [{"name": name, "scan_status": status} for name, status, _ in rows]

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useJob } from '../../api/hooks';
@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { Building2Icon, CheckIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
+import { Building2Icon, CheckIcon, ChevronRightIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
 import { Editor, Field, Note, Download } from './shared';
 import { RouteMaps } from './RouteMapView';
 import { ColumnFilter, DateRangeFilter, inRange, type ColumnOption, type DateRange } from './column-filter';
@@ -232,10 +232,19 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const repos = useManagement<Repositories>(`/sources/code/${source.source_id}/repos`, { cursor, repo: source.authenticated || ownerUrl ? undefined : publicRepo }, source.authenticated || ownerUrl || !!publicRepo);
   const start = useManagementWrite('POST',`/sources/code/${source.source_id}/scans`), remove = useManagementWrite('DELETE',`/sources/code/${source.source_id}`);
   const [submitting,setSubmitting] = useState(false), [queued,setQueued] = useState(0), [batchError,setBatchError] = useState('');
+  // An optional external configuration repository (Spring Cloud Config git backend), read with every selected repository.
+  // Picked from the connected repositories that are not selected for scanning; at most one, since a scan takes one.
+  // Opening or closing the section starts it empty, so a closed section never sends a configuration repository.
+  const [configOpen,setConfigOpen] = useState(false), [configRepo,setConfigRepo] = useState(''), [configRef,setConfigRef] = useState('');
+  const configId = useId();
+  const toggleConfig = () => { setConfigOpen(open => !open); setConfigRepo(''); setConfigRef(''); };
   const [visibility,setVisibility] = useState<string[]>([]), [branches,setBranches] = useState<string[]>([]), [progress,setProgress] = useState<string[]>([]), [scanRange,setScanRange] = useState<DateRange>({ from: '', to: '' });
   // Repositories seen on any page, so the selected view can list picks from other pages too.
   const seen = useRef(new Map<string, Repository>()), [onlySelected,setOnlySelected] = useState(false);
   for (const r of repos.data?.items ?? []) seen.current.set(r.name, r);
+  if (configRepo in selected) { setConfigRepo(''); setConfigRef(''); }
+  const configChoices = [...seen.current.values()].filter(r => !(r.name in selected));
+  const pickConfig = (r: Repository, on: boolean) => { setConfigRepo(on ? r.name : ''); setConfigRef(on ? r.default_branch ?? '' : ''); };
   const selectedCount = Object.keys(selected).length, showSelected = onlySelected && selectedCount > 0;
   const rows = showSelected ? Object.keys(selected).flatMap(name => seen.current.get(name) ?? []) : repos.data?.items ?? [];
   // Older GitHub.com scans may belong to a deleted connection; keep their history by repository name.
@@ -248,10 +257,11 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const clearFilters = () => { setVisibility([]); setBranches([]); setProgress([]); setScanRange({ from: '', to: '' }); setRepoSearch(''); };
   const active = scans.filter(s => ACTIVE.includes(s.status)), busy = submitting || active.length > 0;
   async function scanSelected() {
+    const config = configOpen && configRepo ? { repo: configRepo, ref: configRef.trim() || 'main' } : null;
     setSubmitting(true); setQueued(0); setBatchError('');
     try {
       for (const [repo,branch] of Object.entries(selected)) {
-        await start.mutateAsync({ repo,branch }); setQueued(n => n + 1);
+        await start.mutateAsync({ repo,branch,...(config ? { config } : {}) }); setQueued(n => n + 1);
         setSelected(current => Object.fromEntries(Object.entries(current).filter(([name]) => name !== repo)));
       }
     } catch (e) { setBatchError(e instanceof Error ? e.message : String(e)); } finally { setSubmitting(false); }
@@ -273,7 +283,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     </motion.section>}</AnimatePresence>
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
-      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{selectedCount} {t('selected')}</Button><Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
+      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button><Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :
@@ -288,22 +298,48 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
           <TableCell className="text-center">{visibleScan ? <Time value={visibleScan.created_at} why="Not available" /> : '—'}</TableCell>
           <TableCell className="text-center">{visibleScan ? <ScanCell scan={visibleScan} onDetails={onDetails} /> : '—'}</TableCell></motion.tr>;
       })}</TableBody></Table>}
-    {(source.authenticated || ownerUrl) && !showSelected && <div className="flex justify-between border-t p-3"><Button variant="ghost" disabled={!cursor} onClick={() => setCursor(null)}>{t('First page')}</Button><Button variant="ghost" disabled={!repos.data?.next_cursor} onClick={() => setCursor(repos.data!.next_cursor)}>{t('Next page')}</Button></div>}
+    {/* The pager shows only when it can move: past the first page, or with a next page to load. */}
+    {(source.authenticated || ownerUrl) && !showSelected && !!(cursor || repos.data?.next_cursor) && <div className="flex justify-between border-t p-3"><Button variant="ghost" disabled={!cursor} onClick={() => setCursor(null)}>{t('First page')}</Button><Button variant="ghost" disabled={!repos.data?.next_cursor} onClick={() => setCursor(repos.data!.next_cursor)}>{t('Next page')}</Button></div>}
+    {/* Toggle and table follow the tab's own patterns: the outline sm button that swaps its label (Connect), the route maps'
+        rotating chevron, and the repository table above. pb-16 keeps the last row clear of the
+        floating chat button at the page's bottom right. */}
+    {seen.current.size > 0 && <div className="border-t border-line">
+      <div className="px-5 py-3"><Button variant="outline" size="sm" aria-expanded={configOpen} aria-controls={configId} onClick={toggleConfig}><ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform', configOpen && 'rotate-90')} />{t(configOpen ? 'Close configuration repository' : 'Add configuration repository')}</Button></div>
+      <AnimatePresence initial={false}>{configOpen && <motion.section key="config" id={configId} aria-label={t('Configuration repository (optional)')} aria-describedby={`${configId}-help`} className="overflow-hidden pb-16" {...reveal}>
+        <p id={`${configId}-help`} className="px-5 pb-3 text-sm text-muted-foreground">{t("Pick the repository that holds the app's configuration files (application.yml and so on). It is read together with the checked repositories. Leave it empty to use only each app's own settings.")}</p>
+        <div className="max-h-72 overflow-y-auto border-y border-line"><Table className="min-w-[800px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><span className="sr-only">{t('Select')}</span></TableHead><TableHead>{t('Repository')}</TableHead><TableHead className="w-28 text-center">{t('Visibility')}</TableHead><TableHead className="w-52 text-center">{t('Branch')}</TableHead></TableRow></TableHeader>
+          <TableBody>{!configChoices.length && <TableRow><TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">{t('No repositories')}</TableCell></TableRow>}{configChoices.map((r,index) => {
+            const isConfig = configRepo === r.name;
+            return <motion.tr key={r.name} className={rowClass} data-state={isConfig ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Configuration repository') + ' ' + r.name} disabled={busy} checked={isConfig} onChange={e => pickConfig(r, e.target.checked)} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
+              <TableCell className="text-center">{isConfig ? <BranchSelect repo={r} value={configRef} disabled={busy} onChange={setConfigRef} /> : <span className="inline-flex h-8 max-w-full items-center px-3 font-mono text-xs"><span className="truncate" title={r.default_branch ?? undefined}>{r.default_branch ?? '—'}</span></span>}</TableCell></motion.tr>;
+          })}</TableBody></Table></div>
+      </motion.section>}</AnimatePresence>
+    </div>}
     {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
 }
 
 type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };
+// repo.config_source of a scan read with a configuration repository (code_inventory repo, passed through as is).
+type ConfigSource = { repo: string; ref: string; commit: string | null; readable: boolean; profiles?: Record<string, string[]> };
+
+function ConfigLine({ config }: { config: ConfigSource }) {
+  const t = useT(), profiles = [...new Set(Object.values(config.profiles ?? {}).flat())];
+  const source = `${config.repo} @${config.commit ? config.commit.slice(0, 7) : config.ref}`;
+  return <>{profiles.length ? t('{source}, profile {profiles}', { source, profiles: profiles.join(', ') }) : source}</>;
+}
 function ScanResults({ scan, info, onClose }: { scan: ScanRef; info?: Scan; onClose: () => void }) {
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
+  const config = detail.data?.repo.config_source as ConfigSource | undefined;
   return <Editor title="Scan details" onClose={onClose}>{detail.isLoading && <Loading />}{detail.error && <ErrorState error={detail.error} what="scan details" flush />}
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
     {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd><dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      {config && !config.readable && <Note>{t('The configuration repository could not be read, so only the app settings were analyzed.')}</Note>}
       {detail.data.artifacts.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Artifacts')}</p><div className="flex flex-wrap gap-x-4 gap-y-2">{detail.data.artifacts.map(a => <Download key={a.name} name={a.name} href={`/api/v1/sources/code/scans/${encodeURIComponent(scan.scan_id)}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}`} />)}</div></div>}
       {!!detail.data.build_evidence?.length && <section className="grid gap-2" aria-label={t('Build evidence')}>
         <h3 className="text-sm font-medium">{t('Build evidence')}</h3>
@@ -371,7 +407,7 @@ export function SourceCodePage() {
       onDetails={item => item.scan_id && setScan({ job_id: item.job_id, repo: item.repo, scan_id: item.scan_id })} />}
     {scans.error && <ErrorState error={scans.error} what="scans" flush />}
     </TabsContent><TabsContent value="inventories" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : !items.length ? <Empty title="No code inventory yet" text="Connect GitHub in the Repositories tab and scan repositories." /> : <>
-      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{selectedInventories.length} {t('selected')}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
+      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{t('{n} selected', { n: selectedInventories.length })}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
       <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Changed APIs','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
         const { owner, repo } = splitRepo(i.repo.name), isSelected = selectedInventoryIds.includes(i.id);
         const addedHref = i.added_apis && i.mapped_run_id && i.previous_scan_id && i.previous_mapped_run_id
