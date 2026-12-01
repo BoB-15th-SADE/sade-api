@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import re
 from dataclasses import dataclass, field, replace
 
-from sade_code_worker.scan.node.engine.node_eval import ClassV, Const, FuncV, InstV, ObjV
+from sade_code_worker.scan.node.engine.node_eval import ArrV, CallV, ClassV, Const, FuncV, InstV, MemberV, ObjV
 from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QUIET
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
 from sade_code_worker.scan.node.flows import BudgetExceeded
@@ -101,6 +101,14 @@ VALUE_PACKAGES = {"date-fns": "dates", "date-fns-tz": "dates", "big.js": "number
                   "bcryptjs": "hash", "argon2": "hash", "@node-rs/argon2": "hash", "@node-rs/bcrypt": "hash",
                   "jsonwebtoken": "jwt", "zod": "schema", "joi": "schema", "yup": "schema", "valibot": "schema",
                   "superstruct": "schema", "@sinclair/typebox": "schema"}
+# mail packages: the call that sends, the argument holding the message, and the message members that leave
+MAIL_CALLS = {"nodemailer": ({"sendMail"}, 0), "@sendgrid/mail": ({"send", "sendMultiple"}, 0),
+              "resend": ({"send"}, 0), "postmark": ({"sendEmail", "sendEmailWithTemplate", "sendEmailBatch"}, 0),
+              "mailgun.js": ({"create"}, 1), "@mailchimp/mailchimp_transactional": ({"send"}, 0)}
+MAIL_FIELDS = {"to", "cc", "bcc", "replyto", "subject", "text", "html", "textbody", "htmlbody", "message",
+               "personalizations", "templatemodel", "variables", "dynamictemplatedata"}
+# db.transaction(tx => ...), prisma.$transaction(tx => ...), db.transaction().execute(tx => ...)
+TRANSACTION_METHODS = {"transaction", "$transaction", "execute"}
 # work handed to code that runs later: events to @OnEvent listeners, jobs to Bull @Process handlers
 EVENT_PACKAGES = {"@nestjs/event-emitter", "eventemitter2"}
 QUEUE_PACKAGES = {"bull", "bullmq", "@nestjs/bull", "@nestjs/bullmq"}
@@ -136,6 +144,7 @@ class Trace:
     path: tuple = ()             # the personal value is this member path inside the traced object
     via: tuple = ()
     fragment: bool = False       # only a part of the value is left (slice, charAt, replace ...)
+    uncertain: bool = False      # passed through code that may drop it, not read (a replacer that is not evaluated)
 
 
 @dataclass(frozen=True)
@@ -148,6 +157,7 @@ class Bag:
     fields: tuple | None = None  # personal member names (dotted for nested ones); () none, None not known
     owner: str | None = None
     outer: tuple = ()            # the container sits at this member path of the object being followed ({ ids: dto.ids })
+    removed: tuple = ()          # dotted members overwritten since (dto.password = hash): no longer the request's
 
 
 @dataclass(frozen=True)
@@ -205,6 +215,8 @@ class _Review:
                 self.touched = True
                 prefix = (*item.prefix, name)
                 dotted = ".".join(prefix)
+                if _gone(dotted, item.removed):
+                    continue
                 types = self.e.types_of(name, item.owner if len(prefix) == 1 else None)
                 if types:
                     self.sourced = True
@@ -245,6 +257,8 @@ class _Review:
                     continue
                 prefix = ".".join(item.prefix)
                 for field in item.fields:
+                    if _gone(field, item.removed):
+                        continue
                     if not item.prefix or field.startswith(prefix + "."):
                         self.sourced = True
                         out.add(Trace(field, self.e.types_of(field.rsplit(".", 1)[-1], item.owner) or
@@ -324,10 +338,14 @@ class _Review:
                 if pair.type == "pair":
                     key = pair.child_by_field_name("key")
                     name = string_value(key, src) or text(key, src)
-                    for item in self.value(pair.child_by_field_name("value"), frame):
+                    found = self.value(pair.child_by_field_name("value"), frame)
+                    if key.type != "computed_property_name":
+                        out = set(_without(frozenset(out), name))   # { ...dto, password: hash }: the later key wins
+                    for item in found:
                         out.add(_prefixed(item, name))
                 elif pair.type == "shorthand_property_identifier":
                     name = text(pair, src)
+                    out = set(_without(frozenset(out), name))
                     for item in frame.vars.get(name, frozenset()):
                         out.add(_prefixed(item, name))
                 elif pair.type == "spread_element":
@@ -378,14 +396,26 @@ class _Review:
                 self.assign(child, self.flatten(values, child, frame.file.rel), frame)
         elif target.type == "assignment_pattern":
             self.assign(target.child_by_field_name("left"), values, frame)
-        elif target.type == "member_expression" and values:
+        elif target.type in ("member_expression", "subscript_expression"):
             base = target.child_by_field_name("object")
-            name = text(target.child_by_field_name("property"), src)
+            if target.type == "member_expression":
+                name = text(target.child_by_field_name("property"), src)
+            else:
+                index = target.child_by_field_name("index")
+                name = string_value(index, src) if index is not None else None
+                if name is None and index is not None:
+                    name = self.e.literal(index, frame) if index.type != "number" else None
+                if name is None:
+                    if values:
+                        self.unresolved.add("dynamic_property_access")
+                    return
             if base is not None and base.type == "identifier":
                 key = text(base, src)
-                frame.vars[key] = frame.vars.get(key, frozenset()) | frozenset(_prefixed(item, name) for item in values)
-        elif target.type == "subscript_expression" and values:
-            self.unresolved.add("dynamic_property_access")
+                old = frame.vars.get(key, frozenset())
+                if old and self.overwrites(target, key, name, frame):
+                    old = _without(old, name)            # obj.password = hash: the earlier value is gone from obj
+                if values or old is not frame.vars.get(key):
+                    frame.vars[key] = old | frozenset(_prefixed(item, name) for item in values)
 
     # ---------- calls ----------
     def call(self, node, frame) -> frozenset:
@@ -416,10 +446,19 @@ class _Review:
             self.record(self.flatten(carried, node, frame.file.rel), sink, frame, node)
             return frozenset()
         if self.is_log(fn, node, frame):
-            self.record(self.flatten(carried, node, frame.file.rel), {"kind": "log", "call": callee[-80:]}, frame, node)
+            self.record(self.redacted(carried, fn, node, frame), {"kind": "log", "call": callee[-80:]}, frame, node)
             return frozenset()
         if self.is_response(fn, frame):
             self.record(self.flatten(carried, node, frame.file.rel), {"kind": "response"}, frame, node)
+            return frozenset()
+        mail = self.e.mail_call(fn, frame) if carried and fn is not None and fn.type == "member_expression" else None
+        if mail is not None:                           # transport.sendMail({ to, subject, text }): sent out
+            package, method_name, position = mail
+            given = values[position] if position < len(values) else frozenset()
+            sent = frozenset(trace for keys, trace in self.keyed(given, node, frame.file.rel)
+                             if not keys or re.sub(r"[\W_]", "", keys[0]).lower() in MAIL_FIELDS)
+            self.record(sent, {"kind": "http", "method": "SMTP" if package == "nodemailer" else "POST",
+                               "call": method_name, "library": package}, frame, node)
             return frozenset()
         if fn is not None and fn.type == "identifier" and callee in frame.nexts:
             self.thrown |= self.flatten(carried, node, frame.file.rel)   # next(err): on to the error handlers
@@ -466,8 +505,9 @@ class _Review:
         if functions:
             passed = frozenset().union(*(v for a, v in zip(args, values) if a.type not in FUNCTION_LITERALS)) \
                 if runner else frozenset()
+            bind = self.e.transaction_handle(fn, method, frame) if method in TRANSACTION_METHODS else None
             for arg in functions:
-                from_callbacks |= self.callback(arg, passed, frame)
+                from_callbacks |= self.callback(arg, passed, frame, bind=bind)
         if runner:
             return frozenset()                         # a timer handle, not a value
         if fn is not None and fn.type == "identifier" and callee in frame.given:
@@ -547,6 +587,22 @@ class _Review:
                 self.unresolved.add("call_target_unresolved")   # a callback hands a personal value to code not read
             return frozenset()
         root = re.sub(r"\s+", "", callee)
+        if root == "JSON.stringify" and len(args) > 1 and text(args[1], src) not in ("null", "undefined"):
+            return self.stringified(values[0], args[1], node, frame)
+        if root == "Object.assign" and args and args[0].type == "identifier" and \
+                all(arg.type == "object" for arg in args[1:]):
+            local = text(args[0], src)                 # Object.assign(user, { password: hash }): later keys win
+            current = frame.vars.get(local, frozenset())
+            for arg, value in zip(args[1:], values[1:]):
+                for pair in arg.named_children:
+                    key = pair.child_by_field_name("key") if pair.type == "pair" else pair if \
+                        pair.type == "shorthand_property_identifier" else None
+                    name = (string_value(key, src) or text(key, src)) if key is not None else None
+                    if name and self.overwrites(node, local, name, frame):
+                        current = _without(current, name)
+                current |= value
+            frame.vars[local] = current
+            return current
         if library is not None and library[0] in QUIET_MIDDLEWARE and carried <= {REQUEST, RESPONSE}:
             return frozenset()                         # helmet(options)(req, res, next): a package that keeps to itself
         if node.type == "new_expression" and self.collection_kind(node, frame):
@@ -567,6 +623,92 @@ class _Review:
             return self.flatten(carried, node, frame.file.rel)  # parseInt(phone), new Date(birthday), new Error(email)
         self.unresolved.add("call_target_unresolved")
         return frozenset()
+
+    # ---------- what passes through a replacer or a logger's redaction ----------
+    def keyed(self, values: frozenset, node, file) -> list:
+        """[(member path inside the value, the personal value at it)] for what an object carries."""
+        out = []
+        for item in values:
+            if isinstance(item, Trace):
+                out.append((item.path, replace(item, path=())))
+            elif isinstance(item, Bag):
+                if item.fields is None:
+                    self.unresolved.add("request_fields_partial")
+                    continue
+                for field in item.fields:
+                    parts = field.split(".")
+                    if _gone(field, item.removed) or parts[:len(item.prefix)] != list(item.prefix):
+                        continue
+                    self.sourced = True
+                    out.append(((*item.outer, *parts[len(item.prefix):]),
+                                Trace(field, self.e.types_of(parts[-1], item.owner) or frozenset({"personal"}),
+                                      item.file, item.line)))
+            elif item == REQUEST:
+                out.extend(((), trace) for trace in self.flatten(frozenset({item}), node, file))
+        return out
+
+    def stringified(self, value: frozenset, replacer, node, frame) -> frozenset:
+        """JSON.stringify(value, replacer): an allow-list keeps only its keys; a replacer function is read for each
+        key (a constant or masked value instead of the original: that key does not flow, or flows as a fragment);
+        one that cannot be read keeps the value, marked uncertain."""
+        pairs = self.keyed(value, node, frame.file.rel)
+        allow = self.e.allow_list(replacer, frame)
+        if allow is not None:
+            return frozenset(trace for keys, trace in pairs if all(key in allow for key in keys))
+        function = FuncV(replacer, frame.file, {}, None, "", None) if replacer.type in FUNCTION_LITERALS \
+            else self.e.resolve(replacer, frame)
+        if not isinstance(function, FuncV) or function.node is None or function.node.type not in FUNCTION_TYPES:
+            return frozenset(replace(trace, uncertain=True) for _, trace in pairs)
+        out = set()
+        for keys, trace in pairs:
+            verdicts = {self.e.replaced(function, key) for key in ("", *keys)}
+            if "drop" in verdicts:
+                continue
+            if "unknown" in verdicts:
+                trace = replace(trace, uncertain=True)
+            if "fragment" in verdicts:
+                trace = replace(trace, fragment=True)
+            out.add(trace)
+        return frozenset(out)
+
+    def redacted(self, values: frozenset, fn, node, frame) -> frozenset:
+        """What a log call writes once the logger's redaction (pino / Fastify `redact` paths, a winston format that
+        deletes or masks keys) is applied; the values flattened."""
+        rules = self.e.log_redaction(fn, frame)
+        if not rules:
+            return self.flatten(values, node, frame.file.rel)
+        out = set()
+        for keys, trace in self.keyed(values, node, frame.file.rel):
+            verdict = next((how for path, how in rules if _path_match(path, keys)), None)
+            if verdict == "drop":
+                continue
+            out.add(replace(trace, fragment=True) if verdict == "fragment" else trace)
+        return frozenset(out)
+
+    def overwrites(self, node, local: str, name: str, frame) -> bool:
+        """Whether `local.name = v` here replaces the member for every path through this function: it is not inside a
+        branch, a loop or a callback, or the only branch around it tests that member (if (dto.password) dto.password =
+        hash: when it is not taken the member holds nothing). Otherwise the old value is kept too."""
+        own = getattr(frame.function, "node", None)
+        member = re.compile(r"(?<![\w$.])" + re.escape(local) + r"\s*\??\.\s*" + re.escape(name) + r"\b|(?<![\w$.])"
+                            + re.escape(local) + r"\s*\[\s*['\"]" + re.escape(name) + r"['\"]")
+        current, src = node, frame.file.src
+        while current.parent is not None:
+            parent = current.parent
+            if parent.type in FUNCTION_TYPES:
+                return parent == own
+            if parent.type == "if_statement":
+                condition = parent.child_by_field_name("condition")
+                if current != parent.child_by_field_name("consequence") or condition is None or \
+                        not member.search(text(condition, src)) or re.search(r"\|\||!(?!=)", text(condition, src)):
+                    return False
+            elif parent.type in ("else_clause", "for_statement", "for_in_statement", "while_statement", "do_statement",
+                                 "switch_case", "switch_default", "ternary_expression", "catch_clause"):
+                return False
+            elif parent.type == "binary_expression" and current == parent.child_by_field_name("right"):
+                return False
+            current = parent
+        return False
 
     def framework_call(self, method: str, args: list, receiver: frozenset, node, frame) -> frozenset | None:
         """A method of a framework object (request, response, Nest context, CallHandler); None: not one of those."""
@@ -704,12 +846,18 @@ class _Review:
             return "gives_back"
         return None
 
-    def callback(self, function, receiver: frozenset, frame, values: list | None = None) -> frozenset:
+    def callback(self, function, receiver: frozenset, frame, values: list | None = None, bind=None) -> frozenset:
         """Run a function literal with the variables around it: its first parameter gets `receiver`, or every
-        parameter its argument in `values`."""
+        parameter its argument in `values`. `bind`: an evaluator value for its first parameter (the transaction
+        handle of db.transaction(tx => ...)), so calls on it are known as the database's."""
         params = [pattern for _, pattern, *_ in param_patterns(function)]
+        ctx = frame.ctx
+        if bind is not None and ctx is not None and params and params[0] is not None and params[0].type == "identifier":
+            from sade_code_worker.scan.node.engine.node_eval import Ctx
+            ctx = Ctx(ctx.file, {**ctx.env, (frame.file.rel, function.id, text(params[0], frame.file.src)): bind},
+                      ctx.this, ctx.depth, ctx.conditions)
         inner = _Frame(frame.file, dict(frame.vars), frame.requests, frame.responses, frame.api, frame.depth, frame.via,
-                       frame.function, frame.ctx, frame.kinds, frame.nexts, dict(frame.given))
+                       frame.function, ctx, frame.kinds, frame.nexts, dict(frame.given))
         for pattern, value in zip(params, values) if values is not None else \
                 zip([pattern for pattern in params if pattern is not None][:1], [receiver]):
             if pattern is not None:
@@ -735,7 +883,9 @@ class _Review:
         callbacks = arguments is not None and any(
             child.type in FUNCTION_LITERALS or child.type == "identifier" and text(child, frame.file.src) in frame.given
             for child in arguments.named_children)
-        shape = None if callbacks else (key, tuple(frozenset(_with_via(item, ()) for item in value) for value in values))
+        constants = self.constant_arguments(target, node, frame)
+        shape = None if callbacks else (key, tuple(frozenset(_with_via(item, ()) for item in value) for value in values),
+                                        tuple(sorted((name, repr(value.value)) for name, value in constants.items())))
         summary = self.summaries.get(shape) if shape is not None else None
         if summary is not None and frame.depth + summary[5] <= MAX_DEPTH:
             self.tick()
@@ -748,7 +898,7 @@ class _Review:
         before = (set(self.unresolved), self.thrown, self.sourced, self.touched, self.cut, self.height)
         self.cut, self.height = False, frame.depth + 1
         try:
-            returned = self._enter(target, values, frame, node, key, via)
+            returned = self._enter(target, values, frame, node, key, via, constants)
         except _Stop:
             self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
             raise
@@ -759,9 +909,31 @@ class _Review:
         self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
         return returned
 
-    def _enter(self, target: FuncV, values: list, frame, node, key, via) -> frozenset:
+    def constant_arguments(self, target: FuncV, node, frame) -> dict:
+        """{parameter: Const} for arguments the evaluator knows as literals (handleMessage(LogLevel.Warn, ...)), so a
+        switch on that parameter in the callee takes its own case only."""
+        arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        if arguments is None or frame.ctx is None or b"switch" not in target.node.text:
+            return {}                                  # only a switch in the callee uses them
+        args = [child for child in arguments.named_children if child.type != "comment"]
+        out = {}
+        for (_, pattern, *_), arg in zip(param_patterns(target.node), args):
+            if pattern is None or pattern.type != "identifier" or arg.type in FUNCTION_LITERALS:
+                continue
+            try:
+                value = self.e.tracer.ev.deref(self.e.value_of(arg, frame))
+            except Exception:
+                continue
+            if isinstance(value, Const) and isinstance(value.value, (str, int, float, bool)):
+                out[text(pattern, target.file.src)] = value
+        return out
+
+    def _enter(self, target: FuncV, values: list, frame, node, key, via, constants=None) -> frozenset:
         self.height = max(self.height, frame.depth + 1)
-        inner = _Frame(target.file, {}, set(), set(), frame.api, frame.depth + 1, via, target, self.e.tracer._ctx(target))
+        ctx = self.e.tracer._ctx(target)
+        if constants:
+            ctx.env.update({(target.file.rel, target.node.id, name): value for name, value in constants.items()})
+        inner = _Frame(target.file, {}, set(), set(), frame.api, frame.depth + 1, via, target, ctx)
         params = [pattern for _, pattern, *_ in param_patterns(target.node)]
         arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
         args = [child for child in arguments.named_children if child.type != "comment"] if arguments is not None else []
@@ -905,6 +1077,9 @@ class _Review:
                     self.value(child, frame)
             elif t in FUNCTION_TYPES or t in ("class_declaration", "function_declaration"):
                 continue
+            elif t == "switch_statement" and self.e.switch_case(node, frame) is not None:
+                self.value(node.child_by_field_name("value"), frame)
+                stack.extend(reversed(self.e.switch_case(node, frame)))
             else:
                 for child in reversed(node.named_children):
                     if child.type in ("statement_block", "else_clause", "switch_body", "switch_case", "switch_default",
@@ -934,6 +1109,10 @@ class _Review:
                 entry["fragment"] = True         # only a part of the value reaches the sink
             elif not trace.fragment:
                 entry.pop("fragment", None)      # the whole value reaches it too
+            if created and trace.uncertain:
+                entry["uncertain"] = True        # it went through code that may drop it, not read
+            elif not trace.uncertain:
+                entry.pop("uncertain", None)
 
 
 class _Stop(Exception):
@@ -1012,6 +1191,8 @@ def nest_component(adapter, key: str, node, file):
         value = ev.deref(ev.ev(target, ev.top_ctx(file)))
     except Exception:
         return None
+    if node.type == "call_expression" and not isinstance(value, ClassV):
+        value = _factory_class(ev, node, file) or value   # SomeGuard('x'): the class the factory returns
     method, quiet = NEST_ROLES[key][0], NEST_QUIET.get(key, set())
     if key == "middleware" and isinstance(value, FuncV) and value.node is not None and value.node.type in FUNCTION_TYPES:
         return value                                   # functional middleware: (req, res, next)
@@ -1031,6 +1212,37 @@ def nest_component(adapter, key: str, node, file):
             value = ev.deref(ev.superclass(value))
         except Exception:
             return None
+    return None
+
+
+def _factory_class(ev, call, file):
+    """The class a factory function of the source returns: `return X`, `return mixin(X)` or a class expression, X a
+    class declared in its body (Nest guard and interceptor factories)."""
+    try:
+        factory = ev.deref(ev.ev(call.child_by_field_name("function"), ev.top_ctx(file)))
+    except Exception:
+        return None
+    if not isinstance(factory, FuncV) or factory.node is None or factory.node.type not in FUNCTION_TYPES:
+        return None
+    body = factory.node.child_by_field_name("body")
+    if body is None:
+        return None
+    src = factory.file.src
+    classes = {text(c.child_by_field_name("name"), src): c for c in _walk(body, {"class_declaration"})
+               if c.child_by_field_name("name") is not None}
+    returns = [r.named_children[0] for r in _walk(body, {"return_statement"}) if r.named_children] \
+        if body.type == "statement_block" else [body]
+    for expression in returns:
+        while expression.type == "call_expression":       # mixin(X): the class given
+            arguments = [a for a in expression.child_by_field_name("arguments").named_children if a.type != "comment"]
+            if len(arguments) != 1:
+                break
+            expression = arguments[0]
+        if expression.type == "class":
+            return ClassV(expression, factory.file, {}, "")
+        if expression.type == "identifier" and text(expression, src) in classes:
+            found = classes[text(expression, src)]
+            return ClassV(found, factory.file, {}, text(expression, src))
     return None
 
 
@@ -1289,6 +1501,32 @@ def _imported_modules(src: str) -> dict:
     return names
 
 
+def _path_match(pattern: tuple, keys: tuple) -> bool:
+    """A redact path ('user.email', '*.password', 'req.headers["authorization"]') against a member path; a value
+    under a redacted member is redacted with it."""
+    return len(keys) >= len(pattern) > 0 and all(part == "*" or part == key for part, key in zip(pattern, keys))
+
+
+def _gone(field: str, removed: tuple) -> bool:
+    return any(field == item or field.startswith(item + ".") for item in removed)
+
+
+def _without(values: frozenset, name: str) -> frozenset:
+    """The values of an object once its member `name` is replaced: values held at that member are dropped, a request
+    container placed at the object's top loses that member."""
+    out = set()
+    for item in values:
+        if isinstance(item, Trace) and item.path[:1] == (name,):
+            continue
+        if isinstance(item, Bag):
+            if item.outer[:1] == (name,):
+                continue
+            if not item.outer:
+                item = replace(item, removed=(*item.removed, ".".join((*item.prefix, name))))
+        out.add(item)
+    return frozenset(out)
+
+
 def _prefixed(item, name: str):
     if isinstance(item, Bag):
         return replace(item, outer=(name, *item.outer))
@@ -1324,6 +1562,10 @@ class NodePrivacy:
         self.flows: list[dict] = []
         self._live: dict = {}
         self._dispatch: dict = {}
+        self._replaced: dict = {}
+        self._values: dict = {}
+        self._switch: dict = {}
+        self._redaction: dict = {}
         self._handlers: list | None = None
 
     def _async_throws_reach(self, rel: str) -> bool:
@@ -1341,7 +1583,7 @@ class NodePrivacy:
         if fn is None or frame.ctx is None:
             return None
         try:
-            return self.tracer.ev.deref(self.tracer._value(fn, frame.ctx))
+            return self.tracer.ev.deref(self.value_of(fn, frame))
         except Exception:
             return None
 
@@ -1542,6 +1784,295 @@ class NodePrivacy:
                     return sorted({item.value for item in found})
         return None
 
+    def typed_root(self, node, frame):
+        """(package, names) of a member chain: its value, a class field's type or the TypeScript type of its root."""
+        found = self.library(node, frame) or self.field_library(node, frame)
+        if found is None and getattr(self.tracer, "types", None) is not None:
+            try:
+                found = self.tracer.types.library_of(frame.file, node)
+            except Exception:
+                found = None
+        return found
+
+    def mail_call(self, fn, frame):
+        found = self.typed_root(fn, frame)
+        if found is None or not found[1]:
+            return None
+        calls = MAIL_CALLS.get(found[0])
+        return (found[0], found[1][-1], calls[1]) if calls and found[1][-1] in calls[0] else None
+
+    def transaction_handle(self, fn, method: str, frame):
+        """The value a transaction callback's handle stands for: the database client it was opened on."""
+        if fn is None or fn.type != "member_expression" or frame.ctx is None:
+            return None
+        db = fn.child_by_field_name("object")
+        if method == "execute":                        # Kysely: db.transaction().execute(tx => ...)
+            inner = db.child_by_field_name("function") if db is not None and db.type == "call_expression" else None
+            if inner is None or inner.type != "member_expression" or \
+                    text(inner.child_by_field_name("property"), frame.file.src) != "transaction":
+                return None
+            db = inner.child_by_field_name("object")
+        from sade_code_worker.scan.node.flows import DB_LIBRARIES
+        from sade_code_worker.scan.node.engine.node_eval import ExtV
+        try:
+            value = self.tracer._value(db, frame.ctx)
+            root = self.tracer.library_root(value)
+        except Exception:
+            value, root = None, None
+        if root is not None:
+            return value if root[0] in DB_LIBRARIES or root[0].startswith("drizzle-orm") or \
+                root[0] == "nestjs-prisma" else None
+        typed = self.typed_root(db, frame)
+        if typed is not None and (typed[0] in DB_LIBRARIES or typed[0].startswith("drizzle-orm")):
+            return ExtV(typed[0], tuple(typed[1]))
+        return None
+
+    def allow_list(self, node, frame) -> list | None:
+        """The keys of a JSON.stringify replacer array (literal or a constant), else None."""
+        if node.type == "array":
+            keys = [string_value(item, frame.file.src) for item in node.named_children]
+            return keys if all(key is not None for key in keys) else None
+        value = self.resolve(node, frame)
+        if isinstance(value, ArrV) and value.complete:
+            items = [self.tracer.ev.deref(item) for item in value.items]
+            if all(isinstance(item, Const) and isinstance(item.value, str) for item in items):
+                return [item.value for item in items]
+        return None
+
+    def replaced(self, function: FuncV, key: str) -> str:
+        """What a replacer (key, value) => ... does with the value at `key`: "keep", "fragment" (a part of it is left),
+        "drop" (a constant, a mask, nothing) or "unknown" (not read). Its conditions are evaluated with the key
+        known; a condition that is not known reads both ways, and the result is the one that lets the most through."""
+        cache_key = (function.file.rel, function.node.start_byte, key)
+        if cache_key not in self._replaced:
+            params = [pattern for _, pattern, *_ in param_patterns(function.node)]
+            names = [text(pattern, function.file.src) if pattern is not None and pattern.type == "identifier" else None
+                     for pattern in params[:2]] + [None, None]
+            body = function.node.child_by_field_name("body")
+            try:
+                if body is None:
+                    verdict = "unknown"
+                elif body.type != "statement_block":
+                    verdict = self._returned(function, names[0], names[1], key, body)
+                else:
+                    verdict = self._verdict(function, names[0], names[1], key, list(body.named_children)) or "drop"
+            except Exception:
+                verdict = "unknown"
+            self._replaced[cache_key] = verdict
+        return self._replaced[cache_key]
+
+    def _verdict(self, function, key_name, value_name, key, statements) -> str | None:
+        rank = {"drop": 0, "unknown": 1, "fragment": 2, "keep": 3}
+        src = function.file.src
+        for index, statement in enumerate(statements):
+            kind = statement.type
+            if kind == "comment" or kind == "empty_statement":
+                continue
+            if kind == "return_statement":
+                expression = next((child for child in statement.named_children if child.type != "comment"), None)
+                return self._returned(function, key_name, value_name, key, expression)
+            if kind == "statement_block":
+                found = self._verdict(function, key_name, value_name, key, list(statement.named_children))
+                if found is not None:
+                    return found
+                continue
+            if kind == "if_statement":
+                condition = self._condition(function, key_name, value_name, key, statement.child_by_field_name("condition"))
+                branches = []
+                for part, taken in (("consequence", True), ("alternative", False)):
+                    child = statement.child_by_field_name(part)
+                    if child is not None and condition in (None, taken):
+                        inner = list(child.named_children) if child.type in ("statement_block", "else_clause") else [child]
+                        branches.append(self._verdict(function, key_name, value_name, key, inner))
+                    elif condition in (None, taken):
+                        branches.append(None)
+                if all(item is not None for item in branches) and branches:
+                    return max(branches, key=rank.get)
+                rest = self._verdict(function, key_name, value_name, key, statements[index + 1:]) or "drop"
+                return max([item for item in branches if item is not None] + [rest], key=rank.get)
+            if kind in ("expression_statement", "lexical_declaration", "variable_declaration"):
+                written = re.search(r"(?<![\w$.])(" + "|".join(re.escape(name) for name in (key_name, value_name) if name)
+                                    + r")\s*(?:[-+*/%&|^]|\?\?|&&|\|\|)?=(?!=)", text(statement, src)) \
+                    if key_name or value_name else None
+                if written:
+                    return "unknown"
+                continue
+            return "unknown"
+        return None
+
+    def _condition(self, function, key_name, value_name, key, node):
+        from sade_code_worker.scan.node.engine.node_eval import Ctx, Unknown
+        ev = self.tracer.ev
+        env = dict(function.env or {})
+        if key_name:
+            env[(function.file.rel, function.node.id, key_name)] = Const(key)
+        if value_name:
+            env[(function.file.rel, function.node.id, value_name)] = Unknown("value")
+        try:
+            return ev.truthy(ev.deref(ev.ev(node, Ctx(function.file, env))))
+        except Exception:
+            return None
+
+    def _returned(self, function, key_name, value_name, key, expression) -> str:
+        if expression is None:
+            return "drop"
+        probe = Trace("(value)", frozenset({"probe"}), "", 0)
+        review = _Review(self, "replacer")
+        review.api = getattr(self, "_api", {})
+        frame = _Frame(function.file, {value_name: frozenset({probe})} if value_name else {}, set(), set(), review.api,
+                       0, (), function, self.tracer._ctx(function))
+        try:
+            result = review.flatten(review.value(expression, frame), expression, function.file.rel)
+        except (_Stop, BudgetExceeded, RecursionError):
+            return "unknown"
+        found = [item for item in result if isinstance(item, Trace) and item.field == "(value)"]
+        if any(not item.fragment for item in found):
+            return "keep"
+        if found:
+            return "fragment"
+        return "unknown" if review.unresolved else "drop"
+
+    def log_redaction(self, fn, frame) -> list:
+        """[(path, "drop" | "fragment")] a logger applies before writing: pino / Fastify `redact` (paths, or
+        { paths, censor, remove }), a winston format function that deletes or rewrites keys of its info object."""
+        if frame.ctx is None:
+            return []
+        try:
+            value = self.value_of(fn, frame)
+            root = self.tracer.library_root(value)
+        except Exception:
+            return []
+        if root is None or root[0] not in ("pino", "fastify", "winston"):
+            return []
+        key = id(root[2]) if root[2] is not None else None
+        if key is not None and key in self._redaction:
+            return self._redaction[key]
+        rules, ev, seen = [], self.tracer.ev, 0
+        current = value
+        while current is not None and seen < 40:
+            seen += 1
+            if isinstance(current, CallV) and current.args and current.ctx is not None:
+                try:
+                    options = ev.deref(self.tracer._value(current.args[0], current.ctx))
+                except Exception:
+                    options = None
+                if isinstance(options, ObjV):
+                    rules += self._redact_paths(options, "redact")
+                    logger = ev.deref(ev.obj_get(options, "logger")) if "logger" in options.props else None
+                    if isinstance(logger, ObjV):
+                        rules += self._redact_paths(logger, "redact")
+                    if root[0] == "winston":
+                        rules += self._winston_masks(current)
+                current = current.callee
+            elif isinstance(current, MemberV):
+                current = current.base
+            else:
+                break
+        if key is not None:
+            self._redaction[key] = rules
+        return rules
+
+    def _redact_paths(self, options, name) -> list:
+        ev = self.tracer.ev
+        if name not in options.props:
+            return []
+        value = ev.deref(ev.obj_get(options, name))
+        if isinstance(value, ObjV) and "paths" in value.props:
+            value = ev.deref(ev.obj_get(value, "paths"))
+        if not isinstance(value, ArrV):
+            return []
+        out = []
+        for item in value.items:
+            item = ev.deref(item)
+            if isinstance(item, Const) and isinstance(item.value, str):
+                out.append((tuple(part for part in re.findall(
+                    r"\[\s*[\"']([^\"']+)[\"']\s*\]|(\*)|([^.\[\]]+)", item.value) for part in part if part), "drop"))
+        return out
+
+    def _winston_masks(self, call) -> list:
+        """Keys a winston format function written in the createLogger options deletes (drop) or rewrites."""
+        out, src = [], call.file.src
+        nodes = [arg for arg in call.args if arg is not None]
+        for _ in range(2):                              # the options, and formats they name (one hop)
+            more = []
+            for start in nodes:
+                for function in _walk(start, set(FUNCTION_TYPES)):
+                    params = [pattern for _, pattern, *_ in param_patterns(function)]
+                    if not params or params[0] is None or params[0].type != "identifier":
+                        continue
+                    name = re.escape(text(params[0], src))
+                    body = text(function.child_by_field_name("body") or function, src)
+                    for key in re.findall(r"\bdelete\s+" + name + r"\s*(?:\.\s*([\w$]+)|\[\s*['\"]([\w$-]+)['\"]\s*\])", body):
+                        out.append(((key[0] or key[1],), "drop"))
+                    for key, right in re.findall(r"(?<![\w$.])" + name + r"\s*\.\s*([\w$]+)\s*=(?!=)\s*([^;\n]+)", body):
+                        out.append(((key,), "fragment" if re.search(name + r"\s*\.\s*" + re.escape(key) + r"\b", right) else "drop"))
+                for ident in _walk(start, {"identifier"}):
+                    try:
+                        found = self.tracer.ev.deref(self.tracer._value(ident, call.ctx))
+                    except Exception:
+                        found = None
+                    if isinstance(found, CallV) and found.file is call.file:
+                        more.extend(found.args)
+                    elif isinstance(found, FuncV) and found.node is not None and found.file is call.file:
+                        more.append(found.node)
+            nodes = more
+        return out
+
+    def switch_case(self, node, frame) -> list | None:
+        """The statements a switch runs when its value and every case label are literals the evaluator knows: from the
+        matching case (or default) on, up to a break; None when not known (every case is read)."""
+        subject = node.child_by_field_name("value")
+        while subject is not None and subject.type == "parenthesized_expression" and subject.named_children:
+            subject = subject.named_children[0]
+        function = getattr(frame.function, "node", None)
+        if subject is None or subject.type != "identifier" or function is None or frame.ctx is None or not isinstance(
+                frame.ctx.env.get((frame.file.rel, function.id, text(subject, frame.file.src))), Const):
+            return None                                # only a parameter given a literal by the caller
+        cached = self._switch.get((id(frame.ctx), node.id))
+        if cached is not None and cached[0] is frame.ctx:
+            return cached[1]
+        found = None
+        ev = self.tracer.ev
+        try:
+            value = ev.deref(self.value_of(node.child_by_field_name("value"), frame))
+            body = node.child_by_field_name("body")
+            cases = [case for case in body.named_children if case.type in ("switch_case", "switch_default")]
+            labels = [ev.deref(self.value_of(case.child_by_field_name("value"), frame)) if case.type == "switch_case"
+                      else None for case in cases]
+            if isinstance(value, Const) and all(label is None or isinstance(label, Const) for label in labels):
+                start = next((i for i, label in enumerate(labels) if label is not None and label.value == value.value),
+                             next((i for i, label in enumerate(labels) if label is None), None))
+                found = []
+                for case in cases[start:] if start is not None else []:
+                    body_parts = [child for child in case.named_children if child != case.child_by_field_name("value")]
+                    ended = False
+                    for statement in body_parts:
+                        if statement.type == "break_statement":
+                            ended = True
+                            break
+                        found.append(statement)
+                        if statement.type in ("return_statement", "throw_statement") or statement.type == "statement_block" \
+                                and any(child.type == "break_statement" for child in statement.named_children):
+                            ended = True
+                            break
+                    if ended:
+                        break
+        except Exception:
+            found = None
+        self._switch[(id(frame.ctx), node.id)] = (frame.ctx, found)
+        return found
+
+    def value_of(self, node, frame):
+        """The evaluator's value of an expression in this frame's context, read once: a call asks it for the
+        target, the provider classes, the package and the logger."""
+        key = (id(frame.ctx), node.id)
+        found = self._values.get(key)
+        if found is not None and found[0] is frame.ctx:
+            return found[1]
+        value = self.tracer._value(node, frame.ctx)
+        self._values[key] = (frame.ctx, value)
+        return value
+
     def live_sink(self, node, frame) -> dict | None:
         """The database or HTTP sink of a call chain (its outermost call) the flow tracer recognises, for a call
         code_flow did not reach from any API (code on a Nest guard or interceptor); cached by site."""
@@ -1574,7 +2105,7 @@ class NodePrivacy:
             return None
         try:
             found = self.tracer.providers.implementations(
-                self.tracer._value(fn, frame.ctx), SimpleNamespace(cls=None, this=getattr(frame.ctx, "this", None)))
+                self.value_of(fn, frame), SimpleNamespace(cls=None, this=getattr(frame.ctx, "this", None)))
         except Exception:
             return None
         return None if found is None else found[0]      # (methods, selected by a condition): the methods
@@ -1582,7 +2113,7 @@ class NodePrivacy:
     def library(self, fn, frame):
         if frame.ctx is None:
             return None
-        root = self.tracer.library_root(self.tracer._value(fn, frame.ctx))
+        root = self.tracer.library_root(self.value_of(fn, frame))
         return (root[0], tuple(name for name in root[1] if name not in ("()", "#"))) if root else None
 
     def url_personal(self, api: dict, handler: FuncV | None) -> bool:
@@ -1648,6 +2179,8 @@ class NodePrivacy:
         framework = api["code"].get("framework")
         review = _Review(self, framework)
         review.api = api
+        self._values.clear()
+        self._switch.clear()
         frame = _Frame(handler.file, {}, set(), set(), api, 0, (), handler, self.tracer._ctx(handler))
         self._seed(handler, frame, api, framework)
         has_sources = any(self.request_fields(api, location) for location in ("body", "query", "path", "header", "cookie"))

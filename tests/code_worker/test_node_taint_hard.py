@@ -211,3 +211,126 @@ def test_fastify_instance_map_field_is_memory_not_an_unknown_call():
                      f"app.post('/x', {{ schema: {{ body: {BODY} }} }}, async (request: any) => {{\n"
                      "  limiter.touch(request.body.email);\n  console.log(request.body.email);\n  return { ok: true };\n});\n")
     assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+# ---------- what leaves masked, overwritten or by other channels ----------
+
+TYPED = "interface Signup { email: string; password: string; phone: string }\n"
+
+
+def _typed(routes: str, deps: dict | None = None, extra: dict | None = None):
+    files = {"package.json": json.dumps({"name": "e", "dependencies": {"express": "4", **(deps or {})}}),
+             "src/app.ts": "import express from 'express';\nconst app = express();\n" + TYPED + routes
+                           + "app.listen(3000);\n", **(extra or {})}
+    return _taint(files)[("POST", "/x")]
+
+
+def test_replacer_that_masks_secret_keys_lets_only_the_others_through():
+    taint = _typed("const SECRET = ['password', 'token'];\n"
+                   "function hide(key: string, value: unknown) {\n"
+                   "  if (SECRET.some((part) => key.toLowerCase().includes(part))) return '[hidden]';\n  return value;\n}\n"
+                   "app.post('/x', (req: { body: Signup }, res) => { console.log(JSON.stringify(req.body, hide)); res.end(); });\n")
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log"), ("phone", "log")]
+
+
+def test_replacer_allow_list_keeps_only_its_keys():
+    taint = _typed("app.post('/x', (req: { body: Signup }, res) => {\n"
+                   "  console.log(JSON.stringify(req.body, ['email'])); res.end(); });\n")
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_replacer_that_cannot_be_read_keeps_the_value_marked_uncertain():
+    taint = _typed("import { hide } from 'some-mask-kit';\n"
+                   "app.post('/x', (req: { body: Signup }, res) => {\n"
+                   "  console.log(JSON.stringify({ email: req.body.email }, hide)); res.end(); });\n", {"some-mask-kit": "1"})
+    assert _sinks(taint) == [("email", "log")] and taint["findings"][0].get("uncertain") is True
+
+
+def test_member_overwritten_with_a_hash_before_saving_is_not_the_password():
+    taint = _typed("import bcrypt from 'bcrypt';\nimport { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n"
+                   "app.post('/x', async (req: { body: Signup }, res) => {\n  const user = { ...req.body };\n"
+                   "  if (user.password) {\n    user.password = await bcrypt.hash(user.password, 10);\n  }\n"
+                   "  await prisma.user.create({ data: user });\n  res.end();\n});\n",
+                   {"bcrypt": "5", "@prisma/client": "5"},
+                   {"prisma/schema.prisma": 'datasource db {\n  provider = "postgresql"\n  url = "postgresql://db:5432/app"\n}\n'})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "database"), ("phone", "database")]
+
+
+def test_spread_rebuild_and_object_assign_replace_the_member():
+    taint = _typed("import bcrypt from 'bcrypt';\n"
+                   "app.post('/x', async (req: { body: Signup }, res) => {\n"
+                   "  const row = { ...req.body, password: await bcrypt.hash(req.body.password, 10) };\n"
+                   "  const copy = Object.assign({}, row);\n  Object.assign(copy, { phone: 'hidden' });\n"
+                   "  console.log(JSON.stringify(copy)); res.end(); });\n", {"bcrypt": "5"})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_mail_sent_with_nodemailer_is_an_outbound_flow():
+    taint = _typed("import nodemailer from 'nodemailer';\nconst transport = nodemailer.createTransport({ host: 'smtp.local' });\n"
+                   "app.post('/x', async (req: { body: Signup }, res) => {\n"
+                   "  await transport.sendMail({ to: req.body.email, subject: 'welcome', text: 'hello', headers: { p: req.body.phone } });\n"
+                   "  res.end(); });\n", {"nodemailer": "6"})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "http")]
+    assert taint["findings"][0]["sink"]["method"] == "SMTP"
+
+
+def test_transaction_handle_is_the_database_client():
+    taint = _typed("import { Kysely } from 'kysely';\nconst db = new Kysely<any>({ dialect: {} as any });\n"
+                   "app.post('/x', async (req: { body: Signup }, res) => {\n"
+                   "  await db.transaction().execute(async (tx) => {\n"
+                   "    await tx.insertInto('account').values({ email: req.body.email }).execute();\n  });\n  res.end();\n});\n",
+                   {"kysely": "0.27"})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "database")]
+
+
+def test_pino_redact_paths_are_not_logged():
+    taint = _typed("import pino from 'pino';\nconst logger = pino({ redact: ['user.password', '*.phone'] });\n"
+                   "app.post('/x', (req: { body: Signup }, res) => {\n"
+                   "  logger.info({ user: { email: req.body.email, password: req.body.password, phone: req.body.phone } }, 'signup');\n"
+                   "  res.end(); });\n", {"pino": "9"})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_winston_format_that_deletes_a_key_drops_it():
+    taint = _typed("import winston from 'winston';\n"
+                   "const strip = winston.format((info) => { delete info.password; return info; });\n"
+                   "const logger = winston.createLogger({ format: winston.format.combine(strip(), winston.format.json()) });\n"
+                   "app.post('/x', (req: { body: Signup }, res) => {\n"
+                   "  logger.info('signup', { email: req.body.email, password: req.body.password }); res.end(); });\n",
+                   {"winston": "3"})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_nest_guard_built_by_a_factory_is_read():
+    taint = _nest(CONTROLLER.replace("@Post()", "@Post()\n  @UseGuards(Audited('signup'))").replace(
+        "import { Body, Controller, Post }", "import { Body, Controller, Post, UseGuards }").replace(
+        "import { SignupDto } from './signup.dto';", "import { SignupDto } from './signup.dto';\n"
+                                                     "import { Audited } from './audited.guard';").replace(
+        "BODY", "return { ok: true };"), extra={"src/audited.guard.ts": (
+            "import { CanActivate, ExecutionContext, mixin } from '@nestjs/common';\n"
+            "export function Audited(tag: string) {\n  class AuditedGuard implements CanActivate {\n"
+            "    canActivate(context: ExecutionContext) {\n"
+            "      console.log(tag, context.switchToHttp().getRequest().body.email);\n      return true;\n    }\n  }\n"
+            "  return mixin(AuditedGuard);\n}\n")})
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_overwrite_on_some_paths_only_keeps_the_old_value():
+    taint = _typed("import bcrypt from 'bcrypt';\n"
+                   "app.post('/x', async (req: { body: Signup; query: { fast: string } }, res) => {\n"
+                   "  const user = { ...req.body };\n"
+                   "  if (req.query.fast) { user.password = await bcrypt.hash(user.password, 10); }\n"
+                   "  console.log(JSON.stringify(user)); res.end(); });\n", {"bcrypt": "5"})
+    # the branch does not test the member: when it is not taken the password is still there
+    assert ("password", "log") in _sinks(taint)
+
+
+def test_switch_on_a_literal_argument_takes_its_own_case():
+    taint = _typed("const Level = { Audit: 'audit', Quiet: 'quiet' } as const;\n"
+                   "function emit(level: string, message: string) {\n  switch (level) {\n"
+                   "    case Level.Audit: { console.log('audit', message); break; }\n"
+                   "    case Level.Quiet: { console.info('quiet'); break; }\n  }\n}\n"
+                   "app.post('/x', (req: { body: Signup }, res) => {\n"
+                   "  emit(Level.Quiet, req.body.phone);\n  emit(Level.Audit, req.body.email);\n  res.end(); });\n")
+    # the phone goes to the quiet case only, which logs nothing of it
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
