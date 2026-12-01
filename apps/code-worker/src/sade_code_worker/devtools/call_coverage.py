@@ -12,6 +12,7 @@ import argparse
 import json
 from pathlib import Path
 
+from sade_code_worker import php_sources
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import call_probe, scan_snapshot
 
@@ -45,7 +46,11 @@ def scan_with_sites(root: Path) -> tuple[dict, dict[tuple, str]]:
 
     call_probe.PROBE = probe
     try:
-        snapshot = SourceSnapshot(f"local/{root.name}", f"https://example.invalid/{root.name}", "0" * 40, None, read_dir(root))
+        files = read_dir(root)
+        php: set[str] = set()          # the PHP files a repository scan reads in its PHP phase (php_sources)
+        php_issues = php_sources.plan(sorted(files), None, lambda path: php.add(path) or files[path])
+        snapshot = SourceSnapshot(f"local/{root.name}", f"https://example.invalid/{root.name}", "0" * 40, None, files,
+                                  php_paths=frozenset(php), php_issues=php_issues)
         artifacts = scan_snapshot(snapshot, f"measure-{root.name}")
     finally:
         call_probe.PROBE = None

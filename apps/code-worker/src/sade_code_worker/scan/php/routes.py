@@ -138,14 +138,19 @@ def _middleware(file: PhpFile, node: Node | None, scope: str) -> list[dict]:
     """Middleware names ('auth:sanctum' -> auth with ["sanctum"]); one unresolved item when not static."""
     if node is None:
         return []
-    names = _strings(file, node)
-    if names is None:
+    items = array_items(node)
+    values = [value for _, value in items] if items is not None else [node]
+    texts = [string_value(file, value) for value in values]
+    if None in texts:
         return [{"name": file.text(node)[:200], "arguments": None, "source": file.site(node), "scope": scope}]
     result = []
-    for text in names:
+    for value, text in zip(values, texts):
         name, _, args = text.partition(":")
-        result.append({"name": name.rsplit("\\", 1)[-1], "arguments": [a for a in args.split(",") if a] if args else [],
-                       "source": file.site(node), "scope": scope})
+        item = {"name": name.rsplit("\\", 1)[-1], "arguments": [a for a in args.split(",") if a] if args else [],
+                "source": file.site(node), "scope": scope}
+        if value.type == "class_constant_access_expression":
+            item["class"] = name               # Authenticate::class: decided by what the class is, not its name
+        result.append(item)
     return result
 
 
@@ -459,6 +464,10 @@ def controller_middleware(index: Index, controller: str, action: str) -> list[di
                     only = values
                 elif call_name == "except":
                     except_ = values
+            for key, value in array_items(argument(file, calls[0][1], 1)) or []:   # middleware(x, ['except' => …])
+                if string_value(file, key) in {"only", "except"}:
+                    values = _strings(file, value)
+                    only, except_ = (values, except_) if string_value(file, key) == "only" else (only, values)
             if _applies(action, only, except_):
                 result.extend(_middleware(file, argument(file, calls[0][1], 0), "handler_class"))
         static = cls.methods.get("middleware")
@@ -567,6 +576,12 @@ class Symfony:
         if isinstance(resource, dict):
             resource = resource.get("path")
         if not isinstance(resource, str):
+            return
+        if resource == "routing.controllers":
+            # Symfony 7.1+: the controller services, i.e. the classes under src/ (services.yaml App\ resource)
+            source = posixpath.normpath(posixpath.join(self.project, "src"))
+            for cls in [c for c in self.index.classes.values() if c.file.path.startswith(source + "/")]:
+                self._controller(cls, prefix, condition)
             return
         target = posixpath.normpath(posixpath.join(posixpath.dirname(path), resource))
         if resource.startswith("@") or kind not in {None, "attribute", "annotation", "yaml"}:

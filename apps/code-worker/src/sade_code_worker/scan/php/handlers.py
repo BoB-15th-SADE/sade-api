@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from tree_sitter import Node
 
+from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.php.source import (CALLS, Index, PhpClass, PhpFile, argument, array_items, arguments, chain,
                                               is_outermost, param_name, param_type, parameters, string_value, walk)
 
@@ -69,7 +70,8 @@ READS = {"get", "first", "firstorfail", "find", "findorfail", "findmany", "all",
          "findall", "findby", "findoneby", "cursor", "chunk", "lazy", "sole"}
 WRITES = {"create", "insert", "insertgetid", "insertorignore", "update", "delete", "destroy", "save", "forcedelete",
           "increment", "decrement", "upsert", "truncate", "persist", "remove", "flush", "push", "attach", "detach",
-          "sync", "restore", "forcecreate", "statement"}
+          "sync", "restore", "forcecreate", "statement", "savemany", "createmany", "savequietly", "updatequietly",
+          "deletequietly", "createquietly", "insertusing", "updatemany", "detachall", "syncwithoutdetaching", "toggle"}
 READ_WRITES = {"updateorcreate", "firstorcreate", "firstornew", "updateorinsert"}
 
 
@@ -86,6 +88,7 @@ class Sink:
     url: str | None = None
     library: str | None = None
     via: list[dict] = field(default_factory=list)
+    connection: str | None = None       # a named database connection (DB::connection('x'), a model's $connection)
 
 
 # ---------------------------------------------------------------- request fields
@@ -136,6 +139,9 @@ def _closed(schema: dict) -> dict:
     """Placeholders no rule typed become unresolved."""
     if schema == {}:
         schema["state"] = "unresolved"
+    kinds = schema.get("type") if isinstance(schema.get("type"), list) else [schema.get("type")]
+    if "array" in kinds and "items" not in schema:          # 'tags' => 'array' without 'tags.*': items unknown
+        schema["items"] = {"state": "unresolved"}
     for child in (schema.get("properties") or {}).values():
         _closed(child)
     if isinstance(schema.get("items"), dict):
@@ -438,31 +444,142 @@ def request_fields(index: Index, file: PhpFile, function: Node | None, method: s
     return parameters_, required, result
 
 
+# ---------------------------------------------------------------- responses
+
+STATUS_CONSTANTS = {"HTTP_OK": 200, "HTTP_CREATED": 201, "HTTP_ACCEPTED": 202, "HTTP_NO_CONTENT": 204,
+                    "HTTP_BAD_REQUEST": 400, "HTTP_UNAUTHORIZED": 401, "HTTP_FORBIDDEN": 403, "HTTP_NOT_FOUND": 404,
+                    "HTTP_CONFLICT": 409, "HTTP_UNPROCESSABLE_ENTITY": 422}
+
+
+def _literal_schema(file: PhpFile, node: Node | None, depth: int = 0) -> dict:
+    """The shape of a literal a handler returns: keys of an array literal, types of scalar literals."""
+    if node is None or depth > 4:
+        return {"state": "unresolved"}
+    kind = {"string": "string", "encapsed_string": "string", "integer": "integer", "float": "number",
+            "boolean": "boolean", "null": "null"}.get(node.type)
+    if kind:
+        return {"type": kind}
+    items = array_items(node)
+    if items is None:
+        return {"state": "unresolved"}
+    if items and all(key is None for key, _ in items):
+        return {"type": "array", "items": {"state": "unresolved"}}
+    properties = {}
+    for key, value in items:
+        name = string_value(file, key) if key is not None else None
+        if name is None:
+            return {"type": "object", "additionalProperties": {"state": "unresolved"}}
+        properties[name] = _literal_schema(file, value, depth + 1)
+    return {"type": "object", "properties": properties}
+
+
+def _status(file: PhpFile, node: Node | None, default: int | None) -> str | None:
+    if node is None:
+        return str(default) if default else None
+    if node.type == "integer":
+        return file.text(node)
+    if node.type == "class_constant_access_expression" and len(node.named_children) == 2:
+        code = STATUS_CONSTANTS.get(file.text(node.named_children[1]))
+        return str(code) if code else None
+    return None
+
+
+def _response(file: PhpFile, node: Node, framework: str) -> dict | None:
+    """One returned value as a code_inventory response, None when its shape is not one the scan reads."""
+    def json(body_node, status_node, default=200, media="application/json"):
+        body = {"state": "absent"} if body_node is None else {
+            "content": [{"media_type": media, "schema": _literal_schema(file, body_node)}]}
+        return {"status_code": _status(file, status_node, default), "headers": [], "body": body}
+
+    if node.type in CALLS:
+        kind, root, calls = chain(node)
+        names = [name.lower() for name, _ in calls]
+        helper = file.text(root.child_by_field_name("function")).lstrip("\\") \
+            if root.type == "function_call_expression" else None
+        if helper == "response" and not arguments(file, root):
+            if names == ["json"]:
+                return json(argument(file, calls[0][1], 0, "data"), argument(file, calls[0][1], 1, "status"))
+            if names == ["nocontent"]:
+                return {"status_code": _status(file, argument(file, calls[0][1], 0), 204), "headers": [],
+                        "body": {"state": "absent"}}
+        if framework == "symfony" and file.text(root) == "$this" and names == ["json"]:
+            return json(argument(file, calls[0][1], 0, "data"), argument(file, calls[0][1], 1, "status"))
+        return None
+    if node.type == "object_creation_expression" and node.named_children:
+        name = file.text(node.named_children[0]).rsplit("\\", 1)[-1]
+        if name == "JsonResponse":
+            return json(argument(file, node, 0, "data"), argument(file, node, 1, "status"))
+        return None
+    if node.type == "array_creation_expression" and framework == "laravel":
+        return json(node, None)                     # Laravel sends a returned array as JSON with 200
+    return None
+
+
+def responses(file: PhpFile, function: Node | None, framework: str) -> list[dict] | None:
+    """Responses a handler returns, when every return is a shape the scan reads; None otherwise."""
+    if function is None or framework == "slim":
+        return None
+    body = function.child_by_field_name("body")
+    if body is None:
+        return None
+    if body.type != "compound_statement":
+        returned = [body]
+    else:
+        returned = []
+        stack = list(body.children)
+        while stack:
+            node = stack.pop()
+            if node.type == "return_statement":
+                if not node.named_children:
+                    return None
+                returned.append(node.named_children[0])
+            elif node.type not in {"anonymous_function", "arrow_function", "function_definition", "class_declaration"}:
+                stack.extend(node.children)
+    result = []
+    for node in returned:
+        response = _response(file, node, framework)
+        if response is None:
+            return None
+        if response not in result:
+            result.append(response)
+    return result or None
+
+
 # ---------------------------------------------------------------- calls
 
 class Calls:
-    """Database and HTTP calls reached from one handler."""
+    """Database and HTTP calls reached from one handler, and the call graph of the methods followed."""
 
     def __init__(self, index: Index):
         self.index = index
         self.issues: list[dict] = []
         self._reported: set[str] = set()
+        self.functions: dict[tuple, dict] = {}         # (file, start byte) -> call_graph function
+        self.graph_edges: set[tuple[int, int, int]] = set()
 
     def _is(self, fqcn: str | None, bases: set[str]) -> bool:
         return bool(fqcn) and any(name in bases for name in self.index.lineage(fqcn))
 
-    def _table(self, fqcn: str | None) -> str | None:
-        cls = self.index.find(fqcn)
-        if cls is None:
-            return None
-        body = cls.node.child_by_field_name("body")
-        for member in body.named_children if body is not None else []:
-            if member.type == "property_declaration":
+    def _property(self, fqcn: str | None, name: str) -> str | None:
+        """A static string property default of a class or its parents (Eloquent $table, $connection)."""
+        for candidate in self.index.lineage(self.index.find(fqcn).fqcn if self.index.find(fqcn) else fqcn):
+            cls = self.index.classes.get(candidate)
+            body = cls.node.child_by_field_name("body") if cls is not None else None
+            for member in body.named_children if body is not None else []:
+                if member.type != "property_declaration":
+                    continue
                 for element in member.named_children:
-                    if element.type == "property_element" and cls.file.text(element.named_children[0]) == "$table":
+                    if element.type == "property_element" and cls.file.text(element.named_children[0]) == "$" + name:
                         return string_value(cls.file, element.named_children[-1]) \
                             if len(element.named_children) > 1 else None
-        for child in cls.node.named_children:
+        return None
+
+    def _table(self, fqcn: str | None) -> str | None:
+        table = self._property(fqcn, "table")
+        if table is not None:
+            return table
+        cls = self.index.find(fqcn)
+        for child in cls.node.named_children if cls is not None else []:
             if child.type == "attribute_list":
                 for attribute in walk(child):
                     if attribute.type == "attribute" and cls.file.text(attribute.named_children[0]).endswith("Table"):
@@ -486,10 +603,8 @@ class Calls:
                                           f"are not followed (first at {site['file']}:{site['line']})"})
         return None
 
-    def sinks(self, owner: PhpClass | None, file: PhpFile, function: Node, via: list[dict] | None = None,
-              seen: set | None = None) -> list[Sink]:
-        via = via or []
-        seen = seen if seen is not None else set()
+    def types(self, owner: PhpClass | None, file: PhpFile, function: Node) -> dict[str, str]:
+        """Variable / property -> class: typed parameters, the owner's typed properties, `new X` and model results."""
         types: dict[str, str] = {}
         for param in parameters(function):
             kind, _ = param_type(file, param)
@@ -501,27 +616,68 @@ class Calls:
                 for prop, kind in (cls.properties.items() if cls is not None else []):
                     types.setdefault("$this->" + prop, kind)
         body = function.child_by_field_name("body")
+        for node in walk(body) if body is not None else []:
+            if node.type != "assignment_expression":
+                continue
+            left, right = file.text(node.child_by_field_name("left")), node.child_by_field_name("right")
+            kind = self.receiver(file, right, types, owner) if right is not None else None
+            if right is not None and right.type in CALLS:
+                call_kind, root, _ = chain(right)
+                root_type = self.receiver(file, root, types, owner) if call_kind == "object" else \
+                    file.resolve(file.text(root))
+                kind = root_type if self._is(root_type, ELOQUENT) else None
+            if kind:
+                types[left] = kind
+        return types
+
+    def receiver(self, file: PhpFile, node: Node | None, types: dict[str, str], owner: PhpClass | None) -> str | None:
+        """The class of an expression the call is made on: a typed variable, `new X(…)`, `(new X)`, app(X::class)."""
+        while node is not None and node.type == "parenthesized_expression" and node.named_children:
+            node = node.named_children[0]
+        if node is None:
+            return None
+        if node.type == "object_creation_expression" and node.named_children:
+            return file.resolve(file.text(node.named_children[0]))
+        if node.type == "function_call_expression":
+            return self._container(file, node)
+        text = file.text(node)
+        if text == "$this":
+            return owner.fqcn if owner is not None else None
+        return types.get(text)
+
+    def _function(self, owner: PhpClass | None, file: PhpFile, function: Node, service: str | None,
+                  entry: dict | None) -> int:
+        key = (file.path, function.start_byte)
+        if key not in self.functions:
+            name = file.text(function.child_by_field_name("name")) if function.type == "method_declaration" else None
+            self.functions[key] = {"id": len(self.functions),
+                                   "function": f"{owner.name}.{name}" if owner is not None and name else
+                                   name or "(anonymous)",
+                                   "file": file.path, "line": file.line(function),
+                                   "end_line": function.end_point[0] + 1, "service": service, "entry_apis": []}
+        if entry is not None and entry not in self.functions[key]["entry_apis"]:
+            self.functions[key]["entry_apis"].append(entry)
+        return self.functions[key]["id"]
+
+    def sinks(self, owner: PhpClass | None, file: PhpFile, function: Node, via: list[dict] | None = None,
+              seen: set | None = None, *, service: str | None = None, entry: dict | None = None) -> list[Sink]:
+        via = via or []
+        seen = seen if seen is not None else set()
+        current = self._function(owner, file, function, service, entry)
+        types = self.types(owner, file, function)
+        body = function.child_by_field_name("body")
         sinks: list[Sink] = []
         for node in walk(body) if body is not None else []:
-            if node.type == "assignment_expression":
-                left, right = file.text(node.child_by_field_name("left")), node.child_by_field_name("right")
-                if right is not None and right.type == "object_creation_expression" and right.named_children:
-                    types[left] = file.resolve(file.text(right.named_children[0]))
-                elif right is not None and right.type in CALLS:
-                    kind, root, _ = chain(right)
-                    if kind == "static" and self._is(file.resolve(file.text(root)), ELOQUENT):
-                        types[left] = file.resolve(file.text(root))
-                    elif kind == "object" and self._container(file, root):
-                        types[left] = self._container(file, root)
             if node.type not in CALLS or not is_outermost(node):
                 continue
-            sink = self._sink(file, node, types)
+            sink = self._sink(file, node, types, owner)
             if sink is not None:
+                call_probe.note("php", "sink", file.path, file.line(node), file.text(node)[:120])
                 sink.via = list(via)
                 sinks.append(sink)
                 continue
             if len(via) < CALL_DEPTH:
-                sinks.extend(self._follow(owner, file, node, types, via, seen))
+                sinks.extend(self._follow(owner, file, node, types, via, seen, current, service, entry))
         return sinks
 
     def _container(self, file: PhpFile, node: Node) -> str | None:
@@ -533,38 +689,68 @@ class Calls:
         return string_value(file, value) if value is not None and value.type == "class_constant_access_expression" \
             else None
 
-    def _follow(self, owner, file, node, types, via, seen) -> list[Sink]:
-        """Calls into application methods: their sinks, with this call site added to `via`."""
+    def resolve(self, owner, file, node, types) -> tuple[PhpClass, Node] | str:
+        """The application method a call runs, or why it is not followed: a call_probe outcome (library,
+        type_unknown, not_found, ambiguous) or "framework" (facades and models are not application code)."""
         kind, root, calls = chain(node)
-        name, call = calls[0]
+        name = calls[0][0]
         root_text = file.text(root)
         if kind == "static":
-            receiver = file.resolve(root_text) if root_text not in {"self", "static"} else owner.fqcn if owner else None
+            receiver = owner.fqcn if root_text in {"self", "static"} and owner else file.resolve(root_text)
             if root_text == "parent" and owner is not None:
                 receiver = owner.extends
-            if receiver in FACADES or self._is(receiver, ELOQUENT):
-                return []
-        elif root_text == "$this":
-            receiver = owner.fqcn if owner is not None else None
+            if receiver in FACADES or self._is(receiver, ELOQUENT) and name not in self._own_methods(receiver):
+                return "framework"
         else:
-            receiver = types.get(root_text) or self._container(file, root)
+            receiver = self.receiver(file, root, types, owner)
         if not receiver:
-            return []
-        site = file.site(call)
-        target = self._target(receiver, site)
-        found = self.index.method(target.fqcn, name) if target is not None else None
-        if found is None or (found[0].fqcn, name) in seen:
-            return []
-        seen.add((found[0].fqcn, name))
-        return self.sinks(found[0], found[0].file, found[1], [*via, site], seen)
+            return "type_unknown"
+        if self.index.find(receiver) is None:
+            return "library"
+        target = self._target(receiver, file.site(calls[0][1]))
+        if target is None:
+            return "ambiguous"
+        found = self.index.method(target.fqcn, name)
+        return found if found is not None else ("library" if self.index.lineage(target.fqcn)[-1] not in
+                                                self.index.classes else "not_found")
 
-    def _sink(self, file: PhpFile, node: Node, types: dict[str, str]) -> Sink | None:
+    def _own_methods(self, fqcn: str) -> set[str]:
+        cls = self.index.find(fqcn)
+        return set(cls.methods) if cls is not None else set()
+
+    def _follow(self, owner, file, node, types, via, seen, current, service, entry) -> list[Sink]:
+        """Calls into application methods: their sinks, with this call site added to `via`."""
+        kind, root, calls = chain(node)
+        site = file.site(calls[0][1])
+        found = self.resolve(owner, file, node, types)
+        if isinstance(found, str):
+            if found != "framework":
+                call_probe.note("php", found, file.path, site["line"], file.text(node)[:120])
+            return []
+        call_probe.note("php", "followed", file.path, site["line"], file.text(node)[:120])
+        callee = self._function(found[0], found[0].file, found[1], service, None)
+        self.graph_edges.add((current, callee, site["line"]))
+        if (found[0].fqcn, file.text(found[1].child_by_field_name("name"))) in seen:
+            return []
+        seen.add((found[0].fqcn, file.text(found[1].child_by_field_name("name"))))
+        return self.sinks(found[0], found[0].file, found[1], [*via, site], seen, service=service, entry=entry)
+
+    def call_graph(self) -> dict:
+        if not self.functions:
+            return {}
+        return {"scope": "Calls declared in source from PHP API handlers to application methods ($this->m(), typed "
+                         "properties and parameters, new X(), static calls, app(X::class)); an interface is followed to "
+                         "its single implementation. Not runtime proof.",
+                "functions": sorted(self.functions.values(), key=lambda item: item["id"]),
+                "edges": [{"from": a, "to": b, "line": line} for a, b, line in sorted(self.graph_edges)],
+                "truncated": False}
+
+    def _sink(self, file: PhpFile, node: Node, types: dict[str, str], owner: PhpClass | None = None) -> Sink | None:
         kind, root, calls = chain(node)
         names = [name.lower() for name, _ in calls]
         last = names[-1]
         site = file.site(node)
-        receiver = file.resolve(file.text(root)) if kind == "static" else \
-            types.get(file.text(root)) or self._container(file, root)
+        receiver = file.resolve(file.text(root)) if kind == "static" else self.receiver(file, root, types, owner)
         facade = FACADES.get(receiver) if kind == "static" else None
         if facade == "Http":
             verb = next(((n, c) for n, (_, c) in zip(names, calls) if n in HTTP_VERBS), None)
@@ -573,15 +759,26 @@ class Calls:
             return Sink("http", site, method=verb[0].upper(), url=string_value(file, argument(file, verb[1], 0)),
                         library="laravel-http")
         if facade == "DB":
+            connection = None
+            if names[0] == "connection":             # DB::connection('x')->table(…): a named connection
+                connection = string_value(file, argument(file, calls[0][1], 0)) or file.text(
+                    argument(file, calls[0][1], 0))[:80]
+                names, calls = names[1:] or names, calls[1:] or calls
             first, first_call = names[0], calls[0][1]
             table = string_value(file, argument(file, first_call, 0)) if first == "table" else None
             query = string_value(file, argument(file, first_call, 0)) if first in {"select", "insert", "update",
                                                                                    "delete", "statement"} else None
-            return Sink("database", site, self._operation(last if first == "table" else first), table, "DB",
-                        calls[-1][0], query)
-        if self._is(receiver, ELOQUENT):
+            operation = self._operation(last if first == "table" else first)
+            if operation is None and query is None:
+                return None                     # DB::raw, DB::transaction …: not an access by themselves
+            return Sink("database", site, operation, table, "DB", calls[-1][0], query, connection=connection)
+        if self._is(receiver, ELOQUENT) and self._operation(last) is not None:
+            # fill / setAttribute / a model's own method are not queries; its own methods are followed instead
+            if kind == "static" and names[0] in self._own_methods(receiver):
+                return None
             table = self._table(receiver) if kind == "static" or len(calls) == 1 else None
-            return Sink("database", site, self._operation(last), table, receiver.rsplit("\\", 1)[-1], calls[-1][0])
+            return Sink("database", site, self._operation(last), table, receiver.rsplit("\\", 1)[-1], calls[-1][0],
+                        connection=self._property(receiver, "connection"))
         if receiver in HTTP_CLIENTS and last in HTTP_VERBS | {"request"}:
             call = calls[-1][1]
             method = string_value(file, argument(file, call, 0)) if last == "request" else last

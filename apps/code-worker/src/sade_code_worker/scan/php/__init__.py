@@ -4,10 +4,13 @@ Pipeline per scan: Composer projects and their frameworks -> service names and e
 the project's .env) -> route registrations (scan/php/routes.py) -> API rows with the fields the handler declares
 (scan/php/handlers.py) -> database and HTTP calls from the handler and the application methods it calls, as
 code_flow edges.
-Not read (reported, never guessed): responses, privacy flows.
+Then calls between the scan's services are linked (scan.linking) and personal request values are followed to
+logs, responses, databases and HTTP calls (scan/php/privacy.py). Not read (reported, never guessed): responses of a
+shape the scan does not know.
 """
 
 import json
+from types import SimpleNamespace
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -30,6 +33,8 @@ UNSUPPORTED = {
 }
 SKELETONS = {"laravel/laravel", "symfony/skeleton", "symfony/website-skeleton", "slim/slim-skeleton"}
 ACCESS = {"auth", "auth.basic", "can", "IsGranted", "abilities", "ability"}
+ACCESS_CLASSES = {"Illuminate\\Auth\\Middleware\\Authenticate", "Illuminate\\Auth\\Middleware\\AuthenticateWithBasicAuth",
+                  "Illuminate\\Auth\\Middleware\\Authorize"}
 DB_SYSTEMS = {"mysql": "mysql", "mariadb": "mariadb", "pgsql": "postgresql", "postgres": "postgresql",
               "postgresql": "postgresql", "sqlite": "sqlite", "sqlsrv": "sqlserver", "mongodb": "mongodb",
               "pdo-mysql": "mysql", "pdo-pgsql": "postgresql", "pdo-sqlite": "sqlite"}
@@ -128,9 +133,8 @@ def _node(system, host, port, name, sources) -> dict | None:
 
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
-                requested_profiles: dict[str, list[str]] | None = None) -> tuple[Analysis, dict]:
-    """(analysis, service settings per project directory): the settings let scan.linking point HTTP calls between
-    the scan's services at the service they address, as for Node.js."""
+                requested_profiles: dict[str, list[str]] | None = None,
+                sensitive_rules: dict | None = None) -> Analysis:
     projects = php_projects(files, scan_root)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues)
@@ -141,11 +145,11 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
                                                f"({evidence['file']}:{evidence['line']}); its APIs are not listed"})
     supported = [project for project in projects if project.frameworks]
     if not supported:
-        if not any(project.unsupported for project in projects):
+        if projects and not any(project.unsupported for project in projects):
             inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
                                      "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
                                                "no PHP APIs are listed"})
-        return Analysis([], {}, {}, [], inventory_issues, flow_issues), {}
+        return Analysis([], {}, {}, [], inventory_issues, flow_issues)
     index = Index(files)
     for path in index.parse_errors:
         inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
@@ -160,7 +164,9 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
             reader.scan()
             inventory_issues.extend(reader.issues)
             found.extend((project.directory, route) for route in reader.routes)
-    return _analysis(index, services, found, inventory_issues, flow_issues), services
+    analysis = _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules)
+    analysis.active_profiles = _profiles(services, requested_profiles)
+    return analysis
 
 
 def _handler(index: Index, route: routes.Route):
@@ -177,7 +183,22 @@ def _handler(index: Index, route: routes.Route):
     return found[0], found[0].file, found[1], route.action, None
 
 
-def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis:
+def _profiles(services, requested: dict[str, list[str]] | None) -> dict:
+    """APP_ENV per project, as Node.js records NODE_ENV: the scan request's value, else the deployment's."""
+    result = {}
+    for directory, settings in services.items():
+        wanted = (requested or {}).get(settings.name)
+        source = settings.env.get("APP_ENV", (None, None))[1]
+        if wanted:
+            result[directory] = {"profiles": [wanted[0]], "unknown": False, "sources": []}
+        elif isinstance(source, dict) and source.get("file"):
+            result[directory] = {"profiles": [settings.env["APP_ENV"][0]], "unknown": False, "sources": [source]}
+        else:
+            result[directory] = {"profiles": [], "unknown": False, "sources": []}
+    return result
+
+
+def _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules) -> Analysis:
     apis, metas, eligible, starts = [], [], [], []
     calls = handlers.Calls(index)
     for directory, route in found:
@@ -187,6 +208,7 @@ def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis
         if file is not None:
             parameters, required, body = handlers.request_fields(index, file, function, method, route.path,
                                                                     route.framework)
+            responses = handlers.responses(file, function, route.framework)
             source = {"file": file.path, "line": file.line(function)}
         else:
             parameters, required = [], []
@@ -194,16 +216,18 @@ def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis
                 parameters.append({"in": "path", "name": variable, "schema": {"type": "string", "state": "unresolved"}})
                 required.append(True)
             body = {"state": "absent"} if method in handlers.NO_BODY else {"state": "unresolved"}
+            responses = None
             source = route.source
         confirmed, declarations = [], []
         for item in route.middleware:
             entry = {"name": item["name"], "arguments": item["arguments"], "source": item["source"]}
             declarations.append({**entry, "scope": item["scope"], "declared_at": item["source"]})
-            if item.get("access") or item["name"] in ACCESS:
+            if item.get("access") or item["name"] in ACCESS or \
+                    ACCESS_CLASSES & set(index.lineage(item.get("class"))):
                 confirmed.append(entry)
         index_ = len(apis)
         apis.append({"service": {"name": service}, "method": method, "path": route.path,
-                     "fields": {"request": {"parameters": parameters, "body": body}, "responses": None},
+                     "fields": {"request": {"parameters": parameters, "body": body}, "responses": responses},
                      "code": {"file": source["file"], "line": source["line"], "handler": name, "access": confirmed,
                               "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                       "items": declarations},
@@ -220,8 +244,10 @@ def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis
         if route.conditional:
             inventory_issues.append({"code": "API_CONDITIONAL", "at": f"/apis/{index_}",
                                      "detail": "Activation depends on runtime configuration: " + route.conditional})
-        inventory_issues.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index_}/fields/responses",
-                                 "detail": f"Responses of PHP handlers are not read ({source['file']}:{source['line']})"})
+        if responses is None:
+            inventory_issues.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index_}/fields/responses",
+                                     "detail": f"No response the handler sends could be read at "
+                                               f"{source['file']}:{source['line']}"})
         for place, items in (("access", confirmed), ("access_declarations/items", declarations)):
             for position, item in enumerate(items):
                 if item["arguments"] is None:
@@ -230,7 +256,7 @@ def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis
                                              "detail": f"Arguments of {item['name'][:120]} are not statically known at "
                                                        f"{item['source']['file']}:{item['source']['line']}"})
         if function is not None:
-            starts.append((index_, directory, owner, file, function))
+            starts.append((index_, directory, owner, file, function, route))
     seen: dict = {}
     for position, api in enumerate(apis):
         if api["method"] is None or api["path"] is None:
@@ -255,19 +281,33 @@ def _analysis(index, services, found, inventory_issues, flow_issues) -> Analysis
                                      "detail": f"Using folder name for service in {directory}"})
     edges = _flows(apis, starts, services, calls, nodes, flow_issues)
     flow_issues.extend(calls.issues)
-    return Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
-                    api_history_eligible=eligible)
+    analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
+                        api_history_eligible=eligible, call_graph=calls.call_graph())
+    from sade_code_worker.scan.linking import link_services
+    link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
+    from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
+    privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
+    for position, directory, owner, file, function, route in starts:
+        api = apis[position]
+        entry = {"method": api["method"], "path": api["path"]}
+        api["code"]["privacy_taint"] = privacy.run(
+            entry, services[directory].name, route.framework, owner, file, function, api["path"],
+            request_path(index, route.framework, directory, route.middleware))
+    analysis.privacy_flows = privacy.output()
+    return analysis
 
 
 def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
     edges: list[dict] = []
     unresolved: dict[str, list] = {}
-    for position, directory, owner, file, function in starts:
+    for position, directory, owner, file, function, _ in starts:
         settings = services[directory]
         service_id = service_node_id(directory, settings.name)
         api = apis[position]
         database = _database(settings.env)
-        for sink in calls.sinks(owner, file, function):
+        entry = {"service": settings.name, "method": api["method"], "path": api["path"]} \
+            if api["method"] and api["path"] else None
+        for sink in calls.sinks(owner, file, function, service=settings.name, entry=entry):
             base = {"from": service_id, "evidence": [sink.site], "via": sink.via}
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
@@ -291,7 +331,14 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
                           "repository_call": {"type_name": sink.type_name or "DB", "method_name": sink.method_name or "call"}}
                 if sink.query:
                     detail["query"] = {"language": "sql", "statement": sink.query[:4000]}
-                if database is None:
+                if sink.connection is not None:          # a named connection: its own settings are not read
+                    edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
+                                  "database": detail})
+                    issues.append({"code": "DATABASE_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
+                                   "detail": f"Database connection {sink.connection} of {settings.name} is not the "
+                                             f"default one and its settings are not read "
+                                             f"({sink.site['file']}:{sink.site['line']})"})
+                elif database is None:
                     edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
                                   "database": detail})
                     if directory not in unresolved:

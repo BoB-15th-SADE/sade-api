@@ -44,7 +44,7 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
     if not packages:
         spring = spring_view(snapshot)
         from sade_code_worker.scan.languages import SPRING_SOURCE
-        if snapshot.php_paths and not any(SPRING_SOURCE.search(path) for path in spring.files):
+        if (snapshot.php_paths or snapshot.php_issues) and not any(SPRING_SOURCE.search(path) for path in spring.files):
             from sade_code_worker.scan.languages import scan_with_php
             return scan_with_php(snapshot, scan_id, on_progress, history_reader=history_reader,
                                  sensitive_rules=sensitive_rules, build=build, profiles=profiles,

@@ -305,7 +305,7 @@ class GitHubSourceReader:
             added.add(path)
             return files[path]
 
-        planner(paths, scan_root, read)
+        issues.extend(planner(paths, scan_root, read) or [])
         return frozenset(added), [*issues, *_skipped_issue(skipped)]
 
     def _archive(self, repo: str, commit: str, scan_root: str | None,
