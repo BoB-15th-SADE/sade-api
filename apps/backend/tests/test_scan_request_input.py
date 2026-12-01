@@ -129,7 +129,8 @@ def test_detail_uses_worker_results_and_preserves_unavailable_evidence():
     from sade_backend.code_sources import _scan_option_results
 
     result = _scan_option_results({
-        "active_profiles": {"apps/orders": {"service": "orders", "profiles": ["prod", "metrics"],
+        "active_profiles": {"legacy": {"profiles": ["production"], "unknown": False},
+                            "apps/orders": {"framework": "spring", "service": "orders", "profiles": ["prod", "metrics"],
                            "requested_profiles": ["prod"], "unknown": False, "sources": [{"file": "config.yml", "line": 5}]}},
         "unapplied_profile_services": ["missing"],
     }, {"routing": {"source": "request", "declaration": {"file":"scan request"}}})
@@ -206,3 +207,49 @@ def test_scan_options_are_per_job_and_details_report_only_stored_results(client,
             for table in ("code_flow", "code_inventory"):
                 conn.execute(f"DELETE FROM staging.{table} WHERE job_id = %s", (job["job_id"],))
             conn.execute("DELETE FROM ops.jobs WHERE id = %s", (job["job_id"],))
+
+
+@pytest.mark.parametrize("token,expected", [("", 6), ("test-token", 11)])
+def test_profile_preview_reads_application_configs_first_and_caps_anonymous_reads(monkeypatch, token, expected):
+    from sade_backend import code_sources
+
+    root = "src/main/resources/"
+    bodies = {root + "a/messages.properties": b"label=ignore",
+              root + "application.properties": b"spring.application.name=orders",
+              **{root + f"application-env{i}.yml": b"enabled: true" for i in range(10)}}
+    entries = [{"path": path, "size": len(data), "sha": f"{i:040x}"} for i, (path, data) in enumerate(bodies.items())]
+    by_sha = {e["sha"]: e["path"] for e in entries}
+    reads = []
+    def blob(api, token, path, **kwargs):
+        name = by_sha[path.rsplit("/", 1)[1]]
+        reads.append(name)
+        return {"encoding": "base64", "content": base64.b64encode(bodies[name]).decode()}
+    monkeypatch.setattr(code_sources, "_preview_tree", lambda *_: ("api", token, "a"*40, entries, False))
+    monkeypatch.setattr(code_sources, "_github_get", blob)
+    result = code_sources.preview_profiles(uuid4(), code_sources.ProfilePreviewInput(repo="owner/repo", branch="main"))
+    assert reads[0] == root + "application.properties"
+    assert len(reads) == expected and root + "a/messages.properties" not in reads
+    assert result["partial"] == (not token)
+    assert len(result["services"][0]["profiles"]) == 10
+
+
+def test_preview_follows_nested_classpath_imports_without_fetching_unrelated_resources(monkeypatch):
+    from sade_backend import code_sources
+
+    root = "src/main/resources/"
+    bodies = {"application.yml": b"spring.config.import: classpath:conf/first.yml",
+              "conf/first.yml": b"spring.config.import: second.yml",
+              "conf/second.yml": b"spring.profiles.active: blue",
+              "messages.properties": b"msg=ignore"}
+    entries = [{"path": root + path, "size": len(data), "sha": f"{i:040x}"} for i, (path, data) in enumerate(bodies.items())]
+    reads = []
+    def blob(api, token, path, **kwargs):
+        name = list(bodies)[int(path.rsplit("/", 1)[1], 16)]
+        reads.append(name)
+        return {"encoding": "base64", "content": base64.b64encode(bodies[name]).decode()}
+    monkeypatch.setattr(code_sources, "_preview_tree", lambda *_: ("api", "", "b"*40, entries, False))
+    monkeypatch.setattr(code_sources, "_github_get", blob)
+    result = code_sources.preview_profiles(uuid4(), code_sources.ProfilePreviewInput(repo="owner/repo", branch="main"))
+    assert reads == ["application.yml", "conf/first.yml", "conf/second.yml"]
+    assert not result["partial"]
+    assert result["services"][0]["profiles"] == [{"name":"blue", "sources":[root+"conf/second.yml"]}]

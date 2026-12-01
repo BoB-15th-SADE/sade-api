@@ -119,3 +119,32 @@ def test_yaml_line_reader_bounds_expanded_aliases_and_supports_normal_reuse():
     text = "a0: &a0 [x]\n" + "\n".join(f"a{i}: &a{i} [*a{i-1}, *a{i-1}]" for i in range(1, 18))
     with pytest.raises(ValueError, match="expansion limit"):
         documents(text)
+
+
+def test_bad_compose_service_is_local_and_empty_override_is_a_noop():
+    from sade_common.compose_config import analyze_compose
+    from sade_common.spring_profiles import discover
+
+    valid = "  orders:\n    build: orders\n    environment:\n      SPRING_PROFILES_ACTIVE: prod\n"
+    files = {"orders/src/main/resources/application.properties": "spring.application.name=orders",
+             "compose.override.yml": "services:\n  # no overrides"}
+    assert not analyze_compose(files).issues
+    for bad in ("  cache:\n", "  cache: {build: cache, networks: 3}\n"):
+        for order in (bad + valid, valid + bad):
+            files["compose.yml"] = "services:\n" + order
+            index = analyze_compose(files)
+            assert len(index.issues) == 1 and "cache" in index.issues[0]["detail"]
+            assert index.services["orders"].environment["SPRING_PROFILES_ACTIVE"] == "prod"
+            rows, partial = discover(list(files), files)
+            assert partial and rows[0]["service"] == "orders"
+            assert rows[0]["profiles"] == [{"name": "prod", "sources": ["compose.yml"]}]
+
+
+def test_valid_spring_documents_survive_non_mapping_sibling():
+    from sade_common.spring_project import analyze_application_config
+
+    p = "src/main/resources/application.yml"
+    index = analyze_application_config({p: "spring.application.name: orders\n---\n- invalid\n---\nspring.profiles.active: prod"})
+    assert index.unread_modules == {"."} and [i["code"] for i in index.issues] == ["CONFIG_PARSE"]
+    assert [(f.key, f.value, f.line) for f in index.facts] == [
+        ("spring.application.name", "orders", 1), ("spring.profiles.active", "prod", 5)]

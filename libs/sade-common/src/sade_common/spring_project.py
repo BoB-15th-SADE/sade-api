@@ -30,6 +30,7 @@ class ConfigFact:
 class ConfigIndex:
     facts: list[ConfigFact] = field(default_factory=list)
     issues: list[dict[str, str]] = field(default_factory=list)
+    referenced_resources: dict[str, set[str]] = field(default_factory=dict)
     unread_modules: set[str] = field(default_factory=set)
 
     def parse_error(self, module: str, path: str, error: Exception) -> None:
@@ -60,12 +61,12 @@ def _module(path: str) -> str | None:
     return prefix.lstrip("/") or "."
 
 
-def _read_docs(path: str, content: str) -> list[tuple[dict, dict[str, int]]]:
+def _read_docs(path: str, content: str, index: ConfigIndex, module: str) -> list[tuple[dict, dict[str, int]]]:
     if not path.endswith(".properties"):
         docs = [(data, lines) for data, lines in documents(content) if data is not None]
         if any(not isinstance(data, dict) for data, _ in docs):
-            raise ValueError("Spring configuration must be a mapping")
-        return docs
+            index.parse_error(module, path, ValueError("Spring configuration must be a mapping"))
+        return [(data, lines) for data, lines in docs if isinstance(data, dict)]
     docs = []
     data: dict[str, Any] = {}
     lines: dict[str, int] = {}
@@ -173,7 +174,7 @@ def _external_config_files(files: dict[str, str], index: ConfigIndex) -> None:
                 continue
             strength = 1 if match.group(1) == name else 0
             try:
-                docs = _read_docs(path, files[path])
+                docs = _read_docs(path, files[path], index, module)
             except (ValueError, yaml.YAMLError) as error:
                 index.parse_error(module, path, error)
                 continue
@@ -220,10 +221,11 @@ def _native_config_files(files: dict[str, str], index: ConfigIndex) -> None:
                     continue
                 for extension in ("yml", "yaml", "properties"):
                     path = str(directory / f"{name}.{extension}")
+                    index.referenced_resources.setdefault(path, set()).add(module)
                     if path not in files:
                         continue
                     try:
-                        docs = _read_docs(path, _gradle_expanded(path, files[path], fact.module, files))
+                        docs = _read_docs(path, _gradle_expanded(path, files[path], fact.module, files), index, module)
                     except (ValueError, yaml.YAMLError) as error:
                         index.parse_error(module, path, error)
                         continue
@@ -323,7 +325,7 @@ def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
         if match:
             file_profile = match.group(1)
         try:
-            docs = _read_docs(path, _gradle_expanded(path, files[path], module, files))
+            docs = _read_docs(path, _gradle_expanded(path, files[path], module, files), index, module)
         except (ValueError, yaml.YAMLError) as error:
             index.parse_error(module, path, error)
             continue
@@ -345,6 +347,7 @@ def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
                         continue
                     else:
                         candidate = str(PurePosixPath(path).parent / item)
+                    index.referenced_resources.setdefault(candidate, set()).add(module)
                     if candidate in files and candidate not in visited:
                         pending.append(candidate)
                     elif candidate not in files:

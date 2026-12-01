@@ -88,7 +88,7 @@ export function ScanOptionsEditor({ sourceId, repo, branch, saved, onApply, onCl
       <section className="grid gap-3 border-t pt-4" aria-label={t('Spring profiles')}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{t('Spring profiles')}</h3>
           <Button variant="outline" size="sm" disabled={!!pending} onClick={() => void check('profiles')}>{t(pending === 'profiles' ? 'Finding profiles…' : 'Find Spring profiles')}</Button></div>
-        <p className="text-sm text-muted-foreground">{t('Services use repository profiles unless you set an activation order.')}</p>
+        <p className="text-sm text-muted-foreground">{t('Candidates come from the application repository. Enter profiles from a separate configuration repository manually.')}</p>
         {candidates && <div className="grid gap-1 text-sm" aria-live="polite"><p className="break-all text-muted-foreground">{t('Checked commit')} <code>{candidates.commit}</code></p>
           {!candidates.services.length && <p>{t('No Spring service candidates found.')}</p>}
           {(candidates.partial || candidates.tree_truncated) && <Note>{t('Profile candidates cover only part of the repository.')}</Note>}</div>}

@@ -23,6 +23,7 @@ from sade_backend import problems
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
 from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, spring_profiles, make_path_key
+from sade_common.spring_project import analyze_application_config
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
@@ -345,6 +346,7 @@ def preview_routing(source_id: UUID, body: RoutingPreviewInput):
 
 
 _PROFILE_FILE_LIMIT = 48
+_ANONYMOUS_PROFILE_FILE_LIMIT = 6
 _PROFILE_FILE_BYTES = 128 * 1024
 _PROFILE_TOTAL_BYTES = 2 * 1024 * 1024
 
@@ -356,30 +358,39 @@ def preview_profiles(source_id: UUID, body: ProfilePreviewInput):
     files = {}
     partial = truncated
     size = requests = 0
-    for entry in sorted(entries, key=lambda entry: entry["path"]):
-        path = entry["path"]
-        if not spring_profiles.candidate_file(path, root):
-            continue
-        length = entry.get("size")
-        if (requests >= _PROFILE_FILE_LIMIT or not isinstance(length, int) or not 0 <= length <= _PROFILE_FILE_BYTES
-                or size + length > _PROFILE_TOTAL_BYTES or not re.fullmatch(r"[0-9a-fA-F]{40}", entry.get("sha", ""))):
-            partial = True
-            continue
-        requests += 1
-        blob = _github_get(api, token, f"/repos/{body.repo}/git/blobs/{entry['sha']}", allow_404=True)
-        if blob is None or blob.get("encoding") != "base64" or not isinstance(blob.get("content"), str):
-            partial = True
-            continue
-        try:
-            data = base64.b64decode("".join(blob["content"].split()), validate=True)
-            if len(data) != length:
+    limit = _PROFILE_FILE_LIMIT if token else _ANONYMOUS_PROFILE_FILE_LIMIT
+    candidates = {e["path"]: e for e in entries if spring_profiles.candidate_file(e["path"], root)}
+    pending = sorted((p for p in candidates if spring_profiles.preview_order(p) < 4),
+                     key=lambda p: (spring_profiles.preview_order(p), p))
+    remaining_resources = set(candidates).difference(pending)
+    while pending:
+        for path in pending:
+            entry = candidates[path]
+            length = entry.get("size")
+            if (requests >= limit or not isinstance(length, int) or not 0 <= length <= _PROFILE_FILE_BYTES
+                    or size + length > _PROFILE_TOTAL_BYTES or not re.fullmatch(r"[0-9a-fA-F]{40}", entry.get("sha", ""))):
                 partial = True
                 continue
-            files[path] = data.decode("utf-8-sig")
-        except ValueError:
-            partial = True
-            continue
-        size += length
+            requests += 1
+            blob = _github_get(api, token, f"/repos/{body.repo}/git/blobs/{entry['sha']}", allow_404=True)
+            if blob is None or blob.get("encoding") != "base64" or not isinstance(blob.get("content"), str):
+                partial = True
+                continue
+            try:
+                data = base64.b64decode("".join(blob["content"].split()), validate=True)
+                if len(data) != length:
+                    partial = True
+                    continue
+                files[path] = data.decode("utf-8-sig")
+            except ValueError:
+                partial = True
+                continue
+            size += length
+        if not remaining_resources:
+            break
+        references = analyze_application_config(files).referenced_resources
+        pending = sorted(remaining_resources.intersection(references))
+        remaining_resources.difference_update(pending)
     services, parse_partial = spring_profiles.discover(
         [entry["path"] for entry in entries], files, root, tree_truncated=truncated)
     return {"commit": commit, "tree_truncated": truncated, "partial": partial or parse_partial, "services": services}
@@ -448,7 +459,7 @@ def _scan_option_results(inventory: dict, flow: dict) -> dict:
                  "unknown": item["unknown"], "sources": item.get("sources", []),
                  "requested_profiles": item.get("requested_profiles")}
                 for module, item in sorted(inventory.get("active_profiles", {}).items())
-                if item.get("framework") != "node"]
+                if item.get("framework") == "spring"]
     routing = flow.get("routing") or {}
     declaration = routing.get("declaration") or {}
     declaration_file = declaration.get("file")

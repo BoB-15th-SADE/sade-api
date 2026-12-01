@@ -20,6 +20,20 @@ def candidate_file(path: str, scan_root: str | None = None) -> bool:
             name in {"build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"})
 
 
+def preview_order(path: str) -> int:
+    name = PurePosixPath(path).name
+    match = _APP.fullmatch(name)
+    if match and match["name"] is None:
+        return 0
+    if name in COMPOSE_NAMES:
+        return 1
+    if match:
+        return 2
+    if name.endswith((".gradle", ".gradle.kts")):
+        return 3
+    return 4  # Other resources are read only when Spring configuration references them.
+
+
 def _names(value):
     if not isinstance(value, str):
         return []
@@ -68,10 +82,18 @@ def discover(paths: list[str], files: dict[str, str], scan_root: str | None = No
              tree_truncated: bool = False) -> tuple[list[dict], bool]:
     selected = {path: text for path, text in files.items() if candidate_file(path, scan_root)}
     config, compose = analyze_application_config(selected), analyze_compose(selected)
-    unread_compose = (any(issue["code"] == "COMPOSE_PARSE" for issue in compose.issues)
+    unread_compose = (bool(compose.unread_files)
                       or any(PurePosixPath(path).name in COMPOSE_NAMES and path not in selected for path in paths))
-    unread_modules = config.unread_modules | {_module(path) for path in paths if candidate_file(path, scan_root) and path not in selected}
-    partial = tree_truncated or unread_compose or bool(unread_modules)
+    unread_modules = config.unread_modules | compose.invalid_modules
+    for path in paths:
+        if path not in selected and candidate_file(path, scan_root):
+            unread_modules.update(config.referenced_resources.get(path, ()))
+            if _APP.fullmatch(PurePosixPath(path).name):
+                unread_modules.add(_module(path))
+            elif preview_order(path) == 3:
+                unread_modules.add(str(PurePosixPath(path).parent))
+    partial = tree_truncated or unread_compose or bool(unread_modules) or any(
+        issue["code"] == "COMPOSE_PARSE" for issue in compose.issues)
     modules = {}
     source_modules = set()
     def remember(module, name, source):
