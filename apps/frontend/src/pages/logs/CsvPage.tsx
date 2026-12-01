@@ -3,6 +3,8 @@ import { matchesExtension, UploadZone } from '../../components/upload-zone';
 // Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
 // Several files can be uploaded together (a company may export gateway, service and outbound-call logs apart).
 // Files with the same columns share one mapping; each mapping is saved for its header shape.
+// Log line files (JSON lines such as Caddy's access log, nginx or Apache access logs) take the same steps with keys
+// instead of columns (LinesMap): one mapping for all of them, the service name typed on the screen.
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -11,30 +13,38 @@ import { Section } from '../../components/section';
 import { ErrorState, Loading } from '../../components/states';
 import { useT, type T } from '../../i18n/i18n';
 import { PageHead } from '../../layout/Shell';
-import { applyAnalysis, logsApi, sleep, type CsvSent, type Preview } from '../../logs/api';
+import { applyAnalysis, logsApi, sleep, type CsvSent, type LinesSent, type Preview } from '../../logs/api';
 import {
   CSV_HEAD_BYTES,
   CSV_MAX_BYTES,
   CSV_MAX_FILES,
+  LINE_EXTENSIONS,
   REQUEST_LINE,
   csvResolve,
   decodeHead,
   emptyLabel,
   groupFiles,
+  isLinesFile,
+  linesMappingOf,
   missingFields,
   optionalNotFound,
   readCsvHead,
+  readLinesHead,
   requestLineColumn,
   rulesOf,
   shareRule,
   shareTargets,
   suggestGroup,
+  suggestStream,
   type CsvFile,
   type CsvGroup,
+  type LinesFile,
   type LogField,
   type Rule,
   type SavedProfile,
+  type StreamMapping,
 } from '../../logs/model';
+import { LinesMap, linesResolve, linesSamples, type LinesChoice } from './LinesMap';
 import {
   Actions,
   ApplyResult,
@@ -54,8 +64,9 @@ import { cn } from '@/lib/utils';
 import { DASH } from '../../lib/dash';
 
 const STEPS = ['Choose files', 'Pick columns', 'Done'];
+const LINE_STEPS = ['Choose files', 'Pick keys', 'Done'];
 type Applied = Awaited<ReturnType<typeof applyAnalysis>>;
-interface Sent extends Partial<CsvSent> {
+interface Sent extends Partial<CsvSent>, Partial<Pick<LinesSent, 'rows_unparsed' | 'rows_not_request'>> {
   name: string;
   error?: string;
 }
@@ -75,12 +86,18 @@ function ruleText(t: T, r: Rule | null | undefined): ReactNode {
 }
 
 const CSV_EXTENSIONS = '.csv,.tsv,.txt';
+const EXTENSIONS = `${CSV_EXTENSIONS},${LINE_EXTENSIONS}`;
+const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], service: null };
 
 export function CsvPage() {
   const t = useT();
   const fieldsQ = useQuery({ queryKey: ['logs', 'fields'], queryFn: logsApi.fields, staleTime: Infinity });
   const mappingQ = useQuery({ queryKey: ['logs', 'mapping'], queryFn: logsApi.mapping });
+  const linesQ = useQuery({ queryKey: ['logs', 'lines-mapping'], queryFn: logsApi.linesMapping });
   const [step, setStep] = useState(1);
+  const [kind, setKind] = useState<'csv' | 'lines'>('csv');
+  const [lineFiles, setLineFiles] = useState<LinesFile[]>([]);
+  const [lines, setLines] = useState<LinesChoice>(NO_LINES);
   const [files, setFiles] = useState<CsvFile[]>([]);
   const [groups, setGroups] = useState<CsvGroup[]>([]);
   const [active, setActive] = useState(0);
@@ -101,14 +118,15 @@ export function CsvPage() {
     </Button>
   );
   const head = <PageHead title={t('Upload CSV')} back={back} />;
-  if (fieldsQ.isError || mappingQ.isError)
+  if (fieldsQ.isError || mappingQ.isError || linesQ.isError)
     return (
       <>
         {head}
-        <ErrorState error={fieldsQ.error ?? mappingQ.error} what="log fields" flush onRetry={() => void (fieldsQ.refetch(), mappingQ.refetch())} />
+        <ErrorState error={fieldsQ.error ?? mappingQ.error ?? linesQ.error} what="log fields" flush
+          onRetry={() => void (fieldsQ.refetch(), mappingQ.refetch(), linesQ.refetch())} />
       </>
     );
-  if (!fieldsQ.data || !mappingQ.data)
+  if (!fieldsQ.data || !mappingQ.data || !linesQ.data)
     return (
       <>
         {head}
@@ -118,7 +136,10 @@ export function CsvPage() {
   const fields: LogField[] = fieldsQ.data;
   const profiles: SavedProfile[] = mappingQ.data.profiles ?? [];
   const lastMapping = mappingQ.data.mapping ?? {};
+  const lineDefaults: StreamMapping = linesQ.data.default_mapping;
+  const savedLines = linesQ.data.mapping;
   const g = groups[active];
+  const lineValue = (name: string) => linesResolve(lines, linesSamples(lineFiles), name);
 
   async function pick(list: FileList | null) {
     setError('');
@@ -126,10 +147,11 @@ export function CsvPage() {
     if (!chosen.length) return;
     if (chosen.length > CSV_MAX_FILES) return setError(t('Choose up to {n} files at once.', { n: CSV_MAX_FILES }));
     const read: CsvFile[] = [];
+    const readLines: LinesFile[] = [];
     const problems: string[] = [];
     for (const file of chosen) {
-      if (!matchesExtension(file.name, CSV_EXTENSIONS)) {
-        problems.push(t('{name}: allowed extensions are {extensions}.', { name: file.name, extensions: CSV_EXTENSIONS.split(',').join(', ') }));
+      if (!matchesExtension(file.name, EXTENSIONS)) {
+        problems.push(t('{name}: allowed extensions are {extensions}.', { name: file.name, extensions: EXTENSIONS.split(',').join(', ') }));
         continue;
       }
       if (file.size > CSV_MAX_BYTES) {
@@ -137,11 +159,35 @@ export function CsvPage() {
         continue;
       }
       const { text, encoding } = decodeHead(await file.slice(0, CSV_HEAD_BYTES).arrayBuffer());
+      if (isLinesFile(file.name, text)) {
+        readLines.push(readLinesHead(file, text));
+        continue;
+      }
       const head = readCsvHead(file, text, encoding);
       if (typeof head === 'string') problems.push(t('{name}: the first line must be a header with column names.', { name: file.name }));
       else read.push(head);
     }
+    if (read.length && readLines.length) return setError(t('Upload CSV files and log line files separately.'));
+    if (readLines.length) {
+      const samples = linesSamples(readLines);
+      if (!samples.length) return setError([...problems, t('No line of these files is JSON or an nginx or Apache access log.')].join(' '));
+      const choice = suggestStream(fields, samples, lineDefaults, (savedLines ?? null) as StreamMapping | null, true);
+      const saved = savedLines?.['service.name'];
+      // A key for the service when the lines have one (an app's own JSON log); otherwise a name to type.
+      const service = choice['service.name']?.length ? null : saved?.kind === 'fixed' ? saved.value : '';
+      setKind('lines');
+      setLineFiles(readLines);
+      setLines({ choice, cleared: new Set(), highlight: [], service });
+      setFiles([]);
+      setGroups([]);
+      setSends([]);
+      setPreview(null);
+      setNotice(problems.join(' '));
+      setStep(2);
+      return;
+    }
     if (!read.length) return setError(problems.join(' '));
+    setKind('csv');
     // Each group is filled in turn, so a later file can reuse what an earlier one was given.
     const filled: CsvGroup[] = [];
     for (const group of groupFiles(read)) filled.push(suggestGroup(group, fields, [...filled.map(x => x.mapping), lastMapping], profiles, true));
@@ -201,6 +247,11 @@ export function CsvPage() {
     );
 
   async function save(): Promise<void> {
+    if (kind === 'lines') {
+      await logsApi.saveLinesMapping(linesMappingOf(lines.choice, lineDefaults, lines.service ?? ''));
+      void linesQ.refetch();
+      return;
+    }
     for (const x of groups) await logsApi.saveMapping(rulesOf(x.mapping), x.columns, x.files[0]!);
     void mappingQ.refetch();
   }
@@ -237,10 +288,10 @@ export function CsvPage() {
       // backend sends the rows once vector runs the transform built from the saved mapping (issue #48)
       let since: string | null = null;
       const done: Sent[] = [];
-      for (const f of files) {
+      for (const f of kind === 'lines' ? lineFiles : files) {
         let s: Sent;
         try {
-          s = { name: f.name, ...(await logsApi.sendCsv(f.file)) };
+          s = { name: f.name, ...(await (kind === 'lines' ? logsApi.sendLines(f.file) : logsApi.sendCsv(f.file))) };
         } catch (e) {
           s = { name: f.name, error: e instanceof Error ? e.message : String(e) };
         }
@@ -263,6 +314,17 @@ export function CsvPage() {
   }
 
   function ask(action: 'send') {
+    if (kind === 'lines') {
+      // the time falls back to the storage time; every other field an API needs is asked for
+      const needed = missingFields(fields, lineValue, ['@timestamp']).filter(f => fields.find(x => x.name === f.name)?.group === 'required');
+      if (needed.length) {
+        setLines(c => ({ ...c, highlight: needed.map(f => f.name) }));
+        setError(t('Pick a key or type a value for the highlighted fields.'));
+        return;
+      }
+      void run(action);
+      return;
+    }
     const needed = missingAll().filter(f => fields.find(x => x.name === f.name)?.group === 'required');
     if (needed.length) {
       setGroups(gs => gs.map((x, i) => ({ ...x, highlight: needed.filter(f => f.fileGroup === i).map(f => f.name) })));
@@ -288,18 +350,35 @@ export function CsvPage() {
     }
   }
 
-  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'older_than_retention' | 'rows_empty') => sends.reduce((n, s) => n + (s[k] ?? 0), 0);
+  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'older_than_retention' | 'rows_empty' | 'rows_unparsed' | 'rows_not_request') =>
+    sends.reduce((n, s) => n + (s[k] ?? 0), 0);
   let body: ReactNode = null;
 
   if (step === 1) {
     body = (
       <Section>
         <div className="flex flex-col gap-3 px-5 py-4">
-          <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV files')} accept={CSV_EXTENSIONS} multiple validateBatchInHandler
+          <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV or log files')} accept={EXTENSIONS} multiple validateBatchInHandler
             onChange={e => void pick(e.target.files)} />
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
+          <p className="m-0 text-center text-xs text-muted-foreground">{t('Log files: one JSON object per line (Caddy, Traefik) or nginx and Apache access log lines.')}</p>
           {notice && <Help>{notice}</Help>}
           {error && <Note tone="danger">{error}</Note>}
+        </div>
+      </Section>
+    );
+  } else if (step === 2 && kind === 'lines') {
+    body = (
+      <Section>
+        <div className="flex flex-col gap-3 px-5 py-4">
+          <Help>{lineFiles.map(f => f.name).join(', ')}</Help>
+          {notice && <Help>{notice}</Help>}
+          <LinesMap fields={fields} files={lineFiles} value={lines} onChange={setLines} />
+          {error && <Note tone="danger">{error}</Note>}
+          <Actions>
+            <Button variant="ghost" onClick={() => setStep(1)}>{t('Change files')}</Button>
+            <Button disabled={busy} onClick={() => ask('send')}>{t('Save and continue')}</Button>
+          </Actions>
         </div>
       </Section>
     );
@@ -350,7 +429,8 @@ export function CsvPage() {
   } else if (step === 3) {
     // Every row of the files is one of: stored now, already stored, older than the retention, or empty.
     const sent = sends.length
-      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), old: sum('older_than_retention'), empty: sum('rows_empty') }
+      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), old: sum('older_than_retention'), empty: sum('rows_empty'),
+          unparsed: sum('rows_unparsed'), notRequest: sum('rows_not_request') }
       : null;
     const done = phase === 3;
     const stored = preview?.rows ?? 0;
@@ -372,10 +452,12 @@ export function CsvPage() {
           </p>}
           {nothingNew && <Note>{t('All rows of these files were stored before, so nothing new was stored.')}</Note>}
           {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}</Note>}
-          {sent && sent.empty > 0 && <Help>{t('{n} rows had no value in any mapped column, so they are not stored.', { n: sent.empty })}</Help>}
+          {kind === 'csv' && sent && sent.empty > 0 && <Help>{t('{n} rows had no value in any mapped column, so they are not stored.', { n: sent.empty })}</Help>}
+          {kind === 'lines' && sent && sent.unparsed > 0 && <Note>{t('{n} lines are neither JSON nor an nginx or Apache access log, so they are not stored.', { n: sent.unparsed })}</Note>}
+          {kind === 'lines' && sent && sent.notRequest > 0 && <Help>{t('{n} lines hold no request (no method, path or call), so they are not stored.', { n: sent.notRequest })}</Help>}
           {sends.filter(x => x.error).map(x => <Note key={x.name} tone="danger">{x.name}: {x.error}</Note>)}
           {sends.some(x => x.time_mapped === false) && (
-            <Note tone="danger">{t('No time column is picked, so sending these files again stores their rows again. Pick a time column.')}</Note>
+            <Note tone="danger">{t(kind === 'lines' ? 'No time key is picked, so sending these files again stores their lines again. Pick a time key.' : 'No time column is picked, so sending these files again stores their rows again. Pick a time column.')}</Note>
           )}
           {unfilled.length > 0 && (
             <Note tone={noApi ? 'danger' : undefined}>
@@ -386,7 +468,7 @@ export function CsvPage() {
           {applied ? <ApplyResult result={applied.result} rows={applied.rows} /> : busy && done && <Progress phases={['Building inventory and flows']} current={0} />}
           {error && <Note tone="danger">{error}</Note>}
           {!applied && <Actions>
-            <Button variant="ghost" onClick={() => setStep(2)}>{t('Back to columns')}</Button>
+            <Button variant="ghost" onClick={() => setStep(2)}>{t(kind === 'lines' ? 'Back to keys' : 'Back to columns')}</Button>
             <Button disabled={!(done && (stored || nothingNew)) || noApi || busy} onClick={() => void apply()}>{t('Start analysis')}</Button>
           </Actions>}
         </div>
@@ -397,7 +479,7 @@ export function CsvPage() {
   return (
     <>
       {head}
-      <Stepper steps={STEPS} current={step} />
+      <Stepper steps={kind === 'lines' ? LINE_STEPS : STEPS} current={step} />
       {body}
       {step === 1 && <CsvUploads />}
       {modal?.kind === 'share' && (

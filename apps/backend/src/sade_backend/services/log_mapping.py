@@ -46,13 +46,23 @@ MAX_TEXT = 256
 UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
 
 STREAM_SOURCES = {"syslog", "kafka"}
+# Uploaded log line files (JSON lines such as Caddy's access log, nginx/Apache access log lines): read like a Kafka
+# message, with one saved mapping (ops.log_mapping source "lines") that may also give a field a fixed value.
+LINES = "lines"
 STREAM_TRANSFORMS = {
     "syslog": Path("transforms") / "syslog_mapping.yaml",
     "kafka": Path("transforms") / "kafka_mapping.yaml",
 }
-# Key names suggested for syslog/Kafka messages (compared ignoring case), common camelCase names included.
+# Key names suggested for syslog/Kafka messages and uploaded log lines (compared ignoring case), common camelCase
+# names included. JSON access logs of proxies, read flattened (request.method is {"request": {"method": ...}}):
+#   Caddy v2:      ts, request.method, request.uri, request.host, request.client_ip (2.7+, the client after
+#                  trusted_proxies), request.remote_ip (2.5+), request.remote_addr ("ip:port", before 2.5), status
+#   Traefik:       StartUTC, RequestMethod, RequestPath, RequestHost, ClientHost, DownstreamStatus
+#   Istio (Envoy): start_time, method, path, authority, downstream_remote_address, response_code
+# Forwarding headers in those logs (Caddy request.headers.X-Forwarded-For) are what the client sent: not suggested.
 DEFAULT_ALIASES = {
-    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime"],
+    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime",
+                   "StartUTC", "start_time"],
     "event.category": ["event.category", "category"],
     "service.name": ["service.name", "service", "service_name", "app", "application", "appName", "app_name", "serviceName",
                      "kubernetes.labels.app", "kubernetes.container.name", "kubernetes.container_name", "container.name",
@@ -65,16 +75,21 @@ DEFAULT_ALIASES = {
     "http.request.id": ["http.request.id", "request_id", "requestId", "req_id", "req.id", "x_request_id", "xRequestId"],
     "destination.address": ["destination.address", "destination", "upstream", "upstream_addr", "dest"],
     "destination.port": ["destination.port", "destination_port", "upstream_port", "dest_port"],
-    "http.request.method": ["http.request.method", "method", "request_method", "http_method", "httpMethod", "requestMethod"],
-    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl"],
-    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status", "statusCode", "httpStatus", "responseCode"],
+    "http.request.method": ["http.request.method", "method", "request_method", "http_method", "httpMethod", "requestMethod",
+                            "request.method", "RequestMethod"],
+    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl",
+                 "request.uri", "RequestPath"],
+    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status", "statusCode", "httpStatus", "responseCode",
+                                  "DownstreamStatus", "response_code"],
     "http.route": ["http.route", "http_route"],
     "service.version": ["service.version", "service_version"],
     "deployment.environment.name": ["deployment.environment.name", "deployment.environment", "deployment_environment"],
-    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp"],
+    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp",
+                  "request.client_ip", "request.remote_ip", "request.remote_addr", "ClientHost", "downstream_remote_address"],
     "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor"],
+    # The requested host (request.host, RequestHost, authority) last: a proxy log names no machine of its own.
     "host.name": ["host.name", "hostname", "host", "podName", "pod", "instance", "host.hostname",
-                  "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname"],
+                  "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname", "request.host", "RequestHost", "authority"],
 }
 
 
@@ -145,8 +160,8 @@ def parse_time(value) -> float | None:
         return int(s) / 1e9
     if re.fullmatch(r"\d{16}", s):  # microseconds
         return int(s) / 1e6
-    if re.fullmatch(r"\d{13}", s):
-        return int(s) / 1000
+    if re.fullmatch(r"\d{13}(\.\d+)?", s):  # milliseconds; Caddy time_format unix_milli_float adds a fraction
+        return float(s) / 1000
     if re.fullmatch(r"\d{10}(\.\d+)?", s):
         return float(s)
     # logback and log4j write the fraction after a comma: 2026-11-09 10:00:00,123
@@ -327,22 +342,61 @@ def transform_id(mapping_or_profiles: dict) -> str:
     return "csv_" + hashlib.sha1(vrl(mapping_or_profiles).encode()).hexdigest()[:10] + "_mapping"
 
 
-def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
-    """Write transforms/<transform_id>.yaml and remove the CSV transforms of earlier rules (csv_mapping.yaml too,
-    the name before #48). The file is replaced atomically so vector never reads half of it; the temp file sits
-    outside transforms/."""
-    name = transform_id(mapping_or_profiles) + ".yaml"
+def _write_named(directory: str, name: str, text: str, earlier: re.Pattern) -> Path:
+    """Write transforms/<name> and remove the transforms of earlier rules (file names matching `earlier`). The file
+    is replaced atomically so vector never reads half of it; the temp file sits outside transforms/."""
     path = Path(directory) / "transforms" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".csv_mapping.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix="." + name.split("_", 1)[0] + "_mapping.", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as out:
-        out.write(transform_yaml(mapping_or_profiles))
+        out.write(text)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
     for old in path.parent.iterdir():
-        if old.name != name and CSV_TRANSFORM.match(old.name):
+        if old.name != name and earlier.match(old.name):
             old.unlink(missing_ok=True)
     return path
+
+
+def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
+    """Write transforms/<transform_id>.yaml and remove the CSV transforms of earlier rules (csv_mapping.yaml too,
+    the name before #48)."""
+    return _write_named(directory, transform_id(mapping_or_profiles) + ".yaml", transform_yaml(mapping_or_profiles),
+                        CSV_TRANSFORM)
+
+
+# Uploaded lines get the same treatment as CSV rows (#48): the transform's ID carries a hash of its rules, and backend
+# sends the lines only once vector runs it. The Data Types rules are read on each upload, as for CSV.
+LINES_TRANSFORM = re.compile(r"^lines_[0-9a-f]{10}_mapping\.yaml$")
+LINES_INPUT = "lines_upload"
+
+
+def lines_vrl(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    return stream_vrl(mapping, LINES, rules=rules)
+
+
+def lines_transform_id(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    return "lines_" + hashlib.sha1(lines_vrl(mapping, rules).encode()).hexdigest()[:10] + "_mapping"
+
+
+def lines_transform_yaml(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    body = "\n".join("  " + line for line in lines_vrl(mapping, rules).splitlines())
+    return (
+        "# Generated by backend from ops.log_mapping (source=lines). Do not edit; save the mapping in the dashboard.\n"
+        "type: remap\n"
+        "inputs:\n"
+        f"  - {LINES_INPUT}\n"
+        "drop_on_abort: true\n"
+        "source: |\n"
+        f"{body}\n"
+    )
+
+
+def write_lines_transform(mapping: dict, directory: str, rules: log_detection.UserRules | None = None) -> str:
+    """Write the lines transform for `mapping`; returns its component ID (lines_<hash>_mapping)."""
+    component = lines_transform_id(mapping, rules)
+    _write_named(directory, component + ".yaml", lines_transform_yaml(mapping, rules), LINES_TRANSFORM)
+    return component
 
 
 # ── Streaming sources (syslog, kafka) ──
@@ -423,7 +477,8 @@ def _topic_names(value, source: str) -> dict:
 
 def validate_stream(mapping, source: str = "kafka") -> dict:
     """Alias rules (message keys tried in order). service.name may also name the service per Kafka topic
-    ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty."""
+    ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty.
+    Uploaded lines (source "lines") may give a field one value for every line: {"kind": "fixed", "value": "shop"}."""
     if not isinstance(mapping, dict):
         raise MappingError("mapping must be an object")
     if POC_PROFILE in mapping and GATEWAY_PROFILE in mapping:
@@ -436,6 +491,9 @@ def validate_stream(mapping, source: str = "kafka") -> dict:
         if field not in FIELD_NAMES:
             raise MappingError(f"unknown field {field!r}")
         if rule is None:
+            continue
+        if source == LINES and isinstance(rule, dict) and rule.get("kind") == "fixed":
+            clean[field] = {"kind": "fixed", "value": _text(rule.get("value"), f"{field} value").strip()}
             continue
         if not isinstance(rule, dict) or rule.get("kind") != "alias":
             raise MappingError(f"{field}: streaming mapping only supports alias rules")
@@ -459,12 +517,18 @@ def _stream_aliases_block(mapping: dict) -> list[str]:
     lines = ["f = flatten(b)", "aliases = {"]
     for field in FIELD_NAMES:
         rule = mapping.get(field)
-        if not rule:
+        if not rule or rule.get("kind") == "fixed":
             continue
         keys_str = ", ".join(vrl_string(k) for k in rule["keys"])
         lines.append(f"  {vrl_string(field)}: [{keys_str}],")
     lines.append("}")
     return lines
+
+
+def _fixed_lines(mapping: dict) -> list[str]:
+    """Fields given one value for every line (uploaded lines: the service name chosen on the screen)."""
+    return [f"out.{vrl_string(field)} = {vrl_string(rule['value'])}" for field in FIELD_NAMES
+            if (rule := mapping.get(field)) and rule.get("kind") == "fixed"]
 
 
 # Access log lines of nginx and Apache. Only the start has to be the combined (or common) layout, so a log_format that
@@ -685,6 +749,9 @@ def _time_lines(topic_timezones: dict | None = None, base_zone: str | None = Non
         '    t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null',
         "  } else if match(s, r'^\\d{13}$') {",
         '    t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null',
+        # Caddy time_format unix_milli_float: milliseconds with a fraction
+        "  } else if match(s, r'^\\d{13}\\.\\d+$') {",
+        '    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "microseconds") ?? null',
         "  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {",
         '    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null',
         "  } else {",
@@ -892,6 +959,10 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
             "}",
             '_d = {"log.source": "syslog", "@timestamp": hdr, "host.name": .hostname, "service.name": .appname}',
         ]
+    elif source == LINES:
+        # Stored as "csv", the source of every uploaded file: an upload is cancelled, counted and deleted the same way
+        # (services/log_store.py). No time of its own: a line without one gets the storage time.
+        lines.append('_d = {"log.source": "csv"}')
     else:
         lines.append('_d = {"log.source": "kafka", "@timestamp": .timestamp}')
         lines.append("_topic = .topic")
@@ -902,6 +973,7 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
     lines.append("")
     lines.extend(_stream_aliases_block(mapping))
     lines.extend(_ALIAS_RESOLVE)
+    lines.extend(_fixed_lines(mapping))
     profile_key = GATEWAY_PROFILE if GATEWAY_PROFILE in mapping else POC_PROFILE
     profile = mapping.get(profile_key)
     if source == "kafka" and profile is not None:

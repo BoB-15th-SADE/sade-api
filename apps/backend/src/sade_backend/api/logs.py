@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 from sade_common import clickhouse, db
 from sade_common import settings as settings_module
 from sade_backend.services import kafka_check, kafka_security, log_detection, log_mapping, stream_source, vector_client
-from sade_backend.services import log_store, service_name_rules
+from sade_backend.services import line_upload, log_store, service_name_rules
 from sade_backend.models import ServiceNameRules, UnnamedServiceSummary
 
 router = APIRouter(prefix="/api/logs")
@@ -242,6 +242,22 @@ def apply_saved_mapping() -> None:
     except (psycopg.Error, RuntimeError):
         pass
     log_mapping.write_transform(log_mapping.identity(), settings_module.load().vector_mapping_dir)
+
+
+def lines_mapping(conn) -> dict:
+    """The saved mapping of uploaded lines, or the suggested keys before one is saved."""
+    mapping, _ = saved_mapping(conn, log_mapping.LINES)
+    return mapping or log_mapping.default_stream_mapping()
+
+
+def apply_saved_lines() -> str:
+    """At startup vector needs a transform reading sources/lines_upload. Use the saved mapping, or the suggested keys."""
+    try:
+        with db.connect() as conn:
+            mapping = lines_mapping(conn)
+    except (psycopg.Error, RuntimeError):
+        mapping = log_mapping.default_stream_mapping()
+    return log_mapping.write_lines_transform(mapping, settings_module.load().vector_mapping_dir, log_detection.saved_rules())
 
 
 def clean_columns(value) -> list[str]:
@@ -662,21 +678,31 @@ async def receive_dropped(source: str, request: Request):
     return {"kept": stream_source.add_dropped(source, events)}
 
 
+async def read_upload(request: Request) -> bytes:
+    """The uploaded file, read in memory. 413 past MAX_UPLOAD."""
+    too_large = HTTPException(413, f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB.")
+    size = request.headers.get("content-length")
+    if size and size.isdigit() and int(size) > MAX_UPLOAD:
+        raise too_large
+    payload = bytearray()
+    async for chunk in request.stream():
+        payload += chunk
+        if len(payload) > MAX_UPLOAD:
+            raise too_large
+    return bytes(payload)
+
+
 @router.post("/csv")
 async def upload_csv(request: Request):
     name = request.query_params.get("name")
     if name and not name.lower().endswith((".csv", ".tsv", ".txt")):
         return error(400, "Choose a .csv, .tsv or .txt file.")
-    size = request.headers.get("content-length")
-    if size and size.isdigit() and int(size) > MAX_UPLOAD:
-        return error(413, f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB.")
-    payload = bytearray()
-    async for chunk in request.stream():
-        payload += chunk
-        if len(payload) > MAX_UPLOAD:
-            return error(413, f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB.")
     try:
-        columns, rows, read = vector_client.read_csv(bytes(payload))
+        payload = await read_upload(request)
+    except HTTPException as exc:
+        return error(exc.status_code, exc.detail)
+    try:
+        columns, rows, read = vector_client.read_csv(payload)
     except ValueError as exc:
         return error(400, str(exc))
     del payload
@@ -751,6 +777,104 @@ async def upload_csv(request: Request):
             "rows_sent": len(rows) - already, "columns": columns, "since": since, "profile": profile,
             "older_than_retention": older, "retention_days": days, "time_mapped": time_mapped, "upload_id": upload_id,
             **read}
+
+
+# ── Uploaded log lines: JSON lines (Caddy, Traefik), nginx or Apache access logs ──
+
+@router.get("/lines/mapping")
+def get_lines_mapping():
+    """`mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys."""
+    with db.connect() as conn:
+        mapping, updated = saved_mapping(conn, log_mapping.LINES)
+    return {"mapping": mapping, "updated_at": updated, "default_mapping": log_mapping.default_stream_mapping()}
+
+
+@router.put("/lines/mapping")
+async def put_lines_mapping(request: Request):
+    body = (await json_body(request)) or {}
+    try:
+        mapping = log_mapping.validate_stream(body.get("mapping"), log_mapping.LINES)
+    except log_mapping.MappingError as exc:
+        return error(400, str(exc))
+    with db.connect() as conn:
+        row = conn.execute(
+            """INSERT INTO ops.log_mapping (source, mapping, updated_at) VALUES (%s, %s, now())
+               ON CONFLICT (source) DO UPDATE SET mapping = EXCLUDED.mapping, updated_at = now()
+               RETURNING updated_at""",
+            (log_mapping.LINES, Jsonb(mapping)),
+        ).fetchone()
+    log_mapping.write_lines_transform(mapping, settings_module.load().vector_mapping_dir, log_detection.saved_rules())
+    return {"mapping": mapping, "updated_at": row[0].isoformat()}
+
+
+@router.post("/lines")
+async def upload_lines(request: Request):
+    """One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+    stored as CSV uploads are: one upload to cancel, the same counts on the screen."""
+    name = request.query_params.get("name")
+    if name and not name.lower().endswith(line_upload.EXTENSIONS):
+        return error(400, "Choose a .json, .jsonl, .ndjson, .log or .txt file.")
+    try:
+        payload = await read_upload(request)
+    except HTTPException as exc:
+        return error(exc.status_code, exc.detail)
+    try:
+        lines, read = line_upload.read(payload)
+    except ValueError as exc:
+        return error(400, str(exc))
+    del payload
+    if not lines:
+        return error(400, "The file has no lines.")
+    cfg = settings_module.load()
+    days = int(cfg.log_retention_days)
+    with db.connect() as conn:
+        mapping, _ = saved_mapping(conn, log_mapping.LINES)
+    if not mapping:
+        return error(400, "No mapping is saved for log lines. Map the fields of this file first.")
+    rules = log_detection.saved_rules()
+    component = log_mapping.lines_transform_id(mapping, rules)
+    if not (Path(cfg.vector_mapping_dir) / "transforms" / f"{component}.yaml").is_file():
+        log_mapping.write_lines_transform(mapping, cfg.vector_mapping_dir, rules)
+    try:
+        loaded = await run_in_threadpool(vector_client.wait_for_transform, cfg.vector_api_url, component, prefix="lines_")
+    except vector_client.VectorUnavailable:
+        return error(502, "vector is not running. Check the vector container and try again.")
+    if not loaded:
+        return error(503, "vector has not loaded the saved mapping yet, so no line was sent. Check the vector container "
+                          "logs and send again.")
+    split = line_upload.split(lines, mapping, days)
+    time_mapped = bool(mapping.get("@timestamp"))
+    file_name = str(name or "")[:256]
+    async with _CSV_SEND:
+        try:
+            since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+            await run_in_threadpool(line_upload.send, cfg.vector_lines_url, split.send)
+            new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
+            until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
+        except vector_client.VectorUnavailable:
+            return error(502, "vector did not store the lines. Check the vector and ClickHouse containers and send the "
+                              "file again; lines already stored are not stored twice.")
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            return error(502, "ClickHouse is not reachable.")
+    # Every line of the file is one of: stored now, equal to a line already stored, older than the retention, not a
+    # JSON object or access log line (rows_unparsed), or no request in it (rows_not_request). The last two are the
+    # upload's rows_empty in its history.
+    already = max(0, len(split.send) - new)
+    empty = split.unparsed + split.not_request
+    upload_id = None
+    try:
+        with db.connect() as conn:
+            upload_id = log_store.record_upload(conn, file_name=file_name, profile=log_mapping.LINES, since=since,
+                                                until=until, rows_in_file=len(lines), rows_stored=new,
+                                                time_mapped=time_mapped, rows_already_sent=already, rows_empty=empty,
+                                                older_than_retention=split.older)
+    except psycopg.Error:
+        pass  # the lines are stored; only "cancel this upload" is missing for them
+    log_store.forget_cache()
+    return {"rows_in_file": len(lines), "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
+            "rows_unparsed": split.unparsed, "rows_not_request": split.not_request, "rows_sent": len(split.send),
+            "since": since, "profile": log_mapping.LINES, "older_than_retention": split.older, "retention_days": days,
+            "time_mapped": time_mapped, "upload_id": upload_id, **read}
 
 
 _CSV_SEND = asyncio.Lock()

@@ -14221,6 +14221,54 @@
         "summary": "Fields"
       }
     },
+    "/api/logs/lines": {
+      "post": {
+        "description": "One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are\nstored as CSV uploads are: one upload to cancel, the same counts on the screen.",
+        "operationId": "upload_lines_api_logs_lines_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload Lines"
+      }
+    },
+    "/api/logs/lines/mapping": {
+      "get": {
+        "description": "`mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.",
+        "operationId": "get_lines_mapping_api_logs_lines_mapping_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Lines Mapping"
+      },
+      "put": {
+        "operationId": "put_lines_mapping_api_logs_lines_mapping_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Put Lines Mapping"
+      }
+    },
     "/api/logs/mapping": {
       "get": {
         "description": "`mapping` is the last saved one (Log Sources shows it); `profiles` has one mapping per CSV header shape.",

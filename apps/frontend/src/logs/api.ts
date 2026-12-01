@@ -1,6 +1,6 @@
 // Calls of the Log Sources screens. Collection lives under /api/logs (not /api/v1), and its errors are {"error": "..."}.
 import { apiGet } from '../api/client';
-import { kafkaBody, type KafkaForm, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
+import { kafkaBody, type KafkaForm, type LinesMapping, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
 
 export const LOGS_BASE = '/api/logs';
 
@@ -140,6 +140,33 @@ export interface CsvSent {
   upload_id?: number | null;
 }
 
+// A log line file (backend POST /api/logs/lines). rows_empty is rows_unparsed + rows_not_request.
+export interface LinesSent {
+  rows_in_file: number;
+  rows_stored: number;
+  rows_already_sent: number;
+  rows_empty: number;
+  // neither JSON nor an access log line; a line with no request in it (no method, path, destination or trace)
+  rows_unparsed: number;
+  rows_not_request: number;
+  rows_sent: number;
+  since: string;
+  profile: string;
+  older_than_retention: number;
+  retention_days: number;
+  encoding: string;
+  // Caddy `format console` lines read as JSON
+  console_lines: number;
+  time_mapped?: boolean;
+  upload_id?: number | null;
+}
+
+export interface LinesMappingResponse {
+  mapping: LinesMapping | null;
+  updated_at: string | null;
+  default_mapping: StreamMapping;
+}
+
 export interface Preview {
   rows: number;
   sample: Record<string, string | number | null>[];
@@ -205,6 +232,10 @@ export const logsApi = {
     logsFetch<{ mapping: Mapping; updated_at: string; profile: string; changed: boolean }>('/mapping', json('PUT', { mapping, columns, file_name: fileName })),
   sendCsv: (file: File) =>
     logsFetch<CsvSent>(`/csv?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file }),
+  linesMapping: () => logsFetch<LinesMappingResponse>('/lines/mapping'),
+  saveLinesMapping: (mapping: LinesMapping) => logsFetch<{ mapping: LinesMapping; updated_at: string }>('/lines/mapping', json('PUT', { mapping })),
+  sendLines: (file: File) =>
+    logsFetch<LinesSent>(`/lines?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: file }),
   preview: (since: string, source: 'csv' | StreamSource) =>
     logsFetch<Preview>(`/preview?source=${source}&since=${encodeURIComponent(since)}`),
   analyze: () => logsFetch<{ requested_at: string }>('/analyze', json('POST', {})),

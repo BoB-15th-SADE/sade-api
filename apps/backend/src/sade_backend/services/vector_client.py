@@ -131,13 +131,14 @@ def event_counts(api_url: str) -> dict[str, dict]:
     return out
 
 
-def wait_for_transform(api_url: str, component: str, timeout: float = 30, step: float = 0.5) -> bool:
-    """True once vector runs `component` and no other CSV transform (csv_<hash>_mapping), so every row sent from now
-    on goes through the rules saved for it. vector reloads a changed transform within a second or two."""
+def wait_for_transform(api_url: str, component: str, timeout: float = 30, step: float = 0.5, prefix: str = "csv_") -> bool:
+    """True once vector runs `component` and no other transform of its kind (<prefix><hash>_mapping: csv_ for CSV
+    rows, lines_ for uploaded lines), so every row sent from now on goes through the rules saved for it. vector
+    reloads a changed transform within a second or two."""
     deadline = time.monotonic() + timeout
     while True:
         running = components(api_url)
-        others = {c for c in running if c != component and c.startswith("csv_") and c.endswith("_mapping")}
+        others = {c for c in running if c != component and c.startswith(prefix) and c.endswith("_mapping")}
         if component in running and not others:
             return True
         if time.monotonic() >= deadline:
