@@ -465,12 +465,13 @@ describe('API details', () => {
     expect(totals[1]).toHaveTextContent(/201.*application\/xml.*Not in Code/);
   });
 
-  it('writes one line for a database access without a known database (11-11)', async () => {
+  it('keeps unknown database destinations as separate groups in the access table (11-11)', async () => {
     renderApp(`/apis/${API_DETAILS.find(a => a.path_template === '/api/orders')!.api_ref}`);
-    const known = await screen.findByText('db:postgresql/orders-db:5432/store');
-    const lines = [...known.closest('ul')!.querySelectorAll('li')].map(li => li.textContent);
-    expect(lines.filter(c => c?.startsWith('Database not identified'))).toHaveLength(1);
-    expect(lines.some(c => c?.startsWith('—'))).toBe(false);
+    const table = within((await screen.findByText('db:postgresql/orders-db:5432/store')).closest('table')!);
+    expect(table.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['DB operation', 'SQL', 'Table', 'Location']);
+    expect(table.getAllByText('Database not identified')).toHaveLength(1);
+    expect(table.getByText('OrderService.java:41')).toBeInTheDocument();
+    expect(table.getByText('CartCache.java')).toBeInTheDocument();
   });
 
   it('shows each SQL command with read and write roles for its tables', async () => {
@@ -485,8 +486,10 @@ describe('API details', () => {
     })));
     renderApp(`/apis/${api.api_ref}`);
     expect(await screen.findByText('UPDATE')).toBeInTheDocument();
-    expect(screen.getByText('users').parentElement).toHaveTextContent('users · Write');
-    expect(screen.getByText('orders').parentElement).toHaveTextContent('orders · Read');
+    const cells = within(screen.getByText('UPDATE').closest('tr')!).getAllByRole('cell');
+    expect(cells.map(cell => cell.textContent)).toEqual([
+      'Read and Write', 'UPDATE', 'users · Write, orders · Read', 'OrderService.java:41',
+    ]);
   });
 
   it('shows one plus after the last confirmed table with the incomplete reason on focus', async () => {
