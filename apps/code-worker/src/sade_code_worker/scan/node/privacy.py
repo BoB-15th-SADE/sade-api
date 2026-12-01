@@ -218,6 +218,9 @@ class _Review:
                 if _gone(dotted, item.removed):
                     continue
                 types = self.e.types_of(name, item.owner if len(prefix) == 1 else None)
+                if not types and item.fields and dotted in item.fields:
+                    # a member the request's schema lists as personal (people.name of a body owned by a person type)
+                    types = self.e.types_of(name, item.owner) or frozenset({"personal"})
                 if types:
                     self.sourced = True
                     out.add(Trace(dotted, types, file, line_of(node)))

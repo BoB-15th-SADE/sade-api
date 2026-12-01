@@ -342,3 +342,14 @@ def test_for_of_variable_is_each_element():
                    "  for (const person of req.body.people) { console.log(person.email); }\n"
                    "  for (const key in req.body) { console.log(key); }\n  res.end(); });\n")
     assert taint["status"] == "complete" and _sinks(taint) == [("people.email", "log")]
+
+
+def test_nested_member_listed_as_personal_is_read_by_name():
+    files = dict(NEST_BASE)
+    files["src/signup.dto.ts"] = ("export class PersonItem { id: string; name: string }\n"
+                                  "export class PeopleUpdateDto { people: PersonItem[] }\n")
+    taint = _nest(CONTROLLER.replace("SignupDto", "PeopleUpdateDto").replace(
+        "BODY", "for (const item of dto.people) { console.log(item.name); }\n    return 1;"),
+        extra={"src/signup.dto.ts": files["src/signup.dto.ts"]})
+    # flattening the body lists people.name as personal; reading it by its name must agree
+    assert _sinks(taint) == [("people.name", "log")]
