@@ -858,6 +858,24 @@ def _dto_access(prop: DtoProperty) -> str | None:
     return None
 
 
+_UNQUALIFY = re.compile(r"\b(?:[a-z_][A-Za-z0-9_]*\.)+(?=[A-Z])")
+_TYPE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+_BUILTIN_TYPES = {"List", "Set", "Collection", "Optional", "Map", "MultipartFile", "OffsetDateTime",
+                  "LocalDateTime", "Instant", "LocalDate", "extends", "super"}
+
+
+def _qualify_type(type_text: str, classes: dict[tuple[str, str], JavaClass], owner: JavaClass | None,
+                  module: str) -> str:
+    """Write each class named in a generic argument with its package, as resolved from `owner`."""
+    def qualified(match: re.Match) -> str:
+        name = match.group(0)
+        if name in _PRIMITIVES or name in _BUILTIN_TYPES:
+            return name
+        clazz = _resolve_class(classes, owner, name, module)
+        return ".".join(filter(None, (clazz.package, clazz.qualified_name))) if clazz else name
+    return _TYPE_NAME.sub(qualified, type_text)
+
+
 def _schema(type_name: str, classes: dict[tuple[str, str], JavaClass], module: str,
             definitions: dict[str, dict], active: set[str] | None = None,
             owner: JavaClass | None = None) -> dict:
@@ -890,7 +908,11 @@ def _schema(type_name: str, classes: dict[tuple[str, str], JavaClass], module: s
     if clazz.kind == "enum_declaration":
         return {"type": "string"}
     base_definition = _definition_base(clazz, classes)
-    definition_name = base_definition if generic_arg is None else base_definition + "_" + re.sub(r"[^A-Za-z0-9_]+", "_", generic_arg).strip("_")
+    definition_name = base_definition if generic_arg is None else base_definition + "_" + re.sub(
+        r"[^A-Za-z0-9_]+", "_", _UNQUALIFY.sub("", generic_arg)).strip("_")
+    if generic_arg and clazz.type_parameters:
+        # The argument was written where the wrapper is used: resolve its names there, not from the wrapper's imports.
+        generic_arg = _qualify_type(generic_arg, classes, owner, module)
     if active is None:
         active = set()
     if definition_name in active:

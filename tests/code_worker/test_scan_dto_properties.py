@@ -212,3 +212,44 @@ def test_inference_preserves_uncertain_or_override_media_types(other_files, mapp
     assert "requestBody" not in order
     assert "content" not in order["responses"]["200"]
     assert set(spec["/xml"]["post"]["requestBody"]["content"]) == {"application/xml"}
+
+
+def test_generic_wrapper_argument_resolves_from_the_controller_imports():
+    # CommonResult<T> lives in another package and does not import the DTO; the controller does.
+    snapshot = SourceSnapshot(
+        "example/shop", "https://github.com/example/shop", "a" * 40, None,
+        {
+            "src/main/java/shop/api/MemberController.java": """package shop.api;
+                import shop.common.CommonResult;
+                import shop.common.CommonPage;
+                import shop.model.Member;
+                @RestController class MemberController {
+                    @GetMapping(path="/member", produces="application/json")
+                    CommonResult<Member> member() { return null; }
+                    @GetMapping(path="/members", produces="application/json")
+                    CommonResult<CommonPage<Member>> members() { return null; }
+                }
+                """,
+            "src/main/java/shop/common/CommonResult.java": """package shop.common;
+                public class CommonResult<T> { private long code; private String message; private T data;
+                    public long getCode() { return code; } public String getMessage() { return message; }
+                    public T getData() { return data; } }
+                """,
+            "src/main/java/shop/common/CommonPage.java": """package shop.common;
+                import java.util.List;
+                public class CommonPage<T> { private Integer total; private List<T> list;
+                    public Integer getTotal() { return total; } public List<T> getList() { return list; } }
+                """,
+            "src/main/java/shop/model/Member.java": """package shop.model;
+                public class Member { private String email; private String phone;
+                    public String getEmail() { return email; } public String getPhone() { return phone; } }
+                """,
+        },
+    )
+
+    definitions = scan_snapshot(snapshot, "dto-accuracy")["code_inventory.json"]["$defs"]
+
+    assert definitions["CommonResult_Member"]["properties"]["data"] == {"$ref": "#/$defs/Member"}
+    assert definitions["CommonPage_Member"]["properties"]["list"] == {"type": "array", "items": {"$ref": "#/$defs/Member"}}
+    assert definitions["CommonResult_CommonPage_Member"]["properties"]["data"] == {"$ref": "#/$defs/CommonPage_Member"}
+    assert set(definitions["Member"]["properties"]) == {"email", "phone"}
