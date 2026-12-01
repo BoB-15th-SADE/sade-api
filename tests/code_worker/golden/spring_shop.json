@@ -128,6 +128,23 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any request"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -192,6 +209,24 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -255,6 +290,23 @@
      "access_declarations": {
       "schema_version": "code-access-declarations-v1",
       "items": []
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any request"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
      },
      "privacy_taint": {
       "status": "partial",
@@ -372,6 +424,34 @@
        }
       ]
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       },
+       {
+        "name": "@PreAuthorize",
+        "values": [
+         "isAuthenticated()"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 39
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -462,6 +542,33 @@
        }
       ]
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any request"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       },
+       {
+        "name": "@PreAuthorize",
+        "values": [
+         "hasRole('ADMIN')"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/AdminPost.java",
+         "line": 10
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -510,6 +617,24 @@
      "access_declarations": {
       "schema_version": "code-access-declarations-v1",
       "items": []
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
      },
      "privacy_taint": {
       "status": "not_analyzed",
@@ -563,6 +688,24 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -612,6 +755,23 @@
      "access_declarations": {
       "schema_version": "code-access-declarations-v1",
       "items": []
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any request"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
      },
      "privacy_taint": {
       "status": "not_analyzed",
