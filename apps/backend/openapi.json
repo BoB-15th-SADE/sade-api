@@ -2576,6 +2576,30 @@
         "title": "Body_upload_api_v1_assessment_evidence_post",
         "type": "object"
       },
+      "Body_upload_code_api_v1_sources_code_uploads_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "files"
+        ],
+        "title": "Body_upload_code_api_v1_sources_code_uploads_post",
+        "type": "object"
+      },
       "Body_upload_spec_file_api_v1_specs_files_post": {
         "properties": {
           "file": {
@@ -10929,7 +10953,8 @@
           "method": {
             "enum": [
               "archive",
-              "api"
+              "api",
+              "upload"
             ],
             "title": "Method",
             "type": "string"
@@ -19641,6 +19666,43 @@
           }
         },
         "summary": "Get Artifact"
+      }
+    },
+    "/api/v1/sources/code/uploads": {
+      "post": {
+        "description": "Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like\na repository with no commit history: commit, owners and change times are unknown.",
+        "operationId": "upload_code_api_v1_sources_code_uploads_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_code_api_v1_sources_code_uploads_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Code"
       }
     },
     "/api/v1/sources/code/{source_id}": {

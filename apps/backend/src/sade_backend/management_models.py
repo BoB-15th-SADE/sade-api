@@ -193,7 +193,7 @@ class ScanFilesView(BaseModel):
 class ScanFetchView(BaseModel):
     """After the source is read. method: one commit archive, or the API file by file. unread: chosen files that
     could not be read (over a read limit, Git LFS, not UTF-8), with up to 20 of their paths."""
-    method: Literal["archive", "api"]
+    method: Literal["archive", "api", "upload"]
     identified: int
     read: int
     unread: int

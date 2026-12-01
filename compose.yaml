@@ -91,6 +91,8 @@ services:
       # Kafka TLS/SASL secrets entered in the dashboard (password, PEM files). Never in PostgreSQL or the generated
       # vector files; only backend and vector mount this volume (services/kafka_security.py).
       - kafka-secrets:/var/lib/sade/kafka-secrets
+      # Code uploaded from a computer, until the code worker has read it (code_sources.upload_code).
+      - code-uploads:/var/lib/sade/code-uploads
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -103,6 +105,8 @@ services:
 
   code-worker:
     <<: *python-app
+    volumes:
+      - code-uploads:/var/lib/sade/code-uploads
     build:
       context: .
       dockerfile: apps/code-worker/Dockerfile
@@ -233,3 +237,4 @@ volumes:
   vector-data:
   syslog-certs:
   kafka-secrets:
+  code-uploads:

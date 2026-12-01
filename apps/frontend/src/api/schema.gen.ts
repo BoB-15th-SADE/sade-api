@@ -503,6 +503,14 @@ export interface paths {
     /** Get Artifact */
     get: operations["get_artifact_api_v1_sources_code_scans__scan_id__artifacts__name__get"];
   };
+  "/api/v1/sources/code/uploads": {
+    /**
+     * Upload Code
+     * @description Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+     * a repository with no commit history: commit, owners and change times are unknown.
+     */
+    post: operations["upload_code_api_v1_sources_code_uploads_post"];
+  };
   "/api/v1/sources/code/{source_id}": {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
@@ -1377,6 +1385,13 @@ export interface components {
        * @default
        */
       version?: string;
+    };
+    /** Body_upload_code_api_v1_sources_code_uploads_post */
+    Body_upload_code_api_v1_sources_code_uploads_post: {
+      /** Files */
+      files: string[];
+      /** Name */
+      name: string;
     };
     /** Body_upload_spec_file_api_v1_specs_files_post */
     Body_upload_spec_file_api_v1_specs_files_post: {
@@ -3948,7 +3963,7 @@ export interface components {
        * Method
        * @enum {string}
        */
-      method: "archive" | "api";
+      method: "archive" | "api" | "upload";
       /** Read */
       read: number;
       /** Unread */
@@ -7335,6 +7350,32 @@ export interface operations {
     responses: {
       /** @description Successful Response */
       200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Upload Code
+   * @description Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+   * a repository with no commit history: commit, owners and change times are unknown.
+   */
+  upload_code_api_v1_sources_code_uploads_post: {
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_upload_code_api_v1_sources_code_uploads_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
         content: {
           "application/json": unknown;
         };

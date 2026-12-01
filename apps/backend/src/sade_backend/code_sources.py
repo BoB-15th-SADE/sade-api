@@ -1,8 +1,11 @@
 """GitHub connections, CodeScan requests, and staging artifact reads."""
 
+import os
 import re
 import json
 import hashlib
+import zipfile
+from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 from urllib.parse import quote, urlparse
 
@@ -804,6 +807,79 @@ def get_converted_spec(spec_id: UUID):
     if row[1] not in (None, "converted"):
         raise HTTPException(409, "Specification conversion is not complete")
     return row[0]
+
+
+# Code uploaded from a person's computer: kept in a volume the code worker also mounts, until the scan has read it.
+UPLOAD_SOURCE = "upload"
+_UPLOAD_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _upload_dir() -> Path:
+    return Path(os.environ.get("SADE_CODE_UPLOAD_DIR", "/var/lib/sade/code-uploads"))
+
+
+def _upload_limit() -> int:
+    value = os.environ.get("SADE_CODE_UPLOAD_MAX_BYTES", "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else 500_000_000
+
+
+def _upload_path(name: str) -> str:
+    """A file's path inside an uploaded folder: relative, forward slashes, no '..', no drive or absolute path."""
+    path = name.replace("\\", "/")
+    parts = PurePosixPath(path).parts
+    if not path or path.startswith("/") or ":" in path or any(part in {"", ".", ".."} for part in path.split("/")) or not parts:
+        raise HTTPException(422, "Upload paths must be relative paths inside the folder")
+    return path
+
+
+@router.post("/sources/code/uploads", status_code=202)
+def upload_code(name: str = Form(min_length=1, max_length=100), files: list[UploadFile] = File()):
+    """Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+    a repository with no commit history: commit, owners and change times are unknown."""
+    label = name.strip()
+    if not _UPLOAD_LABEL.fullmatch(label):
+        raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
+    if not files:
+        raise HTTPException(422, "Upload one zip file or a folder's files")
+    limit, upload_id = _upload_limit(), str(uuid4())
+    directory = _upload_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{upload_id}.zip"
+    try:
+        if len(files) == 1 and (files[0].filename or "").lower().endswith(".zip"):
+            with target.open("wb") as out:
+                written = 0
+                while chunk := files[0].file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > limit:
+                        raise HTTPException(413, "Upload is larger than the limit")
+                    out.write(chunk)
+            if not zipfile.is_zipfile(target):
+                raise HTTPException(422, "The file is not a zip archive")
+        else:
+            total = 0
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+                for item in files:
+                    path = _upload_path(item.filename or "")
+                    with archive.open(path, "w") as out:
+                        while chunk := item.file.read(1024 * 1024):
+                            total += len(chunk)
+                            if total > limit:
+                                raise HTTPException(413, "Upload is larger than the limit")
+                            out.write(chunk)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    scan_id = str(uuid4())
+    payload = {"source_id": UPLOAD_SOURCE, "upload_id": upload_id, "repo": f"upload/{label}", "branch": None,
+               "scan_root": None, "scan_id": scan_id}
+    try:
+        with db.connect() as conn, conn.transaction():
+            job_id = jobs.enqueue(conn, "code_scan", payload, created_by="backend", dedupe_key=f"code_scan:{scan_id}")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return {"job_id": job_id, "scan_id": scan_id}
 
 
 @router.get("/sources/code/scans", response_model=ScansView)
