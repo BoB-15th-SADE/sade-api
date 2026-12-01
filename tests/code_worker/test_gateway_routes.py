@@ -171,6 +171,17 @@ class OtherGateways(unittest.TestCase):
         self.assertTrue(any('not a fixed string' in s['reason'] for s in doc['skipped']))
         self.assertEqual(doc['rules'][0]['evidence'][0]['line'], 6)
 
+    def test_kotlin_route_lambda(self):
+        write(self.base, {'gw/src/main/kotlin/gw/Routes.kt': '''
+            class Routes {
+              fun routes(builder: RouteLocatorBuilder) = builder.routes()
+                .route { r -> r.path("/api/orders/**").uri("lb://order-service") }
+                .build()
+            }
+        ''', 'gw/src/main/resources/application.yml': 'spring:\n  application:\n    name: edge\n'})
+        doc = extract_route_map(self.base, {'operations': []})
+        self.assertEqual(route(doc, 'edge', 'GET', '/api/orders/1'), ('order-service', '/api/orders/1'))
+
     def test_zuul(self):
         write(self.base, {'zuul/src/main/resources/application.yml': """
             spring:
