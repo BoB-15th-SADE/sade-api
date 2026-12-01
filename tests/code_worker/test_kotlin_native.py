@@ -294,6 +294,102 @@ class Registry { companion object { fun read(): String = "ok" } }
     assert "Registry.read" in functions
 
 
+def test_kotlin_constructor_injection_selects_the_qualified_bean():
+    path = "app/src/main/kotlin/demo/Greeting.kt"
+    source = '''package demo
+import org.springframework.stereotype.Service
+import org.springframework.beans.factory.annotation.Qualifier
+@RestController class Greeting(@Qualifier("fast") private val service: GreetingService) {
+    @GetMapping("/greet") fun get(): String = service.greet()
+}
+interface GreetingService { fun greet(): String }
+@Service("fast") class FastGreeting: GreetingService { override fun greet(): String = "fast" }
+@Service("slow") class SlowGreeting: GreetingService { override fun greet(): String = "slow" }
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             {path: source}), "scan")
+    functions = {item["function"] for item in artifacts["code_flow.json"]["call_graph"]["functions"]}
+    assert "FastGreeting.greet" in functions
+    assert "SlowGreeting.greet" not in functions
+
+
+def test_kotlin_interface_bean_follows_only_the_active_profile():
+    path = "app/src/main/kotlin/demo/Greeting.kt"
+    source = '''package demo
+import org.springframework.stereotype.Service
+import org.springframework.context.annotation.Profile
+@RestController class Greeting(private val service: GreetingService) {
+    @GetMapping("/greet") fun get(): String = service.greet()
+}
+interface GreetingService { fun greet(): String }
+@Profile("dev") @Service class DevGreeting: GreetingService { override fun greet(): String = "dev" }
+@Profile("prod") @Service class ProdGreeting: GreetingService { override fun greet(): String = "prod" }
+'''
+    files = {path: source,
+             "app/src/main/resources/application.properties": "spring.profiles.active=dev\n"}
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             files), "scan")
+    functions = {item["function"] for item in artifacts["code_flow.json"]["call_graph"]["functions"]}
+    assert "DevGreeting.greet" in functions
+    assert "ProdGreeting.greet" not in functions
+    unknown = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                           {path: source}), "scan")
+    possible = {item["function"] for item in unknown["code_flow.json"]["call_graph"]["functions"]}
+    assert {"DevGreeting.greet", "ProdGreeting.greet"} <= possible
+
+
+def test_kotlin_conditional_primary_bean_uses_known_property():
+    path = "app/src/main/kotlin/demo/Greeting.kt"
+    source = '''package demo
+import org.springframework.stereotype.Service
+import org.springframework.context.annotation.Primary
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+@RestController class Greeting(private val service: GreetingService) {
+    @GetMapping("/greet") fun get(): String = service.greet()
+}
+interface GreetingService { fun greet(): String }
+@Service @Primary @ConditionalOnProperty(name = ["feature.fast"], havingValue = "true")
+class FastGreeting: GreetingService { override fun greet(): String = "fast" }
+@Service class SlowGreeting: GreetingService { override fun greet(): String = "slow" }
+'''
+    def functions(value):
+        files = {path: source, "app/src/main/resources/application.properties": f"feature.fast={value}\n"}
+        artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                                 files), "scan")
+        return {item["function"] for item in artifacts["code_flow.json"]["call_graph"]["functions"]}
+
+    assert "FastGreeting.greet" in functions("true")
+    assert "SlowGreeting.greet" not in functions("true")
+    assert "SlowGreeting.greet" in functions("false")
+    assert "FastGreeting.greet" not in functions("false")
+
+
+def test_kotlin_privacy_follows_the_profile_selected_bean():
+    path = "app/src/main/kotlin/demo/Greeting.kt"
+    source = '''package demo
+import org.springframework.stereotype.Service
+import org.springframework.context.annotation.Profile
+@RestController class Greeting(private val service: GreetingService) {
+    @PostMapping("/echo") fun echo(@RequestParam email: String): String = service.echo(email)
+}
+interface GreetingService { fun echo(email: String): String }
+@Profile("dev") @Service class DevGreeting: GreetingService {
+    private val log: org.slf4j.Logger = logger
+    override fun echo(email: String): String { log.info(email); return "ok" }
+}
+@Profile("prod") @Service class ProdGreeting: GreetingService {
+    private val log: org.slf4j.Logger = logger
+    override fun echo(email: String): String { log.info(email); return "ok" }
+}
+'''
+    files = {path: source, "app/src/main/resources/application.properties": "spring.profiles.active=dev\n"}
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             files), "scan")
+    findings = artifacts["code_inventory.json"]["apis"][0]["code"]["privacy_taint"]["findings"]
+    functions = {finding["sink"]["function"] for finding in findings if finding["sink"]["kind"] == "log"}
+    assert functions == {"DevGreeting.echo"}
+
+
 def test_kotlin_composed_mapping_annotation_is_discovered():
     path = "app/src/main/kotlin/demo/Controller.kt"
     source = '''package demo

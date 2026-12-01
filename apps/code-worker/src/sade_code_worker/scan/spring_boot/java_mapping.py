@@ -369,6 +369,7 @@ class JavaClass:
     source: bytes
     annotations: list[tuple[str, str, int]]
     fields: dict[str, str] = field(default_factory=dict)
+    constructor_fields: set[str] = field(default_factory=set)
     field_annotations: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict)
     field_modifiers: dict[str, set[str]] = field(default_factory=dict)
     methods: dict[str, list[JavaMethod]] = field(default_factory=dict)

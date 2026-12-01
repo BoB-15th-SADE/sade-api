@@ -146,14 +146,11 @@ class KotlinPrivacy:
                     "ok", "created", "accepted", "status"} and flowing:
                 return flowing
             target = _resolve_class(self.flows.classes, owner, declared) if declared else None
-            if target and target.kind == "interface_declaration":
-                implementations = [candidate for candidate in self.flows.classes.values()
-                                   if candidate.module in self.flows.reachable(self.module)
-                                   and any(base.split("<", 1)[0].rsplit(".", 1)[-1] == target.name
-                                           for base in candidate.interfaces)]
-                if len(implementations) == 1:
-                    target = implementations[0]
-            if target:
+            targets = [target] if target else []
+            if target and target.kind == "interface_declaration" and self.flows.kotlin_beans:
+                targets = self.flows.kotlin_beans(target, owner, method, receiver, self.module)
+            returned = []
+            for target in targets:
                 matches = method_candidates(target, name, len(values),
                                             native_call.argument_names if native_call else None)
                 if not matches:
@@ -172,10 +169,13 @@ class KotlinPrivacy:
                     bound = bind_arguments(callee, native_call.argument_names, values) if native_call else None
                     variables = {param: tuple(trace.step(owner, method, node) for trace in value)
                                  for param, value in (bound or {}).items()}
-                    return self.method(_Frame(target, callee, variables, received), depth + 1)
+                    returned.append(self.method(_Frame(target, callee, variables, received), depth + 1))
                 if matches:
-                    self.review.unresolved.add("call_target_unresolved")
-            elif flowing or received:
+                    if len(matches) != 1:
+                        self.review.unresolved.add("call_target_unresolved")
+            if returned:
+                return self.review.merge(*returned)
+            if flowing or received:
                 self.review.unresolved.add("call_target_unresolved")
             return ()
         if kind == "parenthesized_expression":

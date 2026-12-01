@@ -1390,8 +1390,50 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
         edges.append(edge)
 
 
+def _bean_active_state(candidate: JavaClass, profiles: ProfileContext | None,
+                       config: ConfigIndex | None, module: str | None) -> bool | None:
+    """Exclude a bean only when the selected configuration disproves its condition."""
+    result = True
+    for name, raw, _ in candidate.annotations:
+        if name == "Profile":
+            values = _literal_strings(raw)
+            states = [profiles.is_active(value) if profiles else None for value in values]
+            state = True if True in states else None if None in states or not states else False
+        elif name == "ConditionalOnProperty" and config is not None and module is not None:
+            from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+            named, positional = annotation_arguments(raw)
+            names = named.get("name") or named.get("value") or positional
+            prefix = (named.get("prefix") or [""])[0] or ""
+            expected = (named.get("havingValue") or [None])[0]
+            states = []
+            for item in names:
+                if not item:
+                    states.append(None)
+                    continue
+                key = ".".join(part for part in (prefix.strip("."), item) if part)
+                facts = config.values(module, key)
+                if not facts or profiles is None:
+                    states.append(None)
+                    continue
+                value, known = profiles.select(facts)
+                states.append((value == expected if expected else str(value).lower() != "false")
+                              if known and value is not None else None)
+            state = False if False in states else None if None in states or not states else True
+        elif name.startswith("Conditional"):
+            state = None
+        else:
+            continue
+        if state is False:
+            return False
+        if state is None:
+            result = None
+    return result
+
+
 def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, receiver: Node | None,
-                     classes: dict, reachable: set[str], application: ApplicationContext | None
+                     classes: dict, reachable: set[str], application: ApplicationContext | None,
+                     profiles: ProfileContext | None = None, config: ConfigIndex | None = None,
+                     module: str | None = None
                      ) -> tuple[list[JavaClass], list[dict], str | None]:
     """The beans behind an interface-typed call: the injected field's @Qualifier / @Primary / name candidate, else every
     implementation in the scan (@Profile / @Conditional ones too: which one runs is configuration). Returns
@@ -1405,14 +1447,17 @@ def _implementations(target: JavaClass, owner: JavaClass, current: JavaMethod, r
                            name in {"Component", "Service", "Repository"} for name, _, _ in candidate.annotations))
                        and (application is None or application.scans(candidate) is not False)
                        and any(_resolve_class(classes, candidate, interface) is target for interface in candidate.interfaces)]
+    if profiles is not None:
+        implementations = [candidate for candidate in implementations
+                           if _bean_active_state(candidate, profiles, config, module) is not False]
     chosen, evidence, requires_qualifier = None, [], False
     if receiver is not None:
         eligible = implementations if all(application is None or application.scans(candidate) is True
                                           for candidate in implementations) else []
         chosen, evidence, requires_qualifier = spring_field_candidate(owner, current, receiver, eligible)
     if chosen is not None:
-        conditional = any(name == "Profile" or name.startswith("Conditional") for name, _, _ in chosen.annotations)
-        if conditional and not requires_qualifier and len(implementations) > 1:
+        uncertain = _bean_active_state(chosen, profiles, config, module) is not True
+        if uncertain and not requires_qualifier and len(implementations) > 1:
             # @Primary on a bean that may not be active: when it is not, another implementation is injected
             return [chosen, *(item for item in implementations if item is not chosen)], evidence, "CALL_TARGET_SEVERAL"
         return [chosen], evidence, None
@@ -2035,15 +2080,6 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             if len(extensions) == 1:
                                 target, extension = extensions[0]
                                 matches = [extension]
-                        if target.kind == "interface_declaration" and not _repository_entity(target):
-                            implementations = [candidate for candidate in classes.values()
-                                               if candidate.module in gradle_reachable.get(module, {module})
-                                               and any(base.split("<", 1)[0].rsplit(".", 1)[-1] == target.name
-                                                       for base in candidate.interfaces)]
-                            if len(implementations) == 1:
-                                target = implementations[0]
-                                matches = kotlin_candidates(target, method_name, len(native_call.arguments),
-                                                            native_call.argument_names)
                         mapper = mybatis_index.mapper_call(target, method_name, matches)
                         if mapper:
                             covered_sites.add((owner.file, native_call.site_byte))
@@ -2095,10 +2131,32 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             if len(edges) > edge_index:
                                 sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
                             continue
-                        for callee in matches:
-                            graph.call((owner, current), (target, callee), native_call.site_line,
-                                       service_name, compiler_resolved=binding is not None)
-                            queue.append((target, callee, next_via, caught_context))
+                        callees = [(target, matches, target)]
+                        bean_evidence = []
+                        if target.kind == "interface_declaration":
+                            chosen, bean_evidence, problem = _implementations(
+                                target, owner, current, native_call.receiver, classes,
+                                gradle_reachable.get(module, {module}), application, pctx, config, module)
+                            if not chosen:
+                                flow_issues.append({"code": problem or "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                                                    "detail": f"Implementation of {target.name} unresolved at "
+                                                              f"{owner.file}:{native_call.site_line}"})
+                                continue
+                            if problem == "CALL_TARGET_SEVERAL":
+                                flow_issues.append({"code": problem, "at": "/edges",
+                                                    "detail": f"{len(chosen)} implementations of {target.name} at "
+                                                              f"{owner.file}:{native_call.site_line}; every one is followed"})
+                            callees = [(item, binding.overrides(item, classes) if binding else
+                                        kotlin_candidates(item, method_name, len(native_call.arguments),
+                                                          native_call.argument_names), item)
+                                       for item in chosen]
+                        for callee_owner, candidates, bean in callees:
+                            for callee in candidates:
+                                graph.call((owner, current), (callee_owner, callee), native_call.site_line,
+                                           service_name, compiler_resolved=binding is not None)
+                                queue.append((callee_owner, callee,
+                                              [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
+                                              caught_context))
                     continue
                 marked = None
                 for call in [*_walk(body_node), None]:
@@ -2518,7 +2576,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                               routing_declaration)
     privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(
         classes, gradle_reachable.get(module, {module}), owner, current, call, compiler_calls),
-        _sinks(edges, nodes, sink_calls), sensitive_rules, lambda module: gradle_reachable.get(module, {module}))
+        _sinks(edges, nodes, sink_calls), sensitive_rules, lambda module: gradle_reachable.get(module, {module}),
+        kotlin_beans=lambda target, owner, current, receiver, module: _implementations(
+            target, owner, current, receiver, classes, gradle_reachable.get(module, {module}),
+            None, profile_cache.get(module), config, module)[0])
     for index, entry_api, owner, method, route, controller, module in flow_entries:
         apis[index]["code"]["privacy_taint"] = privacy.run(entry_api, owner, method, module, route, controller)
     if on_progress:

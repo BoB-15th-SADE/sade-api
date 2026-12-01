@@ -1225,9 +1225,11 @@ class PrivacyFlows:
     def __init__(self, classes: dict[tuple[str, str], JavaClass],
                  resolve: Callable[[JavaClass, JavaMethod, Node, str], list[tuple[JavaClass, JavaMethod]]],
                  sinks: dict[tuple[str, int], dict], saved_rules: dict | None = None,  # (file, call start byte)
-                 reachable: Callable[[str], Collection[str]] | None = None):
+                 reachable: Callable[[str], Collection[str]] | None = None,
+                 kotlin_beans: Callable | None = None):
         self.classes, self.resolve, self.sinks = classes, resolve, sinks
         self.reachable = reachable or (lambda module: {module})
+        self.kotlin_beans = kotlin_beans
         self.rules = sensitive_rules(saved_rules)
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.results: dict[tuple, dict] = {}

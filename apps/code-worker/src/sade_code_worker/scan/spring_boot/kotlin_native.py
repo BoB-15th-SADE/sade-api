@@ -517,6 +517,7 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
             if not any(kind == "KotlinNullable" for kind, _, _ in pans) and not _default(param):
                 pans.append(("KotlinRequired", "@KotlinRequired", param.start_point.row + 1))
             clazz.fields[pname] = ptype
+            clazz.constructor_fields.add(pname)
             clazz.field_annotations[pname] = pans
             clazz.field_modifiers[pname] = {"private"} if "private" in _modifiers(param, source) else {"public"}
             if "data" in mods:

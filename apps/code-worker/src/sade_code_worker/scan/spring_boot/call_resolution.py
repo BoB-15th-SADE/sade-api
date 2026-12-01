@@ -53,11 +53,18 @@ def spring_field_candidate(owner: JavaClass, method: JavaMethod, receiver: Node,
                            candidates: list[JavaClass]) -> tuple[JavaClass | None, list[dict], bool]:
     """Read direct field injection, literal qualifiers and declared component preference. A @Profile / @Conditional
     bean is chosen too: the caller decides what else may run when it is not active."""
-    _, field_name = _receiver_binding(owner, method, receiver, owner.source)
+    if owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import text
+        written = text(receiver, owner.source)
+        field_name = written.removeprefix("this.") if written.removeprefix("this.") in owner.fields else None
+    else:
+        _, field_name = _receiver_binding(owner, method, receiver, owner.source)
     if field_name is None:
         return None, [], False
     field = _spring_annotations(owner, owner.field_annotations.get(field_name, []))
     injected = next((value for name, value in field.items() if name in _INJECTION), None)
+    if injected is None and owner.language == "kotlin" and field_name in owner.constructor_fields:
+        injected = ("@KotlinConstructor", owner.line)
     if injected is None:
         return None, [], False
     qualifier = field.get(_QUALIFIER)
