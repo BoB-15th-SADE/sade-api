@@ -930,3 +930,142 @@ def test_harder_kotlin_scenarios_find_the_flows(scenario):
     m = measure_scenario(scenario)
     assert m.false_negatives == 0, m.details
     assert m.false_positives == 0, m.details
+
+
+# Harder Java: Optional chains, streams over request lists, application events, WebClient and Lombok builders.
+_J_HEAD = """
+    package truth;
+    import java.util.*;
+    import org.slf4j.*;
+    import org.springframework.web.bind.annotation.*;
+    import org.springframework.data.jpa.repository.JpaRepository;
+"""
+_J_ACCOUNT = {
+    "src/main/java/truth/Account.java": """
+        package truth;
+        @jakarta.persistence.Entity
+        @lombok.Builder
+        public class Account {
+            @jakarta.persistence.Id Long id;
+            String email;
+            String plan;
+            public void setEmail(String email) { this.email = email; }
+        }
+    """,
+    "src/main/java/truth/AccountRepo.java": """
+        package truth;
+        public interface AccountRepo extends org.springframework.data.jpa.repository.JpaRepository<Account, Long> {}
+    """,
+    "src/main/java/truth/SignUp.java": """
+        package truth;
+        public record SignUp(String email, String plan, java.util.List<Contact> contacts) {}
+    """,
+    "src/main/java/truth/Contact.java": """
+        package truth;
+        public record Contact(String email, String label) {}
+    """,
+}
+JAVA_HARD_SCENARIOS = [
+    Scenario(
+        name="java_optional_then_repository_save",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private final AccountRepo repo;
+                C(AccountRepo repo) { this.repo = repo; }
+                @PutMapping("/accounts/{id}")
+                public String update(@PathVariable Long id, @RequestBody SignUp req) {
+                    repo.findById(id).ifPresent(account -> {
+                        account.setEmail(Optional.ofNullable(req.email()).map(String::trim).orElse(""));
+                        repo.save(account);
+                    });
+                    return req.plan();
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "C.update")},
+        expected_absent={("plan", ("email",), "database", "C.update")},
+    ),
+    Scenario(
+        name="java_request_list_stream_to_log",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private static final Logger log = LoggerFactory.getLogger(C.class);
+                @PostMapping("/invite")
+                public int invite(@RequestBody SignUp req) {
+                    req.contacts().stream().map(Contact::email).filter(e -> !e.isBlank()).forEach(log::info);
+                    return req.contacts().size();
+                }
+            }
+        """},
+        expected_flows={("contacts.email", ("email",), "log", "C.invite")},
+        expected_absent={("plan", ("email",), "log", "C.invite")},
+    ),
+    Scenario(
+        name="java_event_to_listener_log",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            record SignedUp(String email) {}
+            @org.springframework.stereotype.Component
+            class Welcome {
+                private static final Logger log = LoggerFactory.getLogger(Welcome.class);
+                @org.springframework.context.event.EventListener
+                public void on(SignedUp event) { log.info("welcome {}", event.email()); }
+            }
+            @RestController
+            public class C {
+                private final org.springframework.context.ApplicationEventPublisher events;
+                C(org.springframework.context.ApplicationEventPublisher events) { this.events = events; }
+                @PostMapping("/signup")
+                public String signUp(@RequestBody SignUp req) {
+                    events.publishEvent(new SignedUp(req.email()));
+                    return "ok";
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "Welcome.on")},
+        expected_absent={("plan", ("email",), "log", "Welcome.on")},
+    ),
+    Scenario(
+        name="java_webclient_post",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            import org.springframework.web.reactive.function.client.WebClient;
+            @RestController
+            public class C {
+                private final WebClient client = WebClient.create("http://crm.internal");
+                @PostMapping("/signup")
+                public String signUp(@RequestBody SignUp req) {
+                    client.post().uri("/leads").bodyValue(Map.of("email", req.email())).retrieve()
+                          .bodyToMono(String.class).block();
+                    return "ok";
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "http", "C.signUp")},
+        expected_absent={("plan", ("email",), "http", "C.signUp")},
+    ),
+    Scenario(
+        name="java_lombok_builder_to_save",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private final AccountRepo repo;
+                C(AccountRepo repo) { this.repo = repo; }
+                @PostMapping("/signup")
+                public Long signUp(@RequestBody SignUp req) {
+                    Account account = Account.builder().email(req.email().toLowerCase()).plan(req.plan()).build();
+                    return repo.save(account).id;
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "C.signUp")},
+        expected_absent={("plan", ("email",), "database", "C.signUp")},
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", JAVA_HARD_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_harder_java_scenarios_find_the_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
