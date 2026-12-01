@@ -46,7 +46,8 @@ RESPONSE_METHODS = {"json", "send", "jsonp", "end", "write", "render"}
 PURE = {"JSON.stringify", "JSON.parse", "String", "Number", "Boolean", "Object.assign", "Object.values",
         "Object.entries", "Object.fromEntries", "Array.from", "Array.of", "Promise.resolve", "Promise.all",
         "structuredClone", "encodeURIComponent", "decodeURIComponent", "Buffer.from", "lodash.pick", "_.pick",
-        "lodash.omit", "_.omit", "_.cloneDeep", "lodash.cloneDeep", "btoa", "atob"}
+        "lodash.omit", "_.omit", "_.cloneDeep", "lodash.cloneDeep", "btoa", "atob", "util.format", "_.get", "lodash.get",
+        "_.merge", "lodash.merge"}
 # Node's own crypto module (the runtime, not a package): what its functions give back is fixed. A hash, HMAC,
 # signature, derived key, ciphertext or comparison result is not the personal value it was made from; a decipher /
 # decrypt gives the value back. Packages (bcrypt, jsonwebtoken, crypto-js ...) are not read: whatever they are
@@ -389,7 +390,8 @@ class _Review:
         if node.type == "new_expression" and self.collection_kind(node, frame):
             return carried                             # new Map([['email', email]]) / new Set(emails)
         if root in PURE or root.split(".", 1)[0] in ("JSON", "Object", "Array", "Promise"):
-            return self.flatten(carried, node, frame.file.rel) if root.startswith(("JSON.stringify", "String")) else carried
+            return self.flatten(carried, node, frame.file.rel) if root.startswith(("JSON.stringify", "String", "util.format")) \
+                else carried
         crypto = self.crypto(fn, frame)
         if crypto == "one_way":
             return frozenset()

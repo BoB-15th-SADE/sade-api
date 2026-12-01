@@ -24,6 +24,7 @@ STREAM = "stream"
 OPTIONAL = "optional"
 ITERATOR = "iterator"
 B64_CODER = "base64"
+JSON_MAPPER = "json"
 STATIC = "static"
 
 # qualified JDK type -> kind
@@ -40,6 +41,7 @@ _TYPES = {
     "java.util.Map.Entry": ENTRY, "java.util.Iterator": ITERATOR, "java.util.ListIterator": ITERATOR,
     "java.util.stream.Stream": STREAM, "java.util.Optional": OPTIONAL,
     "java.util.Base64.Encoder": B64_CODER, "java.util.Base64.Decoder": B64_CODER,
+    "com.fasterxml.jackson.databind.ObjectMapper": JSON_MAPPER, "com.fasterxml.jackson.databind.ObjectWriter": JSON_MAPPER,
 }
 _JAVA_LANG = {"String", "CharSequence", "StringBuilder", "StringBuffer", "Iterable", "Objects"}
 # static classes whose methods are modelled
@@ -118,6 +120,9 @@ STATIC_TEST = {("java.util.Objects", name) for name in ("equals", "isNull", "non
 STATIC_CODERS = {("java.util.Base64", name) for name in ("getEncoder", "getUrlEncoder", "getMimeEncoder", "getDecoder",
                                                           "getUrlDecoder", "getMimeDecoder")}
 MAP_OF = {("java.util.Map", "of"), ("java.util.Collections", "singletonMap")}
+# Jackson: the JSON text holds every member of the object; a tree / converted object holds them under the same names
+JSON_TEXT = {"writeValueAsString", "writeValueAsBytes"}
+JSON_SAME = {"valueToTree", "convertValue"}
 B64_KEEP = {"encode", "encodeToString", "decode", "wrap", "withoutPadding"}
 
 

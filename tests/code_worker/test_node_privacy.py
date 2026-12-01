@@ -494,3 +494,17 @@ def test_a_character_of_a_personal_value_is_followed_as_a_fragment():
     assert masked["status"] == "complete" and [f.get("fragment") for f in masked["findings"]] == [True]
     # a computed index is still not followed
     assert "dynamic_property_access" in taints[("POST", "/keyed")]["unresolved"]
+
+
+def test_util_format_and_lodash_get_pass_the_value_on():
+    files = dict(EXPRESS)
+    files["src/app.js"] = ("const express = require('express');\nconst util = require('util');\nconst _ = require('lodash');\n"
+                           "const other = require('other-lib');\nconst app = express();\n"
+                           "app.post('/f', (req, res) => {\n  console.log(util.format('%s', req.body.email));\n"
+                           "  const user = { phone: req.body.phone };\n  console.log(_.get(user, 'phone'));\n  res.end();\n});\n"
+                           "app.post('/o', (req, res) => {\n  console.log(other.format(req.body.email));\n  res.end();\n});\n"
+                           "app.listen(3000);\n")
+    taints, _ = _taint(files)
+    assert taints[("POST", "/f")]["status"] == "complete"
+    assert _sinks(taints[("POST", "/f")]) == [("email", "log"), ("phone", "log")]
+    assert taints[("POST", "/o")]["unresolved"] == ["call_target_unresolved"]

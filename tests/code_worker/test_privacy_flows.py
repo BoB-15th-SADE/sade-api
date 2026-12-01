@@ -508,3 +508,36 @@ def test_a_value_handed_to_a_sink_on_the_same_line_is_a_finding():
     taint = next(api for api in found["code_inventory.json"]["apis"] if api["path"] == "/signup")["code"]["privacy_taint"]
     kinds = {(f["source"]["field"], f["sink"]["kind"]) for f in taint["findings"]}
     assert ("email", "database") in kinds and ("phoneNumber", "database") in kinds
+
+
+def test_jackson_serialisation_passes_every_member_on():
+    found = scan({
+        "pom.xml": "<project><artifactId>demo</artifactId></project>",
+        "src/main/java/demo/JsonController.java": """
+            package demo;
+            import com.fasterxml.jackson.databind.ObjectMapper;
+            import org.springframework.web.bind.annotation.*;
+            @lombok.extern.slf4j.Slf4j
+            @RestController
+            public class JsonController {
+                private final ObjectMapper mapper = new ObjectMapper();
+                private final Mapper own = new Mapper();
+                @PostMapping("/json")
+                public String json(@RequestBody SignupRequest body) throws Exception {
+                    log.info("body {}", mapper.writeValueAsString(body));
+                    return "";
+                }
+                @PostMapping("/own")
+                public String own(@RequestBody SignupRequest body) {
+                    log.info("body {}", own.writeValueAsString(body));
+                    return "";
+                }
+            }
+            class Mapper { native String writeValueAsString(Object o); }
+            class SignupRequest { public String email; public String nickname; }
+            """})
+    by_path = {api["path"]: api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"]}
+    assert (by_path["/json"]["status"], [(f["source"]["field"], f["sink"]["kind"]) for f in by_path["/json"]["findings"]]) \
+        == ("complete", [("email", "log")])
+    # a class of the scan with the same method name is not Jackson: not judged by the name
+    assert by_path["/own"]["status"] == "partial"

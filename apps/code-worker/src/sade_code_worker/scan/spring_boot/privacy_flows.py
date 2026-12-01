@@ -593,6 +593,10 @@ class _Review:
         kind, element = jdk.kind_of(full), jdk.element_type(written)
         if kind is None:
             return None
+        if kind == jdk.JSON_MAPPER:
+            if name in jdk.JSON_TEXT and len(values) == 1:
+                return self.merge(tuple(replace(trace, path=()) if trace.path else trace for trace in values[0]))
+            return values[0] if name in jdk.JSON_SAME and values else None
         if kind == jdk.STRING:
             if name in jdk.STRING_FRAGMENT:
                 return self.rendered(self.merge(_fragments(received), flowing), "object_rendering_unresolved")
