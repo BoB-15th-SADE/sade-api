@@ -333,7 +333,8 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
         found_sinks = plain.sinks if plain is not None else calls.sinks(owner, file, function, service=settings.name,
                                                                          entry=entry)
         for sink in found_sinks:
-            base = {"from": service_id, "evidence": [sink.site], "via": sink.via}
+            # code_flow: via lists the methods between the handler and the call (at least one when present)
+            base = {"from": service_id, "evidence": [sink.site], **({"via": sink.via} if sink.via else {})}
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
             if sink.kind == "http":

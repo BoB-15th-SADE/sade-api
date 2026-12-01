@@ -346,12 +346,12 @@ def flows(artifacts: dict) -> list[tuple]:
             result.append(("db", edge["entry_api"]["method"], edge["entry_api"]["path"], detail["operation"],
                            (detail["tables"] or [{}])[0].get("name"),
                            detail["repository_call"]["type_name"], detail["repository_call"]["method_name"],
-                           edge["resolution"], len(edge["via"])))
+                           edge["resolution"], len(edge.get("via", []))))
         elif edge["kind"] == "http_call":
             target = flow["nodes"].get(edge["to"]) if edge["to"] else None
             result.append(("http", edge["entry_api"]["method"], edge["entry_api"]["path"],
                            edge["http_call"]["method"], edge["http_call"]["path"],
-                           target["host"] if target else None, edge["resolution"], len(edge["via"])))
+                           target["host"] if target else None, edge["resolution"], len(edge.get("via", []))))
     return sorted(result, key=repr)
 
 
