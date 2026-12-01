@@ -5,7 +5,7 @@
   "validators": ["card_luhn", "kr_birth_date"],
   "types": [
     {"id": "name", "label": "NAME", "category": "personal", "sensitivity": "high",
-     "fields": ["name", "full_name", "first_name", "last_name", "given_name", "family_name", "person_name", "customer_name", "cust_nm", "rcvr_nm"],
+     "fields": ["name", "full_name", "first_name", "last_name", "given_name", "family_name", "person_name", "customer_name", "receiver_name", "cust_nm", "rcvr_nm"],
      "values": [],
      "code_only": {"context": ["a bare `name` needs a person owner or person peers", "never under a non-person owner (product, file, server …)", "<role>_name such as customer_name, user_name"]}},
     {"id": "email", "label": "EMAIL", "category": "personal", "sensitivity": "high",
@@ -16,14 +16,14 @@
      ],
      "code_only": {"formats": ["email"]}},
     {"id": "phone", "label": "PHONE", "category": "personal", "sensitivity": "high",
-     "fields": ["phone", "phone_number", "telephone", "telephone_number", "mobile", "mobile_number", "mobile_no", "tel", "tel_no", "hp_no", "contact_no", "contact_number"],
+     "fields": ["phone", "phone_number", "telephone", "telephone_number", "mobile", "mobile_number", "mobile_no", "tel", "tel_no", "hp_no", "contact_no", "contact_number", "receiver_phone"],
      "values": [
        {"id": "kr-phone", "not_before": "[\\d+]", "not_after": "[\\d]",
         "pattern": "(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\d{2}-\\d{4})"}
      ],
      "code_only": {"context": ["<qualifier>_phone such as home_phone, work_mobile"]}},
     {"id": "address", "label": "ADDRESS", "category": "personal", "sensitivity": "high",
-     "fields": ["address", "addr", "home_address", "home_addr", "shipping_address", "delivery_address", "postal_address", "road_addr", "detail_addr"],
+     "fields": ["address", "addr", "home_address", "home_addr", "shipping_address", "delivery_address", "postal_address", "road_addr", "detail_addr", "detail_address", "receiver_detail_address"],
      "values": [],
      "code_only": {"context": ["street/city/zip parts under an address owner or beside postal peers", "never under a non-person owner"]}},
     {"id": "rrn", "label": "RRN", "category": "personal", "sensitivity": "critical",

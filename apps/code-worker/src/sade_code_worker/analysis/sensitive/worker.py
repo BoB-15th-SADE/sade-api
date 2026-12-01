@@ -9,6 +9,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 from time import monotonic
+from traceback import extract_tb
 from uuid import UUID
 
 import psycopg
@@ -23,6 +24,17 @@ from .validation import read_json, InputContractError
 from .rules import validate_config
 from . import saved_rules
 from .uploaded import analyze_uploaded_spec
+
+
+def failure_detail(error):
+    """Keep the failing function, but never persist source values or exception text."""
+    if isinstance(error, InputContractError):
+        return str(error)  # Structured artifact and JSON Pointer, without source values.
+    frames = extract_tb(error.__traceback__)
+    function = next((frame.name for frame in reversed(frames)
+                     if 'sade_code_worker/analysis/sensitive/' in frame.filename.replace('\\', '/')), None)
+    where = f' in {function}' if function and function.isidentifier() and len(function) <= 80 else ''
+    return f'{type(error).__name__}: classification failed{where}'
 
 
 def process_one(conn, *, rules, worker_id="sensitive-classify", analysis_at=None):
@@ -117,7 +129,7 @@ def run_sensitive_classify(conn, job, *, rules, analysis_at=None):
         # Keep source values and connection credentials out of persistent errors.
         with conn.transaction():
             mapping_jobs.lock_inputs(conn)
-            detail = str(error) if isinstance(error, InputContractError) else type(error).__name__ + ": classification failed"
+            detail = failure_detail(error)
             recorded = jobs.retry_or_fail(conn, job_id, token, detail,
                 retryable=isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError)))
             if recorded and conn.execute("SELECT status FROM ops.jobs WHERE id=%s", (job_id,)).fetchone()[0] == "failed":
