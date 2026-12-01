@@ -313,8 +313,7 @@
       "findings": [],
       "unresolved": [
        "call_target_unresolved",
-       "exception_handler_not_traced",
-       "request_fields_partial"
+       "exception_handler_not_traced"
       ]
      },
      "owner_candidates": [],
