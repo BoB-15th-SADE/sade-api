@@ -460,7 +460,7 @@ export function CsvPage() {
               const patch = (update: Partial<AccessChoice>) => setAccessChoices(current => current.map((item, i) => i === index ? { ...item, ...update } : item));
               const ipColumns = g.columns.filter(column => choice.role === 'gateway' || !forwardedColumn(column));
               return <div key={`${file.name}-${index}`} className="mt-3 grid gap-3 border-t border-line pt-3 md:grid-cols-2">
-                <label className="text-sm">{file.name} · {t('Log role')}
+                <label className="text-sm">{file.name}: {t('Log role')}
                   <select className={selectClass} aria-label={`${file.name} ${t('Log role')}`} value={choice.role} onChange={e => patch({ role: e.target.value as AccessChoice['role'] })}>
                     <option value="">{t('Unconfirmed (default)')}</option>
                     <option value="gateway">{t('Gateway access log')}</option>

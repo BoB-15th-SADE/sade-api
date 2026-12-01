@@ -3,17 +3,18 @@ transforms:
     type: remap
     inputs: []
     source: "row = object(.row) ?? {}\ndetections = .detections\npriority_evidence\
-      \ = .priority_evidence\n. = {\"log.source\": \"csv\"}\n.\"@timestamp\" = get(row,\
-      \ [\"@timestamp\"]) ?? null\n.\"service.name\" = get(row, [\"service.name\"\
-      ]) ?? null\n.\"http.request.method\" = get(row, [\"http.request.method\"]) ??\
-      \ null\n.\"url.path\" = get(row, [\"url.path\"]) ?? null\n.\"host.name\" = get(row,\
-      \ [\"host.name\"]) ?? null\n.\"client.ip\" = get(row, [\"client.ip\"]) ?? null\n\
-      .\"network.forwarded_ip\" = get(row, [\"network.forwarded_ip\"]) ?? null\n.\"\
-      network.direction\" = get(row, [\"network.direction\"]) ?? null\n.\"destination.address\"\
-      \ = get(row, [\"destination.address\"]) ?? null\n.\"trace.id\" = get(row, [\"\
-      trace.id\"]) ?? null\n.\"span.id\" = get(row, [\"span.id\"]) ?? null\n.\"parent.id\"\
-      \ = get(row, [\"parent.id\"]) ?? null\n.\"event.category\" = get(row, [\"event.category\"\
-      ]) ?? null\n.\"service.type\" = get(row, [\"service.type\"]) ?? null\n.\"http.response.status_code\"\
+      \ = .priority_evidence\naccess_context = .access_context\n. = {\"log.source\"\
+      : \"csv\"}\n.\"@timestamp\" = get(row, [\"@timestamp\"]) ?? null\n.\"service.name\"\
+      \ = get(row, [\"service.name\"]) ?? null\n.\"http.request.method\" = get(row,\
+      \ [\"http.request.method\"]) ?? null\n.\"url.path\" = get(row, [\"url.path\"\
+      ]) ?? null\n.\"host.name\" = get(row, [\"host.name\"]) ?? null\n.\"client.ip\"\
+      \ = get(row, [\"client.ip\"]) ?? null\n.\"network.forwarded_ip\" = get(row,\
+      \ [\"network.forwarded_ip\"]) ?? null\n.\"network.direction\" = get(row, [\"\
+      network.direction\"]) ?? null\n.\"destination.address\" = get(row, [\"destination.address\"\
+      ]) ?? null\n.\"trace.id\" = get(row, [\"trace.id\"]) ?? null\n.\"span.id\" =\
+      \ get(row, [\"span.id\"]) ?? null\n.\"parent.id\" = get(row, [\"parent.id\"\
+      ]) ?? null\n.\"event.category\" = get(row, [\"event.category\"]) ?? null\n.\"\
+      service.type\" = get(row, [\"service.type\"]) ?? null\n.\"http.response.status_code\"\
       \ = get(row, [\"http.response.status_code\"]) ?? null\n.\"http.route\" = get(row,\
       \ [\"http.route\"]) ?? null\n.\"service.version\" = get(row, [\"service.version\"\
       ]) ?? null\n.\"deployment.environment.name\" = get(row, [\"deployment.environment.name\"\
@@ -21,14 +22,38 @@ transforms:
       .\"destination.port\" = get(row, [\"destination.port\"]) ?? null\n.\"http.request.body.content\"\
       \ = get(row, [\"http.request.body.content\"]) ?? null\n.\"http.response.body.content\"\
       \ = get(row, [\"http.response.body.content\"]) ?? null\nif length(compact(.))\
-      \ <= 1 { abort }\n.\"sade.line\" = sha2(encode_json(row), variant: \"SHA-256\"\
-      )\ntp_value = null\nfor_each(row) -> |tp_key, tp_v| {\n  tp_name = downcase(tp_key)\n\
-      \  if tp_value == null && (tp_name == \"traceparent\" || tp_name == \"trace_parent\"\
-      \ || ends_with(tp_name, \".traceparent\")) {\n    tp_value = tp_v\n  }\n}\n\
-      if is_string(tp_value) { .\"sade.traceparent\" = tp_value }\nlabels, err = array(detections)\n\
-      if err == null {\n  bad = filter(labels) -> |_i, v| { !is_string(v) }\n  if\
-      \ length(bad) == 0 { .\"sade.detections\" = labels }\n}\nif is_object(priority_evidence)\
-      \ { .\"sade.priority_evidence\" = priority_evidence }"
+      \ <= 1 { abort }\nline_value = row\nif is_object(access_context) { line_value\
+      \ = {\"row\": row, \"access_context\": access_context} }\n.\"sade.line\" = sha2(encode_json(line_value),\
+      \ variant: \"SHA-256\")\ntp_value = null\nfor_each(row) -> |tp_key, tp_v| {\n\
+      \  tp_name = downcase(tp_key)\n  if tp_value == null && (tp_name == \"traceparent\"\
+      \ || tp_name == \"trace_parent\" || ends_with(tp_name, \".traceparent\")) {\n\
+      \    tp_value = tp_v\n  }\n}\nif is_string(tp_value) { .\"sade.traceparent\"\
+      \ = tp_value }\nif is_object(access_context) {\n  ac_env = to_string(access_context.environment)\
+      \ ?? \"\"\n  ac_role = to_string(access_context.role) ?? \"\"\n  ac_col = to_string(access_context.source_ip_column)\
+      \ ?? \"\"\n  ac_ip = to_string(get(row, [ac_col]) ?? null) ?? \"\"\n  if access_context.verified_forwarded\
+      \ == true {\n    ac_parts = split(ac_ip, \",\")\n    ac_ip = strip_whitespace!(ac_parts[0])\n\
+      \  }\n  ac_status = to_int(.\"http.response.status_code\") ?? null\n  ac_service\
+      \ = to_string(.\"service.name\") ?? \"\"\n  ac_path = to_string(.\"url.path\"\
+      ) ?? \"\"\n  if ac_env != \"\" && ac_ip != \"\" && ac_status != null && ac_path\
+      \ != \"\" {\n    if ac_role == \"app\" && ac_service != \"\" {\n      ac_route\
+      \ = to_string(get(., [\"http.route\"]) ?? null) ?? \"\"\n      if ac_route ==\
+      \ \"\" { ac_route = ac_path }\n      ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')\n\
+      \      .\"sade.access_event\" = {\"environment\": ac_env, \"service\": ac_service,\
+      \ \"role\": \"app\",\n        \"route_matched\": ac_matched, \"route\": ac_route,\
+      \ \"source_ip\": ac_ip, \"csv_attested\": true}\n    } else if ac_role == \"\
+      gateway\" {\n      ac_target = to_string(access_context.target_service) ?? \"\
+      \"\n      ac_up_col = to_string(access_context.upstream_status_column) ?? \"\
+      \"\n      ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null\n      ac_dest\
+      \ = to_string(.\"destination.address\") ?? \"\"\n      if ac_target != \"\"\
+      \ && ac_dest != \"\" {\n        .\"service.type\" = \"gateway\"\n        .\"\
+      destination.address\" = ac_target\n        .\"sade.access_event\" = {\"environment\"\
+      : ac_env, \"service\": ac_target, \"role\": \"gateway\",\n          \"target\"\
+      : true, \"target_conflict\": false, \"no_upstream\": false,\n          \"upstream_status\"\
+      : ac_up, \"source_ip\": ac_ip, \"csv_attested\": true}\n      }\n    }\n  }\n\
+      }\nlabels, err = array(detections)\nif err == null {\n  bad = filter(labels)\
+      \ -> |_i, v| { !is_string(v) }\n  if length(bad) == 0 { .\"sade.detections\"\
+      \ = labels }\n}\nif is_object(priority_evidence) { .\"sade.priority_evidence\"\
+      \ = priority_evidence }"
   kafka_mapping:
     type: remap
     inputs: []
