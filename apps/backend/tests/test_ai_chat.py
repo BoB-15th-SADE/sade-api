@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from sade_backend import api_ref
-from sade_backend.dev.fake_results import api
+from sade_backend.dev.fake_results import api, field
 from sade_backend.models import ApiDetail
 from sade_backend.problems import ProblemException
 from sade_backend.services import ai_assessments, ai_chat, ai_models as m, ai_providers, framework_checks
@@ -129,6 +129,50 @@ def test_the_api_on_screen_goes_with_its_fields_and_call_relations(monkeypatch, 
                                     "status_code": None, "sensitive_labels": ["phone"]}
     assert current["calls"] == [] and current["flow_available"] is False
     assert "current_apis" not in ai_chat._context_payload(object(), "run-1", body.model_copy(update={"api_refs": []}), [])[0]
+
+
+def _record(service, method, path, fields=()):
+    raw = api(service, method, path, sources="code", status="documented",
+              fields=[field("request", "body", [name], "str") for name in fields])
+    return ApiDetail.model_validate({**raw, "api_ref": api_ref.encode(raw["sade.api_key"])})
+
+
+def _current(monkeypatch, apis, question, history=()):
+    monkeypatch.setattr(framework_checks, "load_apis", lambda conn, run_id: apis)
+    monkeypatch.setattr(ai_assessments, "context", lambda conn: {"business_context": "", "infrastructure_md": ""})
+    monkeypatch.setattr(ai_chat.results, "get_flow", lambda conn, run_id: {"nodes": [], "edges": []})
+    body = m.AssessmentChatInput(run_id="run-1", question=question)
+    payload, _ = ai_chat._context_payload(object(), "run-1", body, [{"question": q, "answer": ""} for q in history])
+    return payload.get("current_apis", [])
+
+
+def test_a_path_in_the_question_sends_that_api_fields_without_selecting_it(monkeypatch, no_run_evidence):
+    apis = [_record("user-service", "POST", "/login.php", ["username", "password"]),
+            _record("user-service", "GET", "/login.php?redirect={url}", ["redirect"]),
+            _record("user-service", "GET", "/"),
+            _record("user-service", "GET", "/login", ["next"]),
+            _record("user-service", "POST", "/admin/login.php", ["otp"])]
+    current = _current(monkeypatch, apis, "/login.php 파라미터 뭐야")
+    assert [(api["method"], api["path"]) for api in current] == [("GET", "/login.php"), ("POST", "/login.php")]
+    assert [f["name"] for f in current[1]["fields"]] == ["username", "password"]
+    assert set(current[1]["fields"][0]) == {"direction", "part", "name", "type", "status_code", "sensitive_labels"}
+    # A full URL and an earlier turn name the route too.
+    assert len(_current(monkeypatch, apis, "필드 알려줘", ["https://shop.example/login.php?x=1 이건?"])) == 2
+
+
+def test_short_or_partial_routes_in_the_question_do_not_match(monkeypatch, no_run_evidence):
+    apis = [_record("user-service", "GET", "/"), _record("user-service", "GET", "/a"),
+            _record("user-service", "GET", "/login", ["next"])]
+    assert _current(monkeypatch, apis, "/ 와 /a 경로, /login.php, /admin/login, /login/reset 필드는?") == []
+    assert [api["path"] for api in _current(monkeypatch, apis, "/login의 필드는?")] == ["/login"]
+
+
+def test_a_named_service_picks_its_copy_of_a_shared_route(monkeypatch, no_run_evidence):
+    apis = [_record("order-service", "GET", "/health"), _record("user-service", "GET", "/health"),
+            _record("user-service", "GET", "/profile")]
+    assert [api["service"] for api in _current(monkeypatch, apis, "/health 필드")] == ["order-service", "user-service"]
+    current = _current(monkeypatch, apis, "order-service의 /health 와 /profile 필드")
+    assert [(api["service"], api["path"]) for api in current] == [("order-service", "/health"), ("user-service", "/profile")]
 
 
 def test_the_open_page_says_what_it_shows_and_unknown_pages_are_ignored(monkeypatch):
