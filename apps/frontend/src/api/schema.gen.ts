@@ -511,6 +511,15 @@ export interface paths {
      */
     post: operations["upload_code_api_v1_sources_code_uploads_post"];
   };
+  "/api/v1/sources/code/uploads/{name}": {
+    /**
+     * Remove Upload
+     * @description Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+     * produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+     * jobs stay as history, marked removed, so the upload list no longer shows them.
+     */
+    delete: operations["remove_upload_api_v1_sources_code_uploads__name__delete"];
+  };
   "/api/v1/sources/code/{source_id}": {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
@@ -7378,6 +7387,47 @@ export interface operations {
       202: {
         content: {
           "application/json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  /**
+   * Remove Upload
+   * @description Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+   * produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+   * jobs stay as history, marked removed, so the upload list no longer shows them.
+   */
+  remove_upload_api_v1_sources_code_uploads__name__delete: {
+    parameters: {
+      path: {
+        name: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
         };
       };
       /** @description Validation Error */

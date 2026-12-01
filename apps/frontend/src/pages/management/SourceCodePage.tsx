@@ -119,6 +119,12 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
   const zip = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(''), [files, setFiles] = useState<File[]>([]), [kind, setKind] = useState<'zip' | 'folder' | null>(null);
   const size = files.reduce((sum, file) => sum + file.size, 0);
+  // Newest first, as the scan list comes: the first scan under a name is its latest.
+  const byName = new Map<string, Scan[]>();
+  for (const scan of uploads) {
+    const label = (scan.repo ?? '').replace(/^upload\//, '');
+    byName.set(label, [...(byName.get(label) ?? []), scan]);
+  }
   const pick = (list: FileList | null, as: 'zip' | 'folder') => {
     const all = [...(list ?? [])].filter(file => as === 'zip' || !NOT_SENT.test(file.webkitRelativePath));
     setFiles(all); setKind(all.length ? as : null); upload.reset();
@@ -154,14 +160,31 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
       {upload.error && <ErrorState error={upload.error} what="upload" flush />}
     </form>
-    {uploads.length > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label={t('Uploaded code scans')}>
-      {uploads.map(scan => <li key={scan.job_id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
-        <span className="grid gap-0.5"><span className="font-medium">{(scan.repo ?? '').replace(/^upload\//, '')}</span><ScanCounts scan={scan} /></span>
-        <span className="flex items-center gap-2"><Tag tone={STATUS_TONE[scan.status] ?? 'neutral'}>{t(scan.status)}</Tag>
-          <Button variant="ghost" size="sm" disabled={!scan.scan_id} onClick={() => onDetails(scan)}>{t('Scan details')}</Button></span>
-      </li>)}
+    {byName.size > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label={t('Uploaded code scans')}>
+      {[...byName].map(([label, scans]) => <UploadRow key={label} label={label} scans={scans} onDetails={onDetails} />)}
     </ul>}
   </section>;
+}
+
+// One uploaded name: its latest scan, and Disconnect, which removes every upload under the name and its results.
+function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; onDetails: (scan: Scan) => void }) {
+  const t = useT(), [confirm, setConfirm] = useState(false);
+  const remove = useManagementWrite<{ removed_scans: number; removed_inventories: number }>('DELETE', `/sources/code/uploads/${encodeURIComponent(label)}`);
+  const latest = scans[0], scanning = scans.some(scan => ACTIVE.includes(scan.status));
+  return <li className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
+    <span className="grid gap-0.5"><span className="font-medium">{label}
+      {scans.length > 1 && <span className="ml-2 text-xs font-normal text-muted-foreground">{t('{n} uploads', { n: scans.length })}</span>}</span>
+      <ScanCounts scan={latest} /></span>
+    <span className="flex items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
+      <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
+      <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
+    {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
+      <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
+      {remove.error && <ErrorState error={remove.error} what="upload" flush />}
+      <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
+        <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div>
+    </div></Editor>}
+  </li>;
 }
 
 // How far reading the source has gone, in files, and the APIs a finished scan found.

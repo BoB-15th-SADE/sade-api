@@ -243,3 +243,51 @@ def test_scan_list_preserves_unknown_job_metadata(client, conn):
         assert item["inventory_available"] is False
     finally:
         conn.execute("DELETE FROM ops.jobs WHERE id=%s", (job,))
+
+
+def test_disconnecting_an_upload_removes_its_files_and_results_and_keeps_other_uploads(client, conn, tmp_path, monkeypatch):
+    monkeypatch.setenv("SADE_CODE_UPLOAD_DIR", str(tmp_path))
+    jobs_, zips = [], {}
+
+    def upload(label, status="done", *, inventory=True):
+        job, upload_id, scan_id = uuid4(), str(uuid4()), str(uuid4())
+        conn.execute("INSERT INTO ops.jobs(id,kind,created_by,status,payload) VALUES (%s,'code_scan','test',%s,%s)",
+                     (job, status, Jsonb({"source_id": "upload", "upload_id": upload_id, "repo": f"upload/{label}",
+                                          "branch": None, "scan_id": scan_id})))
+        jobs_.append(job)
+        zips[job] = tmp_path / f"{upload_id}.zip"
+        zips[job].write_bytes(b"zip")
+        if inventory:
+            conn.execute("""INSERT INTO staging.code_inventory (id,job_id,source_ref,status,payload,scan_id,scan_status)
+                VALUES (%s,%s,'{}','scanned',%s,%s,'completed')""",
+                (uuid4(), job, Jsonb({"repo": {"name": f"upload/{label}", "commit": None}, "apis": []}), scan_id))
+            conn.execute("""INSERT INTO staging.code_flow (id,job_id,source_ref,status,scan_id,scan_status,payload)
+                VALUES (%s,%s,'{}','scanned',%s,'completed','{"edges": []}')""", (uuid4(), job, scan_id))
+        return job
+
+    first, again, failed = upload("shop"), upload("shop"), upload("shop", "failed", inventory=False)
+    other = upload("other")
+    try:
+        assert client.delete("/api/v1/sources/code/uploads/missing").status_code == 404
+        assert client.delete("/api/v1/sources/code/uploads/..bad").status_code == 422
+        response = client.delete("/api/v1/sources/code/uploads/shop")
+        assert response.status_code == 200
+        assert response.json() == {"removed_scans": 3, "removed_inventories": 2}
+        shop = [first, again, failed]
+        assert conn.execute("SELECT count(*) FROM staging.code_inventory WHERE job_id=ANY(%s)", (shop,)).fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM staging.code_flow WHERE job_id=ANY(%s)", (shop,)).fetchone()[0] == 0
+        assert not any(zips[job].exists() for job in shop) and zips[other].exists()
+        listed = {item["job_id"] for item in client.get("/api/v1/sources/code/scans?limit=100").json()["items"]}
+        assert str(other) in listed and not listed & {str(job) for job in shop}
+        assert conn.execute("SELECT 1 FROM staging.code_inventory WHERE job_id=%s", (other,)).fetchone()
+        assert conn.execute("SELECT 1 FROM ops.jobs WHERE kind='mapping' AND status='queued'").fetchone()
+        # Removed already: the name is free, so a second disconnect finds nothing.
+        assert client.delete("/api/v1/sources/code/uploads/shop").status_code == 404
+
+        running = upload("busy", "running", inventory=False)
+        assert client.delete("/api/v1/sources/code/uploads/busy").status_code == 409
+        assert zips[running].exists()
+    finally:
+        conn.execute("DELETE FROM staging.code_flow WHERE job_id=ANY(%s)", (jobs_,))
+        conn.execute("DELETE FROM staging.code_inventory WHERE job_id=ANY(%s)", (jobs_,))
+        conn.execute("DELETE FROM ops.jobs WHERE id=ANY(%s)", (jobs_,))
