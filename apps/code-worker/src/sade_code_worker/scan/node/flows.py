@@ -394,6 +394,8 @@ class FlowTracer:
         return sink
 
     def _db_sink(self, system, path, names, last, args, ctx, value, call) -> Sink | None:
+        if system == "sequelize" and "()" in path and last in BUILTIN_METHODS:
+            return None                         # rows.map(...) / list.filter(...) on what a query gave back: no I/O
         if system in {"mongoose", "typeorm"}:
             # Local entity construction, query filters and result transformations do not perform I/O.
             if call.type == "new_expression" or last in {"toString", "toJSON", "toObject", "map", "filter",
