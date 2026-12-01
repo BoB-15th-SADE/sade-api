@@ -32,7 +32,8 @@ type FlowNode = Node<FlowNodeData>;
 type Evidence = DataFlowRow['evidence'][number];
 
 // What one API carries of the data type, gathered from its rows. `tables`: every table the API uses, which says
-// nothing about this value by itself; `sinks` and `calls` are where code takes the value.
+// nothing about this value by itself; `sinks` and `calls` are where code takes the value, and `replies` the APIs it
+// returns the value to when they call it. `routed`: a gateway route reaches it, so it is called from outside too.
 export interface ApiInfo {
   key: string;
   service: string;
@@ -46,6 +47,8 @@ export interface ApiInfo {
   line: number | null;
   sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[]; fragment: boolean }[];
   calls: string[];
+  replies: string[];
+  routed: boolean;
 }
 
 const MAX_APIS = 14;
@@ -73,15 +76,18 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
   const apis = new Map<string, ApiInfo>();
   const at = (row: DataFlowRow) => {
     const key = keyOf(row.service, row.method, row.path);
-    const info = apis.get(key) ?? { key, service: row.service, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [] };
+    const info = apis.get(key) ?? { key, service: row.service, method: row.method ?? '', path: row.path ?? '', apiRef: row.api_ref, fields: [], evidence: [], tables: [], file: row.file, line: row.line, sinks: [], calls: [], replies: [], routed: false };
     apis.set(key, info);
     return info;
   };
+  const replies: [string, string][] = [];
   for (const row of type.rows) {
     if (!row.method || !row.path) continue;
     const info = at(row);
     if (row.kind === 'collect' || row.kind === 'respond') {
       info.fields.push({ name: row.field ?? '', part: row.part, direction: row.kind === 'collect' ? 'request' : 'response' });
+      // The graph's edge into the API: a gateway route edge ends in "#route".
+      info.routed ||= row.edge_ids.some(id => id.endsWith('#route'));
       info.evidence = [...new Set([...info.evidence, ...row.evidence])];
       if (!info.tables.length) info.tables = row.tables;
       info.file ??= row.file; info.line ??= row.line;
@@ -93,7 +99,15 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
       }
     } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
       info.calls.push(row.target);
+    } else if (row.kind === 'transfer' && row.direction === 'response' && row.target) {
+      // The called API returns the value to this one: a place the called API's value goes.
+      const [service, method, path] = row.target.split(' ');
+      replies.push([keyOf(service ?? null, method ?? null, path ?? null), `${row.service} ${row.method} ${row.path}`]);
     }
+  }
+  for (const [callee, caller] of replies) {
+    const info = apis.get(callee);
+    if (info && !info.replies.includes(caller)) info.replies.push(caller);
   }
   return apis;
 }
@@ -102,9 +116,9 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
 export const apiCount = (type: DataFlowType) => [...apisOf(type).values()].filter(a => a.fields.length).length;
 
 // Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
-// logs, and other APIs it sends it to. `at`: the code line, when known.
+// logs, other APIs it sends it to, and APIs it returns it to (`reply`). `at`: the code line, when known.
 // `guessed`: no evidence confirms it. `fragment`: only a part of the value goes there; the whole value too clears it.
-export interface Destination { kind: 'table' | 'external' | 'log' | 'call'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean; fragment: boolean }
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call' | 'reply'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean; fragment: boolean }
 export function destinationsOf(api: ApiInfo): Destination[] {
   const out: Destination[] = [];
   for (const s of api.sinks) {
@@ -115,6 +129,7 @@ export function destinationsOf(api: ApiInfo): Destination[] {
     out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length, fragment: s.fragment });
   }
   for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false, fragment: false });
+  for (const c of api.replies) out.push({ kind: 'reply', name: c, operations: [], calls: [], at: null, guessed: false, fragment: false });
   return out;
 }
 
@@ -135,7 +150,7 @@ const fieldsLine = (apis: ApiInfo[]) => {
   return fields.slice(0, 2).join(', ') + (fields.length > 2 ? ` +${fields.length - 2}` : '');
 };
 
-function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
+export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
   // Calls between services carrying the type. A response goes back from the callee to the caller.
   const calls: { caller: string; callee: string; back: boolean; evidence: Evidence[] }[] = [];
   for (const row of type.rows) {
@@ -187,11 +202,12 @@ function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boo
     lines.set(id, known);
   };
   // From Clients: a request carries the value in; an API that only returns it gets the arrow back at Clients. An API
-  // another API calls is reached through that call, not from Clients.
+  // another API calls is reached through that call, and from Clients too only when a gateway route reaches it.
   const callees = new Set(calls.map(c => c.callee));
   const fromClients = (id: string, members: ApiInfo[]) => {
     const fields = members.flatMap(a => a.fields);
-    if (fields.length && !callees.has(id)) line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
+    if (fields.length && (!callees.has(id) || members.some(a => a.routed)))
+      line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
   };
 
   const ends = new Map<string, number>();
@@ -286,7 +302,7 @@ export function FieldTag({ name, direction, part, icon = false }: { name: string
   );
 }
 
-const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph' };
+const DESTINATION_ICON: Record<Destination['kind'], IconName> = { table: 'database', external: 'globe', log: 'flag', call: 'graph', reply: 'back' };
 
 // One place the value goes; the code line and the raw call names show on hover. A guess is dashed and says so; a
 // place only a part of the value reaches says that, so it does not read as the whole value.

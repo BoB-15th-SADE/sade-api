@@ -12,7 +12,8 @@ import { API_DETAILS, toListItem } from '../../mocks/data';
 import { choose, hintOf, pressTab, Providers, recordRequests, renderApp as renderBaseApp, testQueryClient } from '../../test/render';
 import { apiGet } from '../../api/client';
 import { server } from '../../test/setup';
-import type { ApiDetail, ApiImpact, StatusResponse } from '../../api/types';
+import type { ApiDetail, ApiImpact, DataFlowType, StatusResponse } from '../../api/types';
+import { apisOf, buildGraph } from './api-flow';
 import { EdgePanel } from './panel';
 import { applyFlowChange, readFlowParams, toggleLayer } from './params';
 // Compile the lazy route and layout dependency before timing UI behavior.
@@ -241,6 +242,32 @@ describe('Flows page', () => {
     // Each tag is the span around its name; a log is named by its code line.
     expect(row.getByText('UserService.java:9').parentElement).toHaveTextContent('Part of the value');
     expect(row.getByText('users').parentElement).not.toHaveTextContent('Part of the value');
+  });
+
+  it('draws Clients into a called API only when a gateway route reaches it, and lists where a called API returns the value', async () => {
+    const base = { evidence: ['code'], api_ref: null, field: 'email', part: 'body', target: null, tables: [], outside: [], file: null, line: null };
+    const rows = [
+      // Called by order-service, and reached through the gateway too.
+      { ...base, kind: 'respond', service: 'user-service', method: 'GET', path: '/api/users/{userId}', direction: 'response',
+        node_ids: [], edge_ids: ['svc:gateway->svc:user-service#route', 'svc:order-service->svc:user-service#http'] },
+      // Called by order-service only.
+      { ...base, kind: 'respond', service: 'mail-service', method: 'GET', path: '/internal/contacts/{id}', direction: 'response',
+        node_ids: [], edge_ids: ['svc:order-service->svc:mail-service#http'] },
+      { ...base, kind: 'transfer', service: 'order-service', method: 'POST', path: '/api/orders', field: null, direction: 'response',
+        target: 'user-service GET /api/users/{}', node_ids: [], edge_ids: [] },
+      { ...base, kind: 'transfer', service: 'order-service', method: 'POST', path: '/api/orders', field: null, direction: 'response',
+        target: 'mail-service GET /internal/contacts/{}', node_ids: [], edge_ids: [] },
+    ];
+    const type = { label: 'email', category: 'personal' as const, rows: rows as DataFlowType['rows'] };
+    // The lines the map draws (the test DOM lays out no edges).
+    const edges = buildGraph(type, apisOf(type), false).edges.map(e => e.id);
+    expect(edges).toContain('clients>user-service GET /api/users/{}');
+    expect(edges).not.toContain('clients>mail-service GET /internal/contacts/{}');
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [type] })));
+    renderApp('/flows?data=email');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('/api/users/{userId}').closest('tr')).toHaveTextContent('order-service POST /api/orders');
   });
 
   it('lists a data type as a table, one API a row, with only the places code takes the value', async () => {
