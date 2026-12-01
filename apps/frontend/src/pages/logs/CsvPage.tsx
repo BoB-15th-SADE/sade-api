@@ -73,6 +73,10 @@ interface Sent extends Partial<CsvSent>, Partial<Pick<LinesSent, 'rows_unparsed'
   name: string;
   error?: string;
 }
+type AccessChoice = { environment: string; role: '' | 'gateway' | 'app'; sourceIpColumn: string;
+  targetService: string; upstreamStatusColumn: string; verifiedForwarded: boolean };
+const emptyAccess = (): AccessChoice => ({ environment: '', role: '', sourceIpColumn: '', targetService: '', upstreamStatusColumn: '', verifiedForwarded: false });
+const forwardedColumn = (name: string) => /forwarded|header|xff|x.real.ip/i.test(name);
 
 function ruleText(t: T, r: Rule | null | undefined): ReactNode {
   if (!r || (r.kind === 'column' && !r.column)) return <span className="text-muted-foreground">{t('Not mapped')}</span>;
@@ -102,6 +106,7 @@ export function CsvPage() {
   const [lineFiles, setLineFiles] = useState<LinesFile[]>([]);
   const [lines, setLines] = useState<LinesChoice>(NO_LINES);
   const [files, setFiles] = useState<CsvFile[]>([]);
+  const [accessChoices, setAccessChoices] = useState<AccessChoice[]>([]);
   const [groups, setGroups] = useState<CsvGroup[]>([]);
   const [active, setActive] = useState(0);
   const [error, setError] = useState('');
@@ -203,6 +208,7 @@ export function CsvPage() {
     const filled: CsvGroup[] = [];
     for (const group of groupFiles(read)) filled.push(suggestGroup(group, fields, [...filled.map(x => x.mapping), lastMapping], profiles, true));
     setFiles(read);
+    setAccessChoices(read.map(emptyAccess));
     setGroups(filled);
     setActive(0);
     setSends([]);
@@ -299,10 +305,16 @@ export function CsvPage() {
       // backend sends the rows once vector runs the transform built from the saved mapping (issue #48)
       let since: string | null = null;
       const done: Sent[] = [];
-      for (const f of kind === 'lines' ? lineFiles : files) {
+      for (const [index, f] of (kind === 'lines' ? lineFiles : files).entries()) {
         let s: Sent;
         try {
-          s = { name: f.name, ...(await (kind === 'lines' ? logsApi.sendLines(f.file) : logsApi.sendCsv(f.file))) };
+          const choice = accessChoices[index];
+          const access = kind === 'csv' && choice?.role ? {
+            environment: choice.environment.trim(), role: choice.role, sourceIpColumn: choice.sourceIpColumn,
+            ...(choice.role === 'gateway' ? { targetService: choice.targetService.trim(), upstreamStatusColumn: choice.upstreamStatusColumn,
+              verifiedForwarded: choice.verifiedForwarded } : {}),
+          } : undefined;
+          s = { name: f.name, ...(await (kind === 'lines' ? logsApi.sendLines(f.file) : logsApi.sendCsv(f.file, access))) };
         } catch (e) {
           s = { name: f.name, error: e instanceof Error ? e.message : String(e) };
         }
@@ -343,6 +355,15 @@ export function CsvPage() {
       setGroups(gs => gs.map((x, i) => ({ ...x, highlight: needed.filter(f => f.fileGroup === i).map(f => f.name) })));
       setError(t('Pick a column for the highlighted fields.'));
       return;
+    }
+    for (const [index, choice] of accessChoices.entries()) {
+      if (!choice.role) continue;
+      if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(choice.environment.trim()) || !choice.sourceIpColumn ||
+          (forwardedColumn(choice.sourceIpColumn) && !choice.verifiedForwarded) ||
+          (choice.role === 'gateway' && (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(choice.targetService.trim()) || !choice.upstreamStatusColumn))) {
+        setError(t('Complete the trusted access log fields for {name}.', { name: files[index]?.name ?? '' }));
+        return;
+      }
     }
     void run(action);
   }
@@ -431,6 +452,53 @@ export function CsvPage() {
             value={f => csvResolve(g, f.name)}
             source={(f, miss) => <td className="px-3 py-2 align-middle"><RuleSelect field={f.name} group={g} miss={miss} onRule={setRule} onPatch={patchRule} /></td>}
           />
+          <div className="rounded-md border border-line p-4">
+            <strong>{t('Access log evidence')}</strong>
+            <p className="mt-1 text-sm text-muted-foreground">{t('Select a role only when you know the file origin. Without it, external access stays unconfirmed.')}</p>
+            {files.map((file, index) => !g.files.includes(file.name) ? null : (() => {
+              const choice = accessChoices[index] ?? emptyAccess();
+              const patch = (update: Partial<AccessChoice>) => setAccessChoices(current => current.map((item, i) => i === index ? { ...item, ...update } : item));
+              const ipColumns = g.columns.filter(column => choice.role === 'gateway' || !forwardedColumn(column));
+              return <div key={`${file.name}-${index}`} className="mt-3 grid gap-3 border-t border-line pt-3 md:grid-cols-2">
+                <label className="text-sm">{file.name} · {t('Log role')}
+                  <select className={selectClass} aria-label={`${file.name} ${t('Log role')}`} value={choice.role} onChange={e => patch({ role: e.target.value as AccessChoice['role'] })}>
+                    <option value="">{t('Unconfirmed (default)')}</option>
+                    <option value="gateway">{t('Gateway access log')}</option>
+                    <option value="app">{t('App access log')}</option>
+                  </select>
+                </label>
+                {choice.role && <>
+                  <label className="text-sm">{t('Environment')}
+                    <input className={inputClass} aria-label={`${file.name} ${t('Environment')}`} value={choice.environment} onChange={e => patch({ environment: e.target.value })} placeholder="prod" />
+                  </label>
+                  <label className="text-sm">{t('Client IP column')}
+                    <select className={selectClass} aria-label={`${file.name} ${t('Client IP column')}`} value={choice.sourceIpColumn} onChange={e => patch({ sourceIpColumn: e.target.value, verifiedForwarded: false })}>
+                      <option value="">{t('Choose column')}</option>
+                      {ipColumns.map(column => <option key={column} value={column}>{column}</option>)}
+                    </select>
+                  </label>
+                  {choice.role === 'gateway' && forwardedColumn(choice.sourceIpColumn) &&
+                    <label className="col-span-full flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={choice.verifiedForwarded} onChange={e => patch({ verifiedForwarded: e.target.checked })} />
+                      {t('I confirm this gateway validates and rewrites the forwarded IP header.')}
+                    </label>}
+                  {choice.role === 'gateway' && <>
+                    <label className="text-sm">{t('Single target app service')}
+                      <input className={inputClass} aria-label={`${file.name} ${t('Single target app service')}`} value={choice.targetService} onChange={e => patch({ targetService: e.target.value })} placeholder="shop-api" />
+                    </label>
+                    <label className="text-sm">{t('Upstream status column')}
+                      <select className={selectClass} aria-label={`${file.name} ${t('Upstream status column')}`} value={choice.upstreamStatusColumn} onChange={e => patch({ upstreamStatusColumn: e.target.value })}>
+                        <option value="">{t('Choose column')}</option>
+                        {g.columns.map(column => <option key={column} value={column}>{column}</option>)}
+                      </select>
+                    </label>
+                  </>}
+                </>}
+              </div>;
+            })())}
+            {files.some((file, index) => g.files.includes(file.name) && accessChoices[index]?.role === 'gateway') &&
+              <p className="mt-3 text-xs text-muted-foreground">{t('Confirm that every row in this gateway file targets the named app. Map destination.address and response status above.')}</p>}
+          </div>
           {error && <Note tone="danger">{error}</Note>}
           <Actions>
             <Button variant="ghost" onClick={() => setStep(1)}>{t('Change files')}</Button>

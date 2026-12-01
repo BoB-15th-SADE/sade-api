@@ -711,6 +711,9 @@ async def upload_csv(request: Request):
     del payload
     if not rows:
         return error(400, "The file has a header but no rows.")
+    access, access_error = log_mapping.csv_access_context(request.query_params, columns)
+    if access_error:
+        return error(400, access_error)
     profile = log_mapping.profile_id(columns)
     cfg = settings_module.load()
     days = int(cfg.log_retention_days)
@@ -719,6 +722,16 @@ async def upload_csv(request: Request):
         saved = conn.execute("SELECT mapping FROM ops.log_csv_profile WHERE profile = %s", (profile,)).fetchone()
         if not saved:
             return error(400, "No mapping is saved for these columns. Map the fields of this file first.")
+        if access:
+            needed = {"service.name", "http.request.method", "url.path", "http.response.status_code"}
+            if access["role"] == "gateway":
+                needed.add("destination.address")
+            missing = sorted(field for field in needed if not saved[0].get(field))
+            if missing:
+                return error(400, "Trusted access log needs mapped columns: " + ", ".join(missing))
+            if saved[0]["http.response.status_code"].get("kind") != "column" or (
+                    access["role"] == "gateway" and saved[0]["destination.address"].get("kind") != "column"):
+                return error(400, "Trusted access evidence needs a response status and gateway destination read from each row.")
         rules = csv_rules(conn)
     # The rows go only through the transform built from the saved rules. Until vector runs it (it reloads a changed
     # file within a second or two), a row of a new header shape matches no rule and is dropped (issue #48).
@@ -750,7 +763,7 @@ async def upload_csv(request: Request):
             since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
             # vector answers once the rows are in ClickHouse (acknowledgements in sinks/clickhouse.yaml), so they can be
             # counted right after.
-            await run_in_threadpool(vector_client.send, cfg.vector_csv_url, rows, profile, body_columns)
+            await run_in_threadpool(vector_client.send, cfg.vector_csv_url, rows, profile, body_columns, access)
             new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
             until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
         except vector_client.VectorUnavailable:

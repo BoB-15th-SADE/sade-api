@@ -13,6 +13,7 @@ transforms:
       row = object(.row) ?? {}
       detections = .detections
       priority_evidence = .priority_evidence
+      access_context = .access_context
       . = {"log.source": "csv"}
       ."@timestamp" = get(row, ["@timestamp"]) ?? null
       ."service.name" = get(row, ["service.name"]) ?? null
@@ -37,7 +38,9 @@ transforms:
       ."http.request.body.content" = get(row, ["http.request.body.content"]) ?? null
       ."http.response.body.content" = get(row, ["http.response.body.content"]) ?? null
       if length(compact(.)) <= 1 { abort }
-      ."sade.line" = sha2(encode_json(row), variant: "SHA-256")
+      line_value = row
+      if is_object(access_context) { line_value = {"row": row, "access_context": access_context} }
+      ."sade.line" = sha2(encode_json(line_value), variant: "SHA-256")
       tp_value = null
       for_each(row) -> |tp_key, tp_v| {
         tp_name = downcase(tp_key)
@@ -46,6 +49,40 @@ transforms:
         }
       }
       if is_string(tp_value) { ."sade.traceparent" = tp_value }
+      if is_object(access_context) {
+        ac_env = to_string(access_context.environment) ?? ""
+        ac_role = to_string(access_context.role) ?? ""
+        ac_col = to_string(access_context.source_ip_column) ?? ""
+        ac_ip = to_string(get(row, [ac_col]) ?? null) ?? ""
+        if access_context.verified_forwarded == true {
+          ac_parts = split(ac_ip, ",")
+          ac_ip = strip_whitespace!(ac_parts[0])
+        }
+        ac_status = to_int(."http.response.status_code") ?? null
+        ac_service = to_string(."service.name") ?? ""
+        ac_path = to_string(."url.path") ?? ""
+        if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {
+          if ac_role == "app" && ac_service != "" {
+            ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""
+            if ac_route == "" { ac_route = ac_path }
+            ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')
+            ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",
+              "route_matched": ac_matched, "route": ac_route, "source_ip": ac_ip, "csv_attested": true}
+          } else if ac_role == "gateway" {
+            ac_target = to_string(access_context.target_service) ?? ""
+            ac_up_col = to_string(access_context.upstream_status_column) ?? ""
+            ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null
+            ac_dest = to_string(."destination.address") ?? ""
+            if ac_target != "" && ac_dest != "" {
+              ."service.type" = "gateway"
+              ."destination.address" = ac_target
+              ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",
+                "target": true, "target_conflict": false, "no_upstream": false,
+                "upstream_status": ac_up, "source_ip": ac_ip, "csv_attested": true}
+            }
+          }
+        }
+      }
       labels, err = array(detections)
       if err == null {
         bad = filter(labels) -> |_i, v| { !is_string(v) }
@@ -147,3 +184,58 @@ tests:
         conditions:
           - type: vrl
             source: 'assert!(!exists(."sade.detections"))'
+
+  - name: attested CSV gateway row keeps observed target status and direct peer
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "nginx", "http.request.method": "GET", "url.path": "/api/items",
+                  "http.response.status_code": "200", "destination.address": "10.0.0.5",
+                  "peer": "203.0.113.7", "upstream_status": "200"}
+          .access_context = {"environment": "prod", "role": "gateway", "source_ip_column": "peer",
+                             "target_service": "shop-api", "upstream_status_column": "upstream_status"}
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: |
+              event = parse_json!(."sade.access_event")
+              assert_eq!(event.environment, "prod")
+              assert_eq!(event.service, "shop-api")
+              assert_eq!(event.source_ip, "203.0.113.7")
+              assert_eq!(event.upstream_status, 200)
+              assert_eq!(event.target, true)
+              assert_eq!(get!(., ["destination.address"]), "shop-api")
+
+  - name: CSV without an attested role has no access event
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "shop-api", "http.request.method": "GET", "url.path": "/api/items",
+                  "http.response.status_code": "200", "client.ip": "203.0.113.7"}
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: 'assert!(!exists(."sade.access_event"))'
+
+  - name: verified forwarded header uses the first gateway observed address
+    inputs:
+      - insert_at: csv_mapping
+        type: vrl
+        source: |
+          .row = {"service.name": "nginx", "http.request.method": "GET", "url.path": "/api/items",
+                  "http.response.status_code": "200", "destination.address": "shop-api",
+                  "xff": "203.0.113.7, 10.0.0.1", "upstream_status": "200"}
+          .access_context = {"environment": "prod", "role": "gateway", "source_ip_column": "xff",
+                             "target_service": "shop-api", "upstream_status_column": "upstream_status",
+                             "verified_forwarded": true}
+    outputs:
+      - extract_from: mask
+        conditions:
+          - type: vrl
+            source: |
+              event = parse_json!(."sade.access_event")
+              assert_eq!(event.source_ip, "203.0.113.7")
