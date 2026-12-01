@@ -207,7 +207,7 @@ class DbAccess(Model):
     system: str | None
     operation: Literal["read", "write", "read_write"] | None
     tables: list[DbTable] | None
-    statements: list[DbStatement] | None = None
+    statements: list[DbStatement] | None = Field(default=None, exclude_if=lambda v: v is None)
     entity_type: str | None
     repository_call: RepositoryCall | None
     resolution: Literal["resolved", "candidate", "unresolved"]
