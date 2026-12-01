@@ -455,3 +455,28 @@ def test_models_an_auto_loader_files_under_their_class_names_are_followed():
     taints, _ = _taint(_model_app("model.name + Math.random()"))
     assert taints[("POST", "/users")]["status"] == "partial"
     assert "call_target_unresolved" in taints[("POST", "/users")]["unresolved"]
+
+
+def test_a_helper_called_many_times_is_read_once_per_argument_shape():
+    calls = "\n".join(f"  fmt({n});" for n in range(600))
+    files = dict(EXPRESS)
+    files["src/app.js"] = ("const express = require('express');\nconst app = express();\n"
+                           "function fmt(n) { const a = n + 1; const b = a * 2; return String(b).trim(); }\n"
+                           "app.post('/many', (req, res) => {\n" + calls + "\n"
+                           "  console.log(fmt(req.body.email));\n  res.end();\n});\napp.listen(3000);\n")
+    taints, _ = _taint(files)
+    many = taints[("POST", "/many")]
+    assert many["status"] == "complete" and _sinks(many) == [("email", "log")]
+    # the personal call is read on its own, not answered from the summary of the calls without personal values
+    assert [step["line"] for step in many["findings"][0]["via"]] == [605]
+
+
+def test_an_api_stopped_by_the_step_limit_before_reading_the_request_is_partial():
+    files = dict(EXPRESS)
+    filler = "\n".join(f"  const a{n} = {n} + 1;" for n in range(4100))
+    files["src/app.js"] = ("const express = require('express');\nconst app = express();\n"
+                           "app.post('/long', (req, res) => {\n" + filler + "\n  console.log(req.body.email);\n  res.end();\n});\n"
+                           "app.post('/short', (req, res) => {\n  const a = 1 + 1;\n  res.end();\n});\napp.listen(3000);\n")
+    taints, _ = _taint(files)
+    assert (taints[("POST", "/long")]["status"], taints[("POST", "/long")]["unresolved"]) == ("partial", ["analysis_limit"])
+    assert taints[("POST", "/short")]["status"] == "not_analyzed"

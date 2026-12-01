@@ -28,7 +28,7 @@ from sade_code_worker.scan.node.engine.node_nest import NEST_NOT_TRACED, NEST_QU
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, string_value, text
 from sade_code_worker.scan.node.flows import BudgetExceeded
 
-MAX_STEPS = 1800
+MAX_STEPS = 4000             # measured: the largest API of a 151-API app needs 2840 with call summaries (enter)
 MAX_DEPTH = 14
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
@@ -139,6 +139,9 @@ class _Review:
         self.sourced = False                   # a personal request value was read
         self.touched = False                   # request data was read at all (a request part, its members)
         self.thrown = frozenset()              # personal values thrown (or given to next(err)) and not caught here
+        self.summaries: dict = {}              # (function, argument values) -> what a call of it did (enter)
+        self.cut = False                       # a recursive call was cut short inside the call being read
+        self.height = 0                        # deepest call depth reached inside the call being read
 
     # ---------- values ----------
     def tick(self):
@@ -443,11 +446,45 @@ class _Review:
     def enter(self, target: FuncV, values: list, frame, node) -> frozenset:
         key = (target.file.rel, target.node.start_byte)
         if key in self.stack:
+            self.cut = True
             return frozenset()
         if frame.depth + 1 > MAX_DEPTH:
             self.unresolved.add("analysis_limit")
+            self.cut = True
             return frozenset()
         via = (*frame.via, (frame.file.rel, line_of(node), target.name or "(anonymous)"))
+        # the same function called again with the same personal values (where they were read, not the call path) does
+        # the same: its summary is replayed instead of reading it again
+        arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        callbacks = arguments is not None and any(
+            child.type in FUNCTION_LITERALS or child.type == "identifier" and text(child, frame.file.src) in frame.given
+            for child in arguments.named_children)
+        shape = None if callbacks else (key, tuple(frozenset(_with_via(item, ()) for item in value) for value in values))
+        summary = self.summaries.get(shape) if shape is not None else None
+        if summary is not None and frame.depth + summary[5] <= MAX_DEPTH:
+            self.tick()
+            returned, unresolved, thrown, sourced, touched, height, first = summary
+            self.height = max(self.height, frame.depth + height)
+            self.unresolved |= unresolved
+            self.thrown |= frozenset(_rebased(item, first, via) for item in thrown)
+            self.sourced, self.touched = self.sourced or sourced, self.touched or touched
+            return frozenset(_rebased(item, first, via) for item in returned)
+        before = (set(self.unresolved), self.thrown, self.sourced, self.touched, self.cut, self.height)
+        self.cut, self.height = False, frame.depth + 1
+        try:
+            returned = self._enter(target, values, frame, node, key, via)
+        except _Stop:
+            self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
+            raise
+        if shape is not None and not self.cut:
+            self.summaries[shape] = (returned, frozenset(self.unresolved - before[0]), self.thrown - before[1],
+                                     self.sourced and not before[2], self.touched and not before[3],
+                                     self.height - frame.depth, via)
+        self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
+        return returned
+
+    def _enter(self, target: FuncV, values: list, frame, node, key, via) -> frozenset:
+        self.height = max(self.height, frame.depth + 1)
         inner = _Frame(target.file, {}, set(), set(), frame.api, frame.depth + 1, via, target, self.e.tracer._ctx(target))
         params = [pattern for _, pattern, *_ in param_patterns(target.node)]
         arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
@@ -808,6 +845,13 @@ def _prefixed(item, name: str):
     return replace(item, path=(name, *item.path))
 
 
+def _rebased(item, first: tuple, via: tuple):
+    """A value a replayed call gave back, with the call path of this call instead of the one it was read through."""
+    if isinstance(item, Trace) and item.via[:len(first)] == first:
+        return replace(item, via=(*via, *item.via[len(first):]))
+    return item
+
+
 def _with_via(item, via):
     if isinstance(item, Trace):
         return replace(item, via=via)
@@ -958,7 +1002,9 @@ class NodePrivacy:
             for finding in findings:
                 if len(self.flows) < MAX_SCAN_FLOWS:
                     self.flows.append({"entry_api": entry, **finding})
-        if not (seeded or has_sources or url_personal or review.sourced or findings or review.touched and review.unresolved):
+        stopped = "analysis_limit" in review.unresolved          # stopped before it could see what the API reads
+        if not (seeded or has_sources or url_personal or stopped or review.sourced or findings
+                or review.touched and review.unresolved):
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         return {"status": "partial" if review.unresolved else "complete",
                 "findings": findings, "unresolved": sorted(review.unresolved)}
