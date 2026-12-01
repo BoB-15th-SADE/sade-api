@@ -2382,6 +2382,11 @@ export interface components {
     };
     /** FlowNode */
     FlowNode: {
+      /**
+       * Address Unresolved
+       * @default false
+       */
+      address_unresolved?: boolean;
       /** Bypass */
       bypass: boolean;
       client_origin?: components["schemas"]["ClientOrigin"] | null;

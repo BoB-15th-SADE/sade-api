@@ -108,6 +108,36 @@ describe('flow node perspectives', () => {
     expect(outside).toHaveTextContent('Through POST /orders, 1 calls away');
   });
 
+  it('names a database whose address the code does not give by its kind, and says the address is unknown', async () => {
+    const mongo = 'db:unresolved/order-service/mongodb';
+    const graph = {
+      ...FLOW_GRAPH,
+      nodes: [...FLOW_GRAPH.nodes, { ...FLOW_GRAPH.nodes.find(n => n.id === ORDERS_DB)!, id: mongo, label: 'MongoDB',
+        system: 'mongodb', hosts: [], address_unresolved: true, sources: { code: true, spec: false, log: false } }],
+      edges: [...FLOW_GRAPH.edges, { ...FLOW_GRAPH.edges.find(e => e.target === ORDERS_DB)!, id: `${ORDER}->${mongo}#database`,
+        target: mongo, code: 'candidate' as const, observed: false, count: 0,
+        tables: [{ name: 'Member', schema: null, operation: 'write' as const, by_api: ['order-service:POST:/members'] }] }],
+    };
+    server.use(http.get('/api/v1/flow/table-reach', ({ request }) => {
+      expect(new URL(request.url).searchParams.get('node')).toBe(mongo);
+      return HttpResponse.json({ node: mongo, tables: [{ schema: null, name: 'Member', operations: ['write'], labels: [],
+        apis: [{ api_ref: 'refmembers', method: 'POST', path: '/members', service: 'order-service', external: false }],
+        unidentified_apis: 0, external_entries: [] }] });
+    }));
+    setup(mongo, graph);
+    expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('MongoDB (address unknown)');
+    expect(screen.getByText('Address', { selector: 'dt' }).nextElementSibling).toHaveTextContent('Not found in code');
+    expect(screen.getByText('System', { selector: 'dt' }).nextElementSibling).toHaveTextContent('mongodb');
+    const view = buildView(graph);
+    expect(view.nodes.filter(n => n.unresolvedDatabase)).toEqual([]);
+    tab('Tables');
+    expect(items('Tables')[0]).toHaveTextContent('Member');
+    tab('Related APIs');
+    expect(await screen.findByRole('list', { name: 'APIs that read or write it' })).toHaveTextContent('/members');
+    // a resolved database keeps its own name
+    expect(nodeLabel(FLOW_GRAPH.nodes.find(n => n.id === ORDERS_DB)!)).toBe('store');
+  });
+
   it('bounds peer lists and retains independent node/connection actions and Source', () => {
     const destinations = Array.from({ length: 45 }, (_, i) => ({ ...FLOW_GRAPH.nodes.find(n => n.id === ORDER)!, id: `svc:peer-${String(i).padStart(3, '0')}`, label: `peer-${String(i).padStart(3, '0')}` }));
     const graph = { nodes: [FLOW_GRAPH.nodes.find(n => n.id === GATEWAY)!, ...destinations], unresolved: [],

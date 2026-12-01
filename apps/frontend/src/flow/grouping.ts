@@ -15,7 +15,8 @@ export function nodeLabel(node: FlowNode, translate: (text: string) => string = 
     case 'internal': return translate('Internal Clients');
     case 'unknown': return translate('Unknown Clients');
     case 'legacy': return translate('Unsplit Clients');
-    default: return node.label;
+    // The code names the database kind but not its address: the name keeps saying so.
+    default: return node.address_unresolved ? `${node.label} (${translate('address unknown')})` : node.label;
   }
 }
 

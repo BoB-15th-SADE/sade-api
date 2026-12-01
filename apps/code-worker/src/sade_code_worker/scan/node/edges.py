@@ -9,6 +9,9 @@ from sade_code_worker.scan.node.flows import FlowTracer, http_target
 
 GRAPH_SCOPE = ("Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / "
                "TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.")
+# Libraries that only talk to MongoDB: the database kind is known even when the address is not (code_flow
+# `database.technology`). Other libraries (prisma, typeorm, knex) leave it out: the contract has no value for them.
+MONGODB_LIBRARIES = {"mongoose", "mongodb"}
 
 
 def _slug(value: str) -> str:
@@ -121,7 +124,8 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                 if not any(db.connection_id == database.connection_id and db != database for db in available):
                     found = [_deployed_database(database, settings, deployment_databases or {})]
             targets = [database for database in found if database.node is not None]
-            detail = {"operation": sink.operation,
+            detail = {**({"technology": "mongodb"} if sink.library in MONGODB_LIBRARIES else {}),
+                      "operation": sink.operation,
                       "tables": [{"name": sink.table}] if sink.table else None,
                       "repository_call": {"type_name": sink.receiver or sink.library, "method_name": sink.call or "call"}}
             if sink.entity:

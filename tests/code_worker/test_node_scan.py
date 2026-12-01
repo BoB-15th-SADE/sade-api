@@ -47,6 +47,32 @@ app.listen(3000);
     }
 
 
+def test_mongodb_access_with_an_environment_address_keeps_its_database_kind():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "members", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "mongoose": "8", "pg": "8"}}),
+        "app.js": """
+const app = require('express')();
+const mongoose = require('mongoose');
+const { Pool } = require('pg');
+mongoose.connect(process.env.MONGODB_URI);
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const Member = mongoose.model('Member', new mongoose.Schema({email: String}));
+app.post('/members', async (req, res) => res.json(await Member.create(req.body)));
+app.get('/audit', async (req, res) => res.json(await pool.query('SELECT * FROM audit')));
+app.listen(3000);
+""",
+    })
+    flow = artifacts["code_flow.json"]
+    edges = {e["entry_api"]["path"]: e for e in flow["edges"] if e["kind"] == "database_access"}
+    member, audit = edges["/members"], edges["/audit"]
+    assert (member["to"], member["resolution"]) == (None, "unresolved")
+    assert member["database"]["technology"] == "mongodb"
+    assert member["database"]["tables"] == [{"name": "Member"}]
+    assert "technology" not in audit["database"]
+    assert "DATABASE_UNRESOLVED" in [issue["code"] for issue in flow["scan"]["issues"]]
+
+
 def _app(name, uri=None, deps=None):
     """A small Express + Mongoose app; `uri` is its own connection (None: it configures none)."""
     return {"package.json": json.dumps({"name": name, "scripts": {"start": "node app.js"},

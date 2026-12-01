@@ -1159,6 +1159,8 @@ class FlowNode(Model):
     sensitive: bool
     exposed: bool  # one of its APIs has external = public, or Clients call it (mapping_rules.md 9장 끝)
     bypass: bool  # services only: one of its APIs skips the gateway. Other nodes false
+    # databases only: code names the kind (`system`) but not the address, e.g. a URI read from the environment
+    address_unresolved: bool = Field(default=False, exclude_if=lambda v: not v)
     client_origin: ClientOrigin | None = None
 
 
