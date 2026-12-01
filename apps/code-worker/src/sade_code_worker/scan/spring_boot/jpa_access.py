@@ -131,7 +131,53 @@ def _jpql_refs(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
             aliases[table.alias_or_name] = candidates[0]
         else:
             complete = False
+    # Path expressions (u.team.name) join the associated entity's table without a JOIN clause.
+    if any(True for _ in tree.find_all(exp.Dot)):
+        complete = False                     # a path longer than sqlglot's four column parts
+    for column in tree.find_all(exp.Column):
+        parts = [part.name for part in column.parts]
+        if (len(parts) == 2 and isinstance(column.parent, exp.Select) and parts[0] in aliases
+                and {name for name, _, _ in aliases[parts[0]].field_annotations.get(parts[1], [])}
+                & {"ManyToOne", "OneToOne"}):
+            parts = [*parts, ""]             # SELECT u.team: the associated entity itself is loaded
+        current = aliases.get(parts[0]) if len(parts) >= 3 else None
+        if current is None:
+            continue
+        for hop, field_name in enumerate(parts[1:-1]):
+            field_annotations = current.field_annotations.get(field_name, [])
+            annotations = {name for name, _, _ in field_annotations}
+            field_type = current.fields.get(field_name)
+            embedded = _entity(classes, current, field_type) is None and (
+                annotations & {"Embedded", "EmbeddedId"} or _embeddable(classes, current, field_type))
+            if embedded:
+                break                        # an embedded value's columns are in the same table
+            if not annotations & {"ManyToOne", "OneToOne"} or not field_type:
+                complete = False             # a collection, an element collection or a field not read
+                break
+            target = _entity(classes, current, field_type)
+            if target is None:
+                complete = False
+                break
+            last = parts[-1]
+            if hop == len(parts) - 3 and any(name in {"Id", "EmbeddedId"}
+                                             for name, _, _ in target.field_annotations.get(last, [])):
+                break                        # u.team.id reads the foreign key column, no join
+            join_annotation = next((raw for name, raw, _ in field_annotations if name == "JoinTable"), None)
+            if join_annotation:
+                join_name = next(iter(_annotation_attribute(join_annotation, "name")), None)
+                if not join_name:
+                    complete = False
+                elif {"name": join_name, "access": "read"} not in join_tables:
+                    join_tables.append({"name": join_name, "access": "read"})
+            if not any(entity is target for entity, _ in refs):
+                refs.append((target, "read"))
+            current = target
     return tuple(refs), tuple(join_tables), complete
+
+
+def _embeddable(classes: dict[tuple[str, str], JavaClass], owner: JavaClass, type_name: str | None) -> bool:
+    candidate = _resolve_class(classes, owner, type_name) if type_name else None
+    return bool(candidate and any(name == "Embeddable" for name, _, _ in candidate.annotations))
 
 
 class JpaIndex:
