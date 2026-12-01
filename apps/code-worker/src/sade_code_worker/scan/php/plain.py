@@ -199,15 +199,26 @@ def _database(sites_files: dict[str, str], site: Site, compose: ComposeIndex) ->
 
 def _sinks(path: str, text: str) -> list[SimpleNamespace]:
     assigned: dict[str, str] = {}
+    written: dict[str, str] = {}                        # the literal as written, variables and all (for value flow)
     for match in ASSIGN.finditer(text):
         value = _literal(match.group(3))
         variable, operator = match.group(1), match.group(2)
         assigned[variable] = assigned.get(variable, "") + value if operator == ".=" else assigned.get(variable, value)
+        written[variable] = written.get(variable, "") + match.group(3) if operator == ".=" \
+            else written.get(variable, match.group(3))
     sinks = []
     for pattern, kind in ((QUERY, "function"), (METHOD_QUERY, "method")):
         for match in pattern.finditer(text):
             name, argument = match.group(1), match.group(2)
             sql = assigned.get(argument) if argument.startswith("$") else _literal(argument)
+            raw = written.get(argument, "") if argument.startswith("$") else argument
+            if name in {"prepare", "mysqli_prepare"}:
+                # the values a prepared statement receives: bind_param(...) / execute([...]) after it
+                rest = text[match.end():]
+                following = re.search(r"\bprepare\s*\(", rest)
+                rest = rest[:following.start()] if following else rest
+                raw += " " + " ".join(m.group(1) for m in re.finditer(
+                    r"(?:bind_param|bindValue|bindParam|execute|mysqli_stmt_bind_param)\s*\(([^;]{0,600})\)\s*;", rest))
             if kind == "method" and sql is not None and not re.match(r"\s*(select|insert|update|delete|replace|with|create|alter|drop|truncate|call|show)\b", sql, re.I):
                 continue                                   # ->query() of something that is not SQL (a builder, an HTTP client)
             if kind == "method" and sql is None:
@@ -217,11 +228,88 @@ def _sinks(path: str, text: str) -> list[SimpleNamespace]:
                 kind="database", site={"file": path, "line": _line(text, match.start())}, via=[],
                 operation=operation, table=(tables or [{}])[0].get("name") if tables else None,
                 query=(query or {}).get("statement"), type_name="mysqli" if name.startswith("mysqli") or kind == "method" and name in {"real_query", "multi_query"} else
-                ("PDO" if kind == "method" else name.split("_")[0]), method_name=name, connection=None))
+                ("PDO" if kind == "method" else name.split("_")[0]), method_name=name, connection=None, raw=raw))
     for match in HTTP.finditer(text):
         sinks.append(SimpleNamespace(kind="http", site={"file": path, "line": _line(text, match.start())}, via=[],
                                      url=match.group(3), method="GET", library=match.group(1)))
     return sinks
+
+
+SOURCE = re.compile(r"\$_(GET|POST|REQUEST|COOKIE)\s*\[\s*(['\"])([^'\"]{1,100})\2\s*\]")
+STATEMENT = re.compile(r"(\$\w+)\s*(\.?=)(?!=)\s*([^;]{1,2000});")
+# functions whose result does not carry the value back: hashes, MACs, encryption
+ONE_WAY = re.compile(r"\b(?:password_hash|md5|sha1|hash|hash_hmac|crypt|openssl_encrypt|sodium_crypto_\w+)\s*\(", re.I)
+LOG = re.compile(r"\b(error_log|syslog)\s*\(([^;]{0,600})\)\s*;")
+
+
+def value_flows(path: str, text: str, sinks: list, types_of) -> tuple[list[dict], bool]:
+    """Personal request values of one file followed to its SQL statements and logs: (findings, any source).
+
+    A value is carried by a variable assigned from it (directly, by concatenation, in an array), through the file's
+    top-level code and functions alike; a hash or encryption ends it. A statement carries it when the SQL text, the
+    variable holding it, or the values bound to a prepared statement name it."""
+    sources: dict[tuple, tuple] = {}                    # (superglobal or "BODY", key) -> (line, types)
+    for match in SOURCE.finditer(text):
+        key = (match.group(1), match.group(3))
+        if key not in sources and (types := types_of(match.group(3))):
+            sources[key] = (_line(text, match.start()), tuple(sorted(types)))
+    body_variables, body_keys = json_body(text)
+    for name, offset in body_keys.items():
+        if types := types_of(name):
+            sources[("BODY", name)] = (_line(text, offset), tuple(sorted(types)))
+    if not sources:
+        return [], False
+    body_read = re.compile(rf"(?:{'|'.join(map(re.escape, body_variables))})\s*\[\s*(['\"])([^'\"]{{1,100}})\1\s*\]") \
+        if body_variables else None
+
+    def direct(expression: str) -> set:
+        found = {(m.group(1), m.group(3)) for m in SOURCE.finditer(expression) if (m.group(1), m.group(3)) in sources}
+        if body_read is not None:
+            found |= {("BODY", m.group(2)) for m in body_read.finditer(expression) if ("BODY", m.group(2)) in sources}
+        return found
+
+    carries: dict[str, set] = {}
+    for _ in range(4):                                  # assignments in any order, until nothing changes
+        changed = False
+        for match in STATEMENT.finditer(text):
+            variable, expression = match.group(1), match.group(3)
+            if ONE_WAY.search(expression):
+                continue
+            found = direct(expression)
+            for name in re.findall(r"\$\w+", expression):
+                if name != variable:
+                    found |= carries.get(name, set())
+            if found - carries.get(variable, set()):
+                carries.setdefault(variable, set()).update(found)
+                changed = True
+        if not changed:
+            break
+
+    def carried(expression: str) -> set:
+        found = direct(expression)
+        for name in re.findall(r"\$\w+", expression):
+            found |= carries.get(name, set())
+        return found
+
+    findings = []
+
+    def add(found: set, sink: dict) -> None:
+        for key in sorted(found):
+            line, types = sources[key]
+            item = {"source": {"field": key[1], "file": path, "line": line, "types": list(types)}, "sink": sink,
+                    "via": []}
+            if item not in findings:
+                findings.append(item)
+
+    for sink in sinks:
+        if sink.kind == "database" and getattr(sink, "raw", None) and not ONE_WAY.search(sink.raw):
+            add(carried(sink.raw), {"kind": "database", "operation": sink.operation, "repository": sink.type_name,
+                                    "table": sink.table, **sink.site})
+    for match in LOG.finditer(text):
+        if not ONE_WAY.search(match.group(2)):
+            add(carried(match.group(2)), {"kind": "log", "call": match.group(1), "file": path,
+                                          "line": _line(text, match.start())})
+    return findings, True
 
 
 # if (!is_logged_in()) <body>: a negated call to a function that answers from the session
@@ -325,9 +413,28 @@ class Logins:
         return result
 
 
+RAW_BODY = re.compile(r"(\$\w+)\s*=\s*file_get_contents\s*\(\s*['\"]php://input['\"]\s*\)")
+
+
+def json_body(text: str) -> tuple[set, dict]:
+    """The JSON request body of a file: (variables holding the decoded body, {key: first offset} read from them).
+
+    $data = json_decode(file_get_contents('php://input'), true), or json_decode($raw, ...) of a variable holding it."""
+    raws = {match.group(1) for match in RAW_BODY.finditer(text)}
+    argument = "|".join([r"file_get_contents\s*\(\s*['\"]php://input['\"]\s*\)", *map(re.escape, raws)])
+    variables = {match.group(1) for match in re.finditer(
+        rf"(\$\w+)\s*=\s*json_decode\s*\(\s*(?:{argument})\s*[,)]", text)}
+    keys: dict[str, int] = {}
+    for variable in variables:
+        for match in re.finditer(rf"{re.escape(variable)}\s*\[\s*(['\"])([^'\"]{{1,100}})\1\s*\]", text):
+            keys.setdefault(match.group(2), match.start())
+    return variables, keys
+
+
 def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
     """Per method: (parameters, required, body)."""
     reads: dict[str, dict[str, dict]] = {"query": {}, "body": {}, "file": {}, "cookie": {}}
+    _, json_keys = json_body(text)
     for match in [*FIELD.finditer(text), *FILTER.finditer(text)]:
         where, name = match.group(1).upper(), match.group(3)
         target = {"GET": ["query"], "POST": ["body"], "REQUEST": ["query", "body"], "FILES": ["file"],
@@ -346,7 +453,10 @@ def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
             body = {"state": "absent"}
         else:
             properties = {**reads["body"], **reads["file"]}
-            if properties:
+            if json_keys and not properties:        # a JSON value may be any type: the schema says nothing more
+                body = {"content": [{"media_type": "application/json", "schema": {
+                    "type": "object", "properties": {key: {"state": "open"} for key in sorted(json_keys)}}}]}
+            elif properties:
                 media = "multipart/form-data" if reads["file"] else "application/x-www-form-urlencoded"
                 body = {"content": [{"media_type": media, "schema": {"type": "object", "properties": dict(sorted(properties.items()))}}]}
             else:
@@ -394,7 +504,7 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
             if site.directory not in databases:
                 databases[site.directory] = _database({p: t for p, t in php.items() if roots[p] is site}, site, compose)
         methods = ["GET"]
-        if re.search(r"\$_(POST|FILES)\b", text) or POST_CHECK.search(text):
+        if re.search(r"\$_(POST|FILES)\b", text) or POST_CHECK.search(text) or "php://input" in text:
             methods.append("POST")
         fields = _fields(text, methods)
         sinks = _sinks(path, text)
@@ -413,7 +523,8 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
                         "checks": [{"kind": "credential_check", **source},
                                    *([{"kind": status, **source}] if status else [])]}
             route.plain = SimpleNamespace(fields=fields[method], sinks=sinks if method == methods[-1] else [],
-                                          database=databases[site.directory], auth=auth)
+                                          database=databases[site.directory], auth=auth,
+                                          text=text if method == methods[-1] else None)
             found.append((site.directory, route))
     if found:
         issues.append({"code": "PLAIN_PHP_MAPPING", "at": "/apis",
