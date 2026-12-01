@@ -56,7 +56,9 @@ class UploadSourceReader:
             scan_root = None
         files: dict[str, str] = {}
         blob_shas: dict[str, str] = {}
-        issues: list[dict[str, str]] = []
+        # The inventory's repo.commit stays null, and every null needs an issue that says why.
+        issues: list[dict[str, str]] = [{"code": "COMMIT_UNKNOWN", "at": "/repo/commit",
+                                         "detail": "Uploaded code has no commit history"}]
         skipped: list[str] = []
         total = 0
         with zipfile.ZipFile(self.path) as archive:
