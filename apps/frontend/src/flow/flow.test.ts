@@ -19,7 +19,7 @@ import {
 import type { ApiListItem } from '../api/types';
 import { LEGACY_PRIORITY } from '../mocks/priority';
 import { CALL_STEPS, callStep, countShown, edgeLook, EXTERNAL_COLOR, LINE_GREY, lineFlow, LINE_FLOWS } from './appearance';
-import { layoutInput } from './drawing';
+import { databaseSystem, layoutInput } from './drawing';
 import { sameServer } from './grouping';
 import { layoutGraph, toElk, trunksFor } from './layout';
 import { drawnLines, lineEdge, lineLit } from './lines';
@@ -179,6 +179,19 @@ describe('drawn lines', () => {
 
   it('marks only lines into an outside target', () => {
     expect(lines.filter(l => l.external).map(l => l.target).sort()).toEqual([PG, SMTP].sort());
+  });
+
+  it('marks a line whose every edge is an unobserved code candidate, and names a database by its product', () => {
+    const graph = {
+      nodes: [n('s1'), n('d1', { label: 'test', system: 'mongodb' }), n('d2', { label: 'test', system: 'mysql' })],
+      edges: [e('s1', 'd1', 'database', 'candidate', 0), e('s1', 'd2', 'database', 'resolved', 0)],
+      unresolved: [],
+    };
+    const small = buildView(graph);
+    const drawn = drawnLines(small);
+    expect(drawn.find(l => l.target === 'd1')?.candidate).toBe(true);
+    expect(drawn.find(l => l.target === 'd2')?.candidate).toBe(false);
+    expect(small.nodes.filter(v => v.node.type === 'database').map(databaseSystem).sort()).toEqual(['MongoDB', 'MySQL']);
   });
 });
 

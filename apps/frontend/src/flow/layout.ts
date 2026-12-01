@@ -49,7 +49,8 @@ export const ELK_OPTIONS: Record<string, string> = {
   'elk.spacing.edgeNode': '14',
   'elk.spacing.edgeEdge': '8',
   'elk.layered.spacing.nodeNodeBetweenLayers': '36',
-  'elk.layered.spacing.edgeNodeBetweenLayers': '12',
+  // A shared trunk keeps clear of the column it leaves, so a branch never seems to start at the node beside it.
+  'elk.layered.spacing.edgeNodeBetweenLayers': '40',
   'elk.layered.spacing.edgeEdgeBetweenLayers': '8',
   'elk.padding': '[top=0,left=0,bottom=0,right=0]',
 };

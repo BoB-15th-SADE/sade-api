@@ -16,6 +16,8 @@ export interface DrawnLine {
   externalGroup?: boolean;
   callsUnknown?: boolean;
   unresolvedDatabase?: boolean;
+  // Every edge on it is a code candidate nothing observed: one of several possible targets.
+  candidate?: boolean;
 }
 
 export function drawnLines(view: FlowView): DrawnLine[] {
@@ -48,6 +50,7 @@ export function drawnLines(view: FlowView): DrawnLine[] {
       externalGroup: edges.some(e => e.externalGroup),
       callsUnknown: edges.some(e => e.callsUnknown),
       unresolvedDatabase: edges.some(e => e.unresolvedDatabase),
+      candidate: edges.every(e => e.code === 'candidate' && !e.observed),
     });
   }
   return out.sort((x, y) => (x.id < y.id ? -1 : 1));
