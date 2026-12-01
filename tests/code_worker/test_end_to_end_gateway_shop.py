@@ -19,10 +19,44 @@ from sade_code_worker.scan import scan_snapshot
 ROOT = Path(__file__).parent / "fixtures" / "gateway_shop"
 
 
+def _files():
+    return {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted(ROOT.rglob("*")) if path.is_file()}
+
+
 @pytest.fixture(scope="module")
 def pipeline():
-    files = {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
-             for path in sorted(ROOT.rglob("*")) if path.is_file()}
+    return _run(_files())
+
+
+# The same repository with a Caddy edge instead of nginx: the Caddyfile says what edge/nginx.conf says
+CADDYFILE = """api.shop.example {
+	handle_path /api/* {
+		reverse_proxy gateway:8080
+	}
+	@ops_outside {
+		path /ops/*
+		not remote_ip 10.0.0.0/8
+	}
+	respond @ops_outside 403
+	reverse_proxy /ops/* gateway:8080
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def caddy_pipeline():
+    files = _files()
+    del files["edge/nginx.conf"]
+    files["edge/Caddyfile"] = CADDYFILE
+    files["docker-compose.yml"] = files["docker-compose.yml"].replace(
+        "image: nginx:1.27", "image: caddy:2").replace("./edge/nginx.conf:/etc/nginx/nginx.conf:ro", "./edge/Caddyfile:/etc/caddy/Caddyfile:ro")
+    files["sade-routing.yml"] = files["sade-routing.yml"].replace("kind: nginx", "kind: caddy").replace("edge/nginx.conf", "edge/Caddyfile")
+    assert "edge/Caddyfile" in files["sade-routing.yml"] and "caddy:2" in files["docker-compose.yml"]
+    return _run(files)
+
+
+def _run(files):
     artifacts = scan_snapshot(SourceSnapshot("fixture/gateway_shop", "https://github.com/fixture/gateway_shop",
                                              "f" * 40, None, files), "e2e")
     inventory, flow = artifacts["code_inventory.json"], artifacts["code_flow.json"]
@@ -106,3 +140,26 @@ def test_the_value_written_to_the_database_is_a_finding(pipeline):
 def test_the_outside_path_through_both_gateways_reaches_the_inventory(pipeline):
     paths = [row["path"] for row in pipeline["apis"]["order-service:POST:/orders"]["sade.external_paths"]]
     assert "/api/orders" in paths
+
+
+def test_caddy_edge_gives_the_same_route_edges_and_exposure(caddy_pipeline):
+    flow = caddy_pipeline["flow"]
+    routes = {(flow["nodes"][edge["from"]]["name"], flow["nodes"][edge["to"]]["name"], edge["route"]["match"]["path"]):
+              edge["route"].get("conditions") for edge in flow["edges"] if edge["kind"] == "route"}
+    assert routes == {("edge", "gateway", "/api/"): None, ("edge", "gateway", "/ops/"): ["remoteaddr"],
+                      ("gateway", "order-service", "/orders"): None, ("gateway", "member-service", "/members"): ["header"],
+                      ("gateway", "order-service", "/ops"): None}
+    edges = {edge["route"]["match"]["path"]: edge["route"] for edge in flow["edges"]
+             if edge["kind"] == "route" and flow["nodes"][edge["from"]]["name"] == "edge"}
+    assert {path: route["gateway_kind"] for path, route in edges.items()} == {"/api/": "caddy", "/ops/": "caddy"}
+    assert (edges["/api/"].get("edge"), edges["/ops/"].get("edge")) == (True, None)
+    assert [c["value"] for c in edges["/ops/"]["access_scope_evidence"][0]["controls"]] == ["10.0.0.0/8", "all"]
+    orders = _code_api(caddy_pipeline, "POST", "/orders")["exposure"]
+    assert orders["status"] == "EXPOSED" and [u["url"] for u in orders["urls"]] == ["https://api.shop.example/api/orders"]
+    stats = _code_api(caddy_pipeline, "GET", "/ops/stats")["exposure"]
+    assert stats["status"] == "EXPOSED"
+    assert {(u["url"], tuple(u.get("conditions") or ())) for u in stats["urls"]} == {
+        ("https://api.shop.example/api/ops/stats", ()), ("https://api.shop.example/ops/stats", ("remoteaddr",))}
+    apis = caddy_pipeline["apis"]
+    assert apis["order-service:POST:/orders"]["sade.external"] == "public"
+    assert apis["member-service:GET:/members/{}"]["sade.external"] == "unknown"

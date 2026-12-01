@@ -11,7 +11,7 @@ Everything is read from files: declarations, not proof of traffic.
 import re
 
 from sade_code_worker.scan.compose_config import analyze_compose
-from sade_code_worker.scan.routing.gateway_routes import extract_route_map
+from sade_code_worker.scan.routing.gateway_routes import PROXY_KINDS, extract_route_map
 from sade_code_worker.scan.routing.routing_ir import edge_of, exposure
 
 CONFIG_FILE = re.compile(r"\.(?:ya?ml|properties)$")
@@ -76,14 +76,14 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     if match_value:
         edge_scope, why = edge_of(gateway, rule, route_map["gateways"], route_map["catalog"])
         scope = "unknown"
-        if first["kind"] == "nginx" and basis == "service_name" and rule.get("target_confirmed") and edge_scope is not None:
+        if first["kind"] in PROXY_KINDS and basis == "service_name" and rule.get("target_confirmed") and edge_scope is not None:
             scope = "public" if edge_scope else "internal"
             basis, resolution = "route_rule", "resolved"
         host = first.get("host") or first.get("host_pattern") or first.get("host_unresolved")
         forward = {"scope": scope, "environment": first.get("env"), "host": host,
                    "host_independent": bool(first.get("host_independent")),
                    "disposition": "blocked" if first.get("denied") else "forward",
-                   "reason": "gateway deny all" if first.get("denied") else why if first["kind"] == "nginx" else "forwarding candidate",
+                   "reason": "gateway deny all" if first.get("denied") else why if first["kind"] in PROXY_KINDS else "forwarding candidate",
                    "match": match_value, "source": evidence[0]}
         if first.get("access_controls"):
             forward["controls"] = first["access_controls"]
@@ -142,7 +142,7 @@ def analyze_routing(files: dict[str, str], apis: list[dict], repo_label: str, no
     compose = analyze_compose(files)
     for rule in route_map["rules"]:
         source = rule["evidence"][0]
-        if source["kind"] != "nginx":
+        if source["kind"] not in PROXY_KINDS:
             continue
         gateway, target = rule["from_service"], rule.get("target_service")
         rule["target_confirmed"] = bool(target and (

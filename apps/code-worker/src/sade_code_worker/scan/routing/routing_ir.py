@@ -17,6 +17,8 @@ import re
 
 from sade_common import routing_declaration as spec
 
+from .gateway_routes import PROXY_KINDS
+
 MAX_HOPS = 8
 DEV = {'dev', 'develop', 'development', 'local'}     # a port published only in these files says nothing about production
 REQUEST = 'scan request'
@@ -131,7 +133,7 @@ def services_of(operations, aliases):
     return out
 
 
-CONFIG_KINDS = {'nginx', 'spring-cloud-gateway', 'zuul', 'kong'}
+CONFIG_KINDS = {'nginx', 'caddy', 'spring-cloud-gateway', 'zuul', 'kong'}
 DEPLOY_KINDS = {'kubernetes-ingress', 'kubernetes-httproute', 'kubernetes-service', 'kubernetes-workload', 'compose'}
 
 
@@ -279,7 +281,7 @@ def edge_of(gateway, rule, gateways, entries):
     """(True | False | None, why) for 'is this gateway reachable from outside'."""
     g = next((x for x in gateways if x['name'] == gateway), {})
     first = rule['evidence'][0]
-    if first.get('kind') == 'nginx':
+    if first.get('kind') in PROXY_KINDS:
         if rule.get('target_confirmed') is False:
             return None, 'deployment target not confirmed'
         if not first.get('env'):
@@ -404,7 +406,7 @@ def exposure(route_map, operations):
                 next_rule = rules[j]
                 evidence = next_rule['evidence'][0]
                 if ((e.get('env') and evidence.get('env') and e['env'] != evidence['env'])
-                        or (evidence['kind'] == 'nginx' and (not evidence.get('unrestricted')
+                        or (evidence['kind'] in PROXY_KINDS and (not evidence.get('unrestricted')
                             or evidence.get('host_unresolved') or next_rule.get('target_confirmed') is False))):
                     edge, why = None, 'downstream forwarding conditions unverified'
                     break

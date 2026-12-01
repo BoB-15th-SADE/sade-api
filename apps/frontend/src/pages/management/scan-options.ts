@@ -12,7 +12,7 @@ export type ScanOptions = {
 };
 
 export const gatewayKinds: Record<string, string> = {
-  nginx: 'NGINX', 'spring-cloud-gateway': 'Spring Cloud Gateway', zuul: 'Zuul', kong: 'Kong',
+  nginx: 'NGINX', caddy: 'Caddy', 'spring-cloud-gateway': 'Spring Cloud Gateway', zuul: 'Zuul', kong: 'Kong',
   'kubernetes-ingress': 'Kubernetes Ingress', 'kubernetes-httproute': 'Kubernetes HTTPRoute',
 };
 export const profileName = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;

@@ -417,5 +417,433 @@ class OtherGateways(unittest.TestCase):
         self.assertEqual((doc['rules'], doc['skipped'], doc['notes']), ([], [], []))
 
 
+def rules_of(doc, path=None, host=None):
+    """Rules whose match path (exact or prefix) is `path` and whose entry host is `host` (None: any)."""
+    out = []
+    for r in doc['rules']:
+        e = r['evidence'][0]
+        if path is not None and (r['match'].get('exact') or r['match'].get('prefix')) != path: continue
+        if host is not None and (e.get('host') or e.get('host_pattern')) != host: continue
+        out.append(r)
+    return out
+
+
+def stops(rule):
+    """(path, status, overridden) of what a rule does not take (shadowed), without file and line."""
+    return {(e.get('prefix') or e.get('exact'), e.get('status'), e.get('overridden', False)) for e in rule.get('shadowed') or []}
+
+
+def controls(rule):
+    return [(c['directive'], c.get('value')) for c in rule['evidence'][0]['access_controls']]
+
+
+class Caddy(unittest.TestCase):
+    """Caddyfile and Caddy JSON -> rules in the shape of the nginx rules (one test per row of the shape table)."""
+
+    def setUp(self):
+        self.base = {}
+
+    def scan(self, files, report=None):
+        write(self.base, files)
+        return extract_route_map(self.base, report or {'operations': []})
+
+    def test_site_addresses_global_options_and_compose_gateway_name(self):
+        doc = self.scan({
+            'edge/Caddyfile': """
+                {
+                    email ops@example.com
+                    http_port 8000
+                }
+
+                shop.example.com {
+                    reverse_proxy app:8080
+                }
+
+                http://a.example.com, b.example.com:8443 {
+                    reverse_proxy app:8080
+                }
+
+                :9000 {
+                    reverse_proxy app:8080
+                }
+            """,
+            'docker-compose.yml': """
+                services:
+                  proxy:
+                    image: caddy:2
+                    volumes:
+                      - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro
+            """})
+        self.assertEqual({r['from_service'] for r in doc['rules']}, {'proxy'})
+        self.assertEqual(route(doc, 'proxy', 'GET', '/orders/1'), ('app', '/orders/1'))
+        entry = {(e.get('host'), tuple(e['listen']), e['tls']) for r in doc['rules'] for e in r['evidence']}
+        self.assertEqual(entry, {('shop.example.com', (443,), True), ('a.example.com', (8000,), False),
+                                 ('b.example.com', (8443,), True), (None, (9000,), False)})
+        first = doc['rules'][0]['evidence'][0]
+        self.assertEqual((first['kind'], first['upstream'], first['access_controls'], first['unrestricted'], first['denied']),
+                         ('caddy', {'host': 'app', 'port': 8080}, [], True, False))
+        self.assertFalse(any(e['host_independent'] for r in doc['rules'] for e in r['evidence']))   # several sites
+        self.assertEqual(doc['gateways'][0]['kind'], 'caddy')
+
+    def test_one_site_without_braces_and_auto_https_off(self):
+        doc = self.scan({'site/Caddyfile': 'example.com\n\nreverse_proxy app:80\n',
+                         'plain/Caddyfile.prod': '{\n  auto_https off\n}\n:8080 {\n  reverse_proxy web:3000\n}\n'
+                                                 'example.org {\n  reverse_proxy web:3000\n}\n'})
+        site = rules_of(doc, '/', 'example.com')[0]['evidence'][0]
+        self.assertEqual((site['listen'], site['tls'], site['host_independent']), ([443], True, False))
+        plain = {(e.get('host'), tuple(e['listen']), e['tls'], e.get('env')) for r in doc['rules'] for e in r['evidence']
+                 if r['target_service'] == 'web'}
+        self.assertEqual(plain, {(None, (8080,), False, 'prod'), ('example.org', (80,), False, 'prod')})
+        self.base = {}
+        solo = self.scan({'solo/Caddyfile': ':8080\nreverse_proxy app:80\n'})
+        self.assertTrue(rules_of(solo, '/')[0]['evidence'][0]['host_independent'])
+
+    def test_inline_path_matcher_upstream_forms_and_handle_blocks(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                reverse_proxy web:80
+                reverse_proxy /api/* api:3000
+                reverse_proxy /lb/* app1:80 app2:80
+                reverse_proxy /same/* app:80 app:81
+                reverse_proxy /billing/* https://billing.example.net
+                reverse_proxy /orders/* {
+                    to http://orders:8080
+                }
+                reverse_proxy /local/* :9000
+            }
+            static.example.com {
+                handle /api/* {
+                    reverse_proxy api:3000
+                }
+                handle {
+                    root * /srv
+                    file_server
+                }
+            }
+        """, 'docker-compose.yml': 'services:\n  local:\n    build: ./local\n    ports: ["9000:9000"]\n'},
+            report={'operations': [{'service': 'local-svc', 'file': 'local/app.py', 'source': {'file': 'local/app.py', 'line': 1},
+                                    'method': 'GET', 'path': '/x'}]})
+        self.assertEqual(route(doc, 'gw', 'GET', '/api/x'), ('api', '/api/x'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/about'), ('web', '/about'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/same/1'), ('app', '/same/1'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/billing/1'), ('billing.example.net', '/billing/1'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/orders/1'), ('orders', '/orders/1'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/local/1'), ('local-svc', '/local/1'))   # :9000 is this machine
+        self.assertEqual(rules_of(doc, '/orders/')[0]['evidence'][0]['upstream'], {'host': 'orders', 'port': 8080})
+        self.assertIn('upstreams of different hosts', ' | '.join(s['reason'] for s in doc['skipped']))
+        web = rules_of(doc, '/', 'example.com')[0]
+        # /lb/ is skipped (two different hosts) but still takes its paths before web
+        self.assertEqual(stops(web), {(p, None, True) for p in ('/api/', '/lb/', '/same/', '/billing/', '/orders/', '/local/')})
+        self.assertEqual(doc['rules'][0]['match'], {'prefix': '/billing/'})     # longest prefix first, as nginx
+        static = rules_of(doc, host='static.example.com')
+        self.assertEqual([(r['match'], r['target_service']) for r in static], [({'prefix': '/api/'}, 'api')])
+
+    def test_handle_path_strip_prefix_rewrite_route_and_nesting(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                handle_path /assets/* {
+                    reverse_proxy cdn:80
+                }
+                route /v1/* {
+                    uri strip_prefix /v1
+                    reverse_proxy legacy:8080
+                }
+                handle /v3/* {
+                    rewrite * /next{uri}
+                    reverse_proxy next:80
+                }
+                handle /health {
+                    rewrite * /actuator/health
+                    reverse_proxy app:80
+                }
+                handle /re/* {
+                    uri path_regexp ^/re/(.*) /$1
+                    reverse_proxy re:80
+                }
+                handle_path /api/* {
+                    handle /v2/* {
+                        reverse_proxy v2:80
+                    }
+                    handle {
+                        reverse_proxy v1:80
+                    }
+                }
+            }
+        """})
+        self.assertEqual(rules_of(doc, '/assets/')[0]['rewrite'], {'replace_prefix': '/assets', 'with': ''})
+        self.assertEqual(route(doc, 'gw', 'GET', '/assets/img/a.png'), ('cdn', '/img/a.png'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/v1/items'), ('legacy', '/items'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/v3/items'), ('next', '/next/v3/items'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/health'), ('app', '/actuator/health'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/api/v2/orders'), ('v2', '/v2/orders'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/api/orders'), ('v1', '/orders'))
+        self.assertEqual(stops(rules_of(doc, '/api/')[0]), {('/api/v2/', None, True)})
+        self.assertIsNone(route(doc, 'gw', 'GET', '/re/x'))
+        self.assertIn('uri path_regexp is not modelled', ' | '.join(s['reason'] for s in doc['skipped']))
+
+    def test_named_matchers_methods_and_host_matcher(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                @api path /api/* /graphql
+                reverse_proxy @api api:80
+                @writes {
+                    method POST PUT
+                    path /orders/*
+                }
+                reverse_proxy @writes orders:80
+                reverse_proxy web:80
+            }
+            *.example.com {
+                @shop host shop.example.com
+                handle @shop {
+                    reverse_proxy shop:80
+                }
+            }
+        """})
+        self.assertEqual(route(doc, 'gw', 'GET', '/graphql'), ('api', '/graphql'))
+        self.assertEqual(rules_of(doc, '/graphql')[0]['match'], {'exact': '/graphql'})
+        self.assertEqual(route(doc, 'gw', 'POST', '/orders/1'), ('orders', '/orders/1'))
+        self.assertEqual(route(doc, 'gw', 'GET', '/orders/1'), ('web', '/orders/1'))     # other methods stay with web
+        web_orders = [r for r in rules_of(doc, '/orders/') if r['target_service'] == 'web'][0]
+        self.assertNotIn('POST', web_orders['match']['methods'])
+        self.assertNotIn('conditions', web_orders)
+        web = rules_of(doc, '/', 'example.com')[0]
+        self.assertEqual(stops(web), {('/api/', None, True), ('/graphql', None, True), ('/orders/', None, True)})
+        shop = [r for r in doc['rules'] if r['target_service'] == 'shop'][0]['evidence'][0]
+        self.assertEqual((shop.get('host'), shop.get('host_pattern')), ('shop.example.com', None))
+
+    def test_respond_abort_and_error_answer_at_the_gateway(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                reverse_proxy app:80
+                respond /admin/* 403
+                abort /internal/*
+                error /debug/* "nope" 404
+                handle /old/* {
+                    respond "gone" 410
+                }
+                handle /closed/* {
+                    respond 403
+                    reverse_proxy app:80
+                }
+            }
+        """})
+        app = rules_of(doc, '/')[0]
+        self.assertEqual(stops(app), {('/admin/', 403, False), ('/internal/', None, False), ('/debug/', 404, False),
+                                      ('/old/', None, False), ('/closed/', 403, False)})
+        closed = rules_of(doc, '/closed/')[0]['evidence'][0]
+        self.assertEqual((closed['local_response'], [c['directive'] for c in closed['access_controls']]), ('403', ['respond']))
+        self.assertFalse(closed['unrestricted'])
+
+    def test_remote_ip_allow_and_deny(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                @outside {
+                    not remote_ip 10.0.0.0/8 192.168.0.0/16
+                    path /admin/*
+                }
+                respond @outside 403
+                reverse_proxy app:80
+            }
+            admin.example.com {
+                @internal remote_ip 10.0.0.0/8
+                handle @internal {
+                    reverse_proxy admin:80
+                }
+                handle {
+                    respond 403
+                }
+            }
+            ops.example.com {
+                @outside not remote_ip private_ranges
+                reverse_proxy @outside ops:80
+            }
+        """})
+        admin_path = rules_of(doc, '/admin/', 'example.com')[0]
+        self.assertEqual(admin_path['conditions'], ['remoteaddr'])
+        self.assertEqual(controls(admin_path), [('allow', '10.0.0.0/8'), ('allow', '192.168.0.0/16'), ('deny', 'all')])
+        self.assertFalse(admin_path['evidence'][0]['unrestricted'])
+        rest = rules_of(doc, '/', 'example.com')[0]
+        self.assertEqual((stops(rest), rest.get('conditions'), rest['evidence'][0]['unrestricted']),
+                         ({('/admin/', None, True)}, None, True))
+        internal = rules_of(doc, host='admin.example.com')[0]
+        self.assertEqual((internal['conditions'], controls(internal)), (['remoteaddr'], [('allow', '10.0.0.0/8')]))
+        ops = rules_of(doc, host='ops.example.com')[0]
+        self.assertEqual((ops['conditions'], controls(ops)), (['remoteaddr'], [('deny', 'private_ranges')]))
+
+    def test_basic_auth_and_forward_auth_are_the_nginx_auth_controls(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                basicauth /admin/* {
+                    admin $2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG
+                }
+                reverse_proxy app:80
+            }
+            app.example.com {
+                forward_auth authelia:9091 {
+                    uri /api/authz/forward-auth
+                    copy_headers Remote-User Remote-Groups
+                }
+                reverse_proxy app:80
+            }
+            auth.example.com {
+                reverse_proxy authelia:9091
+            }
+        """})
+        admin = rules_of(doc, '/admin/', 'example.com')[0]
+        self.assertEqual((controls(admin), admin['evidence'][0]['unrestricted']), ([('auth_basic', None)], False))
+        rest = rules_of(doc, '/', 'example.com')[0]
+        self.assertEqual((stops(rest), controls(rest)), ({('/admin/', None, True)}, []))
+        app = rules_of(doc, '/', 'app.example.com')[0]
+        self.assertEqual(controls(app), [('auth_request', None)])
+        portal = rules_of(doc, '/', 'auth.example.com')[0]
+        self.assertEqual((portal['target_service'], controls(portal)), ('authelia', []))
+
+    def test_environment_placeholders(self):
+        doc = self.scan({
+            'proxy/Caddyfile': """
+                {$APP_DOMAIN} {
+                    reverse_proxy {$UPSTREAM:app:8080}
+                }
+                {$OTHER_DOMAIN} {
+                    reverse_proxy other:80
+                }
+                {$THIRD:api.example.com} {
+                    reverse_proxy {env.API_HOST}:9000
+                    reverse_proxy /x/* {$MISSING_UPSTREAM}
+                }
+            """,
+            'docker-compose.yml': """
+                services:
+                  proxy:
+                    image: caddy:2
+                    environment:
+                      APP_DOMAIN: shop.example.com
+                      API_HOST: api
+                    volumes:
+                      - ./proxy/Caddyfile:/etc/caddy/Caddyfile
+            """})
+        self.assertEqual(rules_of(doc, '/', 'shop.example.com')[0]['target_service'], 'app')
+        other = [r for r in doc['rules'] if r['target_service'] == 'other'][0]['evidence'][0]
+        self.assertEqual((other.get('host'), other['host_unresolved']), (None, '{$OTHER_DOMAIN}'))
+        self.assertEqual(rules_of(doc, '/', 'api.example.com')[0]['target_service'], 'api')
+        self.assertIn('target address is set by an environment variable', [s['reason'] for s in doc['skipped']])
+
+    def test_snippets_file_imports_and_tokens(self):
+        doc = self.scan({
+            'Caddyfile': """
+                (proxy) {
+                    reverse_proxy {args[0]}:{args[1]}
+                }
+                (secure) {
+                    basic_auth {
+                        admin $2a$14$hash
+                    }
+                }
+                import sites/*.caddy
+                import conf/Caddyfile.shared
+                example.com {
+                    # a comment line
+                    import proxy api 8080
+                }
+            """,
+            'sites/shop.caddy': """
+                shop.example.com {
+                    import secure
+                    reverse_proxy shop:80   # trailing comment
+                }
+            """,
+            'sites/blog.caddy': """
+                blog.example.com {
+                    respond /hello "a } b { c" 200
+                    respond /doc <<TXT
+                        hi }
+                        TXT 200
+                    @legacy `{path}.startsWith("/legacy")`
+                    reverse_proxy @legacy legacy:80
+                    reverse_proxy blog:80 \\
+                        blog:80
+                }
+            """,
+            'conf/Caddyfile.shared': 'shared.example.com {\n  reverse_proxy shared:80\n}\n',
+            'sites/missing.caddy': 'missing.example.com {\n  import does-not-exist.caddy\n  reverse_proxy m:80\n}\n'})
+        self.assertEqual({r['from_service'] for r in doc['rules']}, {'caddy'})       # imported files are not read twice
+        api = rules_of(doc, '/', 'example.com')[0]
+        self.assertEqual((api['target_service'], api['evidence'][0]['upstream']), ('api', {'host': 'api', 'port': 8080}))
+        shop = rules_of(doc, '/', 'shop.example.com')[0]
+        self.assertEqual((shop['evidence'][0]['file'], controls(shop)), ('sites/shop.caddy', [('auth_basic', None)]))
+        blog = [r for r in rules_of(doc, '/', 'blog.example.com') if r['target_service'] == 'blog'][0]
+        self.assertEqual(stops(blog), {('/hello', None, False), ('/doc', None, False)})
+        self.assertEqual(blog['conditions'], ['expression'])
+        legacy = [r for r in doc['rules'] if r['target_service'] == 'legacy'][0]
+        self.assertEqual(legacy['conditions'], ['expression'])
+        self.assertEqual(len(rules_of(doc, '/', 'shared.example.com')), 1)
+        missing = rules_of(doc, '/', 'missing.example.com')[0]
+        self.assertEqual(controls(missing), [('import', None)])
+        self.assertIn('imported file or snippet is not in the repository', ' | '.join(s['reason'] for s in doc['skipped']))
+
+    def test_caddy_json(self):
+        config = {'apps': {'http': {'servers': {'srv0': {'listen': [':443'], 'routes': [
+            {'match': [{'host': ['api.example.com']}], 'terminal': True, 'handle': [{'handler': 'subroute', 'routes': [
+                {'match': [{'path': ['/admin/*']}], 'handle': [{'handler': 'static_response', 'status_code': 403}]},
+                {'match': [{'path': ['/internal/*'], 'not': [{'remote_ip': {'ranges': ['10.0.0.0/8']}}]}],
+                 'handle': [{'handler': 'static_response', 'status_code': 403}]},
+                {'match': [{'path': ['/v1/*']}], 'handle': [{'handler': 'rewrite', 'strip_path_prefix': '/v1'},
+                                                           {'handler': 'reverse_proxy', 'upstreams': [{'dial': 'orders:8080'}]}]},
+                {'handle': [{'handler': 'authentication', 'providers': {'http_basic': {'accounts': []}}},
+                            {'handler': 'reverse_proxy', 'upstreams': [{'dial': 'web:3000'}]}]},
+            ]}]}]}}}}}
+        doc = self.scan({'deploy/caddy.json': json.dumps(config, indent=2), 'web/package.json': '{"name": "web"}'})
+        self.assertEqual(route(doc, 'caddy', 'GET', '/v1/orders'), ('orders', '/orders'))
+        web = rules_of(doc, '/')[0]
+        self.assertEqual(stops(web), {('/admin/', 403, False), ('/v1/', None, True), ('/internal/', None, True)})
+        self.assertEqual((web['evidence'][0]['host'], web['evidence'][0]['listen'], web['evidence'][0]['tls']),
+                         ('api.example.com', [443], True))
+        self.assertEqual(controls(web), [('auth_basic', None)])
+        internal = rules_of(doc, '/internal/')[0]
+        self.assertEqual((internal['target_service'], internal['conditions']), ('web', ['remoteaddr']))
+        self.assertEqual(controls(internal), [('auth_basic', None), ('allow', '10.0.0.0/8'), ('deny', 'all')])
+
+    def test_another_host_that_only_answers_is_a_peer_stop(self):
+        doc = self.scan({'gw/Caddyfile': 'admin.example.com {\n  respond 403\n}\napi.example.com {\n  reverse_proxy api:80\n}\n'})
+        peer = doc['rules'][0]['evidence'][0]['peer_stops']
+        self.assertEqual([(p['prefix'], p['status'], p['host']) for p in peer], [('/', 403, 'admin.example.com')])
+
+    def test_what_is_not_written_as_a_rule(self):
+        doc = self.scan({'gw/Caddyfile': """
+            example.com {
+                @php path *.php
+                reverse_proxy @php php:9000
+                @mid path /a/*/b
+                respond @mid 403
+                reverse_proxy /dyn/* {
+                    dynamic a backend.internal 8080
+                }
+                reverse_proxy /sock/* unix//run/app.sock
+                reverse_proxy /ph/* {http.request.header.X-Upstream}
+                php_fastcgi /legacy/* php:9000
+                reverse_proxy app:80
+            }
+        """, 'broken/Caddyfile': 'example.com {\n  reverse_proxy app:80\n'})
+        reasons = ' | '.join(s['reason'] for s in doc['skipped'])
+        for reason in ('matches by suffix', 'dynamic upstreams', 'unix socket', 'uses a placeholder', 'php_fastcgi',
+                       'could not be parsed'):
+            self.assertIn(reason, reasons)
+        app = rules_of(doc, '/')[0]
+        self.assertEqual([r['target_service'] for r in doc['rules']], ['app'])
+        self.assertEqual({d for d, _ in controls(app)}, {'reverse_proxy', 'respond'})   # earlier handlers with unknown paths
+        self.assertFalse(app['evidence'][0]['unrestricted'])
+        # php_fastcgi runs after a reverse_proxy without a matcher (Caddy's directive order): it never takes /legacy/
+        self.assertNotIn(('/legacy/', None, True), stops(app))
+
+    def test_parser(self):
+        from sade_code_worker.scan.routing.caddy_routes import caddy_parse
+        tree = caddy_parse('a.example.com {\n  respond "x } y" 200\n  header {\n    -Server\n  }\n}\n')
+        self.assertEqual(tree[0]['block'][0]['args'], ['x } y', '200'])
+        self.assertEqual(tree[0]['block'][1]['block'][0]['name'], '-Server')
+        with self.assertRaises(ValueError):
+            caddy_parse('a {\n}\n}\n')
+
+
 if __name__ == '__main__':
     unittest.main()

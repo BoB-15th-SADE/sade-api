@@ -7,6 +7,8 @@ A gateway receives a request on one path and forwards it to another service, oft
                         and Java/Kotlin RouteLocatorBuilder code
   Netflix Zuul          zuul.routes.* in application*.yml / *.properties
   nginx                 location + proxy_pass (+ rewrite) in *.conf
+  Caddy                 Caddyfile (site blocks, handle / handle_path / route, reverse_proxy, matchers) and Caddy JSON,
+                        written in the same shape as the nginx rules (caddy_routes)
   Kong                  declarative kong.yml (_format_version)
   Kubernetes            Ingress (pathType, nginx rewrite-target) and Gateway API HTTPRoute
 
@@ -53,6 +55,9 @@ SCOPE = ('Declared gateway forwarding read from configuration by SADE CodeScan. 
 ENV_WORDS = {'dev', 'develop', 'development', 'local', 'qa', 'stage', 'staging', 'stg', 'prod', 'production', 'prd', 'live',
              'real', 'sandbox', 'uat', 'preprod', 'beta', 'alpha'}
 LIVE = {'prod', 'production', 'prd', 'live', 'real'}
+# reverse proxies whose rules carry the nginx evidence (access controls, shadowed paths, local responses, host
+# independence); the exposure and flow judgements read them the same way
+PROXY_KINDS = {'nginx', 'caddy'}
 
 
 def stage_of(env):
@@ -832,14 +837,41 @@ class Extractor:
     def env_substitute(self, text, rel):
         """proxy_pass http://${CATALOGUE_HOST}:8080/ in a template filled by envsubst at start: the value from the
         image's Dockerfile ENV (this folder or a parent) or the compose service built from that folder."""
+        env = self.env_values(rel)
+        return re.sub(r'\$\{([A-Z_][A-Z0-9_]*)\}', lambda m: env.get(m.group(1), m.group(0)), text)
+
+    def env_values(self, rel):
+        """The environment the process reading `rel` gets: Dockerfile ENV of its folder (or a parent) and the compose
+        service that mounts the file or builds the image it is copied into."""
         env = dict(self.env_for_dir(str(PurePosixPath(rel).parent)))
         for info in self.compose.values():
-            # the compose service that mounts the file, or builds the image it is copied into, runs envsubst with its env
             holds = any(rel == m or rel.startswith(m.rstrip('/') + '/') for m in info['mounts']) or (
                 info.get('context') not in (None, '.', '') and rel.startswith(info['context'] + '/'))
             if holds:
                 env.update(info.get('env') or {})
-        return re.sub(r'\$\{([A-Z_][A-Z0-9_]*)\}', lambda m: env.get(m.group(1), m.group(0)), text)
+        return env
+
+    def caddy_env(self, text, rel):
+        """{$NAME} / {$NAME:default} (replaced before Caddy parses the file) and {env.NAME}: the value the container
+        gets, else the default; a name without either stays as written (set at deploy time, not known)."""
+        from .caddy_routes import ENV
+        env = self.env_values(rel)
+
+        def value(m):
+            name = m.group(1) or m.group(3)
+            if env.get(name): return env[name]
+            return m.group(2) if m.group(2) is not None else m.group(0)
+        return ENV.sub(value, text)
+
+    def caddy_include(self, arg, owner):
+        """Repository files a Caddyfile `import` names: relative to the importing file, absolute ones through the
+        container paths; glob patterns match several files."""
+        pattern = self.repo_of(arg, owner) if arg.startswith('/') else repo_path(PurePosixPath(owner).parent, arg)
+        if not pattern:
+            return []
+        if any(c in pattern for c in '*?['):
+            return sorted(f for f in self.source if fnmatch.fnmatchcase(f, pattern))
+        return [pattern] if pattern in self.source else []
 
     def env_for_dir(self, folder):
         cache = self.__dict__.setdefault('_env_cache', {})
@@ -1384,6 +1416,9 @@ class Extractor:
             return self.skip(kind, rel, 1, 'declared gateway file could not be read')
         if kind == 'nginx':
             return self.nginx(rel, text)
+        if kind == 'caddy':
+            from .caddy_routes import read_caddy_files
+            return read_caddy_files(self, [rel], force=True)
         if kind in ('spring-cloud-gateway', 'zuul'):
             if rel.lower().endswith(('.java', '.kt')): return self.scg_code(rel, text)
             name = rel.rsplit('/', 1)[-1]
@@ -1400,7 +1435,8 @@ class Extractor:
         files = self.files = self.walk()
         self.collect_context(files)
         self.declaration, self.declared = load_declaration(self.read, files, self.config)
-        other = set()
+        from .caddy_routes import caddy_file_name, is_caddy_json, read_caddy_files
+        other, caddy = set(), []
         for rel in files[:MAX_FILES * 20]:
             name = rel.rsplit('/', 1)[-1]
             lower = name.lower()
@@ -1408,6 +1444,10 @@ class Extractor:
                 continue
             if rel in self.declared:
                 self.guard(rel, self.read_declared, rel)
+            elif caddy_file_name(rel):
+                caddy.append(rel)
+            elif lower.endswith('.json'):
+                if is_caddy_json(self.read(rel)) is not None: caddy.append(rel)
             elif re.fullmatch(r'(application|bootstrap)(-[\w.-]+)?\.(ya?ml|properties)', name):
                 text = self.read(rel)
                 if text and ('gateway' in text or 'zuul' in text): self.guard(rel, self.spring_config, rel)
@@ -1449,6 +1489,8 @@ class Extractor:
                         elif item.get('kind') in ('Service', 'Deployment', 'StatefulSet', 'DaemonSet') and str(item.get('apiVersion') or '') in (
                                 'v1', 'apps/v1'):
                             self.guard(rel, self.k8s_object, rel, item)
+        if caddy:
+            read_caddy_files(self, caddy)
         self.dedupe()
         self.longest_match_first()
         notes = []
@@ -1480,7 +1522,7 @@ class Extractor:
         if self.declaration: result['declaration'] = self.declaration
         return result
 
-    LONGEST_MATCH = {'nginx', 'kong', 'kubernetes-ingress'}
+    LONGEST_MATCH = {'nginx', 'caddy', 'kong', 'kubernetes-ingress'}
 
     def longest_match_first(self):
         """nginx, Kong and Ingress pick the most specific path, not the first rule written. The dashboard takes the first
@@ -1504,14 +1546,18 @@ class Extractor:
                                   for e in rule.get('evidence') or []
                                   if e.get('host') or e.get('host_pattern') or e.get('host_unresolved')}))
             key = (rule['from_service'], repr(sorted(rule['match'].items())), hosts)
+            if rule['evidence'][0]['kind'] == 'caddy':
+                # Caddy sends one path to different upstreams by client address, header or expression matchers; a proxy
+                # that an earlier handler takes entirely is already left out (caddy_routes), so both are kept
+                key += (rule['target_service'],)
             env = rule['evidence'][0].get('env')
             full = key + (rule['target_service'], repr(rule.get('rewrite')))
-            if rule['evidence'][0]['kind'] == 'nginx':
+            if rule['evidence'][0]['kind'] in PROXY_KINDS:
                 full += (env, repr(rule.get('shadowed')), repr(rule['evidence'][0].get('access_controls')))
             if full in seen:          # the same forwarding in another file or profile: one rule, every file as evidence
                 seen[full]['evidence'] += [e for e in rule['evidence'] if e not in seen[full]['evidence']][:5]
                 continue
-            if any(k[:3] == key and r['evidence'][0].get('env') == env for k, r in seen.items()):
+            if any(k[:len(key)] == key and r['evidence'][0].get('env') == env for k, r in seen.items()):
                 e = rule['evidence'][0]
                 self.skip(e['kind'], e['file'], e['line'], 'same path and environment as an earlier rule with another target; '
                           'the earlier rule is kept', rule['target_service'])

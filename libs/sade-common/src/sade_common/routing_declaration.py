@@ -5,7 +5,7 @@ The backend previews it against the commit a scan will read; the code worker rea
     version: 1
     gateways:
       - name: edge-nginx                 # from_service of its rules
-        kind: nginx                      # nginx | spring-cloud-gateway | zuul | kong | kubernetes-ingress | kubernetes-httproute
+        kind: nginx                      # nginx | caddy | spring-cloud-gateway | zuul | kong | kubernetes-ingress | kubernetes-httproute
         files: [infra/gateway/*.conf]    # globs from the repository root
         role: edge                       # edge: reachable from outside | internal
         hosts: [api.example.com]         # public hosts in front of it (optional)
@@ -18,7 +18,7 @@ The backend previews it against the commit a scan will read; the code worker rea
 """
 import fnmatch
 
-KINDS = {'nginx', 'spring-cloud-gateway', 'zuul', 'kong', 'kubernetes-ingress', 'kubernetes-httproute'}
+KINDS = {'nginx', 'caddy', 'spring-cloud-gateway', 'zuul', 'kong', 'kubernetes-ingress', 'kubernetes-httproute'}
 NAMES = ('sade-routing.yml', 'sade-routing.yaml')
 MAX_TEXT_BYTES = 64 * 1024
 MAX_GATEWAYS = 50

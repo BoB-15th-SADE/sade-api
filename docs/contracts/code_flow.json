@@ -148,7 +148,7 @@
                                             //   Traefik middleware, HTTPRoute headers/queryParams.
                                             //   annotation이 가리키는 플러그인·middleware를 스캔에서 못 찾으면
                                             //   kong-plugin / traefik-middleware로 남긴다(무엇을 하는지 모름).
-        "gateway_kind": "<string>",        // 선택: nginx, kong, kubernetes-ingress, kubernetes-httproute,
+        "gateway_kind": "<string>",        // 선택: nginx, caddy, kong, kubernetes-ingress, kubernetes-httproute,
                                             //   spring-cloud-gateway(RouteLocatorBuilder 코드)
         "env": "<string>", "stage": "<live|dev>", // 선택: 파일 경로·프로필로 읽은 환경
         "host": "<string>", "host_pattern": "<string>", // 선택: 진입 호스트
