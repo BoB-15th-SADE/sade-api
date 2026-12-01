@@ -329,11 +329,21 @@ describe('log line files', () => {
 
   it('saves the picked key first, then the suggested keys, and a typed service name', () => {
     const defaults = { 'url.path': { kind: 'alias' as const, keys: ['url.path', 'path', 'request.uri'] }, 'client.ip': { kind: 'alias' as const, keys: ['client.ip'] } };
-    expect(linesMappingOf({ 'url.path': ['request.uri'], 'client.ip': [], 'host.name': ['request.host'] }, defaults, ' shop-web ')).toEqual({
+    // client.ip was left empty by hand; a field with no key found keeps the suggested keys
+    expect(linesMappingOf({ 'url.path': ['request.uri'], 'client.ip': [], 'host.name': ['request.host'] }, defaults, ' shop-web ',
+                          undefined, new Set(['client.ip']))).toEqual({
       'url.path': { kind: 'alias', keys: ['request.uri', 'url.path', 'path'] },
       'host.name': { kind: 'alias', keys: ['request.host'] },
       'service.name': { kind: 'fixed', value: 'shop-web' },
     });
     expect(linesMappingOf({ 'service.name': ['service'] }, {}, '')).toEqual({ 'service.name': { kind: 'alias', keys: ['service'] } });
+    // a gateway's lines: its name, service.type gateway, and the service behind it when typed
+    expect(linesMappingOf({}, {}, 'caddy', { on: true, upstream: ' shop-web ' })).toEqual({
+      'service.name': { kind: 'fixed', value: 'caddy' },
+      'service.type': { kind: 'fixed', value: 'gateway' },
+      'destination.address': { kind: 'fixed', value: 'shop-web' },
+    });
+    expect(linesMappingOf({ 'destination.address': ['upstream'] }, {}, 'caddy', { on: true, upstream: '' })['destination.address'])
+      .toEqual({ kind: 'alias', keys: ['upstream'] });
   });
 });

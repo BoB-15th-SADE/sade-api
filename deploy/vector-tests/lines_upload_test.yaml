@@ -138,14 +138,12 @@ transforms:
         "url.path": ["request.uri", "url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl", "RequestPath"],
         "host.name": ["request.host", "host.name", "hostname", "host", "podName", "pod", "instance", "host.hostname", "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname", "RequestHost", "authority"],
         "client.ip": ["request.client_ip", "client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp", "request.remote_ip", "request.remote_addr", "ClientHost", "downstream_remote_address"],
-        "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor"],
+        "network.forwarded_ip": ["request.headers.X-Forwarded-For", "network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor", "request.headers.x-forwarded-for"],
         "network.direction": ["network.direction", "direction"],
-        "destination.address": ["destination.address", "destination", "upstream", "upstream_addr", "dest"],
         "trace.id": ["trace.id", "trace_id", "traceId", "traceid"],
         "span.id": ["span.id", "span_id", "spanId"],
         "parent.id": ["parent.id", "parent_id", "parentSpanId", "parent_span_id"],
         "event.category": ["event.category", "category"],
-        "service.type": ["service.type", "service_type"],
         "http.response.status_code": ["status", "http.response.status_code", "status_code", "response_status", "statusCode", "httpStatus", "responseCode", "DownstreamStatus", "response_code"],
         "http.route": ["http.route", "http_route"],
         "service.version": ["service.version", "service_version"],
@@ -164,7 +162,6 @@ transforms:
           out = set!(out, [field], vals[0])
         }
       }
-      out."service.name" = "shop-web"
       tp_value = null
       for_each(f) -> |tp_key, tp_v| {
         tp_name = downcase(tp_key)
@@ -235,6 +232,62 @@ transforms:
       }
       
       if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }
+      fw = get(out, ["network.forwarded_ip"]) ?? null
+      if is_array(fw) { fw = join(array!(fw), ", ") ?? null }
+      if is_string(fw) { out."network.forwarded_ip" = fw } else { out = remove!(out, ["network.forwarded_ip"]) }
+      peer = strip_whitespace(to_string(get(out, ["client.ip"]) ?? "") ?? "")
+      pm = parse_regex(peer, r'^\[(?P<h>[^\]]+)\]:\d+$') ?? parse_regex(peer, r'^(?P<h>\d{1,3}(?:\.\d{1,3}){3}):\d+$') ?? null
+      if is_object(pm) { peer = string!(pm.h) }
+      peer = replace(peer, r'^(?i)::ffff:(\d{1,3}(?:\.\d{1,3}){3})$', "$$1")
+      if is_string(fw) && (is_ipv4(peer) || is_ipv6(peer)) {
+        inside = false
+        for_each(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128"]) -> |_i, cidr| {
+          if ip_cidr_contains(cidr, peer) ?? false { inside = true }
+        }
+        if !inside { out = remove!(out, ["network.forwarded_ip"]) }
+      }
+      au_seen = false
+      au_cred = false
+      for_each(f) -> |k, _v| {
+        lk = downcase(k)
+        if match(lk, r'^request\.headers?(\.|$)') { au_seen = true }
+        if match(lk, r'^request(\.headers?\.|_)(authorization|proxy-authorization|cookie)$') { au_cred = true }
+      }
+      uid = get(f, ["user_id"]) ?? null
+      if is_string(uid) && uid != "" { au_cred = true }
+      if au_cred { out."sade.auth" = "credential" } else if au_seen { out."sade.auth" = "none" }
+      out."service.name" = "caddy"
+      out."destination.address" = "shop-web"
+      out."service.type" = "gateway"
+      lg_dest = string(get(out, ["destination.address"]) ?? null) ?? ""
+      lg_gateway = includes(["gateway", "proxy", "ingress"], downcase(string(get(out, ["service.type"]) ?? null) ?? ""))
+      if lg_gateway && match(lg_dest, r'^[a-z0-9][a-z0-9_.-]{0,63}$') {
+        lg_up = null
+        for_each(["upstream_status", "upstream_status_code", "upstream.status", "http.reverse_proxy.status_code"]) -> |_i, k| { if lg_up == null { lg_up = get(f, [k]) ?? null } }
+        lg_status = if is_integer(lg_up) { lg_up } else { to_int(string(lg_up) ?? "") ?? null }
+        if is_integer(lg_status) && (int!(lg_status) < 100 || int!(lg_status) > 599) { lg_status = null }
+        lg_ip = null
+        lg_fw = string(get(out, ["network.forwarded_ip"]) ?? null) ?? ""
+        if lg_fw != "" {
+          lg_first = null
+          lg_public = null
+          for_each(split(lg_fw, ",")) -> |_i, lg_v| {
+            lg_s = replace(strip_whitespace(lg_v), r'^(?i)::ffff:(\d{1,3}(?:\.\d{1,3}){3})$', "$$1")
+            if is_ipv4(lg_s) || is_ipv6(lg_s) {
+              if lg_first == null { lg_first = lg_s }
+              lg_inside = false
+              for_each(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128"]) -> |_j, cidr| { if ip_cidr_contains(cidr, lg_s) ?? false { lg_inside = true } }
+              if !lg_inside { lg_public = lg_s }
+            }
+          }
+          lg_ip = if lg_public != null { lg_public } else { lg_first }
+        } else if is_ipv4(peer) || is_ipv6(peer) {
+          lg_ip = peer
+        }
+        out."sade.access_event" = {"environment": "prod", "service": lg_dest, "role": "gateway",
+          "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": lg_status, "source_ip": lg_ip,
+          "allow_path_rewrite": false}
+      }
       
       # sade.detections: sensitive rules sha256:a7ab74691ac8f112 (sade_common.sensitive; log_detection.vrl_lines, as CSV uploads)
       found = {}
@@ -443,7 +496,7 @@ transforms:
       ."sade.line" = sha2(line, variant: "SHA-256")
 
 tests:
-  - name: "Caddy 2.7+: client_ip, host, uri with its query, ts in seconds"
+  - name: "Caddy 2.7+: a gateway row to the service behind it, with credentials; a public peer's X-Forwarded-For is dropped"
     inputs:
       - insert_at: lines_mapping
         type: vrl
@@ -453,12 +506,16 @@ tests:
         conditions:
           - type: vrl
             source: |
-              assert_eq!(get!(., ["service.name"]), "shop-web")
+              assert_eq!(get!(., ["service.name"]), "caddy")
+              assert_eq!(get!(., ["service.type"]), "gateway")
+              assert_eq!(get!(., ["destination.address"]), "shop-web")
               assert_eq!(get!(., ["http.request.method"]), "GET")
               assert_eq!(get!(., ["url.path"]), "/search?q=secret-term-41&page=2")
               assert_eq!(get!(., ["client.ip"]), "203.0.113.45")
+              assert!(get!(., ["network.forwarded_ip"]) == null)
               assert_eq!(get!(., ["host.name"]), "example.com")
               assert_eq!(get!(., ["http.response.status_code"]), 200)
+              assert_eq!(get!(., ["sade.auth"]), "credential")
               assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
               assert_eq!(get!(., ["log.source"]), "csv")
 
@@ -506,7 +563,7 @@ tests:
               assert!(is_timestamp(get!(., ["@timestamp"])))
               assert_eq!(get!(., ["log.source"]), "csv")
 
-  - name: "Caddy before 2.5: remote_addr with a port"
+  - name: "Caddy before 2.5: remote_addr with a port, no headers logged"
     inputs:
       - insert_at: lines_mapping
         type: vrl
@@ -519,8 +576,162 @@ tests:
               assert_eq!(get!(., ["client.ip"]), "203.0.113.7:51780")
               assert_eq!(get!(., ["url.path"]), "/")
               assert_eq!(get!(., ["http.response.status_code"]), 304)
+              assert!(get!(., ["sade.auth"]) == null)
               assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725601500)
               assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "an internal load balancer in front: its X-Forwarded-For is kept, no credentials"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.2\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"10.0.0.2\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"203.0.113.77\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["client.ip"]), "10.0.0.2")
+              assert_eq!(get!(., ["network.forwarded_ip"]), "203.0.113.77")
+              assert_eq!(get!(., ["sade.auth"]), "none")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "a gateway access event: the verified client and the upstream status the line carries (log_append)"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.2\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"10.0.0.2\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"203.0.113.77\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}, \\\"upstream_status\\\": 200}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["sade.access_event"]), {"environment": "prod", "service": "shop-web", "role": "gateway", "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": 200, "source_ip": "203.0.113.77", "allow_path_rewrite": false})
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "without an upstream status the access event cannot say the service answered"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 401, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["sade.access_event"]), {"environment": "prod", "service": "shop-web", "role": "gateway", "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": null, "source_ip": "203.0.113.45", "allow_path_rewrite": false})
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "several X-Forwarded-For headers from an internal peer are one list"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.2\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"10.0.0.2\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"198.51.100.7, 10.0.0.3\\\", \\\"10.0.0.2\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["network.forwarded_ip"]), "198.51.100.7, 10.0.0.3, 10.0.0.2")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "an internal caller through an internal proxy stays internal"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.2\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"10.0.0.2\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"10.0.3.4\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["client.ip"]), "10.0.0.2")
+              assert_eq!(get!(., ["network.forwarded_ip"]), "10.0.3.4")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "an outside client cannot hide behind X-Forwarded-For: 10.0.0.1"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"203.0.113.66\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.66\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"10.0.0.1\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["client.ip"]), "203.0.113.66")
+              assert!(get!(., ["network.forwarded_ip"]) == null)
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "Caddy trusted_proxies resolved the client: client_ip is used, the header is not"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.50\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"X-Forwarded-For\\\": [\\\"203.0.113.50\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["client.ip"]), "203.0.113.50")
+              assert!(get!(., ["network.forwarded_ip"]) == null)
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "a cookie alone is a credential (Caddy 2.5 to 2.7 log it as an empty list)"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"Cookie\\\": []}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["sade.auth"]), "credential")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "a user Caddy authenticated (basic_auth) is a credential"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"alice\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["sade.auth"]), "credential")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+
+  - name: "query values with an email, a phone number and a token get the labels a CSV row gets"
+    inputs:
+      - insert_at: lines_mapping
+        type: vrl
+        source: ".message = \"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": 1735725600.123456, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/api/users/me?email=kim@example.com&phone=010-1234-5678&access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\""
+    outputs:
+      - extract_from: lines_mapping
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(get!(., ["url.path"]), "/api/users/me?email=kim@example.com&phone=010-1234-5678&access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl")
+              assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725600123)
+              assert_eq!(get!(., ["log.source"]), "csv")
+              found = array!(get!(., ["sade.priority_evidence", "observations", 0, "sensitive"]))
+              assert_eq!(length(found), 6)
+              assert!(includes(found, {"type_id": "email", "location": "query", "detection": "name", "value_present": true, "credential_kind": "not_credential", "context_confirmed": null}))
+              assert!(includes(found, {"type_id": "phone", "location": "query", "detection": "name", "value_present": true, "credential_kind": "not_credential", "context_confirmed": null}))
+              assert!(includes(found, {"type_id": "email", "location": "query", "detection": "value", "value_present": true, "credential_kind": "not_credential", "context_confirmed": null}))
+              assert!(includes(found, {"type_id": "phone", "location": "query", "detection": "value", "value_present": true, "credential_kind": "not_credential", "context_confirmed": null}))
+              assert!(includes(found, {"type_id": "access_token", "location": "query", "detection": "name", "value_present": true, "credential_kind": "unknown", "context_confirmed": null}))
+              assert!(includes(found, {"type_id": "access_token", "location": "query", "detection": "value", "value_present": true, "credential_kind": "unknown", "context_confirmed": null}))
 
   - name: "an nginx combined line in the same file"
     inputs:
@@ -536,7 +747,8 @@ tests:
               assert_eq!(get!(., ["url.path"]), "/static/app.js?v=3")
               assert_eq!(get!(., ["client.ip"]), "203.0.113.9")
               assert_eq!(get!(., ["http.response.status_code"]), "200")
-              assert_eq!(get!(., ["service.name"]), "shop-web")
+              assert_eq!(get!(., ["service.name"]), "caddy")
+              assert!(get!(., ["sade.auth"]) == null)
               assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725602000)
               assert_eq!(get!(., ["log.source"]), "csv")
 
@@ -544,7 +756,7 @@ tests:
     inputs:
       - insert_at: lines_mapping
         type: vrl
-        source: ".message = \"{\\\"ClientAddr\\\": \\\"203.0.113.8:5123\\\", \\\"ClientHost\\\": \\\"203.0.113.8\\\", \\\"RequestMethod\\\": \\\"DELETE\\\", \\\"RequestPath\\\": \\\"/api/cart/7\\\", \\\"RequestHost\\\": \\\"shop.example.com\\\", \\\"DownstreamStatus\\\": 204, \\\"StartUTC\\\": \\\"2025-01-01T10:00:03Z\\\", \\\"level\\\": \\\"info\\\", \\\"msg\\\": \\\"\\\", \\\"time\\\": \\\"2025-01-01T10:00:03Z\\\"}\""
+        source: ".message = \"{\\\"ClientAddr\\\": \\\"203.0.113.8:5123\\\", \\\"ClientHost\\\": \\\"203.0.113.8\\\", \\\"RequestMethod\\\": \\\"DELETE\\\", \\\"RequestPath\\\": \\\"/api/cart/7\\\", \\\"RequestHost\\\": \\\"shop.example.com\\\", \\\"DownstreamStatus\\\": 204, \\\"StartUTC\\\": \\\"2025-01-01T10:00:03Z\\\", \\\"level\\\": \\\"info\\\", \\\"msg\\\": \\\"\\\", \\\"time\\\": \\\"2025-01-01T10:00:03Z\\\", \\\"request_Authorization\\\": \\\"Bearer secret-token-42\\\"}\""
     outputs:
       - extract_from: lines_mapping
         conditions:
@@ -555,6 +767,7 @@ tests:
               assert_eq!(get!(., ["client.ip"]), "203.0.113.8")
               assert_eq!(get!(., ["host.name"]), "shop.example.com")
               assert_eq!(get!(., ["http.response.status_code"]), 204)
+              assert_eq!(get!(., ["sade.auth"]), "credential")
               assert_eq!(to_unix_timestamp(timestamp!(get!(., ["@timestamp"])), unit: "milliseconds"), 1735725603000)
               assert_eq!(get!(., ["log.source"]), "csv")
 
@@ -574,23 +787,33 @@ tests:
     no_outputs_from:
       - lines_mapping
 
-  - name: "stored: no header, cookie, query or forwarded value of a Caddy line"
+  - name: "stored: labels only, no header, cookie, query or forwarded value of a Caddy line"
     inputs:
       - insert_at: lines_mapping
         type: vrl
-        source: ".message = replace(\"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": __TS__, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/search?q=secret-term-41&page=2\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"Authorization\\\": [\\\"Bearer secret-token-42\\\"], \\\"Cookie\\\": [\\\"session=secret-cookie-43\\\"], \\\"X-Forwarded-For\\\": [\\\"198.51.100.77\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\", \"__TS__\", to_string(to_unix_timestamp(now())))"
+        source: ".message = replace(\"{\\\"level\\\": \\\"info\\\", \\\"ts\\\": __TS__, \\\"logger\\\": \\\"http.log.access.log0\\\", \\\"msg\\\": \\\"handled request\\\", \\\"request\\\": {\\\"remote_ip\\\": \\\"10.0.0.5\\\", \\\"remote_port\\\": \\\"41342\\\", \\\"client_ip\\\": \\\"203.0.113.45\\\", \\\"proto\\\": \\\"HTTP/2.0\\\", \\\"method\\\": \\\"GET\\\", \\\"host\\\": \\\"example.com\\\", \\\"uri\\\": \\\"/api/users/me?email=kim@example.com&phone=010-1234-5678&access_token=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl\\\", \\\"headers\\\": {\\\"User-Agent\\\": [\\\"curl/8.0\\\"], \\\"Authorization\\\": [\\\"Bearer secret-token-42\\\"], \\\"Cookie\\\": [\\\"session=secret-cookie-43\\\"], \\\"X-Forwarded-For\\\": [\\\"198.51.100.77\\\"]}, \\\"tls\\\": {\\\"resumed\\\": false, \\\"version\\\": 772, \\\"cipher_suite\\\": 4865, \\\"proto\\\": \\\"h2\\\", \\\"server_name\\\": \\\"example.com\\\"}}, \\\"bytes_read\\\": 0, \\\"user_id\\\": \\\"\\\", \\\"duration\\\": 0.000929675, \\\"size\\\": 10900, \\\"status\\\": 200, \\\"resp_headers\\\": {\\\"Server\\\": [\\\"Caddy\\\"], \\\"Set-Cookie\\\": [\\\"session=secret-cookie-43\\\"]}}\", \"__TS__\", to_string(to_unix_timestamp(now())))"
     outputs:
       - extract_from: mask
         conditions:
           - type: vrl
             source: |
-              assert_eq!(get!(., ["url.path"]), "/search")
-              assert_eq!(get!(., ["url.query.names"]), ["q", "page"])
+              assert_eq!(get!(., ["url.path"]), "/api/users/me")
+              assert_eq!(get!(., ["url.query.names"]), ["email", "phone", "access_token"])
               assert_eq!(get!(., ["client.ip"]), "203.0.113.45")
               assert_eq!(get!(., ["host.name"]), "example.com")
-              assert_eq!(get!(., ["service.name"]), "shop-web")
+              assert_eq!(get!(., ["service.name"]), "caddy")
+              assert_eq!(get!(., ["service.type"]), "gateway")
+              assert_eq!(get!(., ["destination.address"]), "shop-web")
+              assert_eq!(get!(., ["sade.auth"]), "credential")
               assert!(get!(., ["network.forwarded_ip"]) == null)
+              evidence = string!(get!(., ["sade.priority_evidence"]))
+              assert!(contains(evidence, "access_token"))
+              assert!(contains(evidence, "email"))
+              assert!(contains(evidence, "phone"))
               assert!(!contains(encode_json(.), "secret-term-41"))
               assert!(!contains(encode_json(.), "secret-token-42"))
               assert!(!contains(encode_json(.), "secret-cookie-43"))
               assert!(!contains(encode_json(.), "198.51.100.77"))
+              assert!(!contains(encode_json(.), "kim@example.com"))
+              assert!(!contains(encode_json(.), "010-1234-5678"))
+              assert!(!contains(encode_json(.), "eyJhbGciOiJIUzI1NiJ9"))

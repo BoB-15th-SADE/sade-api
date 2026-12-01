@@ -13975,6 +13975,20 @@
       },
       "Usage": {
         "properties": {
+          "auth_observed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Observed"
+          },
           "calls": {
             "title": "Calls",
             "type": "integer"

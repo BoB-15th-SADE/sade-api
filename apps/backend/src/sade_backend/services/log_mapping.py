@@ -59,7 +59,8 @@ STREAM_TRANSFORMS = {
 #                  trusted_proxies), request.remote_ip (2.5+), request.remote_addr ("ip:port", before 2.5), status
 #   Traefik:       StartUTC, RequestMethod, RequestPath, RequestHost, ClientHost, DownstreamStatus
 #   Istio (Envoy): start_time, method, path, authority, downstream_remote_address, response_code
-# Forwarding headers in those logs (Caddy request.headers.X-Forwarded-For) are what the client sent: not suggested.
+# Forwarding headers in those logs (Caddy request.headers.X-Forwarded-For) are what the client sent: suggested only for
+# uploaded lines, whose transform checks the direct peer first (lines_default_mapping).
 DEFAULT_ALIASES = {
     "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime",
                    "StartUTC", "start_time"],
@@ -488,6 +489,9 @@ def validate_stream(mapping, source: str = "kafka") -> dict:
         if field in (POC_PROFILE, GATEWAY_PROFILE):
             clean[field] = _gateway_profile(rule, source, legacy=field == POC_PROFILE)
             continue
+        if field == LINES_GATEWAY and source == LINES:
+            clean[field] = _lines_gateway_profile(rule)
+            continue
         if field not in FIELD_NAMES:
             raise MappingError(f"unknown field {field!r}")
         if rule is None:
@@ -511,6 +515,17 @@ def validate_stream(mapping, source: str = "kafka") -> dict:
 
 def default_stream_mapping() -> dict:
     return {f: {"kind": "alias", "keys": list(keys)} for f, keys in DEFAULT_ALIASES.items()}
+
+
+# Uploaded lines also suggest the X-Forwarded-For header of a Caddy log: their transform uses it only when the direct
+# peer is inside the customer's network (_LINES_FORWARDED). Kafka and syslog have no such check, so they do not.
+LINES_FORWARDED_KEYS = ["request.headers.X-Forwarded-For", "request.headers.x-forwarded-for"]
+
+
+def lines_default_mapping() -> dict:
+    mapping = default_stream_mapping()
+    mapping["network.forwarded_ip"]["keys"] += LINES_FORWARDED_KEYS
+    return mapping
 
 
 def _stream_aliases_block(mapping: dict) -> list[str]:
@@ -694,6 +709,101 @@ _POST_PROCESS = [
     'if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null'
     ' && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }',
 ]
+# Uploaded lines only (a proxy's access log such as Caddy's, which logs the request headers as lists).
+# A forwarding header is what the client sent, so it is used only when the direct peer (client.ip) is an address
+# inside the customer's network (a load balancer or CDN edge in front); from a public peer it is dropped, or a client
+# could hide an outside request behind X-Forwarded-For: 10.0.0.1. With no peer address it is kept, as for other inputs.
+# Several header values are joined into the comma-separated list normalize reads.
+INTERNAL_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+                  "fc00::/7", "fe80::/10", "::1/128"]
+_LINES_FORWARDED = [
+    'fw = get(out, ["network.forwarded_ip"]) ?? null',
+    'if is_array(fw) { fw = join(array!(fw), ", ") ?? null }',
+    'if is_string(fw) { out."network.forwarded_ip" = fw } else { out = remove!(out, ["network.forwarded_ip"]) }',
+    'peer = strip_whitespace(to_string(get(out, ["client.ip"]) ?? "") ?? "")',
+    "pm = parse_regex(peer, r'^\\[(?P<h>[^\\]]+)\\]:\\d+$') ?? parse_regex(peer, r'^(?P<h>\\d{1,3}(?:\\.\\d{1,3}){3}):\\d+$') ?? null",
+    "if is_object(pm) { peer = string!(pm.h) }",
+    "peer = replace(peer, r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")",
+    'if is_string(fw) && (is_ipv4(peer) || is_ipv6(peer)) {',
+    '  inside = false',
+    "  for_each([" + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + "]) -> |_i, cidr| {",
+    '    if ip_cidr_contains(cidr, peer) ?? false { inside = true }',
+    '  }',
+    '  if !inside { out = remove!(out, ["network.forwarded_ip"]) }',
+    '}',
+]
+# Whether the request carried credentials, never their value (sade.auth): "credential" when the logged request headers
+# have Authorization, Proxy-Authorization or Cookie (Caddy request.headers, which Caddy writes as REDACTED or []; Traefik
+# request_Authorization) or Caddy names an authenticated user (user_id); "none" when the line logs Caddy's request
+# headers and none of these; no field otherwise (nginx lines, logs without headers).
+_LINES_AUTH = [
+    "au_seen = false",
+    "au_cred = false",
+    "for_each(f) -> |k, _v| {",
+    "  lk = downcase(k)",
+    "  if match(lk, r'^request\\.headers?(\\.|$)') { au_seen = true }",
+    "  if match(lk, r'^request(\\.headers?\\.|_)(authorization|proxy-authorization|cookie)$') { au_cred = true }",
+    "}",
+    'uid = get(f, ["user_id"]) ?? null',
+    'if is_string(uid) && uid != "" { au_cred = true }',
+    'if au_cred { out."sade.auth" = "credential" } else if au_seen { out."sade.auth" = "none" }',
+]
+# Uploaded lines of a gateway (service.type gateway, the service behind it in destination.address) can also attest
+# access like the Kafka gateway profile: with an environment named on the screen, each line gets a gateway
+# sade.access_event (log_analysis/access_observations.py). The client is the verified address: the forwarded client
+# when the direct peer is internal (_LINES_FORWARDED kept the header), else the peer. Delivery to the service is
+# established only by an upstream status the line carries (Caddy log_append upstream_status
+# {http.reverse_proxy.status_code}); the status Caddy answered with is not used, as Caddy's own basic_auth,
+# forward_auth or error pages answer without the service.
+LINES_GATEWAY = "sade.lines_gateway"
+UPSTREAM_STATUS_KEYS = ["upstream_status", "upstream_status_code", "upstream.status", "http.reverse_proxy.status_code"]
+
+
+def _lines_gateway_lines(profile: dict | None) -> list[str]:
+    if not profile:
+        return []
+    cidrs = "[" + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + "]"
+    keys = "[" + ", ".join(vrl_string(k) for k in UPSTREAM_STATUS_KEYS) + "]"
+    return [
+        'lg_dest = string(get(out, ["destination.address"]) ?? null) ?? ""',
+        "lg_gateway = includes([\"gateway\", \"proxy\", \"ingress\"], downcase(string(get(out, [\"service.type\"]) ?? null) ?? \"\"))",
+        "if lg_gateway && match(lg_dest, r'^[a-z0-9][a-z0-9_.-]{0,63}$') {",
+        "  lg_up = null",
+        f"  for_each({keys}) -> |_i, k| {{ if lg_up == null {{ lg_up = get(f, [k]) ?? null }} }}",
+        "  lg_status = if is_integer(lg_up) { lg_up } else { to_int(string(lg_up) ?? \"\") ?? null }",
+        "  if is_integer(lg_status) && (int!(lg_status) < 100 || int!(lg_status) > 599) { lg_status = null }",
+        "  lg_ip = null",
+        '  lg_fw = string(get(out, ["network.forwarded_ip"]) ?? null) ?? ""',
+        '  if lg_fw != "" {',
+        "    lg_first = null",
+        "    lg_public = null",
+        '    for_each(split(lg_fw, ",")) -> |_i, lg_v| {',
+        "      lg_s = replace(strip_whitespace(lg_v), r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")",
+        "      if is_ipv4(lg_s) || is_ipv6(lg_s) {",
+        "        if lg_first == null { lg_first = lg_s }",
+        "        lg_inside = false",
+        f"        for_each({cidrs}) -> |_j, cidr| {{ if ip_cidr_contains(cidr, lg_s) ?? false {{ lg_inside = true }} }}",
+        "        if !lg_inside { lg_public = lg_s }",
+        "      }",
+        "    }",
+        "    lg_ip = if lg_public != null { lg_public } else { lg_first }",
+        "  } else if is_ipv4(peer) || is_ipv6(peer) {",
+        "    lg_ip = peer",
+        "  }",
+        f'  out."sade.access_event" = {{"environment": {vrl_string(profile["environment"])}, "service": lg_dest, "role": "gateway",',
+        '    "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": lg_status, "source_ip": lg_ip,',
+        '    "allow_path_rewrite": false}',
+        "}",
+    ]
+
+
+def _lines_gateway_profile(rule) -> dict:
+    if not isinstance(rule, dict) or set(rule) != {"environment"} or not isinstance(rule["environment"], str) \
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", rule["environment"]):
+        raise MappingError("Gateway lines: environment must be a lower-case name such as prod")
+    return {"environment": rule["environment"]}
+
+
 _MERGE = ". = merge(compact(_d), out)"
 # The original message for content_hash (normalize), as CSV rows send their whole row.
 _LINE = '."sade.line" = sha2(line, variant: "SHA-256")'
@@ -973,7 +1083,6 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
     lines.append("")
     lines.extend(_stream_aliases_block(mapping))
     lines.extend(_ALIAS_RESOLVE)
-    lines.extend(_fixed_lines(mapping))
     profile_key = GATEWAY_PROFILE if GATEWAY_PROFILE in mapping else POC_PROFILE
     profile = mapping.get(profile_key)
     if source == "kafka" and profile is not None:
@@ -988,6 +1097,12 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
         lines.extend(_read_before_lines(read_before))
     lines.append("")
     lines.extend(_POST_PROCESS)
+    if source == LINES:
+        lines.extend(_LINES_FORWARDED)
+        lines.extend(_LINES_AUTH)
+        # after the "not_http" check: a fixed gateway destination does not make Caddy's own log lines calls
+        lines.extend(_fixed_lines(mapping))
+        lines.extend(_lines_gateway_lines(mapping.get(LINES_GATEWAY)))
     lines.append("")
     lines.extend(log_detection.vrl_lines(rules))
     lines.append('out."url.scheme" = get(f, ["url.scheme"]) ?? null')

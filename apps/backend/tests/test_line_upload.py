@@ -75,8 +75,21 @@ def test_suggested_keys_cover_caddy_traefik_and_istio():
     # Caddy's client_ip is the client after trusted_proxies: tried before the connection's remote_ip
     assert keys["client.ip"].index("request.client_ip") < keys["client.ip"].index("request.remote_ip")
     assert {"request.host", "RequestHost", "authority"} <= set(keys["host.name"])
-    # a forwarding header in an access log is what the client sent: never suggested
+    # a forwarding header in an access log is what the client sent: suggested only for uploaded lines, whose transform
+    # uses it only when the direct peer is an internal address (lines_upload_test.yaml)
     assert not any("X-Forwarded-For" in k for rule in keys.values() for k in rule)
+    assert "request.headers.X-Forwarded-For" in log_mapping.lines_default_mapping()["network.forwarded_ip"]["keys"]
+    vrl = log_mapping.lines_vrl(CASE.MAPPING)
+    assert "ip_cidr_contains(cidr, peer)" in vrl and 'out."sade.auth" = "credential"' in vrl
+    assert "ip_cidr_contains(cidr, peer)" not in log_mapping.stream_vrl(CASE.MAPPING, "kafka")
+
+
+def test_a_fixed_destination_does_not_make_a_line_a_request():
+    """The gateway's upstream is typed once for every line: Caddy's own log lines still hold no request."""
+    tls = CASE.DROPPED[0][1]
+    assert line_upload.split([tls], CASE.MAPPING, days=30, now=NOW).not_request == 1
+    vrl = log_mapping.lines_vrl(CASE.MAPPING)
+    assert vrl.index('abort "not_http"') < vrl.index('out."destination.address" = "shop-web"')
 
 
 def test_a_fixed_value_is_only_for_uploaded_lines():
@@ -87,7 +100,20 @@ def test_a_fixed_value_is_only_for_uploaded_lines():
     with pytest.raises(log_mapping.MappingError):
         log_mapping.validate_stream({"service.name": {"kind": "fixed", "value": ""}}, log_mapping.LINES)
     vrl = log_mapping.lines_vrl(CASE.MAPPING)
-    assert 'out."service.name" = "shop-web"' in vrl and '_d = {"log.source": "csv"}' in vrl
+    assert 'out."service.name" = "caddy"' in vrl and '_d = {"log.source": "csv"}' in vrl
+
+
+def test_a_gateway_environment_is_only_for_uploaded_lines():
+    profile = {log_mapping.LINES_GATEWAY: {"environment": "prod"}}
+    assert log_mapping.validate_stream(profile, log_mapping.LINES) == profile
+    for bad in ({"environment": "Prod!"}, {"environment": "prod", "x": 1}, "prod"):
+        with pytest.raises(log_mapping.MappingError):
+            log_mapping.validate_stream({log_mapping.LINES_GATEWAY: bad}, log_mapping.LINES)
+    with pytest.raises(log_mapping.MappingError):
+        log_mapping.validate_stream(profile, "kafka")
+    without = {k: v for k, v in CASE.MAPPING.items() if k != log_mapping.LINES_GATEWAY}
+    assert "sade.access_event" in log_mapping.lines_vrl(CASE.MAPPING)
+    assert "sade.access_event" not in log_mapping.lines_vrl(without)
 
 
 def test_writing_a_new_lines_transform_removes_the_earlier_one(tmp_path):
@@ -230,9 +256,10 @@ def test_saving_the_mapping_writes_the_transform(stack, monkeypatch, tmp_path):
     client = TestClient(app)
     res = client.put("/api/logs/lines/mapping", json={"mapping": CASE.MAPPING})
     assert res.status_code == 200, res.text
-    assert res.json()["mapping"]["service.name"] == {"kind": "fixed", "value": "shop-web"}
+    assert res.json()["mapping"]["service.name"] == {"kind": "fixed", "value": "caddy"}
     assert [p.stem for p in (tmp_path / "transforms").iterdir()] == [log_mapping.lines_transform_id(CASE.MAPPING)]
     bad = client.put("/api/logs/lines/mapping", json={"mapping": {"url.path": {"kind": "column", "column": "x"}}})
     assert bad.status_code == 400
     got = client.get("/api/logs/lines/mapping").json()
     assert got["mapping"] is None and "request.uri" in got["default_mapping"]["url.path"]["keys"]
+    assert "request.headers.X-Forwarded-For" in got["default_mapping"]["network.forwarded_ip"]["keys"]

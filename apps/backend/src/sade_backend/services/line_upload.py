@@ -122,7 +122,9 @@ def _value(flat: dict, rule: dict | None):
 
 
 def _is_request(flat: dict, mapping: dict) -> bool:
-    if any(_value(flat, mapping.get(name)) is not None for name in REQUEST_FIELDS):
+    # A fixed value (the gateway's upstream for every line) does not make a line a request: vector sets it after this check.
+    keyed = {name: rule for name in REQUEST_FIELDS if (rule := mapping.get(name)) and rule.get("kind") != "fixed"}
+    if any(_value(flat, rule) is not None for rule in keyed.values()):
         return True
     request = flat.get("request")
     if isinstance(request, str) and len(request.split(" ")) >= 2:

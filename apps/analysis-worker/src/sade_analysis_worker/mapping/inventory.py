@@ -87,6 +87,8 @@ class Entry:
     usage: Usage = field(default_factory=Usage)
     log_labels: set[str] | None = None  # None = no log row carried `sade.sensitive_labels`
     log_query_names: set[str] = field(default_factory=set)
+    # log lines whose request carried credentials or did not (log_inventory sade.auth_observed), values never kept
+    auth_observed: dict[str, int] = field(default_factory=dict)
     log_body_fields: dict[tuple, str] = field(default_factory=dict)  # (direction, status, field_path) -> type
     client_ips: set[str] | None = None  # None = no log row carried `sade.client_ips`
     log_base_urls: list[Json] = field(default_factory=list)  # `sade.base_urls` items of the attached rows
@@ -119,6 +121,7 @@ class RowExtras:
     body_fields: tuple = ()  # `sade.body_fields` items
     priority_rows: tuple = ()
     priority_ambiguous: bool = False
+    auth_observed: Any = None  # `sade.auth_observed`, None = absent
 
 
 def _client_ips(row: Mapping[str, Any]) -> set[str] | None:
@@ -139,6 +142,12 @@ def _merge_log_rows(rows: list[Json]) -> Json:
         usage.add(row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"))
     merged.update({"sade.calls": usage.calls, "sade.status_counts": dict(sorted(usage.status_counts.items())),
                    "sade.first_seen": usage.first_seen, "sade.last_seen": usage.last_seen})
+    auth: dict[str, int] = {}
+    for row in rows:
+        for name, count in (row.get("sade.auth_observed") or {}).items():
+            auth[name] = auth.get(name, 0) + int(count)
+    if auth:
+        merged["sade.auth_observed"] = dict(sorted(auth.items()))
     labels = [row["sade.sensitive_labels"] for row in rows if row.get("sade.sensitive_labels") is not None]
     if labels:
         merged["sade.sensitive_labels"] = sorted({label for item in labels for label in item})
@@ -400,7 +409,8 @@ class InventoryBuilder:
             extras = RowExtras(row.get("sade.sensitive_labels"), _client_ips(row), base_urls,
                                query_names=tuple(row.get("sade.query_parameters") or ()),
                                body_fields=tuple(f for f in row.get("sade.body_fields") or [] if isinstance(f, Mapping)),
-                               priority_rows=tuple(row.get("_priority_rows") or (row,)))
+                               priority_rows=tuple(row.get("_priority_rows") or (row,)),
+                               auth_observed=row.get("sade.auth_observed"))
             if rewrite is not None and rewrite(log.template) != log.template:
                 extras = replace(extras, external_path=log.template)
 
@@ -471,6 +481,10 @@ class InventoryBuilder:
         if extras.labels is not None:
             entry.log_labels = (entry.log_labels or set()) | set(extras.labels)
         entry.log_query_names.update(extras.query_names)
+        if isinstance(extras.auth_observed, Mapping):
+            for name, count in extras.auth_observed.items():
+                if name in ("credential", "none"):
+                    entry.auth_observed[name] = entry.auth_observed.get(name, 0) + int(count)
         for f in extras.body_fields:
             key = (f["direction"], f.get("status_code"), tuple(f["field_path"]))
             kind = f.get("type", "unknown")
@@ -901,6 +915,7 @@ class InventoryBuilder:
                 "last_seen": entry.usage.last_seen,
                 "status_counts": dict(sorted(entry.usage.status_counts.items())),
                 "reason": reason,
+                **({"auth_observed": dict(sorted(entry.auth_observed.items()))} if entry.auth_observed else {}),
             },
             "sade.log_via": [{"service": service, "calls": calls, "matched_by": matched_by}
                              for (service, matched_by), calls in sorted(entry.log_via.items())],

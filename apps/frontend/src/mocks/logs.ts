@@ -26,6 +26,7 @@ const DEFAULT_LINES_MAPPING: StreamMapping = {
   'url.path': { kind: 'alias', keys: ['url.path', 'path', 'uri', 'request.uri'] },
   'client.ip': { kind: 'alias', keys: ['client.ip', 'client_ip', 'request.client_ip', 'request.remote_ip'] },
   'host.name': { kind: 'alias', keys: ['host.name', 'hostname', 'request.host'] },
+  'network.forwarded_ip': { kind: 'alias', keys: ['network.forwarded_ip', 'x_forwarded_for', 'request.headers.X-Forwarded-For'] },
 };
 
 const SAMPLES: StreamSample[] = [

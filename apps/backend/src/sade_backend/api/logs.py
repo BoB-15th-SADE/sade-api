@@ -130,6 +130,8 @@ EVENT_ID_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `event_id` UUID DEF
 # install from before it failed every log analysis until the column existed. Empty means no evidence, never "no".
 PRIORITY_EVIDENCE_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `sade.priority_evidence` String DEFAULT ''"
 ACCESS_EVENT_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `sade.access_event` String DEFAULT ''"
+# 202612011200_log_auth_observation.sql: whether an uploaded line's request carried credentials ("credential", "none").
+AUTH_COLUMN = "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `sade.auth` LowCardinality(String) DEFAULT ''"
 ROUTE_EVIDENCE_COLUMNS = (
     "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `http.route` String DEFAULT ''",
     "ALTER TABLE logs ADD COLUMN IF NOT EXISTS `service.version` String DEFAULT ''",
@@ -183,6 +185,7 @@ def apply_columns(cfg) -> None:
     clickhouse.execute(EVENT_ID_COLUMN, cfg=cfg)
     clickhouse.execute(PRIORITY_EVIDENCE_COLUMN, cfg=cfg)
     clickhouse.execute(ACCESS_EVENT_COLUMN, cfg=cfg)
+    clickhouse.execute(AUTH_COLUMN, cfg=cfg)
     for sql in ROUTE_EVIDENCE_COLUMNS:
         clickhouse.execute(sql, cfg=cfg)
     if "event_id" not in had:
@@ -247,7 +250,7 @@ def apply_saved_mapping() -> None:
 def lines_mapping(conn) -> dict:
     """The saved mapping of uploaded lines, or the suggested keys before one is saved."""
     mapping, _ = saved_mapping(conn, log_mapping.LINES)
-    return mapping or log_mapping.default_stream_mapping()
+    return mapping or log_mapping.lines_default_mapping()
 
 
 def apply_saved_lines() -> str:
@@ -256,7 +259,7 @@ def apply_saved_lines() -> str:
         with db.connect() as conn:
             mapping = lines_mapping(conn)
     except (psycopg.Error, RuntimeError):
-        mapping = log_mapping.default_stream_mapping()
+        mapping = log_mapping.lines_default_mapping()
     return log_mapping.write_lines_transform(mapping, settings_module.load().vector_mapping_dir, log_detection.saved_rules())
 
 
@@ -786,7 +789,7 @@ def get_lines_mapping():
     """`mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys."""
     with db.connect() as conn:
         mapping, updated = saved_mapping(conn, log_mapping.LINES)
-    return {"mapping": mapping, "updated_at": updated, "default_mapping": log_mapping.default_stream_mapping()}
+    return {"mapping": mapping, "updated_at": updated, "default_mapping": log_mapping.lines_default_mapping()}
 
 
 @router.put("/lines/mapping")

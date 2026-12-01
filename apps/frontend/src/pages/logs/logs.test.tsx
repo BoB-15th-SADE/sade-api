@@ -201,6 +201,34 @@ const CADDY = () =>
   csv('caddy-access.jsonl', [caddyLine(1, 'GET', '/search?q=x', '203.0.113.45'), caddyLine(2, 'POST', '/api/orders', '10.0.0.7'), 'Caddy started'].join('\n') + '\n');
 
 describe('Log line upload', { timeout: 20_000 }, () => {
+  it('reads a Caddy log as a gateway in front of the service typed on the screen', async () => {
+    const bodies = recordBodies();
+    const { container } = renderApp('/csv');
+    fireEvent.change(await fileInput(container), { target: { files: [await CADDY()] } });
+
+    const gateway = await screen.findByRole('checkbox', { name: 'A gateway (reverse proxy) in front of a service wrote these lines' });
+    expect(gateway).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Service name for every line' })).toHaveValue('caddy');
+    expect(screen.getByRole('combobox', { name: 'Key for client.ip' })).toHaveValue('request.client_ip');
+
+    // the service behind the gateway is needed: the APIs belong to it
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+    expect(await screen.findByText('Pick a key or type a value for the highlighted fields.')).toBeInTheDocument();
+    const upstream = screen.getByRole('textbox', { name: 'Service behind the gateway' });
+    expect(upstream).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(upstream, { target: { value: 'shop-web' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+
+    await waitFor(() => expect(container.querySelector('[data-stored]')).not.toBeNull());
+    const saved = bodies('/api/logs/lines/mapping').find(b => b.mapping)!.mapping as Record<string, { kind: string; keys?: string[]; value?: string }>;
+    expect(saved['service.name']).toEqual({ kind: 'fixed', value: 'caddy' });
+    expect(saved['service.type']).toEqual({ kind: 'fixed', value: 'gateway' });
+    expect(saved['destination.address']).toEqual({ kind: 'fixed', value: 'shop-web' });
+    // the gateway attests access in the environment shown (prod unless changed)
+    expect(saved['sade.lines_gateway']).toEqual({ environment: 'prod' });
+    expect(saved['network.forwarded_ip']!.keys).toContain('request.headers.X-Forwarded-For');
+  });
+
   it('suggests Caddy keys, asks for the service name, saves both and sends the file', async () => {
     const bodies = recordBodies();
     const requests = recordRequests();
@@ -215,6 +243,9 @@ describe('Log line upload', { timeout: 20_000 }, () => {
     expect(container.textContent).toContain('Read 3 lines from the start of the files: 2 parsed, 1 not read');
     expect(container.textContent).toContain('/search?q=x');
 
+    // not a gateway's log here: the service itself is named on the screen
+    fireEvent.click(screen.getByRole('checkbox', { name: 'A gateway (reverse proxy) in front of a service wrote these lines' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Service name for every line' }), { target: { value: '' } });
     // no service name yet: the field is marked and nothing is sent
     fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
     expect(await screen.findByText('Pick a key or type a value for the highlighted fields.')).toBeInTheDocument();
@@ -231,6 +262,7 @@ describe('Log line upload', { timeout: 20_000 }, () => {
     expect(container.textContent).toContain('1 lines are neither JSON nor an nginx or Apache access log, so they are not stored.');
     const saved = bodies('/api/logs/lines/mapping').find(b => b.mapping)!.mapping as Record<string, { kind: string; keys?: string[]; value?: string }>;
     expect(saved['service.name']).toEqual({ kind: 'fixed', value: 'shop-web' });
+    expect(saved['service.type']).toBeUndefined();
     expect(saved['url.path']!.keys![0]).toBe('request.uri');
     expect(saved['url.path']!.keys).toContain('url.path');
     expect(requests().filter(u => u.pathname === '/api/logs/lines').map(u => u.searchParams.get('name'))).toEqual(['caddy-access.jsonl']);

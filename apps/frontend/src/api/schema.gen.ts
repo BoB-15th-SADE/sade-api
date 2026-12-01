@@ -25,6 +25,23 @@ export interface paths {
     /** Fields */
     get: operations["fields_api_logs_fields_get"];
   };
+  "/api/logs/lines": {
+    /**
+     * Upload Lines
+     * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+     * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+     */
+    post: operations["upload_lines_api_logs_lines_post"];
+  };
+  "/api/logs/lines/mapping": {
+    /**
+     * Get Lines Mapping
+     * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+     */
+    get: operations["get_lines_mapping_api_logs_lines_mapping_get"];
+    /** Put Lines Mapping */
+    put: operations["put_lines_mapping_api_logs_lines_mapping_put"];
+  };
   "/api/logs/mapping": {
     /**
      * Get Mapping
@@ -4872,6 +4889,10 @@ export interface components {
     };
     /** Usage */
     Usage: {
+      /** Auth Observed */
+      auth_observed?: {
+        [key: string]: number;
+      } | null;
       /** Calls */
       calls: number;
       /** First Seen */
@@ -4984,6 +5005,46 @@ export interface operations {
   };
   /** Fields */
   fields_api_logs_fields_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Upload Lines
+   * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+   * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+   */
+  upload_lines_api_logs_lines_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Get Lines Mapping
+   * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+   */
+  get_lines_mapping_api_logs_lines_mapping_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Put Lines Mapping */
+  put_lines_mapping_api_logs_lines_mapping_put: {
     responses: {
       /** @description Successful Response */
       200: {

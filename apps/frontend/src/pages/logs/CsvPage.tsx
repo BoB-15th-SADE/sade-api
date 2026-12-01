@@ -24,7 +24,9 @@ import {
   decodeHead,
   emptyLabel,
   groupFiles,
+  LINES_GATEWAY,
   isLinesFile,
+  isRule,
   linesMappingOf,
   missingFields,
   optionalNotFound,
@@ -39,12 +41,13 @@ import {
   type CsvFile,
   type CsvGroup,
   type LinesFile,
+  type LinesRule,
   type LogField,
   type Rule,
   type SavedProfile,
   type StreamMapping,
 } from '../../logs/model';
-import { LinesMap, linesResolve, linesSamples, type LinesChoice } from './LinesMap';
+import { LinesMap, isCaddy, linesResolve, linesSamples, type LinesChoice } from './LinesMap';
 import {
   Actions,
   ApplyResult,
@@ -87,7 +90,7 @@ function ruleText(t: T, r: Rule | null | undefined): ReactNode {
 
 const CSV_EXTENSIONS = '.csv,.tsv,.txt';
 const EXTENSIONS = `${CSV_EXTENSIONS},${LINE_EXTENSIONS}`;
-const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], service: null };
+const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], service: null, gateway: false, upstream: '', environment: '' };
 
 export function CsvPage() {
   const t = useT();
@@ -172,12 +175,20 @@ export function CsvPage() {
       const samples = linesSamples(readLines);
       if (!samples.length) return setError([...problems, t('No line of these files is JSON or an nginx or Apache access log.')].join(' '));
       const choice = suggestStream(fields, samples, lineDefaults, (savedLines ?? null) as StreamMapping | null, true);
-      const saved = savedLines?.['service.name'];
+      const rule = (name: string) => (isRule(savedLines?.[name]) ? (savedLines![name] as LinesRule) : undefined);
+      const saved = rule('service.name');
+      const savedType = rule('service.type');
+      const savedUpstream = rule('destination.address');
+      const savedGateway = savedLines?.[LINES_GATEWAY];
+      const environment = savedGateway && !isRule(savedGateway) ? savedGateway.environment : 'prod';
+      // A Caddy log is a gateway's: its name is the gateway, and the service behind it is typed (the saved one first).
+      const gateway = savedType ? savedType.kind === 'fixed' && savedType.value === 'gateway' : isCaddy(samples);
       // A key for the service when the lines have one (an app's own JSON log); otherwise a name to type.
-      const service = choice['service.name']?.length ? null : saved?.kind === 'fixed' ? saved.value : '';
+      const service = choice['service.name']?.length && !gateway ? null : saved?.kind === 'fixed' ? saved.value : gateway ? 'caddy' : '';
+      const upstream = savedUpstream?.kind === 'fixed' ? savedUpstream.value : '';
       setKind('lines');
       setLineFiles(readLines);
-      setLines({ choice, cleared: new Set(), highlight: [], service });
+      setLines({ choice, cleared: new Set(), highlight: [], service, gateway, upstream, environment });
       setFiles([]);
       setGroups([]);
       setSends([]);
@@ -248,7 +259,7 @@ export function CsvPage() {
 
   async function save(): Promise<void> {
     if (kind === 'lines') {
-      await logsApi.saveLinesMapping(linesMappingOf(lines.choice, lineDefaults, lines.service ?? ''));
+      await logsApi.saveLinesMapping(linesMappingOf(lines.choice, lineDefaults, lines.service ?? '', { on: lines.gateway, upstream: lines.upstream, environment: lines.environment }, lines.cleared));
       void linesQ.refetch();
       return;
     }
@@ -317,6 +328,8 @@ export function CsvPage() {
     if (kind === 'lines') {
       // the time falls back to the storage time; every other field an API needs is asked for
       const needed = missingFields(fields, lineValue, ['@timestamp']).filter(f => fields.find(x => x.name === f.name)?.group === 'required');
+      // a gateway's lines need the service behind it, typed or from a key, or no API gets a service
+      if (lines.gateway && !lineValue('destination.address').hit) needed.push(fields.find(f => f.name === 'destination.address')!);
       if (needed.length) {
         setLines(c => ({ ...c, highlight: needed.map(f => f.name) }));
         setError(t('Pick a key or type a value for the highlighted fields.'));

@@ -482,7 +482,10 @@ const CONSOLE = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\t(?:[^\t{]*\
 const ACCESS = /^(\S+) \S+ \S+ \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) \S+/;
 
 export type LinesRule = { kind: 'alias'; keys: string[] } | { kind: 'fixed'; value: string };
-export type LinesMapping = Record<string, LinesRule>;
+// sade.lines_gateway: the environment a gateway's lines attest access in (backend log_mapping.LINES_GATEWAY).
+export const LINES_GATEWAY = 'sade.lines_gateway';
+export type LinesMapping = Record<string, LinesRule | { environment: string }>;
+export const isRule = (r: LinesMapping[string] | undefined): r is LinesRule => !!r && 'kind' in r;
 
 // Nested objects become dotted keys (request.method), as vector's flatten reads them; arrays stay values.
 export function flattenJson(value: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}): Record<string, unknown> {
@@ -552,12 +555,26 @@ export function readLinesHead(file: File, text: string): LinesFile {
 
 // What is saved: the key picked for a field first, then the suggested keys, so other formats in the same file
 // (an nginx line, a Traefik line) are read too. service: a name typed on the screen wins over a key.
-export function linesMappingOf(choice: StreamChoice, defaults: StreamMapping, service: string): LinesMapping {
+// gateway: the lines are a gateway's; every line is service.type gateway and, when typed, goes to `upstream`
+// (destination.address), so log analysis gives the APIs to the service behind it.
+// A field no key was found for keeps the suggested keys (lines further in the file may have them, an X-Forwarded-For
+// header for one); a field someone left empty (`cleared`) gets none.
+export function linesMappingOf(choice: StreamChoice, defaults: StreamMapping, service: string,
+                               gateway: { on: boolean; upstream: string; environment?: string } = { on: false, upstream: '' },
+                               cleared: ReadonlySet<string> = new Set()): LinesMapping {
   const out: LinesMapping = {};
-  for (const [name, keys] of Object.entries(choice)) {
-    if (keys.length) out[name] = { kind: 'alias', keys: [...new Set([...keys, ...(defaults[name]?.keys ?? [])])] };
+  for (const name of new Set([...Object.keys(defaults), ...Object.keys(choice)])) {
+    if (cleared.has(name)) continue;
+    const keys = [...new Set([...(choice[name] ?? []), ...(defaults[name]?.keys ?? [])])];
+    if (keys.length) out[name] = { kind: 'alias', keys };
   }
   if (service.trim()) out['service.name'] = { kind: 'fixed', value: service.trim() };
+  if (gateway.on) {
+    out['service.type'] = { kind: 'fixed', value: 'gateway' };
+    if (gateway.upstream.trim()) out['destination.address'] = { kind: 'fixed', value: gateway.upstream.trim() };
+    const environment = (gateway.environment ?? '').trim();
+    if (environment) out[LINES_GATEWAY] = { environment };
+  }
   return out;
 }
 
