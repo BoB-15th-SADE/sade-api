@@ -465,13 +465,14 @@ describe('API details', () => {
     expect(totals[1]).toHaveTextContent(/201.*application\/xml.*Not in Code/);
   });
 
-  it('keeps unknown database destinations as separate groups in the access table (11-11)', async () => {
+  it('shows database destinations in the last column of each access row (11-11)', async () => {
     renderApp(`/apis/${API_DETAILS.find(a => a.path_template === '/api/orders')!.api_ref}`);
     const table = within((await screen.findByText('db:postgresql/orders-db:5432/store')).closest('table')!);
-    expect(table.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['DB operation', 'SQL', 'Table', 'Location']);
+    expect(table.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['DB operation', 'SQL', 'Table', 'Location', 'DB']);
     expect(table.getAllByText('Database not identified')).toHaveLength(1);
     expect(table.getByText('OrderService.java:41')).toBeInTheDocument();
     expect(table.getByText('CartCache.java')).toBeInTheDocument();
+    expect(table.getByText('OrderService.java:41').closest('tr')!.lastElementChild).toHaveTextContent('db:postgresql/orders-db:5432/store');
   });
 
   it('shows each SQL command with read and write roles for its tables', async () => {
@@ -488,7 +489,7 @@ describe('API details', () => {
     expect(await screen.findByText('UPDATE')).toBeInTheDocument();
     const cells = within(screen.getByText('UPDATE').closest('tr')!).getAllByRole('cell');
     expect(cells.map(cell => cell.textContent)).toEqual([
-      'Read and Write', 'UPDATE', 'users · Write, orders · Read', 'OrderService.java:41',
+      'Read and Write', 'UPDATE', 'users, orders', 'OrderService.java:41', 'db:postgresql/orders-db:5432/store',
     ]);
   });
 
@@ -508,7 +509,39 @@ describe('API details', () => {
     expect(screen.getAllByText('+')).toHaveLength(1);
     expect(screen.getByText('+').parentElement).toHaveTextContent('orders +');
     fireEvent.focus(screen.getByText('+'));
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Some entity mappings could not be resolved.');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Some entity mappings could not be resolved, so additional tables cannot be confirmed.');
+  });
+
+  it('explains unresolved SQL when a confirmed table has a plus', async () => {
+    const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
+    server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({
+      ...api, code: { ...api.code!, db_access: [{
+        ...api.code!.db_access[0]!, statements: [{
+          command: null, tables_complete: false, tables_incomplete_reason: 'unresolved_query',
+          tables: [{ name: 'tax_class', access: 'read' }],
+        }],
+      }] },
+    })));
+    renderApp(`/apis/${api.api_ref}`);
+    expect(await screen.findByText('tax_class')).toBeInTheDocument();
+    expect(screen.getByText('tax_class').parentElement).toHaveTextContent('tax_class +');
+    fireEvent.focus(screen.getByText('+'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('The executed SQL could not be resolved, so additional tables cannot be confirmed.');
+  });
+
+  it('explains incomplete tables in older scan results without a reason code', async () => {
+    const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
+    server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({
+      ...api, code: { ...api.code!, db_access: [{
+        ...api.code!.db_access[0]!, statements: [{
+          command: null, tables_complete: false, tables: [{ name: 'tax_class', access: 'read' }],
+        }],
+      }] },
+    })));
+    renderApp(`/apis/${api.api_ref}`);
+    expect(await screen.findByText('tax_class')).toBeInTheDocument();
+    fireEvent.focus(screen.getByText('+'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('SQL or entity mappings could not be fully checked, so additional tables cannot be confirmed.');
   });
 
   it('shows a dash for access rule arguments the scan could not read', async () => {
