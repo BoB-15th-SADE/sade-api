@@ -93,7 +93,9 @@ def test_current_and_previous_shards_with_one_changed_service(case):
     reports = import_build_reports(snapshot, analysis)
     builds = {row.get("module"): row for row in reports if not row["file"].startswith(".sade-ci/deploy-")}
     assert builds["cart"]["revision_match"] == "match"
-    assert len([path for path in snapshot.files if path.endswith("/sade-ci-input.json")]) == 1
+    compiler_paths = {path for path in snapshot.files if path.endswith("/sade-ci-input.json")}
+    expected = {"cart"} if case == "dependency_changed" else {"cart", "catalog"}
+    assert compiler_paths == {f".sade-ci/modules/{module}/sade-ci-input.json" for module in expected}
     if case == "dependency_changed":
         assert "catalog" not in builds
         assert not any(row.get("ci_build_match") == "match" for row in reports)

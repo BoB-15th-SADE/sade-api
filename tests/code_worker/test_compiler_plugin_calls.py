@@ -73,6 +73,77 @@ def http_edges(artifacts):
             and (edge.get("entry_api") or {}).get("path") == "/notify"]
 
 
+def _module_capture(module, commit, files):
+    sources = {path: text for path, text in files.items() if path.startswith(module + "/") and path.endswith(".java")}
+    approved = {}
+    for path, text in sources.items():
+        raw = text.encode()
+        approved[path] = {"source_sha256": sha256(raw).hexdigest(),
+                          "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+
+    def site(path, method):
+        line, text = next((line, text) for line, text in enumerate(sources[path].splitlines(), 1)
+                          if f".{method}(" in text)
+        return f"{path}\t{line}\t{text.index(f'.{method}(') + 2}\t{approved[path]['source_sha256']}"
+
+    controller = f"{module}/{CONTROLLER}"
+    client = f"{module}/src/main/java/demo/EmailClient.java"
+    rows = ["sade-javac-symbols-v2", *[f"F\t{path}\t{value['source_sha256']}" for path, value in approved.items()],
+            f"C\t{site(controller, 'create')}\tdemo.Clients\tdemo.Clients\tcreate():java.lang.Object\tmodule",
+            f"C\t{site(controller, 'send')}\tdemo.EmailClient\tdemo.EmailClient\tsend(java.lang.String):void\tmodule",
+            f"O\t{site(client, 'postForObject')}\tpostForObject"]
+    build = {**BUILD, "commit": commit, "module": module}
+    ref = "ci-artifact:compiler-symbols"
+    manifest, symbols = package_compiler_capture(
+        build=build, toolchain={}, approved_sources=approved, raw_report=("\n".join(rows) + "\n").encode(),
+        source_manifest_scope=MODULE_SOURCE_SCOPE,
+        source_manifest_sha256=module_source_manifest(
+            {path: value["source_sha256"] for path, value in approved.items()}, module),
+        resolved_gavs=set(), approved_dependencies=[], approved_attachments={}, symbol_ref=ref)
+    return json.dumps({"build": {key: value for key, value in build.items() if key != "repository_id"},
+                       "ci": {"manifest": manifest, "attachments": {ref: base64.b64encode(symbols).decode()}}})
+
+
+@pytest.mark.parametrize("case", ["current", "reused", "reused_changed", "unverified", "duplicate"])
+def test_multiple_module_captures_resolve_their_own_call_targets(case):
+    files = {}
+    verified_modules = {}
+    older = "b" * 40
+    for module in ("admin", "shop"):
+        files.update({f"{module}/{path}": text.replace("/send", f"/send-{module}")
+                      for path, text in FILES.items()})
+        directory = f".sade-ci/modules/{module}"
+        commit = older if module == "admin" and case in {"reused", "reused_changed", "unverified"} else COMMIT
+        files[f"{directory}/sade-ci-input.json"] = _module_capture(module, commit, files)
+        if module != "admin" or case != "unverified":
+            verified_modules[f"{directory}/sade-build-evidence.json"] = module
+        if module == "admin" and case == "duplicate":
+            files[".sade-ci/duplicate/sade-ci-input.json"] = files[f"{directory}/sade-ci-input.json"]
+        if module == "admin" and case == "reused_changed":
+            files[f"{module}/{CONTROLLER}"] += "\n// edited after the compiler capture\n"
+    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", COMMIT, None, files,
+                              verified_build_modules=verified_modules)
+    artifacts = scan_snapshot(snapshot, "scan-1")
+    code = artifacts["code_evidence.json"]["payload"]
+    assert code["build"]["commit"] == COMMIT
+    modules = {row["module"]: row for row in code["ci_enrichment"]["modules"]}
+    assert modules["shop"]["compiler"]["status"] == "accepted"
+    paths = {edge["http_call"]["path"] for edge in http_edges(artifacts)}
+    if case in {"current", "reused"}:
+        assert modules["admin"]["compiler"]["status"] == "accepted"
+        assert modules["admin"]["build"]["commit"] == (older if case == "reused" else COMMIT)
+        assert modules["admin"]["reused"] == (case == "reused")
+        assert paths == {"/send-admin", "/send-shop"}
+    elif case == "reused_changed":
+        assert modules["admin"]["compiler"]["status"] == "ignored"
+        assert modules["admin"]["compiler"]["reasons"] == ["source_mismatch"]
+        assert paths == {"/send-shop"}
+    else:
+        assert "admin" not in modules
+        assert paths == {"/send-shop"}
+        assert ("ci_input_ambiguous" if case == "duplicate" else "ci_input_invalid") in code["reasons"]
+
+
 def test_source_alone_stops_at_the_untyped_call():
     assert not http_edges(scan())
 

@@ -28,22 +28,20 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                    history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
                    build: dict | None = None, profiles: dict[str, list[str]] | None = None,
                    routing_declaration: str | None = None) -> dict[str, dict]:
-    from sade_code_worker.scan import _ci_input, routing_deferred, spring_view
+    from sade_code_worker.scan import routing_deferred, spring_view
+    from sade_code_worker.scan.ci_inputs import read_compiler_inputs
     spring_snapshot = spring_view(snapshot)
     compose = analyze_compose(snapshot.files)
     has_spring_source = any(SPRING_SOURCE.search(path) for path in spring_snapshot.files)
-    ci_input = attachments = problem = None
+    compiler_inputs, problems = (), set()
     spring = None
     if has_spring_source:
         config = analyze_application_config(spring_snapshot.files)
-        ci_input, attachments, problem = _ci_input(spring_snapshot)
-        if ci_input is not None and build is None:
-            build = ci_input["build"]
+        compiler_inputs, build, problems = read_compiler_inputs(spring_snapshot, build)
         with routing_deferred():
             spring = analyze(spring_snapshot, config, compose,
                              (lambda fraction: on_progress(0.1 + 0.4 * fraction)) if on_progress else None,
-                             sensitive_rules=sensitive_rules, build=build,
-                             ci_input=ci_input["manifest"] if ci_input else None, ci_attachments=attachments,
+                             sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
                              requested_profiles=profiles, routing_declaration=routing_declaration)
     if on_progress:
         on_progress(0.5)
@@ -76,11 +74,10 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
             if name.startswith("OpenAPI/"):
                 document["x-sade-snapshot-dependency-imports"] = imports
     artifacts["code_evidence.json"] = evidence = build_code_artifact(full, scan_id, analysis, build)
-    if problem:
-        evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], problem})
+    if problems:
+        evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], *problems})
         evidence["payload"]["status"] = "partial"
-    if ci_input is not None:
-        enrich_code_artifact(spring_snapshot, analysis, evidence, ci_input["manifest"], attachments)
+    enrich_code_artifact(spring_snapshot, analysis, evidence, compiler_inputs)
     if on_progress:
         on_progress(1.0)
     return artifacts

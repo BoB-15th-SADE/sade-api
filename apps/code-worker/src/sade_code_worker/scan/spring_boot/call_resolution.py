@@ -265,20 +265,31 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         languages = {anchor["language"] for anchor in anchors.values()}
         label = ("Kotlin compiler" if languages == {"kotlin"} else
                  "javac plugin" if languages == {"java"} else "compiler")
+        scope = "" if module == "." else f" for {module}"
         issues.append({"code": code, "at": "/edges",
-                       "detail": label + " call evidence: " + ", ".join(reasons)})
+                       "detail": label + " call evidence" + scope + ": " + ", ".join(reasons)})
     by_name = {}
+    project_owners = {}
     for clazz in classes.values():
         name = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
         dep = clazz.dependency
-        by_name[(name, dep["gav"] if dep else None, dep["binary_sha256"] if dep else None)] = clazz
+        if dep:
+            by_name[(name, dep["gav"], dep["binary_sha256"])] = clazz
+        else:
+            project_owners.setdefault(name, []).append(clazz)
     sources = {clazz.file: clazz.source for clazz in classes.values() if clazz.file in snapshot.files}
     calls: dict[tuple[str, int, str], CompilerCall] = {}
     for symbol in verified["symbols"]:
         declaration = symbol["declaration"]
         dep = declaration["dependency"]
-        target = by_name.get((declaration["owner"].replace("$", "."),
-                              dep["gav"] if dep else None, dep["binary_sha256"] if dep else None))
+        owner_name = declaration["owner"].replace("$", ".")
+        if dep:
+            target = by_name.get((owner_name, dep["gav"], dep["binary_sha256"]))
+        else:
+            owners = project_owners.get(owner_name, ())
+            local = [clazz for clazz in owners if clazz.module == declaration["module"]]
+            matches = local or (owners if declaration["module"] == "." else ())
+            target = matches[0] if len(matches) == 1 else None
         name, _, rest = declaration["signature"].partition("(")
         parameters = tuple(part for part in rest.partition(")")[0].split(",") if part)
         candidates = target.methods.get(name, []) if target else []

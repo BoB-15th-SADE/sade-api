@@ -16,6 +16,7 @@ from sade_code_worker.scan.spring_boot.application_context import (
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
+from sade_code_worker.scan.ci_inputs import CompilerInput
 from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
@@ -1569,8 +1570,7 @@ def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str
 
 def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex,
             on_progress: Callable[[float], None] | None = None, *, sensitive_rules: dict | None = None,
-            build: dict | None = None, ci_input: dict | None = None,
-            ci_attachments: dict[str, bytes] | None = None,
+            compiler_inputs: tuple[CompilerInput, ...] = (),
             requested_profiles: dict[str, list[str]] | None = None,
             routing_declaration: str | None = None) -> Analysis:
     """requested_profiles: {service_name: ["prod", …]} from the scan request.
@@ -1583,9 +1583,30 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
     json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
     from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
-    classes = {**project_classes, **pinned_library_classes(snapshot, build, ci_input, ci_attachments)}
-    # call targets the javac plugin recorded in the customer's own compile (deploy/integrations/spring/compiler)
-    compiler_calls, compiler_issues = plugin_calls(snapshot, classes, build, ci_input, ci_attachments or {})
+    classes = dict(project_classes)
+    contexts, ambiguous_sources = [], set()
+    for capture in compiler_inputs:
+        checked = capture.verification_snapshot(snapshot)
+        libraries = pinned_library_classes(checked, capture.build, capture.manifest, capture.attachments)
+        contexts.append((capture, checked, libraries))
+        for key, clazz in libraries.items():
+            if classes.setdefault(key, clazz).source != clazz.source:
+                ambiguous_sources.add(key)
+    for key in ambiguous_sources:
+        del classes[key]
+    compiler_calls, compiler_issues, conflicts = {}, [], set()
+    for capture, checked, libraries in contexts:
+        libraries = {key: clazz for key, clazz in libraries.items() if key not in ambiguous_sources}
+        calls, issues = plugin_calls(checked, {**project_classes, **libraries}, capture.build,
+                                     capture.manifest, capture.attachments)
+        conflicts.update(compiler_calls.keys() & calls.keys())
+        compiler_calls.update(calls)
+        compiler_issues.extend(issues)
+    if conflicts:
+        for key in conflicts:
+            del compiler_calls[key]
+        compiler_issues.append({"code": "COMPILER_PLUGIN_EVIDENCE_PARTIAL", "at": "/edges",
+                                "detail": "Compiler modules claimed overlapping source call sites."})
     parse_issues = [*parse_issues, *generated_issues]
     if on_progress:
         on_progress(0.25)

@@ -10,6 +10,7 @@ from sade_common.ci_symbols import (
 from sade_common.code_evidence import definition_id
 from sade_common.spring_path_resolution import canonical_sha256
 from sade_code_worker.github_source_reader import SourceSnapshot
+from sade_code_worker.scan.ci_inputs import CompilerInput
 from sade_code_worker.scan.spring_boot.code_declarations import _java_type, extract_declaration
 from sade_code_worker.scan.spring_boot.http_client import _restclient_call
 from sade_code_worker.scan.spring_boot.java_mapping import (
@@ -212,29 +213,27 @@ def pinned_library_classes(snapshot, build, ci_input, approved_attachments):
     return result
 
 
-def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attachments):
-    if ci_input is None:
-        return
-    from sade_code_worker.scan.spring_boot.code_declarations import source_hashes
-
+def _enrich_module(snapshot, analysis, artifact, identity, hashes, capture, evidence):
     code = artifact["payload"]
-    module = code["build"]["module"]
-    module_manifest = module_source_manifest(source_hashes(snapshot), module)
+    module = identity["module"]
+    context = {**artifact, "payload": {"build": identity, "source_manifest_sha256": code["source_manifest_sha256"]}}
+    module_manifest = module_source_manifest(hashes, module)
+    ci_input, approved = capture.manifest, capture.attachments
     try:
-        module_record, attachments = ci_module(artifact, ci_input, module_manifest=module_manifest)
+        module_record, attachments = ci_module(context, ci_input, module_manifest=module_manifest)
     except LibraryInputError as error:
-        _write_enrichment(artifact, {"status": "ignored", "reasons": [str(error)], "symbols": []}, code["evidence"])
-        return
-    approved = approved_attachments if isinstance(approved_attachments, dict) else {}
-    all_methods = list(_methods(analysis.classes))
+        return {"status": "ignored", "reasons": [str(error)], "symbols": []}, {}
+    scoped = module_record.get("source_manifest_scope") == MODULE_SOURCE_SCOPE
+    all_methods = [(owner, method) for owner, method in _methods(analysis.classes)
+                   if owner.file in snapshot.files and
+                   (module_source_path(owner.file, module) if scoped else
+                    module == "." or owner.file.startswith(module + "/"))]
     methods = defaultdict(list)
     for owner, method in all_methods:
         methods[_method_location(owner, method)].append((owner, method))
-    anchors, callers, _ = _callsite_index(snapshot, all_methods, module,
-                                          scoped=module_record.get("source_manifest_scope") == MODULE_SOURCE_SCOPE)
-    compiler = verify_compiler_symbols(artifact, ci_input, approved, anchors, module_manifest=module_manifest)
+    anchors, callers, _ = _callsite_index(snapshot, all_methods, module, scoped=scoped)
+    compiler = verify_compiler_symbols(context, ci_input, approved, anchors, module_manifest=module_manifest)
     libraries, reasons = _load_libraries(module, module_record["dependencies"], attachments, approved)
-    evidence = {row["id"]: row for row in code["evidence"]}
     dtos = {}
 
     def evidence_ref(ref, digest, locator, state="confirmed", reason=None):
@@ -276,7 +275,8 @@ def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attach
                 result.append({"direction": direction, "parameter": parameter, "dto_id": dto_id})
         return result
 
-    local_owners = {_owner(clazz) for clazz in analysis.classes.values()}
+    local_owners = {_owner(clazz) for clazz in analysis.classes.values()
+                    if not clazz.dependency and (module == "." or clazz.module == module)}
 
     def exact_library(type_name):
         if type_name in local_owners:
@@ -368,12 +368,51 @@ def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attach
             outbound[cache_key] = _http_composition(library, owner, selected[0], dto, source_ref, binary_ref)
         symbol["declared_http"] = outbound[cache_key]
 
-    _write_enrichment(artifact, compiler, evidence.values(),
-                      dependencies=[{key: library.dependency.get(key) for key in DEPENDENCY_KEYS}
-                                    for _, library in sorted(libraries.items())],
-                      dependency_reasons=sorted(reasons), api_dto_bindings=api_dtos,
-                      dto_declarations=sorted(dtos.values(), key=lambda row: row["dto_id"]),
-                      library_controller_candidates=sorted(controllers.values(), key=lambda row: row["candidate_id"]))
+    return compiler, {
+        "dependencies": [{key: library.dependency.get(key) for key in DEPENDENCY_KEYS}
+                         for _, library in sorted(libraries.items())],
+        "dependency_reasons": sorted(reasons), "api_dto_bindings": api_dtos,
+        "dto_declarations": sorted(dtos.values(), key=lambda row: row["dto_id"]),
+        "library_controller_candidates": sorted(controllers.values(), key=lambda row: row["candidate_id"]),
+    }
+
+
+def enrich_code_artifact(snapshot: SourceSnapshot, analysis, artifact: dict, compiler_inputs: tuple[CompilerInput, ...]):
+    if not compiler_inputs:
+        return
+    from sade_code_worker.scan.spring_boot.code_declarations import pinned_identity, source_hashes
+
+    code = artifact["payload"]
+    evidence = {row["id"]: row for row in code["evidence"]}
+    hashes = source_hashes(snapshot)
+    modules, compilers = [], []
+    merged = defaultdict(dict)
+    for capture in compiler_inputs:
+        checked = capture.verification_snapshot(snapshot)
+        identity, mismatch = pinned_identity(checked, capture.build)
+        if mismatch:
+            compiler, details = {"status": "ignored", "reasons": ["source_mismatch"], "symbols": []}, {}
+        else:
+            compiler, details = _enrich_module(checked, analysis, artifact, identity, hashes, capture, evidence)
+        compilers.append(compiler)
+        modules.append({"module": identity["module"], "build": identity, "reused": capture.reused,
+                        "compiler": {"status": compiler["status"], "reasons": compiler["reasons"],
+                                     "verified_call_count": len(compiler["symbols"]),
+                                     "unbound_call_count": compiler.get("unbound_call_count", 0)}})
+        for name, rows in details.items():
+            for row in rows:
+                merged[name].setdefault(canonical_sha256(row), row)
+
+    compiler = compilers[0]
+    if len(compilers) > 1:
+        symbols = [symbol for row in compilers for symbol in row["symbols"]]
+        statuses = {row["status"] for row in compilers}
+        unbound = sum(row.get("unbound_call_count", 0) for row in compilers)
+        compiler = {"status": "accepted" if statuses == {"accepted"} else "partial" if symbols else "ignored",
+                    "reasons": sorted({reason for row in compilers for reason in row["reasons"]}),
+                    "symbols": symbols, **({"unbound_call_count": unbound} if unbound else {})}
+    _write_enrichment(artifact, compiler, evidence.values(), modules=modules,
+                      **{name: list(rows.values()) for name, rows in merged.items()})
 
 
 def _write_enrichment(artifact, compiler, evidence, **details):

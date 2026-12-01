@@ -29,6 +29,8 @@ To use per-module artifacts, add `.github/sade-build-index.yml` with `schema_ver
 
 For each new fingerprint, upload `sade-ci-input.json` and `sade-build-evidence.json` as `sade-module-<fingerprint>`. Build the image from that exact JAR. SADE checks the Git objects at both the scanned and original build commits before reusing the report. Reused reports retain the original `build.revision` and gain `build_inputs_match: match`. A same-repository deployment observation is linked when its JAR digest matches the verified CI build for that service.
 
+CodeScan verifies compiler records by module and reports each status in `code_evidence.json` under `payload.ci_enrichment.modules`. For a reused compiler capture, SADE also checks the scoped source manifest and callsite hashes against the scanned sources. Each module entry preserves the build's original commit and indicates whether the record was reused.
+
 ## After deploying
 
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.

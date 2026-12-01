@@ -109,7 +109,7 @@ def _read_module(reader, prefix, item, repo, module):
 
 
 def read_indexed_builds(reader, prefix, snapshot, pinned_build):
-    """Keep the original commit on reused reports. Compiler inputs stay pinned to a single current build."""
+    """Keep both reports for each verified module, including their original build identity."""
     errors = (*_READ_ERRORS, KeyError, RecursionError)
     try:
         items = _find_artifacts(reader, prefix, snapshot.commit, INDEX_ARTIFACT, 1)
@@ -122,7 +122,7 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
         return {}, {}, set(), True
 
     fingerprint = _git_inputs(reader, snapshot.repo)
-    files, modules, origins, compiler = {}, {}, set(), {}
+    files, modules, origins = {}, {}, set()
     services = set()
     failed = False
     total = 0
@@ -166,13 +166,10 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
             total += size
             services.add(service)
             files[report_path], modules[report_path] = report, module
+            files[ci_path] = ci
             if origin != snapshot.commit:
                 origins.add(origin)
-            elif requested_module is None or requested_module == module:
-                compiler[ci_path] = ci
             break
         else:
             failed = True
-    if len(compiler) == 1:
-        files.update(compiler)
     return files, modules, origins, failed
