@@ -109,6 +109,17 @@ class TestValidateDeclaration:
 
 
 class TestCheck:
+    def test_git_paths_preserve_case_even_on_case_insensitive_hosts(self):
+        text = "gateways: [{name: edge, kind: nginx, files: ['config/edge.*']}]"
+        result = check(text, ["Config/edge.conf", "config/Edge.conf", "config/edge.cfg"])
+        assert result["gateways"][0]["files"] == ["config/edge.cfg"]
+
+    def test_invalid_gateway_and_service_types_return_actionable_errors(self):
+        for text, reason in (("gateways: {edge: 1}", "gateways must be a list"),
+                             ("services: true", "services must be a list"),
+                             ("gateways: [{name: edge, kind: [nginx]}]", "kind must be one of")):
+            assert any(reason in problem for problem in check(text, [])["problems"])
+
     def test_not_yaml(self):
         assert parse("gateways: [")[1] == ["not readable as YAML (ParserError)"]
 
@@ -143,6 +154,37 @@ def scan(files, declaration=None):
 
 
 class TestScanRequestDeclaration:
+    def test_profile_preview_and_selection_are_independent_of_routing_environment(self):
+        from sade_common.spring_profiles import candidate_file, discover
+        from sade_code_worker.analysis.sensitive.validation import validate_bundle
+
+        controller = "src/main/java/shop/OrderController.java"
+        files = {**ORDER_FILES, controller: ORDER_FILES[controller].replace("/orders/{id}", "${orders.path}/{id}"),
+                 "src/main/resources/application.properties": "spring.profiles.group.production[0]=prod\n",
+                 "src/main/resources/application-dev.properties": "orders.path=/internal/orders\n",
+                 "src/main/resources/application-prod.properties": "orders.path=/orders\n"}
+        candidates, partial = discover(list(files), {p: v for p, v in files.items() if candidate_file(p)})
+        assert not partial
+        assert [(r["module"], r["service"], [p["name"] for p in r["profiles"]]) for r in candidates] == [
+            (".", "order-service", ["dev", "prod", "production"])]
+        snapshot = SourceSnapshot("example/shop", "https://github.com/example/shop", "d" * 40, None, files)
+        for selected, path, active in (("dev", "/internal/orders/{id}", ["dev"]),
+                                       ("production", "/orders/{id}", ["production", "prod"])):
+            artifacts = scan_snapshot(snapshot, "profile-routing", profiles={"order-service": [selected], "missing": ["qa"]},
+                                      routing_declaration=DECLARATION)
+            inv, routing = artifacts["code_inventory.json"], artifacts["code_flow.json"]["routing"]
+            validate_bundle({"inventory": inv, "flow": artifacts["code_flow.json"],
+                             "openapi": {"order-service": artifacts["OpenAPI/order-service.json"]}})
+            api, = inv["apis"]
+            assert api["path"] == path
+            assert api["exposure"]["urls"][0]["url"] == "https://shop.example.com/shop" + path
+            assert inv["active_profiles"]["."]["profiles"] == active
+            assert inv["active_profiles"]["."]["requested_profiles"] == [selected]
+            assert inv["unapplied_profile_services"] == ["missing"]
+            assert routing["source"] == "request" and routing["declaration"]["gateways"][0]["env"] == "prod"
+        assert scan(ORDER_FILES)["code_flow.json"]["routing"]["source"] == "automatic"
+        assert scan({**ORDER_FILES, "sade-routing.yml": DECLARATION})["code_flow.json"]["routing"]["source"] == "repository"
+
     def test_a_declared_file_connects_the_outside_path_to_the_service(self):
         artifacts = scan(ORDER_FILES, DECLARATION)
         order = next(api for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/orders/{id}")

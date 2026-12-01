@@ -17,6 +17,8 @@ import { apiFlowGraph, kickerOf } from '../../flow/api-view';
 import { hasTracePath, pathsOnView, traceKey, tracePath } from '../../flow/trace';
 import { buildView, type FlowView, type ViewNode } from '../../flow/view';
 import { externalHighlight, foldExternals, isExternalGroupId } from '../../flow/external';
+import { foldIsolated, isolatedHighlight, isolatedServices } from '../../flow/isolated';
+import { IsolatedPanel } from './isolated-panel';
 import { Icon } from '../../components/Icon';
 import { PanelResizer, usePanelWidth, type WidthLimits } from '../../components/panel-resize';
 
@@ -102,13 +104,13 @@ function Segmented<T extends string>({ label, value, options, onChange, isOn }: 
 // The page's top row, where the map controls join the finder so the map starts one row higher.
 const ToolbarSlot = createContext<HTMLElement | null>(null);
 
-function Toolbar(props: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
+function Toolbar(props: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; isolated?: { expanded: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
   const slot = useContext(ToolbarSlot);
   const controls = <ToolbarControls {...props} />;
   return slot ? createPortal(controls, slot) : <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-5 py-2">{controls}</div>;
 }
 
-function ToolbarControls({ params, update, explore, external, dataTypes, apiMode = false }: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
+function ToolbarControls({ params, update, explore, external, isolated, dataTypes, apiMode = false }: { params: FlowParams; update: (c: FlowChange) => void; explore: Pick<ExploreData, 'focus' | 'focusId'> | null; apiMode?: boolean; external?: { expanded: boolean; forced: boolean; toggle: () => void }; isolated?: { expanded: boolean; toggle: () => void }; dataTypes?: DataFlowType[] }) {
   const t = useT();
   const layersOn = new Set(params.layers ?? SOURCES);
   return (
@@ -170,6 +172,9 @@ function ToolbarControls({ params, update, explore, external, dataTypes, apiMode
         title={external?.forced ? t('External destinations stay expanded while exploring a real destination.') : undefined}>
         {t(external?.expanded ? 'Group external destinations' : 'Expand external destinations')}
       </Button>
+      {isolated && <Button variant="outline" aria-pressed={isolated.expanded} onClick={isolated.toggle}>
+        {t(isolated.expanded ? 'Group unconnected services' : 'Expand unconnected services')}
+      </Button>}
     </>
   );
 }
@@ -228,7 +233,13 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const originalParts = useMemo(() => originalView.edges.flatMap(e => e.parts), [originalView]);
   const focusedExternal = !!explore && graph.nodes.some(n => n.id === explore.focusId && n.type === 'external');
   const expanded = params.externalsExpanded || focusedExternal;
-  const view = useMemo(() => expanded ? originalView : foldExternals(originalView), [originalView, expanded]);
+  // On the whole map only: explore and API views show what they are about.
+  const foldLonely = !explore && !apiMode && !params.isolatedExpanded;
+  const view = useMemo(() => {
+    const folded = expanded ? originalView : foldExternals(originalView);
+    return foldLonely ? foldIsolated(folded) : folded;
+  }, [originalView, expanded, foldLonely]);
+  const lonelyCount = useMemo(() => !explore && !apiMode ? isolatedServices(originalView).length : 0, [originalView, explore, apiMode]);
   const lines = useMemo(() => drawnLines(view), [view]);
   const originalLines = useMemo(() => drawnLines(originalView), [originalView]);
   const nodeById = useMemo(() => new Map([...(names ?? []), ...graph.nodes].map(n => [n.id, n])), [graph, names]);
@@ -279,7 +290,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
         : apiMode ? { nodes: new Set(originalView.nodes.map(n => n.id)), edges: new Set(originalView.edges.map(e => e.id)), missing: [] } : null,
     [trace, dataPaths, picked, originalView, apiMode],
   );
-  const highlight = useMemo(() => externalHighlight(originalHighlight, view), [originalHighlight, view]);
+  const highlight = useMemo(() => isolatedHighlight(externalHighlight(originalHighlight, view), view), [originalHighlight, view]);
   const clear = useCallback(() => {
     setSelection(null);
     setSummaryRow(null);
@@ -349,6 +360,10 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       runId={runId} count={unresolvedDb.count} evidence={unresolvedDb.evidence}
       partial={graph.edges.some(edge => edge.source === unresolvedDb.source && edge.kind === 'database' && (edge.code === 'resolved' || edge.observed))}
       onClose={() => setSelection(null)} />;
+  } else if (panelNode?.isolatedGroup) {
+    panel = <IsolatedPanel members={panelNode.isolatedGroup.members} labelOf={labelOf}
+      onExplore={id => { setSelection(null); update({ api: null, focus: id, trace: null }); }}
+      onExpand={() => { setSelection(null); update({ isolated: 'expanded' }); }} onClose={() => setSelection(null)} />;
   } else if (panelNode?.externalGroup) {
     panel = <ExternalPanel members={panelNode.externalGroup.members} nodes={graph.nodes} edges={originalParts}
       truncated={truncated} focused={!!explore} labelOf={labelOf} onPick={pick} onClose={() => setSelection(null)} />;
@@ -481,6 +496,9 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
         setSelection(null);
         update({ externals: expanded ? null : 'expanded' });
+      } } : undefined} isolated={lonelyCount >= 2 ? { expanded: params.isolatedExpanded, toggle: () => {
+        setSelection(null);
+        update({ isolated: params.isolatedExpanded ? null : 'expanded' });
       } } : undefined} />}
       {summary && <SummaryBar items={summary} picked={picked?.row ?? null} onPick={pickSummary} />}
       {lazyRow && filtered.isError && <ErrorState error={filtered.error} what="matching API services" onRetry={() => void filtered.refetch()} />}

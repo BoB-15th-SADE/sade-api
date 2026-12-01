@@ -17,7 +17,9 @@ from sade_code_worker.scan.spring_boot.application_context import (
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.ci_inputs import CompilerInput
-from sade_code_worker.scan.service_names import NameCandidate, aliases as name_aliases, choose, deployment_candidates
+from sade_code_worker.scan.service_names import aliases as name_aliases, choose
+from sade_common.spring_project import _service_candidates, _service_name
+from sade_common.spring_profiles import expand_groups
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
@@ -48,6 +50,7 @@ from sade_code_worker.scan.spring_boot.functional_routes import functional_route
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
+from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
@@ -123,8 +126,8 @@ def resolve_active_profiles(module: str, config: ConfigIndex, compose: ComposeIn
     sources: list[dict] = []
 
     if requested is not None:
-        order = tuple(dict.fromkeys(requested))
-        return ProfileContext(profiles=set(order), unknown=False, sources=[], explicit=True, order=order)
+        order, sources, unknown = expand_groups(module, requested, config, env)
+        return ProfileContext(set(order), unknown, sources, explicit=True, order=order)
 
     active: str | None = None
     unknown = False
@@ -166,13 +169,8 @@ def resolve_active_profiles(module: str, config: ConfigIndex, compose: ComposeIn
     # expand profile groups: spring.profiles.group.<name>=a,b
     order = list(dict.fromkeys(v.strip() for v in active.split(",") if v.strip())) if active and active != "none" else []
     if not unknown:
-        for group_name in list(order):
-            group_facts = config.values(module, f"spring.profiles.group.{group_name}")
-            for fact in group_facts:
-                if fact.profile is None and fact.value:
-                    members = [v.strip() for v in str(fact.value).split(",") if v.strip()]
-                    at = order.index(group_name) + 1
-                    order[at:at] = [m for m in members if m not in order]
+        order, group_sources, unknown = expand_groups(module, order, config, env)
+        sources.extend(group_sources)
 
     return ProfileContext(profiles=set(order), unknown=unknown, sources=sources, explicit=explicit, order=tuple(order))
 
@@ -326,30 +324,6 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
                 return [{"status_code": status, "headers": [], "body": {"state": "absent"}}], None
             return [], f"Exception response status unresolved for {thrown}"
     return [], f"No declared response mapping for {thrown}"
-
-
-def _service_candidates(module: str, config: ConfigIndex, compose: ComposeIndex) -> list[NameCandidate]:
-    """Declared names of the module's service (service_names.ORDER decides which one shows)."""
-    facts = [f for f in config.values(module, "spring.application.name") if f.profile is None and f.value]
-    names = {str(f.value) for f in facts}
-    sources = {str(f.value): {"file": f.file, "line": f.line} for f in facts}
-    for service in compose.services.values():
-        if service.build_context == module and not service.profiles and service.environment.get("SPRING_APPLICATION_NAME"):
-            value = str(service.environment["SPRING_APPLICATION_NAME"])
-            names.add(value)
-            origin = service.env_sources.get("SPRING_APPLICATION_NAME", (service.file, service.line))
-            sources.setdefault(value, {"file": origin[0], "line": origin[1]})
-    conditional = {str(f.value) for f in config.values(module, "spring.application.name") if f.profile and f.value}
-    candidates = deployment_candidates(_compose_for_module(module, compose))
-    if len(names) == 1 and not (conditional and conditional != names):
-        name = next(iter(names))
-        candidates.append(NameCandidate(name, "app_name", sources.get(name)))
-    candidates.append(NameCandidate(PurePosixPath(module).name if module != "." else "service", "folder"))
-    return candidates
-
-
-def _service_name(module: str, config: ConfigIndex, compose: ComposeIndex) -> str:
-    return choose(_service_candidates(module, config, compose)).name
 
 
 def _server_for_module(module: str, service_name: str, config: ConfigIndex,
@@ -1638,6 +1612,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
+    security_rules = SecurityRules(classes, constants)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
     composed = _composed_annotations(
@@ -1845,6 +1820,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
+            if auth_evidence := security_rules.evidence(
+                    application, module, api_path, method_name, access,
+                    servlet_path=bool(config.values(module, "spring.mvc.servlet.path"))):
+                api["code"]["auth_evidence"] = auth_evidence
             if method_owner.language == "kotlin":
                 api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
@@ -2372,9 +2351,14 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             definition_sources[definition_name] = candidates[0].source_ref()
     openapi_constraints = _openapi_constraints(classes, definitions)
     project_dto_schemas(apis, definitions, openapi_constraints, definition_sources)
-    profile_summary = {module: {"profiles": sorted(pc.profiles), "unknown": pc.unknown,
-                                "sources": pc.sources}
-                       for module, pc in profile_cache.items()}
+    profile_summary = {}
+    for module, pc in profile_cache.items():
+        service = _service_name(module, config, compose)
+        row = {"service": service, "framework": "spring", "profiles": list(pc.order), "unknown": pc.unknown,
+               "sources": pc.sources, "explicit": pc.explicit}
+        if service in (requested_profiles or {}):
+            row["requested_profiles"] = list(requested_profiles[service])
+        profile_summary[module] = row
     return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
                     server_urls, server_issues, openapi_meta,
                     openapi_constraints, definition_sources,

@@ -25,6 +25,7 @@
   "repo": {                                 // 필수 object
     "name": "<string>",                     // 필수: 저장소 이름
     "commit": "<string|null>",              // 필수: 분석 버전, 미확인 시 null
+                                            // 올린 코드(zip, 폴더)는 커밋 기록이 없어 null, issue COMMIT_UNKNOWN(at /repo/commit)
     "url": "<string>",                      // 선택: 저장소 URI
     "scan_root": "<string>",                // 선택: 저장소 내 분석 경로
     "config_source": {                      // 선택 (11-30): 함께 읽은 외부 설정 저장소(Spring Cloud Config git)

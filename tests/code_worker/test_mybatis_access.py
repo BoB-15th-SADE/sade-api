@@ -403,3 +403,40 @@ def test_sql_session_conflicting_xml_and_annotation_leave_table_unknown():
     assert detail["operation"] == "read"
     assert detail["tables"] is None
     assert "query" not in detail
+
+
+def test_generator_style_xml_keeps_static_table_around_dynamic_tags():
+    # MyBatis Generator mappers wrap fixed SQL in <include>, <if>, <trim> and add <selectKey> to inserts.
+    flow = _flow({
+        "app/src/main/java/x/MemberMapper.java": '''package x;
+            import org.apache.ibatis.annotations.Mapper;
+            @Mapper interface MemberMapper { int insert(Object row); Object selectByExample(Object example);
+              int updateByPrimaryKeySelective(Object row); }''',
+        "app/src/main/java/x/Members.java": '''package x;
+            @RestController class Members {
+              private MemberMapper mapper;
+              @PostMapping("/members") int add() { return mapper.insert(null); }
+              @GetMapping("/members") Object list() { return mapper.selectByExample(null); }
+              @PutMapping("/members") int edit() { return mapper.updateByPrimaryKeySelective(null); }
+            }''',
+        "app/src/main/resources/mapper/MemberMapper.xml": '''<mapper namespace="x.MemberMapper">
+              <sql id="Base_Column_List">id, username, phone</sql>
+              <select id="selectByExample">
+                select <if test="distinct">distinct</if> <include refid="Base_Column_List" /> from ums_member
+                <if test="_parameter != null"><where>username = #{username}</where></if>
+              </select>
+              <insert id="insert">
+                <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Long">SELECT LAST_INSERT_ID()</selectKey>
+                insert into ums_member (username, phone) values (#{username}, #{phone})
+              </insert>
+              <update id="updateByPrimaryKeySelective">
+                update ums_member <set><if test="phone != null">phone = #{phone},</if></set> where id = #{id}
+              </update>
+            </mapper>''',
+    })
+    by_entry = {edge["via"][0]["handler"]: edge["database"] for edge in _edges(flow)}
+    assert by_entry["add"]["operation"] == "write" and by_entry["add"]["tables"] == [{"name": "ums_member"}]
+    assert by_entry["list"]["operation"] == "read" and by_entry["list"]["tables"] == [{"name": "ums_member"}]
+    assert by_entry["edit"]["operation"] == "write" and by_entry["edit"]["tables"] == [{"name": "ums_member"}]
+    # the text around dynamic tags is not the statement that runs, so no exact query is claimed
+    assert all("query" not in detail for detail in by_entry.values())

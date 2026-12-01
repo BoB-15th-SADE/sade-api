@@ -1,8 +1,10 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { UploadZone, uploadSize } from '../../components/upload-zone';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useJob } from '../../api/hooks';
+import { useRun } from '../../api/run';
 import { apiGet, ApiError, request } from '../../api/client';
 import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow, type CodeScanAuth } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
@@ -17,8 +19,11 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { Building2Icon, CheckIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
+import { FileArchive, FolderClosed, Pencil, Building2Icon, CheckIcon, ChevronRightIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
 import { Editor, Field, Note, Download } from './shared';
+import { ScanOptionsEditor } from './ScanOptionsEditor';
+import { AppliedScanOptions } from './AppliedScanOptions';
+import { scanBody, type ScanOptions } from './scan-options';
 import { RouteMaps } from './RouteMapView';
 import { ColumnFilter, DateRangeFilter, inRange, type ColumnOption, type DateRange } from './column-filter';
 
@@ -117,7 +122,8 @@ const nameFrom = (text: string) => text.replace(/\.zip$/i, '').replace(/[^A-Za-z
 // repository with no commit history, so owners and change times stay unknown.
 function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan: Scan) => void }) {
   const t = useT(), upload = useManagementWrite<{ job_id: string; scan_id: string }>('POST', '/sources/code/uploads');
-  const zip = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
+  const [editingName, setEditingName] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(''), [files, setFiles] = useState<File[]>([]), [kind, setKind] = useState<'zip' | 'folder' | null>(null);
   const size = files.reduce((sum, file) => sum + file.size, 0);
   // Newest first, as the scan list comes: the first scan under a name is its latest.
@@ -126,8 +132,10 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
     const label = (scan.repo ?? '').replace(/^upload\//, '');
     byName.set(label, [...(byName.get(label) ?? []), scan]);
   }
-  const pick = (list: FileList | null, as: 'zip' | 'folder') => {
+  const pick = (list: FileList | null) => {
+    const as = list?.[0]?.webkitRelativePath ? 'folder' : 'zip';
     const all = [...(list ?? [])].filter(file => as === 'zip' || !NOT_SENT.test(file.webkitRelativePath));
+    setEditingName(false);
     setFiles(all); setKind(all.length ? as : null); upload.reset();
     if (all[0]) setName(nameFrom(as === 'zip' ? all[0].name : all[0].webkitRelativePath.split('/')[0] ?? ''));
   };
@@ -139,25 +147,28 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
     for (const file of files) form.append('files', file, kind === 'folder' ? file.webkitRelativePath : file.name);
     await upload.mutateAsync(form);
     setFiles([]); setKind(null); setName('');
-    if (zip.current) zip.current.value = '';
-    if (folder.current) folder.current.value = '';
+    if (picker.current) picker.current.value = '';
   };
-  return <section className="grid gap-3 border-t border-line px-5 py-4" aria-label={t('Upload code')}>
+  return <section className="grid min-w-0 grid-cols-1 gap-3 border-t border-line px-5 py-4" aria-label={t('Upload code')}>
     <div><h3 className="m-0 text-sm font-medium">{t('Upload code')}</h3>
       <p className="m-0 mt-1 text-xs text-muted-foreground">{t('Scan code that is not on GitHub: one zip file or a folder. With no commit history, owners and change times are unknown.')}</p></div>
-    <form className="grid gap-3" onSubmit={e => void submit(e)}>
-      <div className="flex flex-wrap items-center gap-2">
-        <input ref={zip} type="file" accept=".zip,application/zip" className="hidden" aria-label={t('Choose a zip file')} onChange={e => pick(e.target.files, 'zip')} />
-        <input ref={folder} type="file" className="hidden" aria-label={t('Choose a folder')} onChange={e => pick(e.target.files, 'folder')}
-          {...{ webkitdirectory: '', directory: '' }} />
-        <Button type="button" variant="outline" size="sm" onClick={() => zip.current?.click()}>{t('Choose a zip file')}</Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => folder.current?.click()}>{t('Choose a folder')}</Button>
-        {kind && <span className="text-xs tabular-nums text-muted-foreground">{t('{n} files, {mb} MB', { n: files.length, mb: (size / 1_000_000).toFixed(1) })}</span>}
+    <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={e => void submit(e)}>
+      <div className="@container">
+        <div className={cn('grid min-w-0 items-center gap-2', kind && '@min-[32rem]:grid-cols-[minmax(0,1fr)_auto]')}>
+          <UploadZone inputRef={picker} label={t('Drop a ZIP file or folder here')} accept=".zip"
+            icon={kind === 'zip' ? FileArchive : FolderClosed} selectedName={kind ? name || files[0]?.name : undefined}
+            detail={kind ? [kind === 'zip' ? 'ZIP' : t('{n} files', { n: files.length }), uploadSize(size)].join(', ') : undefined}
+            onChange={e => pick(e.target.files)} folderPicker={{ skipDirectory: dir => NOT_SENT.test(dir) }} />
+          {kind && <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {editingName || !UPLOAD_NAME.test(name)
+              ? <Input aria-label={t('Name')} autoFocus value={name} onChange={e => setName(e.target.value)}
+                  className="w-40 max-w-full" aria-invalid={!UPLOAD_NAME.test(name)} />
+              : <Button type="button" size="icon-sm" variant="ghost" aria-label={t('Edit project name')} title={t('Edit project name')}
+                  onClick={() => setEditingName(true)}><Pencil /></Button>}
+            <Button type="submit" size="sm" className="flex-1" disabled={upload.isPending || !UPLOAD_NAME.test(name)}>{t(upload.isPending ? 'Uploading…' : 'Upload and scan')}</Button>
+          </div>}
+        </div>
       </div>
-      {kind && <div className="flex flex-wrap items-end gap-2">
-        <Field label="Name"><Input value={name} onChange={e => setName(e.target.value)} className="w-72" aria-invalid={!UPLOAD_NAME.test(name)} /></Field>
-        <Button type="submit" size="sm" disabled={upload.isPending || !UPLOAD_NAME.test(name)}>{t(upload.isPending ? 'Uploading…' : 'Upload and scan')}</Button>
-      </div>}
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
       {upload.error && <ErrorState error={upload.error} what="upload" flush />}
     </form>
@@ -167,23 +178,30 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
   </section>;
 }
 
+// Removing code maps again without it: show the new results once they are ready, like a log deletion does.
+// Called on the click, not on success: the removed row unmounts before a per-call callback would run.
+function useFollowNextRun() {
+  const { latest, watchNextRun } = useRun();
+  return () => { const before = latest?.run?.run_id; if (before) watchNextRun(before); };
+}
+
 // One uploaded name: its latest scan, and Disconnect, which removes every upload under the name and its results.
 function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; onDetails: (scan: Scan) => void }) {
-  const t = useT(), [confirm, setConfirm] = useState(false);
+  const t = useT(), [confirm, setConfirm] = useState(false), followNextRun = useFollowNextRun();
   const remove = useManagementWrite<{ removed_scans: number; removed_inventories: number }>('DELETE', `/sources/code/uploads/${encodeURIComponent(label)}`);
   const latest = scans[0], scanning = scans.some(scan => ACTIVE.includes(scan.status));
   return <li className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
     <span className="grid gap-0.5"><span className="font-medium">{label}
       {scans.length > 1 && <span className="ml-2 text-xs font-normal text-muted-foreground">{t('{n} uploads', { n: scans.length })}</span>}</span>
       <ScanCounts scan={latest} /></span>
-    <span className="flex items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
+    <span className="flex flex-wrap items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
       <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
       <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
     {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
       <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
       {remove.error && <ErrorState error={remove.error} what="upload" flush />}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
-        <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined, { onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div>
+        <Button variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
     </div></Editor>}
   </li>;
 }
@@ -229,6 +247,13 @@ function ScanCell({ scan, onDetails }: { scan: Scan; onDetails: (scan: Scan) => 
 function GitHub({ source, scans, history, onDetails }: { source: Source; scans: Scan[]; history: Scan[]; onDetails: (scan: Scan) => void }) {
   const t = useT(), [cursor,setCursor] = useState<string | null>(null), [selected,setSelected] = useState<Record<string,string>>({}), [confirm,setConfirm] = useState(false);
   const [publicInput,setPublicInput] = useState(''), [publicRepo,setPublicRepo] = useState(''), [inputError,setInputError] = useState(''), [repoSearch,setRepoSearch] = useState('');
+  const [optionRepo, setOptionRepo] = useState<string | null>(null);
+  const [optionsByRepo, setOptionsByRepo] = useState<Record<string, ScanOptions>>({});
+  function changeSelection(next: Record<string, string>) {
+    setSelected(next);
+    setOptionsByRepo(options => Object.fromEntries(Object.entries(options).filter(([name, saved]) =>
+      saved.branch === (next[name] ?? seen.current.get(name)?.default_branch))));
+  }
   const ownerUrl = /^https:\/\/github\.com\/[^/]+\/?$/i.test(source.base_url);
   const repos = useManagement<Repositories>(`/sources/code/${source.source_id}/repos`, { cursor, repo: source.authenticated || ownerUrl ? undefined : publicRepo }, source.authenticated || ownerUrl || !!publicRepo);
   const start = useManagementWrite('POST',`/sources/code/${source.source_id}/scans`), remove = useManagementWrite('DELETE',`/sources/code/${source.source_id}`);
@@ -238,10 +263,19 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       (await request<CiWorkflow>('POST', `/sources/code/${source.source_id}/ci-workflow`, { body })).data,
   });
   const [submitting,setSubmitting] = useState(false), [queued,setQueued] = useState(0), [batchError,setBatchError] = useState('');
+  // An optional external configuration repository (Spring Cloud Config git backend), read with every selected repository.
+  // Picked from the connected repositories that are not selected for scanning; at most one, since a scan takes one.
+  // Opening or closing the section starts it empty, so a closed section never sends a configuration repository.
+  const [configOpen,setConfigOpen] = useState(false), [configRepo,setConfigRepo] = useState(''), [configRef,setConfigRef] = useState('');
+  const configId = useId();
+  const toggleConfig = () => { setConfigOpen(open => !open); setConfigRepo(''); setConfigRef(''); };
   const [visibility,setVisibility] = useState<string[]>([]), [branches,setBranches] = useState<string[]>([]), [progress,setProgress] = useState<string[]>([]), [scanRange,setScanRange] = useState<DateRange>({ from: '', to: '' });
   // Repositories seen on any page, so the selected view can list picks from other pages too.
   const seen = useRef(new Map<string, Repository>()), [onlySelected,setOnlySelected] = useState(false);
   for (const r of repos.data?.items ?? []) seen.current.set(r.name, r);
+  if (configRepo in selected) { setConfigRepo(''); setConfigRef(''); }
+  const configChoices = [...seen.current.values()].filter(r => !(r.name in selected));
+  const pickConfig = (r: Repository, on: boolean) => { setConfigRepo(on ? r.name : ''); setConfigRef(on ? r.default_branch ?? '' : ''); };
   const selectedCount = Object.keys(selected).length, showSelected = onlySelected && selectedCount > 0;
   const [workflowRepo, workflowBranch] = Object.entries(selected)[0] ?? [];
   const rows = showSelected ? Object.keys(selected).flatMap(name => seen.current.get(name) ?? []) : repos.data?.items ?? [];
@@ -255,11 +289,13 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const clearFilters = () => { setVisibility([]); setBranches([]); setProgress([]); setScanRange({ from: '', to: '' }); setRepoSearch(''); };
   const active = scans.filter(s => ACTIVE.includes(s.status)), busy = submitting || active.length > 0;
   async function scanSelected() {
+    const config = configOpen && configRepo ? { repo: configRepo, ref: configRef.trim() || 'main' } : null;
     setSubmitting(true); setQueued(0); setBatchError('');
     try {
       for (const [repo,branch] of Object.entries(selected)) {
-        await start.mutateAsync({ repo,branch }); setQueued(n => n + 1);
+        await start.mutateAsync({ ...scanBody(repo, branch, optionsByRepo[repo]), ...(config && { config }) }); setQueued(n => n + 1);
         setSelected(current => Object.fromEntries(Object.entries(current).filter(([name]) => name !== repo)));
+        setOptionsByRepo(current => Object.fromEntries(Object.entries(current).filter(([name]) => name !== repo)));
       }
     } catch (e) { setBatchError(e instanceof Error ? e.message : String(e)); } finally { setSubmitting(false); }
   }
@@ -267,7 +303,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     e.preventDefault();
     const value = publicInput.trim().replace(/^https:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/, '');
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)) { setInputError(t('Enter a GitHub.com repository URL or OWNER/REPO.')); return; }
-    setInputError(''); setPublicRepo(value); setSelected({});
+    setInputError(''); setPublicRepo(value); setSelected({}); setOptionsByRepo({}); setOptionRepo(null);
   }
   return <Section className="rounded-none border-x-0 border-b-0 border-t border-line shadow-none" title={t('Connected GitHub')}>
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-sunk/40 px-5 py-3">
@@ -280,7 +316,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     </motion.section>}</AnimatePresence>
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
-      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{selectedCount} {t('selected')}</Button>
+      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button>
         {!source.authenticated || ownerUrl ? <Button variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
           const target = { repo: workflowRepo, branch: workflowBranch };
           setWorkflowTarget(target);
@@ -290,18 +326,47 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :
-      <Table className="min-w-[800px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown')} disabled={busy} checked={shownRows.length > 0 && shownRows.every(r => r.name in selected)} onChange={e => { const next = { ...selected }; for (const r of shownRows) { if (e.target.checked) next[r.name] = r.default_branch ?? ''; else delete next[r.name]; } setSelected(next); }} /></TableHead><TableHead>{t('Repository')}</TableHead>
+      <Table className="min-w-[960px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown')} disabled={busy} checked={shownRows.length > 0 && shownRows.every(r => r.name in selected)} onChange={e => { const next = { ...selected }; for (const r of shownRows) { if (e.target.checked) next[r.name] ??= r.default_branch ?? ''; else delete next[r.name]; } changeSelection(next); }} /></TableHead><TableHead>{t('Repository')}</TableHead>
         <TableHead className="w-28 text-center"><ColumnFilter label={t('Visibility')} selected={visibility} onChange={setVisibility} options={options('visibility', v => t(v === 'private' ? 'Private repository' : 'Public repository'))} /></TableHead>
         <TableHead className="w-52 text-center"><ColumnFilter label={t('Branch')} selected={branches} onChange={setBranches} options={options('branch', v => v, true)} /></TableHead>
+        <TableHead className="w-36 text-center">{t('Scan options')}</TableHead>
         <TableHead className="w-44 text-center"><DateRangeFilter label={t('Last scan')} range={scanRange} onChange={setScanRange} /></TableHead>
-        <TableHead className="w-40 text-center"><ColumnFilter label={t('Progress')} selected={progress} onChange={setProgress} options={options('progress', v => t(v === 'none' ? 'Not scanned' : v))} /></TableHead></TableRow></TableHeader><TableBody key={`${cursor ?? ''}:${publicRepo}`}>{!shown.length && <TableRow><TableCell colSpan={6} className="py-10 text-center text-sm text-muted-foreground">{t('No matching repositories')}{filtersOn && <Button variant="link" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}</TableCell></TableRow>}{shown.map(({ r, scan: visibleScan },index) => {
+        <TableHead className="w-40 text-center"><ColumnFilter label={t('Progress')} selected={progress} onChange={setProgress} options={options('progress', v => t(v === 'none' ? 'Not scanned' : v))} /></TableHead></TableRow></TableHeader><TableBody key={`${cursor ?? ''}:${publicRepo}`}>{!shown.length && <TableRow><TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">{t('No matching repositories')}{filtersOn && <Button variant="link" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}</TableCell></TableRow>}{shown.map(({ r, scan: visibleScan },index) => {
         const isSelected = r.name in selected;
-        return <motion.tr key={r.name} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Select') + ' ' + r.name} disabled={busy} checked={isSelected} onChange={e => { const next = { ...selected }; if (e.target.checked) next[r.name] = r.default_branch ?? ''; else delete next[r.name]; setSelected(next); }} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
-          <TableCell className="text-center">{isSelected ? <BranchSelect repo={r} value={selected[r.name]} disabled={busy} onChange={branch => setSelected(current => ({ ...current, [r.name]: branch }))} /> : <span className="inline-flex h-8 max-w-full items-center px-3 font-mono text-xs"><span className="truncate" title={r.default_branch ?? undefined}>{r.default_branch ?? '—'}</span></span>}</TableCell>
+        return <motion.tr key={r.name} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Select') + ' ' + r.name} disabled={busy} checked={isSelected} onChange={e => { const next = { ...selected }; if (e.target.checked) next[r.name] = r.default_branch ?? ''; else delete next[r.name]; changeSelection(next); }} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
+          <TableCell className="text-center">{isSelected ? <BranchSelect repo={r} value={selected[r.name]} disabled={busy} onChange={branch => changeSelection({ ...selected, [r.name]: branch })} /> : <span className="inline-flex h-8 max-w-full items-center px-3 font-mono text-xs"><span className="truncate" title={r.default_branch ?? undefined}>{r.default_branch ?? '—'}</span></span>}</TableCell>
+          <TableCell className="text-center"><Button size="sm" variant="outline" disabled={busy || !(selected[r.name] ?? r.default_branch)}
+            onClick={() => setOptionRepo(r.name)}>{t(optionsByRepo[r.name]?.branch === (selected[r.name] ?? r.default_branch) ? 'Edit scan options' : 'Scan options')}</Button></TableCell>
           <TableCell className="text-center">{visibleScan ? <Time value={visibleScan.created_at} why="Not available" /> : '—'}</TableCell>
           <TableCell className="text-center">{visibleScan ? <ScanCell scan={visibleScan} onDetails={onDetails} /> : '—'}</TableCell></motion.tr>;
       })}</TableBody></Table>}
-    {(source.authenticated || ownerUrl) && !showSelected && <div className="flex justify-between border-t p-3"><Button variant="ghost" disabled={!cursor} onClick={() => setCursor(null)}>{t('First page')}</Button><Button variant="ghost" disabled={!repos.data?.next_cursor} onClick={() => setCursor(repos.data!.next_cursor)}>{t('Next page')}</Button></div>}
+    {/* The pager shows only when it can move: past the first page, or with a next page to load. */}
+    {(source.authenticated || ownerUrl) && !showSelected && !!(cursor || repos.data?.next_cursor) && <div className="flex justify-between border-t p-3"><Button variant="ghost" disabled={!cursor} onClick={() => setCursor(null)}>{t('First page')}</Button><Button variant="ghost" disabled={!repos.data?.next_cursor} onClick={() => setCursor(repos.data!.next_cursor)}>{t('Next page')}</Button></div>}
+    {/* Toggle and table follow the tab's own patterns: the outline sm button that swaps its label (Connect), the route maps'
+        rotating chevron, and the repository table above. pb-16 keeps the last row clear of the
+        floating chat button at the page's bottom right. */}
+    {seen.current.size > 0 && <div className="border-t border-line">
+      <div className="px-5 py-3"><Button variant="outline" size="sm" aria-expanded={configOpen} aria-controls={configId} onClick={toggleConfig}><ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform', configOpen && 'rotate-90')} />{t(configOpen ? 'Close configuration repository' : 'Add configuration repository')}</Button></div>
+      <AnimatePresence initial={false}>{configOpen && <motion.section key="config" id={configId} aria-label={t('Configuration repository (optional)')} aria-describedby={`${configId}-help`} className="overflow-hidden pb-16" {...reveal}>
+        <p id={`${configId}-help`} className="px-5 pb-3 text-sm text-muted-foreground">{t("Pick the repository that holds the app's configuration files (application.yml and so on). It is read together with the checked repositories. Leave it empty to use only each app's own settings.")}</p>
+        <div className="max-h-72 overflow-y-auto border-y border-line"><Table className="min-w-[800px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><span className="sr-only">{t('Select')}</span></TableHead><TableHead>{t('Repository')}</TableHead><TableHead className="w-28 text-center">{t('Visibility')}</TableHead><TableHead className="w-52 text-center">{t('Branch')}</TableHead></TableRow></TableHeader>
+          <TableBody>{!configChoices.length && <TableRow><TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">{t('No repositories')}</TableCell></TableRow>}{configChoices.map((r,index) => {
+            const isConfig = configRepo === r.name;
+            return <motion.tr key={r.name} className={rowClass} data-state={isConfig ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Configuration repository') + ' ' + r.name} disabled={busy} checked={isConfig} onChange={e => pickConfig(r, e.target.checked)} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
+              <TableCell className="text-center">{isConfig ? <BranchSelect repo={r} value={configRef} disabled={busy} onChange={setConfigRef} /> : <span className="inline-flex h-8 max-w-full items-center px-3 font-mono text-xs"><span className="truncate" title={r.default_branch ?? undefined}>{r.default_branch ?? '—'}</span></span>}</TableCell></motion.tr>;
+          })}</TableBody></Table></div>
+      </motion.section>}</AnimatePresence>
+    </div>}
+    {optionRepo && <ScanOptionsEditor key={source.source_id + ':' + optionRepo + ':' + (selected[optionRepo] ?? seen.current.get(optionRepo)?.default_branch)}
+      sourceId={source.source_id} repo={optionRepo} branch={selected[optionRepo] ?? seen.current.get(optionRepo)?.default_branch ?? ''}
+      saved={optionsByRepo[optionRepo]?.branch === (selected[optionRepo] ?? seen.current.get(optionRepo)?.default_branch) ? optionsByRepo[optionRepo] : undefined} onClose={() => setOptionRepo(null)}
+      onApply={options => {
+        const next = { ...optionsByRepo };
+        if (options.gateways.length || Object.keys(options.profiles).length) next[optionRepo] = options;
+        else delete next[optionRepo];
+        setOptionsByRepo(next);
+        setOptionRepo(null);
+      }} />}
     {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
       <div className="grid gap-4">
         <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
@@ -310,6 +375,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
         {workflow.data && <CiWorkflowPreview workflow={workflow.data} />}
       </div>
     </Editor>}
+
     {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
 }
@@ -336,7 +402,15 @@ function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
 }
 
 type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };
-function ScanResults({ scan, info, onClose }: { scan: ScanRef; info?: Scan; onClose: () => void }) {
+// repo.config_source of a scan read with a configuration repository (code_inventory repo, passed through as is).
+type ConfigSource = { repo: string; ref: string; commit: string | null; readable: boolean; profiles?: Record<string, string[]> };
+
+function ConfigLine({ config }: { config: ConfigSource }) {
+  const t = useT(), profiles = [...new Set(Object.values(config.profiles ?? {}).flat())];
+  const source = `${config.repo} @${config.commit ? config.commit.slice(0, 7) : config.ref}`;
+  return <>{profiles.length ? t('{source}, profile {profiles}', { source, profiles: profiles.join(', ') }) : source}</>;
+}
+function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?: Scan; hasRoutes: boolean; onClose: () => void }) {
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
   const artifactWarnings = new Map<string, ScanDetail['issues'][number]>();
@@ -348,17 +422,22 @@ function ScanResults({ scan, info, onClose }: { scan: ScanRef; info?: Scan; onCl
       otherIssues.push(issue);
     }
   }
+  const config = detail.data?.repo.config_source as ConfigSource | undefined;
+
   return <Editor title="Scan details" onClose={onClose}>{detail.isLoading && <Loading />}{detail.error && <ErrorState error={detail.error} what="scan details" flush />}
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
     {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd><dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
         <span>{issue.detail}</span>
       </Note>)}
+      {config && !config.readable && <Note>{t('The configuration repository could not be read, so only the app settings were analyzed.')}</Note>}
+      <AppliedScanOptions detail={detail.data} hasRoutes={hasRoutes} onClose={onClose} />
+
       {detail.data.artifacts.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Artifacts')}</p><div className="flex flex-wrap gap-x-4 gap-y-2">{detail.data.artifacts.map(a => <Download key={a.name} name={a.name} href={`/api/v1/sources/code/scans/${encodeURIComponent(scan.scan_id)}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}`} />)}</div></div>}
       {!!detail.data.build_evidence?.length && <section className="grid gap-2" aria-label={t('Build evidence')}>
         <h3 className="text-sm font-medium">{t('Build evidence')}</h3>
@@ -440,6 +519,7 @@ export function SourceCodePage() {
 function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; sessionError: unknown }) {
   const t = useT(), sources = useManagement<Connections>('/sources/code'), scans = useManagement<Scans>('/sources/code/scans',undefined,true,true);
   const inputs = useManagement<Inventories>('/sources/code/inventories',undefined,true,true), [scan,setScan] = useState<ScanRef | null>(null);
+  const followNextRun = useFollowNextRun();
   const removeInventories = useManagementWrite<{ deleted: number }>('DELETE', '/sources/code/inventories/batch');
   const [selectedInventoryIds,setSelectedInventoryIds] = useState<string[]>([]), [confirmInventoryDelete,setConfirmInventoryDelete] = useState(false);
   const items = inputs.data?.items ?? [], routes = inputs.data?.routes ?? [];
@@ -457,6 +537,7 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
   for (const i of items) repoOfScan.set(i.scan_id, i.repo.name);
   const [params, setParams] = useSearchParams();
   const view = ['inventories', 'routes'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'repositories';
+  const routeScan = view === 'routes' ? params.get('scan_id') : null;
   const setView = (value: string) => setParams(value === 'repositories' ? {} : { tab: value }, { replace: true });
   return <MotionConfig reducedMotion="user"><PageHead title={t('Source Code')} actions={actions} />
     {sessionError != null && <ErrorState error={sessionError} what="CodeScan authentication" />}
@@ -472,7 +553,7 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
       onDetails={item => item.scan_id && setScan({ job_id: item.job_id, repo: item.repo, scan_id: item.scan_id })} />}
     {scans.error && <ErrorState error={scans.error} what="scans" flush />}
     </TabsContent><TabsContent value="inventories" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : !items.length ? <Empty title="No code inventory yet" text="Connect GitHub in the Repositories tab and scan repositories." /> : <>
-      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{selectedInventories.length} {t('selected')}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
+      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{t('{n} selected', { n: selectedInventories.length })}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
       <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Changed APIs','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
         const { owner, repo } = splitRepo(i.repo.name), isSelected = selectedInventoryIds.includes(i.id);
         const addedHref = i.added_apis && i.mapped_run_id && i.previous_scan_id && i.previous_mapped_run_id
@@ -498,9 +579,11 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
           <TableCell className="text-center">{i.mapped_run_id ? <Button variant="ghost" size="sm" asChild><Link to={`/inventory?run_id=${encodeURIComponent(i.mapped_run_id)}&scan_id=${encodeURIComponent(i.scan_id)}`}>{t('View details')}</Link></Button> : <span className="text-xs text-muted-foreground">{t('No mapped result')}</span>}</TableCell>
         </motion.tr>;
       })}</TableBody></Table></>}
-    </TabsContent><TabsContent value="routes" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : <RouteMaps routes={routes} repoOfScan={repoOfScan} />}</TabsContent>
+    </TabsContent><TabsContent value="routes" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : <>
+      {routeScan && <div className="border-b px-5 py-2 text-sm"><Link className="text-primary-text underline" to="/code?tab=routes">{t('Show all route maps')}</Link></div>}
+      <RouteMaps routes={routeScan ? routes.filter(route => route.scan_id === routeScan) : routes} repoOfScan={repoOfScan} /></>}</TabsContent>
     </Tabs></Section>
-    {scan && <ScanResults scan={scan} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
-    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } })}>{t('Delete selected')}</Button></div></div></Editor>}
+    {scan && <ScanResults scan={scan} hasRoutes={routes.some(route => route.scan_id === scan.scan_id)} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
+    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => { followNextRun(); removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } }); }}>{t('Delete selected')}</Button></div></div></Editor>}
   </MotionConfig>;
 }

@@ -1,12 +1,14 @@
 """GitHub connections, CodeScan requests, and staging artifact reads."""
 
 import os
+import base64
 import re
 import json
 import hashlib
 from base64 import b64decode
 import zipfile
 from pathlib import Path, PurePosixPath
+from typing import Literal
 from uuid import UUID, uuid4
 from urllib.parse import quote, urlparse
 
@@ -16,13 +18,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 from sade_backend.management_models import (CiWorkflowView, CodeInventoriesView, ConnectionsView, RepositoriesView,
-    RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
+    ProfilePreviewView, RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
 
 from sade_backend import code_scan_auth, problems
 from sade_backend.services import ci_workflow
 from sade_backend.services.spec_fetch import (MAX_SPEC_BYTES, MAX_DIRECTORY_FILES,
     discover_spec_directory, fetch_directory_spec)
-from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, make_path_key
+from sade_common import db, deployment_sources, jobs, mapping_jobs, routing_declaration, spring_profiles, make_path_key
+from sade_common.spring_project import analyze_application_config
 from sade_common.fields import openapi_operations
 from sade_common.secrets import decrypt, encrypt, github_api_url
 
@@ -72,6 +75,7 @@ class ScanInput(BaseModel):
     build: ScanBuildInput | None = None      # pin the scan to one build of one module (code_evidence.json)
     # active Spring profiles per service, in activation order ({"orders": ["prod"]}); omitted: read from the repository
     profiles: dict[str, list[str]] | None = Field(default=None, max_length=200)
+    profiles_framework: Literal["spring"] | None = None  # unset preserves legacy Node NODE_ENV requests
     # sade-routing.yml text for gateway files the search misses; replaces the repository's file for this scan
     routing: str | None = Field(default=None, max_length=routing_declaration.MAX_TEXT_BYTES)
     # the commit a routing preview returned, so the scan reads what was previewed (a build pin sets its own)
@@ -80,9 +84,14 @@ class ScanInput(BaseModel):
     config: ScanConfigInput | None = None
 
 
-class RoutingPreviewInput(BaseModel):
+class ProfilePreviewInput(BaseModel):
     repo: str
     branch: str = Field(min_length=1)
+    commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    scan_root: str | None = None
+
+
+class RoutingPreviewInput(ProfilePreviewInput):
     routing: str = Field(max_length=routing_declaration.MAX_TEXT_BYTES)
 
 
@@ -356,20 +365,88 @@ def _declaration_problems(text: str) -> list[str]:
     return problems if doc is None else routing_declaration.validate(doc)[0]
 
 
-@code_router.post("/{source_id}/routing/preview", response_model=RoutingPreviewView)
-def preview_routing(source_id: UUID, body: RoutingPreviewInput):
-    """Before a scan: the commit the branch points to, and the files the routing YAML matches in it."""
+def _scan_root(value: str | None) -> str | None:
+    if value in {None, "", ".", "./"}:
+        return None
+    if value.startswith("/") or ".." in value.split("/"):
+        raise HTTPException(422, "scan_root must be a repository-relative path")
+    return value
+
+
+def _preview_tree(source_id: UUID, body: ProfilePreviewInput):
     _check_repository(body.repo, body.branch)
+    _scan_root(body.scan_root)
     with db.connect() as conn:
         base_url, token = _repository_access(conn, source_id, body.repo)
     api = github_api_url(base_url)
-    commit = str(_github_get(api, token, f"/repos/{body.repo}/commits/{quote(body.branch, safe='')}").get("sha", ""))
-    if not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
-        raise HTTPException(502, "GitHub returned an invalid commit")
+    commit = body.commit
+    if commit is None:
+        commit = str(_github_get(api, token, f"/repos/{body.repo}/commits/{quote(body.branch, safe='')}").get("sha", ""))
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+            raise HTTPException(502, "GitHub returned an invalid commit")
     tree = _github_get(api, token, f"/repos/{body.repo}/git/trees/{commit}", {"recursive": "1"})
-    paths = [str(entry["path"]) for entry in tree.get("tree", []) if entry.get("type") == "blob"]
-    return {"commit": commit.lower(), "tree_truncated": bool(tree.get("truncated")),
-            **routing_declaration.check(body.routing, paths)}
+    entries = [entry for entry in tree.get("tree", [])
+               if entry.get("type") == "blob" and entry.get("mode") != "120000"]
+    return api, token, commit.lower(), entries, bool(tree.get("truncated"))
+
+
+@code_router.post("/{source_id}/routing/preview", response_model=RoutingPreviewView)
+def preview_routing(source_id: UUID, body: RoutingPreviewInput):
+    """Check the declaration against files from the exact revision used by the scan."""
+    _, _, commit, entries, truncated = _preview_tree(source_id, body)
+    return {"commit": commit, "tree_truncated": truncated,
+            **routing_declaration.check(body.routing, [entry["path"] for entry in entries])}
+
+
+_PROFILE_FILE_LIMIT = 48
+_ANONYMOUS_PROFILE_FILE_LIMIT = 6
+_PROFILE_FILE_BYTES = 128 * 1024
+_PROFILE_TOTAL_BYTES = 2 * 1024 * 1024
+
+
+@code_router.post("/{source_id}/profiles/preview", response_model=ProfilePreviewView)
+def preview_profiles(source_id: UUID, body: ProfilePreviewInput):
+    api, token, commit, entries, truncated = _preview_tree(source_id, body)
+    root = _scan_root(body.scan_root)
+    files = {}
+    partial = truncated
+    size = requests = 0
+    limit = _PROFILE_FILE_LIMIT if token else _ANONYMOUS_PROFILE_FILE_LIMIT
+    candidates = {e["path"]: e for e in entries if spring_profiles.candidate_file(e["path"], root)}
+    pending = sorted((p for p in candidates if spring_profiles.preview_order(p) < 4),
+                     key=lambda p: (spring_profiles.preview_order(p), p))
+    remaining_resources = set(candidates).difference(pending)
+    while pending:
+        for path in pending:
+            entry = candidates[path]
+            length = entry.get("size")
+            if (requests >= limit or not isinstance(length, int) or not 0 <= length <= _PROFILE_FILE_BYTES
+                    or size + length > _PROFILE_TOTAL_BYTES or not re.fullmatch(r"[0-9a-fA-F]{40}", entry.get("sha", ""))):
+                partial = True
+                continue
+            requests += 1
+            blob = _github_get(api, token, f"/repos/{body.repo}/git/blobs/{entry['sha']}", allow_404=True)
+            if blob is None or blob.get("encoding") != "base64" or not isinstance(blob.get("content"), str):
+                partial = True
+                continue
+            try:
+                data = base64.b64decode("".join(blob["content"].split()), validate=True)
+                if len(data) != length:
+                    partial = True
+                    continue
+                files[path] = data.decode("utf-8-sig")
+            except ValueError:
+                partial = True
+                continue
+            size += length
+        if not remaining_resources:
+            break
+        references = analyze_application_config(files).referenced_resources
+        pending = sorted(remaining_resources.intersection(references))
+        remaining_resources.difference_update(pending)
+    services, parse_partial = spring_profiles.discover(
+        [entry["path"] for entry in entries], files, root, tree_truncated=truncated)
+    return {"commit": commit, "tree_truncated": truncated, "partial": partial or parse_partial, "services": services}
 
 
 @code_router.post("/{source_id}/scans", status_code=202)
@@ -379,9 +456,7 @@ def create_scan(source_id: UUID, body: ScanInput):
         raise HTTPException(422, "commit differs from the build's commit")
     if body.routing is not None and (problems := _declaration_problems(body.routing)):
         raise HTTPException(422, "Routing declaration: " + "; ".join(problems[:5]))
-    scan_root = None if body.scan_root in {None, "", ".", "./"} else body.scan_root
-    if scan_root and (scan_root.startswith("/") or ".." in scan_root.split("/")):
-        raise HTTPException(422, "scan_root must be a repository-relative path")
+    scan_root = _scan_root(body.scan_root)
     for service, names in (body.profiles or {}).items():
         if not _PROFILE_NAME.fullmatch(service) or len(names) > 20 or not all(_PROFILE_NAME.fullmatch(n) for n in names):
             raise HTTPException(422, "profiles must map a service name to a list of profile names")
@@ -392,6 +467,8 @@ def create_scan(source_id: UUID, body: ScanInput):
                    "branch": body.branch, "scan_root": scan_root, "scan_id": scan_id}
         if body.profiles:
             payload["profiles"] = body.profiles
+            if body.profiles_framework is not None:
+                payload["profiles_framework"] = body.profiles_framework
         if body.routing is not None:
             payload["routing_declaration"] = body.routing
         if body.commit:
@@ -430,6 +507,24 @@ def _scan_job(conn, scan_id: str):
     return row
 
 
+def _scan_option_results(inventory: dict, flow: dict) -> dict:
+    profiles = [{"module": module, "service": item.get("service"), "profiles": item["profiles"],
+                 "unknown": item["unknown"], "sources": item.get("sources", []),
+                 "requested_profiles": item.get("requested_profiles")}
+                for module, item in sorted(inventory.get("active_profiles", {}).items())
+                if item.get("framework") == "spring"]
+    routing = flow.get("routing") or {}
+    declaration = routing.get("declaration") or {}
+    declaration_file = declaration.get("file")
+    source = routing.get("source")
+    # Older artifacts may still identify a declaration, but silence does not establish automatic routing.
+    if not source and declaration_file:
+        source = "request" if declaration_file == "scan request" else "repository"
+    return {"profile_results": profiles, "unapplied_profile_services": inventory.get("unapplied_profile_services"),
+            "routing_source": source, "routing_file": declaration_file if source == "repository" else None,
+            "routing_gateways": declaration.get("gateways", [])}
+
+
 @code_router.get("/scans/{scan_id}", response_model=ScanDetailView)
 def get_scan(scan_id: str):
     with db.connect() as conn:
@@ -455,7 +550,8 @@ def get_scan(scan_id: str):
         if overall_status is None or ranks.get(status, -1) > ranks.get(overall_status, -1):
             overall_status = status
     inventory = next((document for name, _, document in rows if name == "code_inventory"), {})
-    artifact_repo = rows[0][2].get("repo") if rows else None
+    flow = next((document for name, _, document in rows if name == "code_flow"), {})
+    artifact_repo = inventory.get("repo") or flow.get("repo") or {}
     builds = []
     for evidence in inventory.get("build_evidence", []):
         capture = evidence.get("capture", {})
@@ -477,14 +573,17 @@ def get_scan(scan_id: str):
                        "candidate_count": len(candidates) if "library_candidates" in evidence else None,
                        "candidates": candidates[:12]})
     return {"scan_id": scan_id, "job_id": str(job_id),
-            "repo": {"name": payload["repo"], "commit": payload.get("commit"),
-                     "url": artifact_repo.get("url") if artifact_repo else None,
-                     "scan_root": payload.get("scan_root")},
+            "repo": {"name": payload["repo"], "commit": artifact_repo.get("commit") or payload.get("commit"),
+                     "url": artifact_repo.get("url"),
+                     "scan_root": payload.get("scan_root"),
+                     # the configuration repository read with the app: its commit, profiles, readable
+                     **({"config_source": artifact_repo["config_source"]}
+                        if artifact_repo.get("config_source") else {})},
             "scan_status": overall_status,
             "issues": issues,
             "artifacts": [{"name": name, "scan_status": status} for name, status, _ in rows]
                          + ([{"name": "code_evidence", "scan_status": code_evidence[0]}] if code_evidence else []),
-            "build_evidence": builds}
+            "build_evidence": builds, **_scan_option_results(inventory, flow)}
 
 
 @code_router.get("/scans/{scan_id}/artifacts/{name:path}")
@@ -671,6 +770,8 @@ def upload_spec(body: SpecUpload):
 @router.post("/specs/files", status_code=202)
 async def upload_spec_file(file: UploadFile = File(), service: str = Form(),
                            logical_spec_id: UUID | None = Form(None)):
+    if not (file.filename or "").lower().endswith(".json"):
+        raise HTTPException(422, "Choose an OpenAPI .json file")
     raw = await file.read(MAX_SPEC_BYTES + 1)
     document = _parse_spec_bytes(raw)
     return _stage_spec(raw, document, service, logical_spec_id, filename=file.filename)
@@ -914,12 +1015,16 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
         raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
     if not files:
         raise HTTPException(422, "Upload one zip file or a folder's files")
+    paths = [_upload_path(item.filename or "") for item in files]
+    archive_upload = len(paths) == 1 and "/" not in paths[0] and paths[0].lower().endswith(".zip")
+    if not archive_upload and any("/" not in path for path in paths):
+        raise HTTPException(422, "Choose a .zip file or upload a folder with relative file paths")
     limit, upload_id = _upload_limit(), str(uuid4())
     directory = _upload_dir()
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / f"{upload_id}.zip"
     try:
-        if len(files) == 1 and (files[0].filename or "").lower().endswith(".zip"):
+        if archive_upload:
             with target.open("wb") as out:
                 written = 0
                 while chunk := files[0].file.read(1024 * 1024):
@@ -932,8 +1037,7 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
         else:
             total = 0
             with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
-                for item in files:
-                    path = _upload_path(item.filename or "")
+                for item, path in zip(files, paths):
                     with archive.open(path, "w") as out:
                         while chunk := item.file.read(1024 * 1024):
                             total += len(chunk)

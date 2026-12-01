@@ -1,0 +1,785 @@
+"""Personal request values of PHP handlers followed to a log, the response, a database or an outbound HTTP call.
+
+Same rules (sade_common.sensitive joined with the team's saved Data Types) and the same output shape as Spring and
+Node.js (code.privacy_taint per API, code_flow privacy_flows).
+
+source       Laravel $request->input/get/post/json/string/integer/…('k'), $request->k, query/cookie/header('k'),
+             validated()/validate([...])/all()/only([...]) (rule keys known: the personal ones; else request_map),
+             request('k'); Symfony #[MapRequestPayload] / #[MapQueryString] DTO properties, $request->query /
+             request / headers / cookies ->get('k'), toArray()['k'], json_decode($request->getContent(), true)['k'];
+             PSR-7 getParsedBody()['k'], getQueryParams()['k'], Slim $args['k']; route parameters by name
+propagation  assignment (also .=, array and object properties), string concatenation and interpolation, array
+             literals and keys, ?? and ?:, PHP's own string / array / encoding functions (STRING_KEEP, a part of the
+             value: FRAGMENT), calls into application methods (arguments -> parameters, return values), closures of
+             array_map / array_filter / array_walk
+sinks        Log facade, logger() / info() helpers, PSR-3 / Monolog loggers, error_log / syslog; the handler's return
+             value and response()/view()/JsonResponse/->json()/->render()/->getBody()->write()/echo; the database and
+             HTTP calls of code_flow (same call sites)
+Anything not followed makes the API `partial` with the reason in `unresolved`, never `complete`: a call whose target
+is not known with a personal value in it (call_target_unresolved), a request read whose keys are not known
+(request_map_unresolved), a thrown value (thrown_value_unresolved), middleware / event listeners on the request path
+that are not read (middleware_not_traced), dynamic property access, and the limits. One-way functions (hash, hmac,
+password_hash, crypt, openssl_encrypt, Hash::make, Crypt::encrypt…) end the value; their inverses give it back.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from tree_sitter import Node
+
+from sade_code_worker.scan.php.handlers import FORM_REQUEST, REQUESTS, Calls, rules_schema
+from sade_code_worker.scan.php.source import (CALLS, FUNCTIONS, Index, PhpClass, PhpFile, arguments, chain,
+                                              param_name, param_type, parameters, string_value, walk)
+from sade_code_worker.scan.spring_boot.privacy_flows import person_type
+
+MAX_DEPTH = 6
+MAX_FINDINGS = 32
+MAX_SCAN_FLOWS = 2000
+PASSES = 3
+STRING_KEEP = {"strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "ucfirst", "lcfirst", "ucwords", "trim",
+               "ltrim", "rtrim", "sprintf", "vsprintf", "implode", "join", "json_encode", "json_decode", "serialize",
+               "unserialize", "var_export", "print_r", "htmlspecialchars", "htmlentities", "strip_tags", "addslashes",
+               "stripslashes", "urlencode", "rawurlencode", "urldecode", "rawurldecode", "base64_encode",
+               "base64_decode", "str_replace", "str_ireplace", "preg_replace", "str_pad", "nl2br", "strval", "trim",
+               "array_merge", "array_merge_recursive", "array_values", "array_combine", "array_replace", "array_unique",
+               "array_reverse", "array_slice", "array_filter", "array_pad", "compact", "iterator_to_array",
+               "str_repeat", "wordwrap", "mb_convert_case", "mb_convert_encoding", "iconv", "explode", "str_split",
+               "array_pop", "array_shift", "current", "reset", "end", "openssl_decrypt", "sodium_crypto_secretbox_open",
+               "gzuncompress", "gzinflate", "bin2hex", "hex2bin", "strrev", "array_change_key_case", "array_fill_keys"}
+FRAGMENT = {"substr", "mb_substr", "strstr", "stristr", "strrchr", "mb_strimwidth", "array_slice_one", "str_limit"}
+VALUE_TESTS = {"strlen", "mb_strlen", "str_contains", "str_starts_with", "str_ends_with", "strpos", "stripos",
+               "strrpos", "in_array", "array_key_exists", "preg_match", "preg_match_all", "is_null", "is_string",
+               "is_numeric", "is_array", "count", "filter_var_bool", "ctype_digit", "ctype_alpha", "strcmp",
+               "strcasecmp", "hash_equals", "password_verify", "array_search", "isset", "empty", "checkdate"}
+ONE_WAY = {"hash", "hash_hmac", "md5", "sha1", "crc32", "password_hash", "crypt", "openssl_encrypt",
+           "sodium_crypto_secretbox", "sodium_crypto_box_seal", "sodium_crypto_generichash", "openssl_sign",
+           "openssl_digest", "uniqid", "random_bytes", "bcrypt", "gzcompress", "gzdeflate"}
+STR_FACADE_KEEP = {"lower", "upper", "title", "trim", "squish", "slug", "snake", "camel", "kebab", "studly", "ucfirst",
+                   "lcfirst", "replace", "replacearray", "start", "finish", "wrap", "of", "headline", "ascii"}
+STR_FACADE_FRAGMENT = {"mask", "limit", "words", "substr", "before", "after", "beforelast", "afterlast", "between",
+                       "excerpt", "take"}
+ONE_WAY_FACADES = {("Hash", "make"), ("Crypt", "encrypt"), ("Crypt", "encryptstring")}
+GIVE_BACK_FACADES = {("Crypt", "decrypt"), ("Crypt", "decryptstring")}
+LOG_LEVELS = {"emergency", "alert", "critical", "error", "warning", "notice", "info", "debug", "log", "write"}
+LOGGERS = {"Psr\\Log\\LoggerInterface", "Monolog\\Logger", "Illuminate\\Log\\Logger", "Illuminate\\Log\\LogManager",
+           "Psr\\Log\\AbstractLogger"}
+LOG_FUNCTIONS = {"error_log", "syslog", "trigger_error", "user_error"}
+RESPONSE_FUNCTIONS = {"response", "view", "json_response"}
+RESPONSE_CLASSES = ("JsonResponse", "Response", "StreamedResponse")
+QUIET_MIDDLEWARE = {"api", "web", "auth", "auth.basic", "auth.session", "can", "guest", "password.confirm", "signed",
+                    "throttle", "verified", "bindings", "cache.headers", "precognitive", "abilities", "ability",
+                    "IsGranted", "Authenticate", "Authorize", "ThrottleRequests", "SubstituteBindings",
+                    "EnsureEmailIsVerified", "ValidateSignature", "HandleCors", "VerifyCsrfToken", "EncryptCookies",
+                    "TrimStrings", "ConvertEmptyStringsToNull", "TrustProxies", "TrustHosts",
+                    "PreventRequestsDuringMaintenance", "ValidatePostSize", "RedirectIfAuthenticated"}
+
+
+@dataclass(frozen=True)
+class Source:
+    field: str
+    file: str
+    line: int
+    types: tuple[str, ...]
+    fragment: bool = False
+
+
+@dataclass
+class Value:
+    """What an expression may hold: personal sources, known keys (arrays / objects) and, for a request object or a
+    request map, where its keys come from (reading one is a source)."""
+    sources: set = field(default_factory=set)
+    keys: dict[str, "Value"] = field(default_factory=dict)
+    request: str | None = None          # "input" / "body" / "query" / "header" / "cookie" / "path" / "dto" / "map"
+    owner: str | None = None            # DTO / FormRequest class name (whose "name" field may be a person's)
+    known: tuple[str, ...] | None = None     # keys a request map is known to hold (validation rules, DTO)
+
+    def merge(self, other: "Value") -> "Value":
+        result = Value(set(self.sources) | set(other.sources), dict(self.keys), self.request or other.request,
+                       self.owner or other.owner, self.known if self.known is not None else other.known)
+        for key, value in other.keys.items():
+            result.keys[key] = result.keys[key].merge(value) if key in result.keys else value
+        return result
+
+    def fragment(self) -> "Value":
+        return Value({Source(s.field, s.file, s.line, s.types, True) for s in self.all()})
+
+    def all(self) -> set:
+        found = set(self.sources)
+        for value in self.keys.values():
+            found |= value.all()
+        return found
+
+    def empty(self) -> bool:
+        return not self.all() and self.request is None
+
+
+NONE = Value()
+
+
+class Trace:
+    """One API: the handler and the application methods it calls."""
+
+    def __init__(self, privacy: "PhpPrivacy", entry: dict, framework: str, service: str):
+        self.privacy, self.entry, self.framework, self.service = privacy, entry, framework, service
+        self.findings: list[dict] = []
+        self.unresolved: set[str] = set()
+        self.sourced = False
+        self.depth = 0
+        self.stack: list[tuple] = []
+
+    # ------------------------------------------------------------ sources
+
+    def source(self, field_name: str | None, file: PhpFile, node: Node, owner: str | None = None) -> Value:
+        if not field_name:
+            return NONE
+        types = self.privacy.types_of(field_name, owner)
+        if not types:
+            return NONE
+        self.sourced = True
+        return Value({Source(field_name, file.path, file.line(node), tuple(sorted(types)))})
+
+    def expand(self, value: Value, file: PhpFile, node: Node) -> set:
+        """Every source a value carries, a request map's known personal keys too; a map with unknown keys makes the
+        result partial."""
+        found = value.all()
+        if value.request in {"map", "dto", "body", "input", "query"}:
+            if value.known is not None:
+                for key in value.known:
+                    found |= self.source(key, file, node, value.owner).all()
+            elif value.request in {"map", "input"}:
+                self.sourced = True
+                self.unresolved.add("request_map_unresolved")
+        return found
+
+    # ------------------------------------------------------------ analysis
+
+    def function(self, owner: PhpClass | None, file: PhpFile, function: Node, env: dict[str, Value],
+                 via: list[dict], handler: bool) -> Value:
+        """Run a function body with `env` bound to its parameters; returns what it returns."""
+        key = (file.path, function.start_byte)
+        if key in self.stack or len(self.stack) > MAX_DEPTH:
+            if len(self.stack) > MAX_DEPTH:
+                self.unresolved.add("analysis_limit")
+            return NONE
+        self.stack.append(key)
+        types = self.privacy.calls.types(owner, file, function)
+        frame = Frame(self, owner, file, function, env, types, via, handler)
+        result = frame.run()
+        self.stack.pop()
+        return result
+
+    def finding(self, sources: set, sink: dict, via: list[dict]) -> None:
+        for source in sorted(sources, key=lambda s: (s.field, s.line, s.fragment)):
+            item = {"source": {"field": source.field, "file": source.file, "line": source.line,
+                               "types": list(source.types)}, "sink": sink, "via": via}
+            if source.fragment:
+                item["fragment"] = True
+            same = [f for f in self.findings if f["source"] == item["source"] and f["sink"] == sink]
+            if same:
+                if not source.fragment:
+                    same[0].pop("fragment", None)        # the whole value reaches the same sink
+                continue
+            if len(self.findings) >= MAX_FINDINGS:
+                self.unresolved.add("finding_limit")
+                return
+            self.findings.append(item)
+
+    def result(self) -> dict:
+        if not self.sourced:
+            return {"status": "not_analyzed", "findings": [], "unresolved": []}
+        status = "partial" if self.unresolved else "complete"
+        return {"status": status, "findings": self.findings, "unresolved": sorted(self.unresolved)}
+
+
+class Frame:
+    def __init__(self, trace: Trace, owner, file: PhpFile, function: Node, env, types, via, handler: bool):
+        self.trace, self.owner, self.file, self.function = trace, owner, file, function
+        self.env: dict[str, Value] = dict(env)
+        self.types, self.via, self.handler = types, via, handler
+        self.returns = NONE
+        name = file.text(function.child_by_field_name("name")) if function.type == "method_declaration" else None
+        self.name = f"{owner.name}.{name}" if owner is not None and name else name or "(anonymous)"
+
+    def run(self) -> Value:
+        body = self.function.child_by_field_name("body")
+        if body is None:
+            return NONE
+        if body.type not in {"compound_statement"}:          # arrow function: its body is the returned value
+            self.returns = self.eval(body)
+            if self.handler:
+                self.respond(self.returns, body)
+            return self.returns
+        for _ in range(PASSES):                               # flow-insensitive: assignments until nothing changes
+            before = {k: (len(v.all()), v.request, tuple(v.keys)) for k, v in self.env.items()}
+            for node in self.nodes(body):
+                if node.type in {"assignment_expression", "augmented_assignment_expression"}:
+                    self.assign(node)
+                elif node.type == "foreach_statement" and len(node.named_children) >= 2:
+                    items = Value(self.eval(node.named_children[0]).all())
+                    for child in walk(node.named_children[1]):
+                        if child.type == "variable_name":
+                            self.env[self.file.text(child)] = self.env.get(self.file.text(child), NONE).merge(items)
+            if before == {k: (len(v.all()), v.request, tuple(v.keys)) for k, v in self.env.items()}:
+                break
+        for node in self.nodes(body):
+            if node.type in CALLS | {"function_call_expression", "object_creation_expression"} and self.outermost(node):
+                self.eval(node)
+            elif node.type == "return_statement" and node.named_children:
+                value = self.eval(node.named_children[0])
+                self.returns = self.returns.merge(value)
+                if self.handler:
+                    self.respond(value, node)
+            elif node.type in {"echo_statement", "print_intrinsic"}:
+                for child in node.named_children:
+                    self.respond(self.eval(child), node)
+            elif node.type == "throw_expression" and node.named_children:
+                if self.trace.expand(self.eval(node.named_children[0]), self.file, node):
+                    self.trace.unresolved.add("thrown_value_unresolved")
+        return self.returns
+
+    @staticmethod
+    def nodes(body: Node):
+        """Nodes of a function body, not of the functions declared in it (closures are run where they are passed)."""
+        stack = list(reversed(body.children))
+        while stack:
+            node = stack.pop()
+            yield node
+            if node.type not in FUNCTIONS | {"function_definition", "class_declaration"}:
+                stack.extend(reversed(node.children))
+
+    @staticmethod
+    def outermost(node: Node) -> bool:
+        parent = node.parent
+        while parent is not None and parent.type in {"parenthesized_expression"}:
+            parent = parent.parent
+        if parent is None:
+            return True
+        if parent.type in CALLS and parent.child_by_field_name("object") is not None:
+            return False
+        # a call that is part of a larger expression is evaluated with it (assignment, argument, return …)
+        return parent.type in {"expression_statement", "compound_statement", "if_statement", "else_clause",
+                               "foreach_statement", "while_statement", "for_statement", "switch_block", "case_statement"}
+
+    # ------------------------------------------------------------ expressions
+
+    def assign(self, node: Node) -> None:
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left is None or right is None:
+            return
+        value = self.eval(right)
+        if node.type == "augmented_assignment_expression":
+            value = value.merge(self.eval(left))
+        target = left
+        path: list[str | None] = []
+        while target.type in {"subscript_expression", "member_access_expression"}:
+            if target.type == "subscript_expression":
+                index = target.named_children[1] if len(target.named_children) > 1 else None
+                path.insert(0, string_value(self.file, index) if index is not None else None)
+                target = target.named_children[0]
+            else:
+                path.insert(0, self.file.text(target.child_by_field_name("name")))
+                target = target.child_by_field_name("object")
+        name = self.file.text(target)
+        if target.type == "list_literal" or left.type in {"list_literal", "array_creation_expression"}:
+            for child in walk(left):
+                if child.type == "variable_name":
+                    self.env[self.file.text(child)] = self.env.get(self.file.text(child), NONE).merge(value)
+            return
+        if not path:
+            self.env[name] = value if node.type != "augmented_assignment_expression" else value
+            return
+        current = self.env.get(name, Value())
+        holder = current = Value(set(current.sources), dict(current.keys), current.request, current.owner, current.known)
+        self.env[name] = holder
+        for position, key in enumerate(path):
+            if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it
+                current.sources |= value.all()
+                return
+            if position == len(path) - 1:
+                current.keys[key] = current.keys.get(key, NONE).merge(value)
+            else:
+                child = current.keys.get(key, Value())
+                child = Value(set(child.sources), dict(child.keys))
+                current.keys[key] = child
+                current = child
+
+    def eval(self, node: Node | None) -> Value:
+        if node is None:
+            return NONE
+        kind = node.type
+        file = self.file
+        if kind == "variable_name":
+            return self.env.get(file.text(node), NONE)
+        if kind in {"parenthesized_expression", "cast_expression", "unary_op_expression", "error_suppression_expression",
+                    "reference_modifier", "by_ref"}:
+            return self._union(node.named_children)
+        if kind in {"string", "integer", "float", "boolean", "null", "name", "class_constant_access_expression",
+                    "nowdoc"}:
+            return NONE
+        if kind in {"encapsed_string", "heredoc", "shell_command_expression"}:
+            return self._union([c for c in walk(node) if c.type in {"variable_name", "member_access_expression",
+                                                                    "subscript_expression"} and c.parent is not None
+                                and c.parent.type in {"encapsed_string", "heredoc_body", "heredoc"}] +
+                               [c for c in node.named_children if c.type not in {"string_content", "escape_sequence",
+                                                                                 "string_value", "heredoc_body"}])
+        if kind == "binary_expression":
+            operator = file.text(node.child_by_field_name("operator"))
+            if operator in {".", "??", "+", "?:"}:
+                return self._union([node.child_by_field_name("left"), node.child_by_field_name("right")])
+            return NONE                                   # comparisons and arithmetic give no personal value
+        if kind == "conditional_expression":
+            return self._union([node.child_by_field_name("body"), node.child_by_field_name("alternative")] if
+                               node.child_by_field_name("body") else node.named_children[1:])
+        if kind == "match_expression":
+            return self._union([arm.named_children[-1] for arm in walk(node)
+                                if arm.type in {"match_conditional_expression", "match_default_expression"}])
+        if kind == "array_creation_expression":
+            result = Value()
+            for element in node.named_children:
+                children = element.named_children
+                if not children:
+                    continue
+                if children[0].type == "variadic_unpacking":
+                    result = result.merge(self.eval(children[0].named_children[0]) if children[0].named_children
+                                          else NONE)
+                elif len(children) == 2:
+                    key = string_value(file, children[0])
+                    value = self.eval(children[1])
+                    if key is not None:
+                        result.keys[key] = result.keys.get(key, NONE).merge(value)
+                    else:
+                        result.sources |= self.trace.expand(value, file, children[1])
+                else:
+                    value = self.eval(children[0])
+                    result.sources |= self.trace.expand(value, file, children[0])
+            return result
+        if kind in {"subscript_expression", "member_access_expression", "nullsafe_member_access_expression"}:
+            return self.member(node)
+        if kind == "assignment_expression":
+            return self.eval(node.child_by_field_name("right"))
+        if kind in CALLS:
+            return self.call(node)
+        if kind == "function_call_expression":
+            return self.function_call(node)
+        if kind == "object_creation_expression":
+            return self.new(node)
+        if kind in FUNCTIONS:
+            return NONE
+        if kind == "throw_expression":
+            return NONE
+        return self._union(node.named_children)
+
+    def _union(self, nodes) -> Value:
+        result = Value()
+        for child in nodes:
+            if child is not None:
+                result = result.merge(self.eval(child))
+        return result
+
+    def member(self, node: Node) -> Value:
+        file = self.file
+        if node.type == "subscript_expression":
+            base_node = node.named_children[0]
+            key = string_value(file, node.named_children[1]) if len(node.named_children) > 1 else None
+        else:
+            base_node = node.child_by_field_name("object")
+            name = node.child_by_field_name("name")
+            key = file.text(name) if name is not None and name.type == "name" else None
+            if name is not None and name.type != "name":
+                self.trace.unresolved.add("dynamic_property_access")
+        base = self.eval(base_node)
+        if base.request is not None and base.request not in {"bag"}:
+            if key is None:
+                self.trace.sourced = True
+                self.trace.unresolved.add("request_map_unresolved")
+                return NONE
+            if base.request == "input" and node.type != "subscript_expression" and key in {
+                    "query", "request", "headers", "cookies", "files", "attributes"}:
+                return Value(request="bag:" + key)                 # Symfony $request->query …
+            return self.trace.source(key, file, node, base.owner)
+        if key is not None and key in base.keys:
+            return base.keys[key]
+        if key is None and base.keys:
+            return Value(base.all())
+        return Value(base.all()) if not base.keys else NONE
+
+    # ------------------------------------------------------------ calls
+
+    def args(self, call: Node) -> list[Value]:
+        return [self.eval(value) for _, value in arguments(self.file, call)]
+
+    def carried(self, values: list[Value], node: Node) -> set:
+        found = set()
+        for value in values:
+            found |= self.trace.expand(value, self.file, node)
+        return found
+
+    def sink(self, kind: str, node: Node, sources: set, **detail) -> None:
+        if not sources:
+            return
+        sink = {"kind": kind, **{k: v for k, v in detail.items() if v is not None}, "file": self.file.path,
+                "line": self.file.line(node), "function": self.name}
+        self.trace.finding(sources, sink, self.via)
+
+    def respond(self, value: Value, node: Node) -> None:
+        self.sink("response", node, self.trace.expand(value, self.file, node))
+
+    def request_call(self, base: Value, name: str, call: Node) -> Value | None:
+        """A method of a request object (Laravel / Symfony / PSR-7) or of a Symfony parameter bag."""
+        file = self.file
+        args = [value for _, value in arguments(file, call)]
+        first = string_value(file, args[0]) if args else None
+        lname = name.lower()
+        if base.request and base.request.startswith("bag:"):
+            bag = base.request[4:]
+            if lname in {"get", "getint", "getboolean", "getalpha", "getdigits", "getalnum", "getstring", "has",
+                         "getenum"} and args:
+                return self.trace.source(first, file, call) if first else self._unknown_key()
+            if lname == "all":
+                return Value(request="map") if bag in {"query", "request"} else NONE
+            return NONE
+        if base.request not in {"input"}:
+            return None
+        if lname in {"input", "get", "post", "json", "string", "str", "integer", "float", "boolean", "date", "enum",
+                     "query", "cookie", "header", "file", "validated", "safe", "old", "route"} and args:
+            if lname in {"has", "filled", "exists", "missing"}:
+                return NONE
+            return self.trace.source(first.lower() if lname == "header" and first else first, file, call,
+                                     base.owner) if first else self._unknown_key()
+        if lname in {"has", "filled", "exists", "missing", "hasfile", "isjson", "ip", "user", "method", "path", "url",
+                     "fullurl", "is", "routeis", "wantsjson", "expectsjson", "ajax", "accepts", "bearertoken",
+                     "getmethod", "geturi", "getheaders", "getattribute", "getserverparams", "isformat"}:
+            if lname == "bearertoken":
+                return self.trace.source("authorization", file, call)
+            return NONE
+        if lname in {"only"}:
+            keys = [string_value(file, a) for a in (args if len(args) != 1 or args[0].type != "array_creation_expression"
+                                                     else [v for v in walk(args[0]) if v.type in {"string",
+                                                                                                  "encapsed_string"}])]
+            return Value(keys={k: self.trace.source(k, file, call, base.owner) for k in keys if k})
+        if lname == "validate" and args:
+            rules = rules_schema(file, args[1] if file.text(call.child_by_field_name("object")) == "$this" and
+                                 len(args) > 1 else args[0])
+            keys = tuple((rules[0].get("properties") or {}).keys()) if rules else None
+            return Value(request="map", known=keys, owner=base.owner)
+        if lname in {"validated", "safe", "all", "input", "post", "json", "collect", "except", "toarray",
+                     "getparsedbody", "getpayload", "getcontent"} and not args:
+            known = base.known if lname in {"validated", "safe"} else None
+            return Value(request="map", known=known, owner=base.owner)
+        if lname in {"getqueryparams", "query"} and not args:
+            return Value(request="map")
+        if lname in {"getuploadedfiles", "getcookieparams", "allfiles", "cookies"}:
+            return Value(request="map")
+        if lname in {"getheaderline", "getheader", "hasheader"} and args:
+            return self.trace.source(first.lower() if first else None, file, call) if lname != "hasheader" else NONE
+        return None
+
+    def _unknown_key(self) -> Value:
+        self.trace.sourced = True
+        self.trace.unresolved.add("request_map_unresolved")
+        return NONE
+
+    def call(self, node: Node) -> Value:
+        file = self.file
+        kind, root, calls = chain(node)
+        privacy = self.trace.privacy
+        # walk the chain from its root: each call sees the value of the one before
+        base = self.eval(root) if kind == "object" else NONE
+        static = file.resolve(file.text(root)) if kind == "static" else None
+        short = static.rsplit("\\", 1)[-1] if static else None
+        all_args: list[Value] = []
+        result = base
+        handled = None
+        for position, (name, call) in enumerate(calls):
+            lname = name.lower()
+            values = self.args(call)
+            all_args.extend(values)
+            handled = self.request_call(result, name, call) if result.request else None
+            if handled is not None:
+                result = handled
+                continue
+            if result.request and (position > 0 or kind == "object" and privacy.calls.resolve(
+                    self.owner, file, node, self.types) in {"library", "type_unknown"}):
+                return self._unknown_key()        # a request method the scan does not model
+            if position == 0 and kind == "static":
+                if (short, lname) in ONE_WAY_FACADES:
+                    return NONE
+                if (short, lname) in GIVE_BACK_FACADES or short == "Str" and lname in STR_FACADE_KEEP | {"of"}:
+                    result = self._union_values(values)
+                    continue
+                if short == "Str" and lname in STR_FACADE_FRAGMENT:
+                    result = self._union_values(values).fragment()
+                    continue
+            result = self._union_values(values) if position == 0 and kind == "static" else result
+        if handled is not None:
+            return result                         # a read of the request (or of a value read from it)
+        # sinks: a log call, a response, the code_flow database / HTTP call at this site
+        sources = self.carried(all_args, node) if not isinstance(
+            privacy.calls.resolve(self.owner, file, node, self.types), tuple) else set()
+        names = [n.lower() for n, _ in calls]
+        receiver = privacy.calls.receiver(file, root, self.types, self.owner) if kind == "object" else static
+        if (kind == "static" and short == "Log" and names[-1] in LOG_LEVELS) or \
+                (receiver and privacy.calls._is(receiver, LOGGERS) and names[-1] in LOG_LEVELS) or \
+                (root.type == "function_call_expression" and file.text(root.child_by_field_name("function")).lstrip(
+                    "\\") in {"logger", "info"} and names[-1] in LOG_LEVELS):
+            self.sink("log", node, sources, call=file.text(node)[:80].split("(")[0])
+            return NONE
+        if names[-1] in {"json", "make", "view", "download", "streamdownload"} and root.type == "function_call_expression" \
+                and file.text(root.child_by_field_name("function")).lstrip("\\") == "response" or \
+                names[-1] in {"json", "render", "renderview", "file"} and file.text(root) == "$this" and \
+                self.trace.framework == "symfony" or names[-1] == "write" and len(names) >= 2 and names[-2] == "getbody":
+            self.sink("response", node, sources)
+            return NONE
+        site = privacy.sink_site(file, node)
+        if site is not None:
+            created = site.get("kind") == "database" and names[-1] in {"create", "forcecreate", "firstorcreate",
+                                                                      "updateorcreate", "firstornew", "make"}
+            self.sink(site.pop("kind"), node, sources, **site)
+            return Value(set(sources)) if created else NONE     # the created model holds what it was given
+        # application methods: arguments -> parameters, the return value back
+        if kind == "static" and short in {"Str", "Arr", "Hash", "Crypt", "Log", "Http", "DB", "Cache", "Validator"} \
+                and not privacy.index.find(static):
+            if sources and not (short in {"Str", "Arr"}):
+                self.trace.unresolved.add("call_target_unresolved")
+            return result
+        target = privacy.calls.resolve(self.owner, file, node, self.types)
+        if isinstance(target, tuple):
+            owner, method = target
+            env = self.bind(method, owner.file, all_args[:len(self.args(calls[0][1]))])
+            if kind == "object" and not base.empty():
+                env["$this"] = base                       # a DTO's own method reads its properties
+            returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False)
+            return returned
+        if target == "framework":
+            if sources and not privacy.calls._is(static or receiver, privacy.MODELS):
+                self.trace.unresolved.add("call_target_unresolved")
+            return Value(set(sources)) if privacy.calls._is(static or receiver, privacy.MODELS) else NONE
+        if sources:
+            self.trace.unresolved.add("call_target_unresolved")
+        return NONE
+
+    def _union_values(self, values: list[Value]) -> Value:
+        result = Value()
+        for value in values:
+            result = result.merge(value)
+        return result
+
+    def bind(self, method: Node, file: PhpFile, values: list[Value]) -> dict[str, Value]:
+        env = {}
+        for param, value in zip(parameters(method), values):
+            env["$" + param_name(file, param)] = value
+        return env
+
+    def function_call(self, node: Node) -> Value:
+        file = self.file
+        name = file.text(node.child_by_field_name("function")).lstrip("\\")
+        lname = name.lower()
+        args = [value for _, value in arguments(file, node)]
+        if lname == "request":
+            first = string_value(file, args[0]) if args else None
+            if not args:
+                return Value(request="input")
+            return self.trace.source(first, file, node) if first else self._unknown_key()
+        values = [self.eval(arg) for arg in args]
+        sources = self.carried(values, node)
+        if lname in LOG_FUNCTIONS or lname in {"logger", "info"} and args:
+            self.sink("log", node, sources, call=name)
+            return NONE
+        if lname in {"logger"} and not args:
+            return NONE
+        if lname in RESPONSE_FUNCTIONS:
+            self.sink("response", node, sources)
+            return NONE
+        if lname in {"var_dump", "print_r", "printf", "dump", "dd", "var_export"} and not (
+                lname in {"print_r", "var_export"} and len(args) > 1):
+            self.sink("response", node, sources)
+            return NONE
+        if lname in VALUE_TESTS or lname in ONE_WAY:
+            return NONE
+        if lname in FRAGMENT:
+            return self._union_values(values).fragment()
+        if lname in STRING_KEEP:
+            merged = self._union_values(values)
+            if lname == "json_decode" and merged.request:
+                return Value(request="map", known=merged.known, owner=merged.owner)
+            return Value(merged.all(), dict(merged.keys))
+        if lname in {"array_map", "array_walk", "array_filter", "usort", "array_reduce"}:
+            return self.callback(args, values, node)
+        if lname in {"app", "resolve", "now", "config", "env", "route", "url", "asset", "abort", "abort_if",
+                     "abort_unless", "trans", "__", "collect", "event", "dispatch", "session", "auth", "cache"}:
+            if sources and lname in {"collect"}:
+                return Value(set(sources))
+            if sources and lname not in {"abort", "abort_if", "abort_unless", "trans", "__"}:
+                self.trace.unresolved.add("call_target_unresolved")
+            return NONE
+        if sources:
+            self.trace.unresolved.add("call_target_unresolved")
+        return NONE
+
+    def callback(self, args: list[Node], values: list[Value], node: Node) -> Value:
+        closures = [a for a in args if a.type in FUNCTIONS]
+        data = self._union_values([v for a, v in zip(args, values) if a.type not in FUNCTIONS])
+        if not closures:
+            if data.all():
+                self.trace.unresolved.add("call_target_unresolved")
+            return Value(data.all())
+        result = Value()
+        for closure in closures:
+            env = dict(self.env)
+            for param in parameters(closure)[:1]:
+                env["$" + param_name(self.file, param)] = Value(data.all())
+            result = result.merge(self.trace.function(self.owner, self.file, closure, env, self.via, False))
+        return Value(result.all() | data.all())
+
+    def new(self, node: Node) -> Value:
+        values = self.args(node)
+        name = self.file.text(node.named_children[0]) if node.named_children else ""
+        sources = self.carried(values, node)
+        if name.rsplit("\\", 1)[-1] in RESPONSE_CLASSES:
+            self.sink("response", node, sources)
+            return NONE
+        if sources and any(c in name for c in ("Exception", "Error")):
+            return Value(set(sources))                    # thrown or passed on: see throw_expression
+        cls = self.trace.privacy.index.find(self.file.resolve(name))
+        if cls is not None and "__construct" in cls.methods:
+            env = self.bind(cls.methods["__construct"], cls.file, values)
+            self.trace.function(cls, cls.file, cls.methods["__construct"], env, [*self.via, self.file.site(node)],
+                                False)
+        return Value(set(sources))                        # an object built from personal values holds them
+
+
+class PhpPrivacy:
+    MODELS = {"Illuminate\\Database\\Eloquent\\Model", "Illuminate\\Foundation\\Auth\\User"}
+
+    def __init__(self, index: Index, calls: Calls, edges: list[dict], nodes: dict[str, dict],
+                 saved_rules: dict | None = None):
+        from sade_common.sensitive import effective, name_key
+        self.index, self.calls = index, calls
+        self.name_key = name_key
+        self.rules = {key: frozenset(value) for key, value in effective(saved_rules).names.items()}
+        self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
+        self.flows: list[dict] = []
+        self.sites: dict[tuple, dict] = {}
+        for edge in edges:
+            site = edge["evidence"][0] if edge.get("evidence") else None
+            if not site:
+                continue
+            target = nodes.get(edge["to"]) if edge.get("to") else None
+            if edge["kind"] == "database_access":
+                detail = edge.get("database") or {}
+                call = detail.get("repository_call") or {}
+                self.sites.setdefault((site["file"], site["line"]), {
+                    "kind": "database", "operation": detail.get("operation"), "repository": call.get("type_name"),
+                    "table": detail["tables"][0]["name"] if detail.get("tables") else None,
+                    "database": (target.get("name") or target.get("host")) if target else None})
+            elif edge["kind"] == "http_call":
+                detail = edge.get("http_call") or {}
+                self.sites.setdefault((site["file"], site["line"]), {
+                    "kind": "http", "method": detail.get("method"), "path": detail.get("path"),
+                    "target": (target.get("name") or target.get("host")) if target else None})
+
+    def types_of(self, name: str, owner: str | None = None) -> frozenset:
+        key = self.name_key(name)
+        if key == "name" and not person_type(owner):
+            return frozenset()
+        return self.rules.get(key, frozenset())
+
+    def sink_site(self, file: PhpFile, node: Node) -> dict | None:
+        found = self.sites.get((file.path, file.line(node)))
+        return {k: v for k, v in found.items() if v is not None} if found else None
+
+    def run(self, entry: dict, service: str, framework: str, owner: PhpClass | None, file: PhpFile, function: Node,
+            path: str | None, request_path: list[str]) -> dict:
+        trace = Trace(self, entry, framework, service)
+        env: dict[str, Value] = {}
+        path_names = set(re.findall(r"\{(\w+)\}", path or ""))
+        params = parameters(function)
+        for position, param in enumerate(params):
+            name = param_name(file, param)
+            kind, _ = param_type(file, param)
+            attributes = {file.resolve(file.text(a.named_children[0])).rsplit("\\", 1)[-1]
+                          for a in walk(param) if a.type == "attribute" and a.named_children}
+            variable = "$" + name
+            if kind in REQUESTS or (kind and FORM_REQUEST in self.index.lineage(kind)) or \
+                    framework == "slim" and position == 0:
+                known = None
+                owner_name = None
+                if kind and FORM_REQUEST in self.index.lineage(kind)[1:]:
+                    found = self.index.method(kind, "rules")
+                    returns = [n for n in walk(found[1]) if n.type == "return_statement" and n.named_children] \
+                        if found else []
+                    rules = rules_schema(found[0].file, returns[0].named_children[0]) if len(returns) == 1 else None
+                    known = tuple((rules[0].get("properties") or {}).keys()) if rules else None
+                    owner_name = kind.rsplit("\\", 1)[-1]
+                env[variable] = Value(request="input", owner=owner_name, known=known)
+            elif {"MapRequestPayload", "MapQueryString"} & attributes:
+                cls = self.index.find(kind)
+                properties = list(_dto_properties(cls)) if cls is not None else None
+                env[variable] = Value(request="dto", owner=kind.rsplit("\\", 1)[-1] if kind else None,
+                                      known=tuple(properties) if properties is not None else None)
+            elif "MapQueryParameter" in attributes or name in path_names:
+                env[variable] = trace.source(name, file, param)
+            elif framework == "slim" and position == 2:
+                env[variable] = Value(request="map", known=tuple(path_names))
+        for reason in request_path:
+            trace.unresolved.add(reason)
+        try:
+            trace.function(owner, file, function, env, [], True)
+        except RecursionError:
+            trace.unresolved.add("analysis_limit")
+        except Exception:                # code the evaluator cannot read: this API is partial, the scan goes on
+            trace.sourced = True
+            trace.unresolved.add("handler_body_unresolved")
+        result = trace.result()
+        if result["status"] == "partial" and not trace.findings and not trace.sourced:
+            result = {"status": "not_analyzed", "findings": [], "unresolved": []}
+        for finding in result["findings"]:
+            if len(self.flows) >= MAX_SCAN_FLOWS:
+                break
+            self.flows.append({"entry_api": {"service": service, "method": entry["method"], "path": entry["path"]},
+                               **finding})
+        return result
+
+    def output(self) -> dict:
+        return {"status": "ran", "rules": self.origin,
+                "scope": "Personal request values of PHP handlers (Laravel, Symfony, Slim) followed through locals, "
+                         "arrays and object properties, string concatenation, PHP's own string functions and calls into "
+                         "application methods, to logs, API responses, databases and outbound HTTP calls in source. "
+                         "Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+                "flows": self.flows, "truncated": len(self.flows) >= MAX_SCAN_FLOWS}
+
+
+def _dto_properties(cls: PhpClass):
+    file = cls.file
+    body = cls.node.child_by_field_name("body")
+    for member in body.named_children if body is not None else []:
+        if member.type == "property_declaration" and "public" in file.text(member).split("$")[0]:
+            for element in member.named_children:
+                if element.type == "property_element" and element.named_children:
+                    yield file.text(element.named_children[0]).lstrip("$")
+    if "__construct" in cls.methods:
+        for param in parameters(cls.methods["__construct"]):
+            if param.type == "property_promotion_parameter":
+                yield param_name(file, param)
+
+
+def request_path(index: Index, framework: str, project: str, middleware: list[dict]) -> list[str]:
+    """Reasons the request path besides the handler is not read: middleware the scan cannot tell is quiet (it may
+    log or send request values), Symfony event listeners / subscribers of the project."""
+    reasons = []
+    for item in middleware:
+        name = item["name"].split(":")[0]
+        if item.get("access") or name in QUIET_MIDDLEWARE:
+            continue
+        reasons.append("middleware_not_traced")
+        break
+    if framework == "symfony":
+        for cls in index.classes.values():
+            if not (project == "." or cls.file.path.startswith(project + "/")):
+                continue
+            text = cls.file.text(cls.node)
+            if "EventSubscriberInterface" in " ".join(cls.interfaces) or "AsEventListener" in text or \
+                    "kernel.request" in text or "KernelEvents::" in text:
+                reasons.append("middleware_not_traced")
+                break
+    return reasons

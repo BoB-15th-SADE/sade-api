@@ -260,8 +260,11 @@ describe('Flows page', () => {
     ];
     const type = { label: 'email', category: 'personal' as const, rows: rows as DataFlowType['rows'] };
     // The lines the map draws (the test DOM lays out no edges).
-    const edges = buildGraph(type, apisOf(type), false).edges.map(e => e.id);
+    const graph = buildGraph(type, apisOf(type), false);
+    const edges = graph.edges.map(e => e.id);
     expect(edges).toContain('clients>user-service GET /api/users/{}');
+    // Each API box names its service: equal paths of two services stay apart.
+    expect(graph.nodes.find(node => node.id === 'user-service GET /api/users/{}')?.data.service).toBe('user-service');
     expect(edges).not.toContain('clients>mail-service GET /internal/contacts/{}');
     server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [type] })));
     renderApp('/flows?data=email');
@@ -978,7 +981,7 @@ describe('Line counts and widths', () => {
 describe('Flows address', () => {
   it('reads defaults for unknown values and drops defaults when writing', () => {
     const p = readFlowParams(new URLSearchParams('dir=sideways&depth=9&layers=log,bogus&attack=yes&view=zone'));
-    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, externalsExpanded: false, impact: false, mode: 'map' });
+    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, externalsExpanded: false, isolatedExpanded: false, impact: false, mode: 'map' });
     const next = applyFlowChange(new URLSearchParams(''), { dir: 'both', depth: '1', focus: 'svc:a', trace: 'abc' });
     expect(next.toString()).toBe('focus=svc%3Aa&trace=abc');
   });

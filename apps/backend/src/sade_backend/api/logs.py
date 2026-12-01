@@ -664,6 +664,9 @@ async def receive_dropped(source: str, request: Request):
 
 @router.post("/csv")
 async def upload_csv(request: Request):
+    name = request.query_params.get("name")
+    if name and not name.lower().endswith((".csv", ".tsv", ".txt")):
+        return error(400, "Choose a .csv, .tsv or .txt file.")
     size = request.headers.get("content-length")
     if size and size.isdigit() and int(size) > MAX_UPLOAD:
         return error(413, f"The file is larger than {MAX_UPLOAD // (1024 * 1024)} MB.")

@@ -49,8 +49,10 @@ export function LogSourcesPage() {
       method: 'File upload',
       last: ago(by.csv?.last_ingested_at),
       count: by.csv?.rows ?? 0,
-      state: by.csv?.rows ? ['Collected', 'ok'] : ['Not collected', 'neutral'],
+      state: by.csv?.rows ? ['Collected', 'ok'] : ['No stored logs', 'neutral'],
       actions: [['Upload again', '/csv']],
+      // Stored rows deleted: the row stays for its column mapping, so say why it is still here.
+      note: by.csv?.rows ? null : t('Only the column mapping is kept, for the next upload.'),
     });
   for (const key of ['syslog', 'kafka'] as const) {
     const s = streams[key];

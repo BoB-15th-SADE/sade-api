@@ -166,6 +166,7 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         saved_rules, _ = read_saved_rules(conn)
         artifacts = scan_snapshot(snapshot, payload["scan_id"], sensitive_rules=saved_rules, build=payload.get("build"),
                                   profiles=payload.get("profiles"),
+                                  profiles_framework=payload.get("profiles_framework"),
                                   routing_declaration=payload.get("routing_declaration"),
                                   on_progress=lambda fraction: report(55 + int(34 * fraction), "parse"),
                                   history_reader=reader if hasattr(reader, "list_file_commits")

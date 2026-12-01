@@ -53,6 +53,36 @@ def _sql_statement(sql: str, operation: str) -> tuple[str, list[dict] | None, di
     return parsed_operation or operation, tables, query
 
 
+_DYNAMIC = " __sade_dynamic__ "
+
+
+def _skeleton(element, fragments: dict, seen: frozenset = frozenset()) -> str:
+    """The fixed SQL of a mapper statement: <include> of a local <sql> fragment is inlined, <selectKey> (its own
+    statement) is dropped, and every conditional tag (<if>, <where>, <trim>, <set>, <choose>, <foreach>, <bind> ...)
+    becomes one opaque marker, because which of its text runs is not known."""
+    parts = [element.text or ""]
+    for child in element:
+        if child.tag == "selectKey":
+            pass
+        elif child.tag == "include" and (refid := child.get("refid")) in fragments and refid not in seen:
+            parts.append(" " + _skeleton(fragments[refid], fragments, seen | {refid}) + " ")
+        else:
+            parts.append(_DYNAMIC)
+        parts.append(child.tail or "")
+    return "".join(parts)
+
+
+def _dynamic_statement(element, fragments: dict, operation: str) -> tuple[str, list[dict] | None, None]:
+    """Tables named in the fixed text around dynamic tags. No query: the text is not the statement that runs."""
+    sql = _skeleton(element, fragments)
+    if "${" in sql:
+        return operation, None, None
+    _, tables, _ = _sql_details(re.sub(r"#\{[^}]+\}", "?", sql))
+    if tables and any(_DYNAMIC.strip() in table["name"] for table in tables):
+        tables = None
+    return operation, tables, None
+
+
 def _annotation_statement(owner: JavaClass, method: JavaMethod
                           ) -> tuple[str | None, list[dict] | None, dict | None, dict] | None:
     for name, raw, line in method.annotations:
@@ -99,6 +129,7 @@ class MyBatisIndex:
             if root.tag != "mapper" or not (namespace := root.get("namespace")):
                 continue
             module = ("/" + path).split("/src/main/", 1)[0].lstrip("/") or "."
+            fragments = {child.get("id"): child for child in root if child.tag == "sql" and child.get("id")}
             for child in root:
                 tag = child.tag
                 statement_id = child.get("id")
@@ -107,7 +138,8 @@ class MyBatisIndex:
                 operation = "read" if tag == "select" else "write"
                 dynamic = len(child) > 0
                 sql = " ".join(child.itertext())
-                parsed = (operation, None, None) if dynamic else _sql_statement(sql, operation)
+                parsed = (_dynamic_statement(child, fragments, operation) if dynamic
+                          else _sql_statement(sql, operation))
                 source = {"file": path, "line": _statement_line(content, tag, statement_id)}
                 self.xml.setdefault((module, namespace, statement_id), []).append((*parsed, source))
 

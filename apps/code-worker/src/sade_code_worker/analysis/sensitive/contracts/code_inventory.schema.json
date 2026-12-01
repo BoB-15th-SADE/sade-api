@@ -211,12 +211,16 @@
         "additionalProperties": false
       }
     },
+    "unapplied_profile_services": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
     "active_profiles": {
       "type": "object",
       "additionalProperties": {
         "type": "object",
         "properties": {
           "profiles": {"type": "array", "items": {"type": "string"}},
+          "requested_profiles": {"type": "array", "items": {"type": "string"}},
+          "service": {"type": "string"},
+          "framework": {"enum": ["spring", "node"]},
           "unknown": {"type": "boolean"},
           "explicit": {"type": "boolean"},
           "sources": {"type": "array", "items": {"type": "object"}}
@@ -1088,17 +1092,22 @@
                 "java",
                 "kotlin",
                 "javascript",
-                "typescript"
+                "typescript",
+                "php"
               ]
             },
             "framework": {
-              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js.",
+              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework.",
               "enum": [
                 "spring",
                 "express",
                 "nestjs",
                 "fastify",
-                "node-http"
+                "node-http",
+                "laravel",
+                "symfony",
+                "slim",
+                "php"
               ]
             },
             "access": {

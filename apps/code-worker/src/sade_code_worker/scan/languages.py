@@ -27,6 +27,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                    on_progress: Callable[[float], None] | None = None, *,
                    history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
                    build: dict | None = None, profiles: dict[str, list[str]] | None = None,
+                   profiles_framework: str | None = None,
                    routing_declaration: str | None = None) -> dict[str, dict]:
     from sade_code_worker.scan import routing_deferred, spring_view
     from sade_code_worker.scan.ci_inputs import read_compiler_inputs
@@ -49,7 +50,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     if spring is not None:
         taken = {api["service"]["name"] for api in spring.apis} | {
             value["name"] for value in spring.nodes.values() if value.get("kind") == "service"}
-    node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
+    node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root,
+                        requested_profiles=None if profiles_framework == "spring" else profiles,
                         packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
                         deployment_databases=read_database_deployments(snapshot), dependency_data=snapshot.node_dependency_data)
     if on_progress:
@@ -65,7 +67,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     if on_progress:
         on_progress(0.9)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues])
-    artifacts = build_artifacts(full, scan_id, analysis, build_evidence=build_evidence)
+    artifacts = build_artifacts(full, scan_id, analysis, build_evidence=build_evidence, requested_profiles=profiles)
     if snapshot.node_dependency_data:
         imports = [{"importer": importer, "specifier": spec, "mode": mode, "repository": record.repo,
                     "commit": record.commit, "file": record.path, "blob_sha": record.blob}
@@ -78,6 +80,33 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], *problems})
         evidence["payload"]["status"] = "partial"
     enrich_code_artifact(spring_snapshot, analysis, evidence, compiler_inputs)
+    if on_progress:
+        on_progress(1.0)
+    return artifacts
+
+
+def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
+                  on_progress: Callable[[float], None] | None = None, *,
+                  history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
+                  build: dict | None = None, profiles: dict[str, list[str]] | None = None,
+                  routing_declaration: str | None = None) -> dict[str, dict]:
+    """A scan of PHP projects (no Node.js backend, no Java / Kotlin sources)."""
+    from sade_code_worker.scan.php import analyze_php
+    snapshot = dataclasses.replace(
+        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.node_paths},
+        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},
+        node_paths=frozenset(), node_issues=[])
+    compose = analyze_compose(snapshot.files)
+    analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
+                           sensitive_rules=sensitive_rules)
+    if on_progress:
+        on_progress(0.8)
+    analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
+                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration)
+    enrich_api_provenance(snapshot, analysis, history_reader)
+    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.php_issues])
+    artifacts = build_artifacts(full, scan_id, analysis, build_evidence=[])
+    artifacts["code_evidence.json"] = build_code_artifact(full, scan_id, analysis, build)
     if on_progress:
         on_progress(1.0)
     return artifacts
@@ -141,7 +170,8 @@ def merge(spring: Analysis | None, node: Analysis) -> Analysis:
         call_graph=_merge_graphs(spring.call_graph, node.call_graph),
         privacy_flows=_merge_privacy(spring.privacy_flows, node.privacy_flows),
         inactive_apis=[*spring.inactive_apis, *node.inactive_apis],
-        active_profiles={**spring.active_profiles, **node.active_profiles},
+        active_profiles={**spring.active_profiles, **{("node:" + module if module in spring.active_profiles else module): row
+                                                      for module, row in node.active_profiles.items()}},
     )
     return merged
 

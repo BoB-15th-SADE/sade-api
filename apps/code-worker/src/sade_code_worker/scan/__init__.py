@@ -4,7 +4,9 @@ Language adapters: a snapshot without a Node.js backend takes exactly the origin
 same code and the same input files as before Node.js support, so Spring results do not change). With a Node.js
 backend (alone, or next to Java modules in a monorepo) the Spring analyzer and the Node.js analyzer each produce an
 Analysis; they are merged and the language-independent stages (service links, gateway routing, API history,
-artifacts) run once over the merged result.
+artifacts) run once over the merged result. A snapshot with neither a Node.js backend nor Java / Kotlin sources but
+with a Composer project takes the PHP path (languages.scan_with_php). The files only the PHP phase read are left out
+of the Spring and Node.js paths, so their input stays what it was.
 """
 
 import dataclasses
@@ -28,26 +30,49 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
                   *, history_reader: HistoryReader | None = None,
                   sensitive_rules: dict | None = None, build: dict | None = None,
                   profiles: dict[str, list[str]] | None = None,
+                  profiles_framework: str | None = None,
                   routing_declaration: str | None = None) -> dict[str, dict]:
     """sensitive_rules: a saved Data Types payload joined with the built-in rules for privacy flows (None: built-in only).
     build: the build the scan is pinned to ({repository_id, commit, module, build_id, artifact_sha256}).
     profiles: {service_name: ["prod", ...]} — active profiles per service in activation order, overriding auto-detection
-    (for a Node.js service, the first value is its NODE_ENV).
+    (legacy unscoped requests use the first value as a Node.js service's NODE_ENV).
+    profiles_framework: "spring" restricts the overrides to Spring modules.
     routing_declaration: sade-routing.yml text entered with the scan; replaces the repository's file."""
     from sade_code_worker.scan.node.detect import node_packages
+    if profiles_framework not in (None, "spring"):
+        raise ValueError("Unsupported profile framework")
     packages = node_packages(snapshot.files, snapshot.scan_root)
     if not packages:
-        return _scan_spring(spring_view(snapshot), scan_id, on_progress, history_reader=history_reader,
+        spring = spring_view(snapshot)
+        from sade_code_worker.scan.languages import SPRING_SOURCE
+        if (snapshot.php_paths or snapshot.php_issues) and not any(SPRING_SOURCE.search(path) for path in spring.files):
+            from sade_code_worker.scan.languages import scan_with_php
+            return scan_with_php(snapshot, scan_id, on_progress, history_reader=history_reader,
+                                 sensitive_rules=sensitive_rules, build=build, profiles=profiles,
+                                 routing_declaration=routing_declaration)
+        return _scan_spring(spring, scan_id, on_progress, history_reader=history_reader,
                             sensitive_rules=sensitive_rules, build=build, profiles=profiles,
                             routing_declaration=routing_declaration)
     from sade_code_worker.scan.languages import scan_with_node
-    return scan_with_node(snapshot, packages, scan_id, on_progress, history_reader=history_reader,
+    return scan_with_node(without_php(snapshot), packages, scan_id, on_progress, history_reader=history_reader,
                           sensitive_rules=sensitive_rules, build=build, profiles=profiles,
+                          profiles_framework=profiles_framework,
                           routing_declaration=routing_declaration)
 
 
+def without_php(snapshot: SourceSnapshot) -> SourceSnapshot:
+    """The snapshot without the files only the PHP phase added."""
+    if not snapshot.php_paths and not snapshot.php_issues:
+        return snapshot
+    return dataclasses.replace(
+        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.php_paths},
+        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.php_paths},
+        php_paths=frozenset(), php_issues=[])
+
+
 def spring_view(snapshot: SourceSnapshot) -> SourceSnapshot:
-    """The snapshot as the Spring file selection read it: without the files only the Node.js phase added."""
+    """The snapshot as the Spring file selection read it: without the files only the Node.js or PHP phase added."""
+    snapshot = without_php(snapshot)
     if not snapshot.node_paths and not snapshot.node_issues:
         return snapshot
     return dataclasses.replace(
@@ -78,7 +103,7 @@ def _scan_spring(snapshot: SourceSnapshot, scan_id: str,
     build_evidence = import_build_reports(snapshot, analysis)
     if on_progress:
         on_progress(0.9)
-    artifacts = build_artifacts(snapshot, scan_id, analysis, build_evidence=build_evidence)
+    artifacts = build_artifacts(snapshot, scan_id, analysis, build_evidence=build_evidence, requested_profiles=profiles)
     artifacts["code_evidence.json"] = evidence = build_code_artifact(snapshot, scan_id, analysis, build)
     if problems:
         evidence["payload"]["reasons"] = sorted({*evidence["payload"]["reasons"], *problems})

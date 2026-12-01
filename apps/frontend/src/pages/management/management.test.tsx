@@ -205,6 +205,13 @@ describe('Management dashboard', () => {
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [], next_cursor: null })),
       http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items })),
       http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      // A pinned run to compare with, whatever earlier tests left in the mock state.
+      http.get('/api/v1/status', () => HttpResponse.json({ run: { run_id: 'before-disconnect', finished_at: '2026-12-01T00:00:00Z', input_scope: 'a' },
+        inputs: { code: { connected: true, updated_at: null }, spec: { connected: false, updated_at: null }, log: { connected: false, updated_at: null } },
+        results_stale: false, counts: { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
+          by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },
+          hidden: { gateway_probe: 0, external_target: 0 }, by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 },
+          by_analysis: { pending: 0, running: 0, completed: 0, partial: 0, failed: 0, unknown: 0, not_analyzed: 0 } } })),
       http.delete('/api/v1/sources/code/uploads/:name', ({ params }) => {
         removed.push(String(params.name));
         items = items.filter(item => item.repo !== `upload/${params.name}`);
@@ -222,9 +229,12 @@ describe('Management dashboard', () => {
     fireEvent.click(within(shop).getByRole('button', { name: 'Disconnect' }));
     const dialog = await screen.findByRole('dialog', { name: 'Disconnect uploaded code' });
     expect(removed).toEqual([]);
+    const requests = recordRequests();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(removed).toEqual(['shop']));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    // Mapping runs again without it: the page keeps reading the latest results to show the new ones once ready.
+    await waitFor(() => expect(requests().filter(u => u.pathname === '/api/v1/status' && !u.searchParams.has('run_id')).length).toBeGreaterThanOrEqual(2), { timeout: 4000 });
   });
 
   it('connects to a GitHub organization without a token and scans one public repository', async () => {
@@ -262,6 +272,9 @@ describe('Management dashboard', () => {
     expect(screen.getByRole('button', { name: 'Refresh list' }).parentElement).toContainElement(screen.getByRole('button', { name: 'Disconnect' }));
     const row = (await screen.findByText('app')).closest('tr')!;
     expect(row.cells[1].textContent).toBe('app');
+    // One page and no cursor: the pager has nowhere to go, so it is left out.
+    expect(screen.queryByRole('button', { name: 'First page' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
     const headerNames = [...screen.getAllByRole('columnheader')].map(header => header.textContent);
     expect(headerNames.slice(1, 4)).toEqual(['Repository', 'Visibility', 'Branch']);
     expect(within(row).getByText('Public repository')).toBeInTheDocument();
@@ -433,6 +446,102 @@ describe('Management dashboard', () => {
     expect(within(dialog).getAllByText(issue.detail)).toHaveLength(1);
     expect(within(dialog).getByRole('link', { name: 'code_inventory' }))
       .toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_inventory');
+  });
+
+  it('opens and closes the configuration repository section with its button, and closing clears the choice', async () => {
+    const sent: unknown[] = [];
+    server.events.on('request:start', ({ request }) => { if (request.method === 'POST' && request.url.endsWith('/sources/code/demo/scans')) void request.clone().json().then(body => sent.push(body)); });
+    renderApp('/code', { lang: 'ko' });
+    const app = await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' });
+    fireEvent.click(app);
+    expect(screen.getByRole('button', { name: '1개 선택됨' })).toBeInTheDocument();
+    const toggle = screen.getByRole('button', { name: '설정 저장소 추가' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(app.closest('table')!.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('region', { name: '설정 저장소(선택)' })).toBeNull();
+
+    fireEvent.click(toggle);
+    const section = within(await screen.findByRole('region', { name: '설정 저장소(선택)' }));
+    expect(screen.getByRole('button', { name: '설정 저장소 닫기' })).toHaveAttribute('aria-expanded', 'true');
+    expect(section.getByText('앱 설정 파일(application.yml 등)이 들어 있는 저장소를 고르세요. 위에서 체크한 저장소와 함께 읽어요. 비워 두면 각 앱 안의 설정만 써요.')).toBeInTheDocument();
+    fireEvent.click(section.getByRole('checkbox', { name: '설정 저장소 shop-team/config-repo' }));
+    expect(section.getByRole('combobox', { name: '브랜치 shop-team/config-repo' })).toHaveTextContent('main');
+
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '설정 저장소(선택)' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 추가' }));
+    const again = within(await screen.findByRole('region', { name: '설정 저장소(선택)' }));
+    expect(again.getAllByRole('checkbox').some(box => (box as HTMLInputElement).checked)).toBe(false);
+
+    fireEvent.click(again.getByRole('checkbox', { name: '설정 저장소 shop-team/config-repo' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: '설정 저장소(선택)' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: /선택 항목 스캔|Scan selected/ }));
+    await waitFor(() => expect(sent).toEqual([{ repo: 'shop-team/payment-service', branch: 'main' }]));
+  });
+
+  it('lists only repositories not selected for scanning in the configuration repository table', async () => {
+    renderApp('/code', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 추가' }));
+    const section = within(await screen.findByRole('region', { name: '설정 저장소(선택)' }));
+    expect(section.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['선택', '저장소', '공개 여부', '브랜치']);
+    const choices = () => section.getAllByRole('checkbox').map(box => box.getAttribute('aria-label'));
+    expect(choices()).toEqual(['설정 저장소 shop-team/order-service', '설정 저장소 shop-team/config-repo']);
+    const order = section.getByRole('checkbox', { name: '설정 저장소 shop-team/order-service' }).closest('tr')!;
+    expect(within(order).getByText('비공개')).toBeInTheDocument();
+    fireEvent.click(section.getByRole('checkbox', { name: '설정 저장소 shop-team/order-service' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '선택 shop-team/order-service' }));
+    await waitFor(() => expect(choices()).toEqual(['설정 저장소 shop-team/config-repo']));
+    expect(section.getAllByRole('checkbox').some(box => (box as HTMLInputElement).checked)).toBe(false);
+    fireEvent.click(screen.getByRole('checkbox', { name: '선택 shop-team/order-service' }));
+    await waitFor(() => expect(choices()).toHaveLength(2));
+  });
+
+  it('sends the picked configuration repository with its prefilled branch and shows what was read', async () => {
+    server.use(http.get('/api/v1/sources/code/demo/repos', () => HttpResponse.json({ next_cursor: null, items: ['shop-team/order-service', 'shop-team/payment-service', 'shop-team/config-repo']
+      .map(name => ({ name, private: true, default_branch: name.endsWith('config-repo') ? 'release' : 'main', branches: ['main'], branches_truncated: false })) })));
+    const sent: unknown[] = [];
+    server.events.on('request:start', ({ request }) => { if (request.method === 'POST' && request.url.endsWith('/sources/code/demo/scans')) void request.clone().json().then(body => sent.push(body)); });
+    renderApp('/code', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 추가' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: '설정 저장소 shop-team/config-repo' }));
+    expect(screen.getByRole('combobox', { name: '브랜치 shop-team/config-repo' })).toHaveTextContent('release');
+    expect(within(screen.getByRole('region', { name: '설정 저장소(선택)' })).queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /선택 항목 스캔|Scan selected/ }));
+    await waitFor(() => expect(sent).toEqual([{ repo: 'shop-team/payment-service', branch: 'main',
+      config: { repo: 'shop-team/config-repo', ref: 'release' } }]));
+
+    const row = (await screen.findByRole('checkbox', { name: '선택 shop-team/order-service' })).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: /100%/ }));
+    const order = within(await screen.findByRole('dialog'));
+    expect(await order.findByText('shop-team/config-repo @a1b2c3d, 프로필 prod')).toBeInTheDocument();
+    expect(order.queryByText('설정 저장소를 읽지 못해 앱 설정만으로 분석함')).toBeNull();
+  });
+
+  it('keeps one configuration repository at a time', async () => {
+    renderApp('/code', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' }));
+    fireEvent.click(screen.getByRole('button', { name: '설정 저장소 추가' }));
+    const order = await screen.findByRole('checkbox', { name: '설정 저장소 shop-team/order-service' });
+    const config = screen.getByRole('checkbox', { name: '설정 저장소 shop-team/config-repo' });
+    fireEvent.click(order);
+    fireEvent.click(config);
+    expect(order).not.toBeChecked();
+    expect(config).toBeChecked();
+    fireEvent.click(config);
+    expect(screen.getAllByRole('checkbox', { name: /^설정 저장소 / }).filter(box => (box as HTMLInputElement).checked)).toHaveLength(0);
+  });
+
+  it('warns when the configuration repository could not be read', async () => {
+    renderApp('/code', { lang: 'ko' });
+    const row = (await screen.findByRole('checkbox', { name: '선택 shop-team/payment-service' })).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: /100%/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText('설정 저장소를 읽지 못해 앱 설정만으로 분석함')).toBeInTheDocument();
+    expect(dialog.getByText('shop-team/old-config @main')).toBeInTheDocument();
+
   });
 
   it('separates uploaded specifications from generated code documents', async () => {

@@ -41,11 +41,6 @@
      "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/BaseCrudController.java:10"
     },
     {
-     "code": "TYPE_UNRESOLVED",
-     "at": "/$defs/ApiResponse_OrderDto/properties/data",
-     "detail": "Source type could not be resolved at common/src/main/java/com/shop/common/ApiResponse.java:6"
-    },
-    {
      "code": "MEDIA_TYPE_UNRESOLVED",
      "at": "/apis/0/fields/responses/0/body/content/0/media_type",
      "detail": "Response media type is not declared at order-service/src/main/java/com/shop/order/web/BetaController.java:10"
@@ -133,6 +128,23 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -197,6 +209,24 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -260,6 +290,23 @@
      "access_declarations": {
       "schema_version": "code-access-declarations-v1",
       "items": []
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
      },
      "privacy_taint": {
       "status": "partial",
@@ -377,6 +424,34 @@
        }
       ]
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       },
+       {
+        "name": "@PreAuthorize",
+        "values": [
+         "isAuthenticated()"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 39
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -467,6 +542,33 @@
        }
       ]
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       },
+       {
+        "name": "@PreAuthorize",
+        "values": [
+         "hasRole('ADMIN')"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/web/AdminPost.java",
+         "line": 10
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -515,6 +617,24 @@
      "access_declarations": {
       "schema_version": "code-access-declarations-v1",
       "items": []
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
      },
      "privacy_taint": {
       "status": "not_analyzed",
@@ -568,6 +688,24 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "GET",
+         "/api/v1/orders/**"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 13
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -618,6 +756,23 @@
       "schema_version": "code-access-declarations-v1",
       "items": []
      },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -637,10 +792,32 @@
       "type": "boolean"
      },
      "data": {
-      "state": "unresolved"
+      "$ref": "#/$defs/OrderDto"
      },
      "message": {
       "type": "string"
+     }
+    }
+   },
+   "OrderDto": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid"
+     },
+     "orderNo": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "createdAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "parent": {
+      "$ref": "#/$defs/OrderDto"
      }
     }
    },
@@ -694,11 +871,14 @@
   },
   "active_profiles": {
    "order-service": {
+    "service": "order-api",
+    "framework": "spring",
     "profiles": [
      "default"
     ],
     "unknown": false,
-    "sources": []
+    "sources": [],
+    "explicit": false
    }
   }
  },
@@ -743,6 +923,9 @@
    }
   },
   "edges": [],
+  "routing": {
+   "source": "automatic"
+  },
   "call_graph": {
    "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
    "functions": [
@@ -1098,10 +1281,32 @@
        "type": "boolean"
       },
       "data": {
-       "x-sade-unknown": "unresolved"
+       "$ref": "#/components/schemas/OrderDto"
       },
       "message": {
        "type": "string"
+      }
+     }
+    },
+    "OrderDto": {
+     "type": "object",
+     "properties": {
+      "id": {
+       "type": "string",
+       "format": "uuid"
+      },
+      "orderNo": {
+       "type": "string"
+      },
+      "status": {
+       "type": "string"
+      },
+      "createdAt": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "parent": {
+       "$ref": "#/components/schemas/OrderDto"
       }
      }
     },

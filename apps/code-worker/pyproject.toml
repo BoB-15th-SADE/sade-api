@@ -15,6 +15,7 @@ dependencies = [
     "tree-sitter-typescript==0.23.2",
     "tree-sitter-kotlin==1.1.0",
     "sqlglot>=30.32,<31",
+    "tree-sitter-php==0.25.2",
 ]
 
 [project.scripts]

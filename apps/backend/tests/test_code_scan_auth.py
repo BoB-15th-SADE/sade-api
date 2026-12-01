@@ -58,6 +58,8 @@ def test_code_scan_routes_reject_missing_wrong_and_query_tokens(monkeypatch):
     client = TestClient(app, base_url="https://sade.test")
     endpoints = [
         ("POST", f"{CODE}/{uuid4()}/scans", {"repo": "acme/app", "branch": "main"}),
+        ("POST", f"{CODE}/{uuid4()}/routing/preview", None),
+        ("POST", f"{CODE}/{uuid4()}/profiles/preview", None),
         ("GET", f"{CODE}/scans/scan-1", None),
         ("GET", f"{CODE}/scans/scan-1/artifacts/code_flow", None),
         ("GET", f"{CODE}/scans", None),

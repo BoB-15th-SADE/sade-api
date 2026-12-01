@@ -1,0 +1,398 @@
+"""PHP (Laravel, Symfony, Slim 4): the PHP side of CodeScan, producing the same Analysis as Spring and Node.js.
+
+Pipeline per scan: Composer projects and their frameworks -> service names and environment (compose, Dockerfile,
+the project's .env) -> route registrations (scan/php/routes.py) -> API rows with the fields the handler declares
+(scan/php/handlers.py) -> database and HTTP calls from the handler and the application methods it calls, as
+code_flow edges.
+Then calls between the scan's services are linked (scan.linking) and personal request values are followed to
+logs, responses, databases and HTTP calls (scan/php/privacy.py). Not read (reported, never guessed): responses of a
+shape the scan does not know.
+"""
+
+import json
+from types import SimpleNamespace
+import posixpath
+import re
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from urllib.parse import urlparse
+
+from sade_code_worker.scan.compose_config import ComposeIndex
+from sade_code_worker.scan.node.detect import NodePackage
+from sade_code_worker.scan.node.settings import _parse_env, resolve_services
+from sade_code_worker.scan.php import handlers, routes
+from sade_code_worker.scan.php.source import Index
+from sade_code_worker.scan.spring_boot.analyzer import Analysis
+
+SUPPORTED = {"laravel/framework": "laravel", "symfony/framework-bundle": "symfony", "slim/slim": "slim"}
+UNSUPPORTED = {
+    "laravel/lumen-framework": "Lumen", "codeigniter4/framework": "CodeIgniter", "codeigniter/framework": "CodeIgniter",
+    "yiisoft/yii2": "Yii", "cakephp/cakephp": "CakePHP", "laminas/laminas-mvc": "Laminas MVC",
+    "mezzio/mezzio": "Mezzio", "api-platform/core": "API Platform resources", "nuwave/lighthouse": "GraphQL (Lighthouse)",
+    "rebing/graphql-laravel": "GraphQL (rebing/graphql-laravel)",
+}
+SKELETONS = {"laravel/laravel", "symfony/skeleton", "symfony/website-skeleton", "slim/slim-skeleton"}
+ACCESS = {"auth", "auth.basic", "can", "IsGranted", "abilities", "ability"}
+ACCESS_CLASSES = {"Illuminate\\Auth\\Middleware\\Authenticate", "Illuminate\\Auth\\Middleware\\AuthenticateWithBasicAuth",
+                  "Illuminate\\Auth\\Middleware\\Authorize"}
+DB_SYSTEMS = {"mysql": "mysql", "mariadb": "mariadb", "pgsql": "postgresql", "postgres": "postgresql",
+              "postgresql": "postgresql", "sqlite": "sqlite", "sqlsrv": "sqlserver", "mongodb": "mongodb",
+              "pdo-mysql": "mysql", "pdo-pgsql": "postgresql", "pdo-sqlite": "sqlite"}
+
+
+@dataclass
+class PhpProject:
+    directory: str
+    manifest_file: str
+    frameworks: dict[str, dict] = field(default_factory=dict)
+    unsupported: dict[str, dict] = field(default_factory=dict)
+
+
+def php_projects(files: dict[str, str], scan_root: str | None) -> list[PhpProject]:
+    projects = []
+    for path, text in sorted(files.items()):
+        if PurePosixPath(path).name != "composer.json" or "vendor" in PurePosixPath(path).parts:
+            continue
+        if scan_root and not (path.startswith(scan_root.rstrip("/") + "/")):
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        require = data.get("require") if isinstance(data, dict) and isinstance(data.get("require"), dict) else {}
+        project = PhpProject(posixpath.dirname(path) or ".", path)
+        for dependency in sorted(require):
+            index = text.find(f'"{dependency}"')
+            evidence = {"file": path, "line": text.count("\n", 0, index) + 1 if index >= 0 else 1}
+            if dependency in SUPPORTED:
+                project.frameworks.setdefault(SUPPORTED[dependency], evidence)
+            elif UNSUPPORTED.get(dependency):
+                project.unsupported.setdefault(UNSUPPORTED[dependency], evidence)
+        projects.append(project)
+    return projects
+
+
+def _slug(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_]+", "_", value).strip("_")
+
+
+def service_node_id(directory: str, name: str) -> str:
+    return "service_" + _slug(directory + "_" + name)
+
+
+def _services(projects, files, compose, requested_profiles, scan_root):
+    """Service settings per project, named like Node.js packages (compose service, else composer name)."""
+    packages = []
+    for project in projects:
+        manifest = json.loads(files[project.manifest_file])
+        name = manifest.get("name") if isinstance(manifest, dict) else None
+        # vendor/name -> name, as @scope/name is for npm; a framework skeleton's own name says nothing
+        packages.append(NodePackage(project.directory, project.manifest_file,
+                                    {"name": "@" + name} if isinstance(name, str) and name not in SKELETONS else {}))
+    services = resolve_services(packages, files, compose, requested_profiles, scan_root)
+    for directory, settings in services.items():
+        dotenv = posixpath.join(directory, ".env") if directory != "." else ".env"
+        if dotenv in files:                      # Laravel and Symfony load the project's .env themselves
+            for key, item in _parse_env(dotenv, files[dotenv]).items():
+                settings.env.setdefault(key, item)
+    return services
+
+
+def _database(env: dict) -> dict | None:
+    """The default connection: DB_URL / DATABASE_URL, else Laravel DB_CONNECTION + DB_HOST / DB_PORT / DB_DATABASE."""
+    for key in ("DB_URL", "DATABASE_URL"):
+        if key in env and env[key][0]:
+            value, source = env[key]
+            try:
+                parsed = urlparse(value)
+                port = parsed.port
+            except ValueError:
+                return None
+            system = DB_SYSTEMS.get(parsed.scheme.split("+")[0].lower())
+            name = parsed.path.lstrip("/").split("?")[0] or None
+            if system == "sqlite":
+                return _node(system, None, None, name.rsplit("/", 1)[-1] if name else None, [source])
+            return _node(system, parsed.hostname, port, name, [source])
+    if "DB_CONNECTION" not in env:
+        return None
+    system = DB_SYSTEMS.get(env["DB_CONNECTION"][0].lower())
+    host = env.get("DB_HOST", (None, None))[0] or None
+    port = env.get("DB_PORT", (None, None))[0]
+    name = env.get("DB_DATABASE", (None, None))[0] or None
+    sources = [env[key][1] for key in ("DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE") if key in env]
+    return _node(system, host, int(port) if port and port.isdigit() else None,
+                 name.rsplit("/", 1)[-1] if system == "sqlite" and name else name, sources)
+
+
+def _node(system, host, port, name, sources) -> dict | None:
+    sources = [source for source in sources if isinstance(source, dict) and source.get("file")]
+    if not (host or name) or not sources:
+        return None
+    return {"kind": "database", "system": system, "name": name, "host": host,
+            "port": port if isinstance(port, int) and 1 <= port <= 65535 else None, "evidence": sources[:1]}
+
+
+def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
+                requested_profiles: dict[str, list[str]] | None = None,
+                sensitive_rules: dict | None = None) -> Analysis:
+    projects = php_projects(files, scan_root)
+    inventory_issues: list[dict] = []
+    flow_issues: list[dict] = list(compose.issues)
+    for project in projects:
+        for framework, evidence in sorted(project.unsupported.items()):
+            inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
+                                     "detail": f"{framework} is a dependency of {project.manifest_file} "
+                                               f"({evidence['file']}:{evidence['line']}); its APIs are not listed"})
+    supported = [project for project in projects if project.frameworks]
+    if not supported:
+        if projects and not any(project.unsupported for project in projects):
+            inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
+                                     "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
+                                               "no PHP APIs are listed"})
+        if projects:
+            return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        # No Composer project at all: PHP served file by file (scan/php/plain.py).
+        from sade_code_worker.scan.php.plain import plain_routes
+        services, found, issues = plain_routes(files, compose, scan_root)
+        inventory_issues.extend(issues)
+        if not found:
+            return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        index = Index({path: text for path, text in files.items() if path.endswith(".php")})
+        for path in index.parse_errors:
+            inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
+                                     "detail": f"{path} has syntax the parser could not read; its fields may be missing"})
+        for _, route in found:
+            route.inline = (index.files[route.source["file"]], index.files[route.source["file"]].root)
+        return _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules)
+    index = Index(files)
+    for path in index.parse_errors:
+        inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
+                                 "detail": f"{path} has syntax the parser could not read; routes in it may be missing"})
+    services = _services(supported, files, compose, requested_profiles, scan_root)
+    found: list[tuple[str, routes.Route]] = []
+    for project in supported:
+        for framework in project.frameworks:
+            reader = {"laravel": lambda: routes.Laravel(index, project.directory),
+                      "symfony": lambda: routes.Symfony(index, files, project.directory),
+                      "slim": lambda: routes.Slim(index, project.directory)}[framework]()
+            reader.scan()
+            inventory_issues.extend(reader.issues)
+            found.extend((project.directory, route) for route in reader.routes)
+    analysis = _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules)
+    analysis.active_profiles = _profiles(services, requested_profiles)
+    return analysis
+
+
+def _handler(index: Index, route: routes.Route):
+    """(owner class, file, function node, handler name, problem)."""
+    if route.inline is not None:
+        return None, route.inline[0], route.inline[1], "(inline handler)", None
+    if route.controller is None:                 # a route without code (view, redirect, health) has no handler
+        return None, None, None, None, None if route.label else "handler is not static"
+    cls = index.find(route.controller)
+    found = index.method(cls.fqcn, route.action or "__invoke") if cls is not None else None
+    if found is None:
+        return None, None, None, route.action or "__invoke", \
+            f"handler {route.controller}::{route.action} is not a class method the scan read"
+    return found[0], found[0].file, found[1], route.action, None
+
+
+def _profiles(services, requested: dict[str, list[str]] | None) -> dict:
+    """APP_ENV per project, as Node.js records NODE_ENV: the scan request's value, else the deployment's."""
+    result = {}
+    for directory, settings in services.items():
+        wanted = (requested or {}).get(settings.name)
+        source = settings.env.get("APP_ENV", (None, None))[1]
+        if wanted:
+            result[directory] = {"profiles": [wanted[0]], "unknown": False, "sources": []}
+        elif isinstance(source, dict) and source.get("file"):
+            result[directory] = {"profiles": [settings.env["APP_ENV"][0]], "unknown": False, "sources": [source]}
+        else:
+            result[directory] = {"profiles": [], "unknown": False, "sources": []}
+    return result
+
+
+def _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules) -> Analysis:
+    apis, metas, eligible, starts = [], [], [], []
+    calls = handlers.Calls(index)
+    for directory, route in found:
+        service = services[directory].name
+        owner, file, function, name, problem = _handler(index, route)
+        method = route.methods[0] if route.methods else None
+        plain = getattr(route, "plain", None)
+        if plain is not None:                    # a file served without a framework: fields read by plain.py
+            parameters, required, body = plain.fields
+            responses = None
+            source = route.source
+            name = "(file)"
+        elif file is not None:
+            parameters, required, body = handlers.request_fields(index, file, function, method, route.path,
+                                                                    route.framework)
+            responses = handlers.responses(file, function, route.framework)
+            source = {"file": file.path, "line": file.line(function)}
+        else:
+            parameters, required = [], []
+            for variable in re.findall(r"\{(\w+)\}", route.path or ""):
+                parameters.append({"in": "path", "name": variable, "schema": {"type": "string", "state": "unresolved"}})
+                required.append(True)
+            body = {"state": "absent"} if method in handlers.NO_BODY else {"state": "unresolved"}
+            responses = None
+            source = route.source
+        confirmed, declarations = [], []
+        for item in route.middleware:
+            entry = {"name": item["name"], "arguments": item["arguments"], "source": item["source"]}
+            declarations.append({**entry, "scope": item["scope"], "declared_at": item["source"]})
+            if item.get("access") or item["name"] in ACCESS or \
+                    ACCESS_CLASSES & set(index.lineage(item.get("class"))):
+                confirmed.append(entry)
+        index_ = len(apis)
+        apis.append({"service": {"name": service}, "method": method, "path": route.path,
+                     "fields": {"request": {"parameters": parameters, "body": body}, "responses": responses},
+                     "code": {"file": source["file"], "line": source["line"], "handler": name, "access": confirmed,
+                              "access_declarations": {"schema_version": "code-access-declarations-v1",
+                                                      "items": declarations},
+                              "language": "php", "framework": route.framework}})
+        if plain is not None and plain.auth is not None:
+            apis[-1]["code"]["auth_evidence"] = plain.auth
+        metas.append({"parameters_required": required})
+        eligible.append(route.path is not None)
+        where = f"{route.source['file']}:{route.source['line']}"
+        if method is None or route.path is None:
+            inventory_issues.append({"code": "API_MAPPING_UNRESOLVED", "at": f"/apis/{index_}",
+                                     "detail": f"Mapping unresolved at {where}: {route.problem or 'HTTP method is not static'}"})
+        if problem:
+            inventory_issues.append({"code": "API_MAPPING_UNRESOLVED", "at": f"/apis/{index_}/code/handler",
+                                     "detail": f"{where}: {problem}"})
+        if route.conditional:
+            inventory_issues.append({"code": "API_CONDITIONAL", "at": f"/apis/{index_}",
+                                     "detail": "Activation depends on runtime configuration: " + route.conditional})
+        if responses is None:
+            inventory_issues.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index_}/fields/responses",
+                                     "detail": f"No response the handler sends could be read at "
+                                               f"{source['file']}:{source['line']}"})
+        for place, items in (("access", confirmed), ("access_declarations/items", declarations)):
+            for position, item in enumerate(items):
+                if item["arguments"] is None:
+                    inventory_issues.append({"code": "ACCESS_ARGUMENTS_UNRESOLVED",
+                                             "at": f"/apis/{index_}/code/{place}/{position}/arguments",
+                                             "detail": f"Arguments of {item['name'][:120]} are not statically known at "
+                                                       f"{item['source']['file']}:{item['source']['line']}"})
+        if function is not None:
+            starts.append((index_, directory, owner, file, function, route))
+    seen: dict = {}
+    for position, api in enumerate(apis):
+        if api["method"] is None or api["path"] is None:
+            continue
+        identity = (api["service"]["name"], api["method"], api["path"])
+        if identity in seen:
+            inventory_issues.append({"code": "API_DUPLICATE", "at": f"/apis/{position}",
+                                     "detail": f"{api['code']['file']}:{api['code']['line']} conflicts with /apis/{seen[identity]}"})
+        else:
+            seen[identity] = position
+    nodes: dict[str, dict] = {}
+    for directory, settings in services.items():
+        rows = [api for api in apis if api["service"]["name"] == settings.name]
+        if not rows:
+            continue
+        evidence = [settings.name_source] if settings.name_source and settings.name_source.get("file") else \
+            [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
+        nodes.setdefault(service_node_id(directory, settings.name),
+                         {"kind": "service", "name": settings.name, "evidence": evidence})
+        if settings.name_source is None:
+            inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
+                                     "detail": f"Using folder name for service in {directory}"})
+    edges = _flows(apis, starts, services, calls, nodes, flow_issues)
+    flow_issues.extend(calls.issues)
+    analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
+                        api_history_eligible=eligible, call_graph=calls.call_graph())
+    from sade_code_worker.scan.linking import link_services
+    link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
+    from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
+    privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
+    for position, directory, owner, file, function, route in starts:
+        api = apis[position]
+        entry = {"method": api["method"], "path": api["path"]}
+        plain = getattr(route, "plain", None)
+        if plain is not None:                    # a file without a framework: $_GET / $_POST values (plain.py)
+            from sade_code_worker.scan.php.plain import value_flows
+            findings, sourced = value_flows(route.source["file"], plain.text, plain.sinks, privacy.types_of)                 if plain.text is not None else ([], False)
+            api["code"]["privacy_taint"] = {"status": "complete" if sourced else "not_analyzed",
+                                            "findings": findings, "unresolved": []}
+            privacy.flows.extend({"entry_api": {"service": services[directory].name, **entry}, **finding}
+                                 for finding in findings)
+            continue
+        api["code"]["privacy_taint"] = privacy.run(
+            entry, services[directory].name, route.framework, owner, file, function, api["path"],
+            request_path(index, route.framework, directory, route.middleware))
+    analysis.privacy_flows = privacy.output()
+    return analysis
+
+
+def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
+    edges: list[dict] = []
+    unresolved: dict[str, list] = {}
+    for position, directory, owner, file, function, route in starts:
+        settings = services[directory]
+        service_id = service_node_id(directory, settings.name)
+        api = apis[position]
+        plain = getattr(route, "plain", None)
+        database = plain.database if plain is not None else _database(settings.env)
+        entry = {"service": settings.name, "method": api["method"], "path": api["path"]} \
+            if api["method"] and api["path"] else None
+        found_sinks = plain.sinks if plain is not None else calls.sinks(owner, file, function, service=settings.name,
+                                                                         entry=entry)
+        for sink in found_sinks:
+            # code_flow: via lists the methods between the handler and the call (at least one when present)
+            base = {"from": service_id, "evidence": [sink.site], **({"via": sink.via} if sink.via else {})}
+            if api["method"] and api["path"]:
+                base["entry_api"] = {"method": api["method"], "path": api["path"]}
+            if sink.kind == "http":
+                parsed = urlparse(sink.url) if sink.url and re.match(r"https?://", sink.url) else None
+                edge = {**base, "to": None, "kind": "http_call", "resolution": "unresolved",
+                        "http_call": {"method": sink.method, "path": (parsed.path or "/") if parsed else None,
+                                      "library": sink.library}}
+                if parsed and parsed.hostname:
+                    target = "http_" + _slug(f"{directory}_{parsed.scheme}_{parsed.hostname}_{parsed.port or ''}")
+                    nodes.setdefault(target, {"kind": "http_endpoint", "scheme": parsed.scheme,
+                                              "host": parsed.hostname, "port": parsed.port, "evidence": [sink.site]})
+                    edge.update(to=target, resolution="resolved", basis="code_reference")
+                edges.append(edge)
+                if edge["to"] is None:
+                    issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
+                                   "detail": f"{sink.library} request destination unresolved at "
+                                             f"{sink.site['file']}:{sink.site['line']}"})
+            else:
+                detail = {"operation": sink.operation, "tables": [{"name": sink.table}] if sink.table else None,
+                          "repository_call": {"type_name": sink.type_name or "DB", "method_name": sink.method_name or "call"}}
+                if sink.query:
+                    detail["query"] = {"language": "sql", "statement": sink.query[:4000]}
+                if sink.connection is not None:          # a named connection: its own settings are not read
+                    edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
+                                  "database": detail})
+                    issues.append({"code": "DATABASE_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
+                                   "detail": f"Database connection {sink.connection} of {settings.name} is not the "
+                                             f"default one and its settings are not read "
+                                             f"({sink.site['file']}:{sink.site['line']})"})
+                elif database is None:
+                    edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
+                                  "database": detail})
+                    if directory not in unresolved:
+                        issue = {"code": "DATABASE_UNRESOLVED", "at": "/nodes",
+                                 "detail": f"Default database connection of {settings.name} is not configured in "
+                                           f"Compose, a Dockerfile or the project's .env"}
+                        issues.append(issue)
+                        unresolved[directory] = [issue, 0]
+                    unresolved[directory][1] += 1
+                else:
+                    target = "database_" + _slug(f"{directory}_{database['system']}_{database['host'] or ''}_"
+                                                 f"{database['name'] or ''}")
+                    nodes.setdefault(target, database)
+                    edges.append({**base, "to": target, "kind": "database_access", "resolution": "resolved",
+                                  "basis": "configured_address", "evidence": [sink.site, database["evidence"][0]],
+                                  "database": detail})
+            if "entry_api" not in edges[-1]:
+                issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
+                               "detail": f"No API path confirmed for call at {sink.site['file']}:{sink.site['line']}"})
+    for issue, count in unresolved.values():
+        issue["detail"] += f" ({count} database_access edge{'s' if count != 1 else ''} without a destination)"
+    return edges
