@@ -1678,8 +1678,13 @@ class Evaluator:
             if isinstance(base, Const) and isinstance(base.value, str):
                 v = self.string_method(base.value, callee.prop, self.arg_values(args, ctx))
                 if v is not None: return v
-            if isinstance(base, ArrV) and callee.prop in ('forEach', 'map', 'flatMap', 'filter'):
+            if isinstance(base, ArrV) and callee.prop in ('forEach', 'map', 'flatMap', 'filter', 'some', 'every'):
                 return self.array_iter(base, callee.prop, args, ctx)
+            if isinstance(base, ArrV) and callee.prop == 'includes' and args and base.complete:
+                probe = self.deref(self.ev(args[0], ctx))
+                items = [self.deref(item) for item in base.items]
+                if isinstance(probe, Const) and all(isinstance(item, Const) for item in items):
+                    return Const(any(item.value == probe.value for item in items))
             if isinstance(base, ArrV) and callee.prop == 'concat':
                 items = list(base.items)
                 for a in args:
@@ -1817,6 +1822,12 @@ class Evaluator:
             out = ArrV(results, args[0], arr.complete)
             if getattr(arr, 'listing', None) and all(isinstance(r, Const) for r in results): out.listing = arr.listing
             return out
+        if op in ('some', 'every'):
+            # code-worker: a list of literals tested with a callback that gives literals (redaction key lists)
+            if arr.complete and all(isinstance(r, Const) for r in results):
+                hits = [r.value not in (None, False, 0, '') for r in results]
+                return Const(any(hits) if op == 'some' else all(hits))
+            return Unknown(op + ' over values not known statically')
         if op == 'filter':
             if all(isinstance(r, Const) for r in results):
                 out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], arr.complete)
