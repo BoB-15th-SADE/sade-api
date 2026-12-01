@@ -104,6 +104,8 @@ def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | set
 def _download(reader: "GitHubSourceReader", prefix: str, item: dict) -> bytes:
     response = reader.client.get(f"{reader.base}{prefix}/{item['id']}/zip",
                                  headers={"Authorization": f"Bearer {reader.token}"}, follow_redirects=False)
+    if response.is_error:
+        response.raise_for_status()
     url = response.headers.get("location", "")
     parsed = urlparse(url)
     if (response.status_code != 302 or parsed.scheme != "https" or not parsed.hostname
@@ -129,6 +131,43 @@ def _download(reader: "GitHubSourceReader", prefix: str, item: dict) -> bytes:
 
 
 _READ_ERRORS = (httpx.HTTPError, ValueError, AttributeError, TypeError, BadZipFile, RuntimeError)
+_UNVERIFIED = "The artifact could not be verified or read."
+_MISSING_TOKEN = "The SADE GitHub connection has no token. Use a token with repository access and Actions: Read."
+
+
+def _read_problem(error: Exception, action: str) -> str:
+    """Use safe diagnostics; HTTP bodies, credentials and signed URLs stay out of scan artifacts."""
+    if isinstance(error, httpx.HTTPStatusError):
+        response = error.response
+        status = response.status_code
+        if response.url.host != "api.github.com":
+            return (f"Artifact storage returned HTTP {status} while downloading evidence. "
+                    "Retry the scan and check whether the artifact has expired.")
+        permission = "Contents: Read" if action == "checking Git build inputs" else "Actions: Read"
+        if status == 429 or (status == 403 and (response.headers.get("x-ratelimit-remaining") == "0"
+                                                or "retry-after" in response.headers)):
+            hint = "GitHub rate-limited the request. Retry after the rate limit resets."
+        elif status == 401:
+            hint = "Check whether the token configured in the SADE GitHub connection is valid."
+        elif status == 403:
+            hint = f"Check whether the SADE GitHub token has access to the repository and {permission} permission."
+        elif status == 404:
+            hint = (f"Check repository access and {permission} permission. "
+                    "GitHub can return 404 for resources the token cannot access.")
+        elif status == 410:
+            hint = "Check whether the artifact expired or was deleted."
+        else:
+            hint = "Retry the scan if GitHub is temporarily unavailable."
+        return f"GitHub returned HTTP {status} while {action}. {hint}"
+    if isinstance(error, httpx.RequestError):
+        return f"The request failed while {action}. Check connectivity and retry the scan."
+    return _UNVERIFIED
+
+
+def _artifact_issue(kind: str, problems: set[str]) -> dict[str, str]:
+    label = "CI build" if kind == "BUILD" else "deployment"
+    return {"code": f"{kind}_ARTIFACT_UNAVAILABLE", "at": "/repo",
+            "detail": f"Could not load all GitHub Actions {label} evidence. " + " ".join(sorted(problems))}
 
 
 def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
@@ -144,22 +183,21 @@ def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
 
 
 def _read(reader, prefix, snapshot, name, limit, place, *, external=False,
-          commits: set[str] | None = None) -> tuple[dict[str, str], bool]:
-    """-> (files, failed). Missing access or no artifact is not a failure; one unreadable artifact drops only itself."""
+          commits: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
+    """An empty successful search is normal. A failed read drops only that artifact."""
     try:
         items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit)
-    except httpx.HTTPStatusError as exc:
-        return {}, external or exc.response.status_code not in {401, 403, 404}
-    except _READ_ERRORS:
-        return {}, True
-    files, failed = {}, False
+    except _READ_ERRORS as exc:
+        return {}, {_read_problem(exc, "listing artifacts")}
+    files, problems = {}, set()
     total = 0
     for item in items:
         try:
             read = _read_zip(_download(reader, prefix, item), snapshot.scan_root, *place(item))
             if external:
                 bound = {path: report for path, report in read.items() if _matches_external_source(report, snapshot)}
-                failed = failed or len(bound) != len(read)
+                if len(bound) != len(read):
+                    problems.add("A deployment report did not match the scanned repository and commit.")
                 read = bound
             elif commits:
                 # Historical deployment observations must describe the revision of the workflow that captured them.
@@ -174,46 +212,49 @@ def _read(reader, prefix, snapshot, name, limit, place, *, external=False,
             # A committed file cannot impersonate a workflow artifact's virtual path.
             if snapshot.files.keys() & read.keys() or files.keys() & read.keys():
                 raise ValueError("Code evidence artifact overlaps another path")
-        except httpx.HTTPStatusError as exc:
-            failed = failed or external or exc.response.status_code not in {401, 403, 404}
-            continue
-        except _READ_ERRORS:
-            failed = True
+        except _READ_ERRORS as exc:
+            problems.add(_read_problem(exc, "downloading an artifact"))
             continue
         files.update(read)
-    return files, failed
+    return files, problems
 
 
 def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *, deployment_repo: str | None = None,
                        deployment_reader: "GitHubSourceReader | None" = None, pinned_build: dict | None = None
                        ) -> SourceSnapshot:
-    if not reader.token or reader.base != "https://api.github.com":
+    if reader.base != "https://api.github.com":
         return snapshot
+    expected_build = BUILD_INDEX_DECLARATION in snapshot.files or pinned_build is not None
+    if not reader.token:
+        issues = list(snapshot.issues)
+        if expected_build:
+            issues.append(_artifact_issue("BUILD", {_MISSING_TOKEN}))
+        if deployment_repo is not None:
+            issues.append(_artifact_issue("DEPLOY", {"Artifact retrieval requires an authenticated SADE source connection."}))
+        return replace(snapshot, issues=issues) if len(issues) != len(snapshot.issues) else snapshot
     prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
     modules, origins = {}, set()
     if BUILD_INDEX_DECLARATION in snapshot.files:
         from sade_code_worker.indexed_build_artifact import read_indexed_builds
-        build, modules, origins, build_failed = read_indexed_builds(reader, prefix, snapshot, pinned_build)
+        build, modules, origins, build_problems = read_indexed_builds(reader, prefix, snapshot, pinned_build)
     else:
-        build, build_failed = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",))
+        build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",))
     if deployment_repo is None:
         limit = MAX_INDEXED_DEPLOY_ARTIFACTS if modules else MAX_DEPLOY_ARTIFACTS
-        deploy, deploy_failed = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
+        deploy, deploy_problems = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
                                       lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}),
                                       commits={snapshot.commit, *origins} if modules else None)
     elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
-        deploy, deploy_failed = {}, True
+        deploy, deploy_problems = {}, {"The linked deployment repository needs an authenticated GitHub.com connection."}
     else:
         deployment_prefix = deployment_reader._repo_path(deployment_repo) + "/actions/artifacts"
-        deploy, deploy_failed = _read(deployment_reader, deployment_prefix, snapshot,
+        deploy, deploy_problems = _read(deployment_reader, deployment_prefix, snapshot,
             f"{DEPLOY_ARTIFACT_NAME}-{snapshot.commit}", MAX_DEPLOY_ARTIFACTS,
             lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), external=True)
     issues = []
-    if build_failed:
-        issues.append({"code": "BUILD_ARTIFACT_UNAVAILABLE", "at": "/repo",
-                       "detail": "The GitHub Actions code evidence artifact could not be verified or read."})
-    if deploy_failed:
-        issues.append({"code": "DEPLOY_ARTIFACT_UNAVAILABLE", "at": "/repo",
-                       "detail": "A GitHub Actions deployment evidence artifact could not be verified or read."})
+    if build_problems:
+        issues.append(_artifact_issue("BUILD", build_problems))
+    if deploy_problems:
+        issues.append(_artifact_issue("DEPLOY", deploy_problems))
     return replace(snapshot, files={**snapshot.files, **build, **deploy}, issues=[*snapshot.issues, *issues],
                    verified_build_modules=modules)

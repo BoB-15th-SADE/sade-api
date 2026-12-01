@@ -27,7 +27,7 @@ def zipped(files):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("case", ["unchanged", "dependency_changed", "jar_mismatch"])
+@pytest.mark.parametrize("case", ["unchanged", "dependency_changed", "jar_mismatch", "module_forbidden"])
 def test_current_and_previous_shards_with_one_changed_service(case):
     paths = {"cart": "1" * 40, "catalog": "2" * 40, "pom.xml": "3" * 40, "shared": "4" * 40}
     previous = {**paths, "cart": "5" * 40, "shared": ("6" if case == "dependency_changed" else "4") * 40}
@@ -72,6 +72,8 @@ def test_current_and_previous_shards_with_one_changed_service(case):
             assert "authorization" not in req.headers
             return httpx.Response(200, content=archives[int(route[1:])][0])
         if route.endswith("/actions/artifacts"):
+            if case == "module_forbidden" and req.url.params["name"] == f"sade-module-{modules[1]['fingerprint']}":
+                return httpx.Response(403, json={"message": "private-response"})
             return httpx.Response(200, json={"artifacts": [
                 row for _, row in archives.values() if row["name"] == req.url.params["name"]]})
         if route.endswith("/zip"):
@@ -94,12 +96,16 @@ def test_current_and_previous_shards_with_one_changed_service(case):
     builds = {row.get("module"): row for row in reports if not row["file"].startswith(".sade-ci/deploy-")}
     assert builds["cart"]["revision_match"] == "match"
     compiler_paths = {path for path in snapshot.files if path.endswith("/sade-ci-input.json")}
-    expected = {"cart"} if case == "dependency_changed" else {"cart", "catalog"}
+    expected = {"cart"} if case in {"dependency_changed", "module_forbidden"} else {"cart", "catalog"}
     assert compiler_paths == {f".sade-ci/modules/{module}/sade-ci-input.json" for module in expected}
-    if case == "dependency_changed":
+    if case in {"dependency_changed", "module_forbidden"}:
         assert "catalog" not in builds
         assert not any(row.get("ci_build_match") == "match" for row in reports)
         assert any(issue["code"] == "BUILD_ARTIFACT_UNAVAILABLE" for issue in snapshot.issues)
+        if case == "module_forbidden":
+            issue, = snapshot.issues
+            assert "HTTP 403 while listing module artifacts" in issue["detail"]
+            assert "Actions: Read" in issue["detail"]
     else:
         assert builds["catalog"]["build"]["revision"] == ORIGINAL
         assert builds["catalog"]["revision_match"] == "different"

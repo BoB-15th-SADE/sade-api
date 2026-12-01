@@ -5,7 +5,7 @@ import json
 from functools import lru_cache
 
 from sade_code_worker.github_build_artifact import (
-    _COMMIT, _PATH, _READ_ERRORS, _download, _find_artifacts, _read_zip,
+    _COMMIT, _PATH, _READ_ERRORS, _download, _find_artifacts, _read_problem, _read_zip,
 )
 from sade_code_worker.github_source_reader import BUILD_EVIDENCE_FILE, CI_INPUT_FILE
 
@@ -113,18 +113,21 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
     errors = (*_READ_ERRORS, KeyError, RecursionError)
     try:
         items = _find_artifacts(reader, prefix, snapshot.commit, INDEX_ARTIFACT, 1)
-        if not items:
-            return {}, {}, set(), True
+    except errors as exc:
+        return {}, {}, set(), {_read_problem(exc, "listing build index artifacts")}
+    if not items:
+        return {}, {}, set(), {"No build index was found for the scanned commit."}
+    try:
         index = items[0]
         text = _read_zip(_download(reader, prefix, index), None, "", {INDEX_FILE})[INDEX_FILE]
         projects = _projects(text)
-    except errors:
-        return {}, {}, set(), True
+    except errors as exc:
+        return {}, {}, set(), {_read_problem(exc, "downloading the build index")}
 
     fingerprint = _git_inputs(reader, snapshot.repo)
     files, modules, origins = {}, {}, set()
     services = set()
-    failed = False
+    problems = set()
     total = 0
     requested_module = (pinned_build or {}).get("module")
     requested_keys = {key: (pinned_build or {}).get(key) for key in ("build_id", "artifact_sha256")}
@@ -136,21 +139,28 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
         try:
             if fingerprint(snapshot.commit, module, inputs) != expected:
                 raise ValueError("Build index does not match the scanned Git tree")
+        except errors as exc:
+            problems.add(_read_problem(exc, "checking Git build inputs"))
+            continue
+        try:
             candidates = _find_artifacts(reader, prefix, None, f"sade-module-{expected}", 5)
             # Prefer an exact-commit build over a newer run of equivalent sources.
             candidates.sort(key=lambda item: item["workflow_run"]["head_sha"] != snapshot.commit)
-        except errors:
-            failed = True
+        except errors as exc:
+            problems.add(_read_problem(exc, "listing module artifacts"))
             continue
+        candidate_problems = set()
         for item in candidates:
             run = item["workflow_run"]
             origin = run["head_sha"]
+            action = "checking Git build inputs"
             try:
                 if (run["repository_id"] != index_run["repository_id"]
                         or run.get("head_branch") != index_run.get("head_branch")
                         or (origin != snapshot.commit and item["id"] > index["id"])
                         or fingerprint(origin, module, inputs) != expected):
                     continue
+                action = "downloading a module artifact"
                 ci, report, build, service = _read_module(reader, prefix, item, snapshot.repo, module)
                 if module == requested_module and (origin != snapshot.commit or any(
                         value is not None and build.get(key) != value for key, value in requested_keys.items())):
@@ -161,7 +171,8 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
                 if (service in services or total + size > MAX_MODULE_BYTES or report_path in snapshot.files
                         or ci_path in snapshot.files):
                     raise ValueError("Ambiguous or oversized module evidence")
-            except errors:
+            except errors as exc:
+                candidate_problems.add(_read_problem(exc, action))
                 continue
             total += size
             services.add(service)
@@ -171,5 +182,5 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
                 origins.add(origin)
             break
         else:
-            failed = True
-    return files, modules, origins, failed
+            problems.update(candidate_problems or {"No usable per-module artifact was found for the scanned inputs."})
+    return files, modules, origins, problems

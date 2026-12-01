@@ -864,6 +864,8 @@
   "Reading repository": "저장소 읽는 중",
   "Analyzing code": "코드 분석 중",
   "Artifacts": "산출물",
+  "CI build evidence unavailable": "CI 빌드 근거를 읽을 수 없습니다",
+  "Deployment evidence unavailable": "배포 근거를 읽을 수 없습니다",
   "Issues": "이슈",
   "Unresolved handlers": "미확인 Handler",
   "Endpoints whose handler code could not be identified.": "처리 코드(Handler)를 찾지 못한 Endpoint 수입니다.",

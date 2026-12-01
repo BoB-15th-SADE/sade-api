@@ -186,12 +186,25 @@ type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };
 function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) {
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
+  const artifactWarnings = new Map<string, ScanDetail['issues'][number]>();
+  const otherIssues: ScanDetail['issues'] = [];
+  for (const issue of detail.data?.issues ?? []) {
+    if (issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' || issue.code === 'DEPLOY_ARTIFACT_UNAVAILABLE') {
+      artifactWarnings.set(`${issue.code}:${issue.detail}`, issue);
+    } else {
+      otherIssues.push(issue);
+    }
+  }
   return <Editor title="Scan details" onClose={onClose}>{detail.isLoading && <Loading />}{detail.error && <ErrorState error={detail.error} what="scan details" flush />}
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
     {detail.data && <div className="grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd><dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
+        <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
+        <span>{issue.detail}</span>
+      </Note>)}
       {detail.data.artifacts.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Artifacts')}</p><div className="flex flex-wrap gap-x-4 gap-y-2">{detail.data.artifacts.map(a => <Download key={a.name} name={a.name} href={`/api/v1/sources/code/scans/${encodeURIComponent(scan.scan_id)}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}`} />)}</div></div>}
       {!!detail.data.build_evidence?.length && <section className="grid gap-2" aria-label={t('Build evidence')}>
         <h3 className="text-sm font-medium">{t('Build evidence')}</h3>
@@ -222,7 +235,7 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
           {(build.candidate_count ?? 0) > build.candidates.length && <p className="mt-2 text-muted-foreground">{t('Download the inventory artifact for all library candidates.')}</p>}
         </details>)}
       </section>}
-      {detail.data.issues.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Issues')} ({detail.data.issues.length})</p>{detail.data.issues.map((i,n) => <Note key={n}><strong>{i.code}</strong><p className="font-mono text-xs">{i.artifact} {i.at}</p><p>{i.detail}</p></Note>)}</div>}
+      {otherIssues.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Issues')} ({otherIssues.length})</p>{otherIssues.map((i,n) => <Note key={n}><strong>{i.code}</strong><span className="block font-mono text-xs">{i.artifact} {i.at}</span><span>{i.detail}</span></Note>)}</div>}
       {!detail.data.artifacts.length && <Note>{t(job.data && ['failed','superseded'].includes(job.data.status) ? 'No artifacts were published.' : 'Artifacts appear when the scan finishes.')}</Note>}
       <Link to="/inventory?sensitive=true" className="text-primary-text underline" onClick={onClose}>{t('View sensitive APIs')}</Link></div>}
   </Editor>;

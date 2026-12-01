@@ -306,6 +306,39 @@ describe('Management dashboard', () => {
     expect(names()).toHaveLength(4);
   });
 
+  it('shows an Actions permission warning once in scan details and keeps the source result available', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const issue = { code: 'BUILD_ARTIFACT_UNAVAILABLE', at: '/repo',
+      detail: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.' };
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/shop', private: true, default_branch: 'main', branches: ['main'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [
+        { job_id: 'job-1', scan_id: 'scan-1', source_id: 'current', repo: 'acme/shop', branch: 'main',
+          status: 'done', progress: 100, created_at: '2026-11-09T09:30:00Z', inventory_available: true },
+      ] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/jobs/job-1', () => HttpResponse.json({ status: 'done', progress: 100 })),
+      http.get('/api/v1/sources/code/scans/scan-1', () => HttpResponse.json({
+        repo: { name: 'acme/shop', commit: 'a'.repeat(40) }, scan_status: 'partial',
+        issues: ['code_inventory', 'code_flow'].map(artifact => ({ ...issue, artifact })),
+        artifacts: [{ name: 'code_inventory', scan_status: 'partial' }], build_evidence: [],
+      })),
+    );
+    renderApp('/code');
+    fireEvent.click(await screen.findByRole('button', { name: 'done (100%)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Scan details' });
+    const warning = await within(dialog).findByRole('alert');
+    expect(warning).toHaveTextContent('CI build evidence unavailable');
+    expect(warning).toHaveTextContent('HTTP 403');
+    expect(warning).toHaveTextContent('Actions: Read');
+    expect(within(dialog).getAllByText(issue.detail)).toHaveLength(1);
+    expect(within(dialog).getByRole('link', { name: 'code_inventory' }))
+      .toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_inventory');
+  });
+
   it('separates uploaded specifications from generated code documents', async () => {
     const metadata = { scan_id: null, created_at: '2026-11-08T00:00:00Z', info: { title: 'Orders', version: '1' },
       openapi: '3.1.0', operation_count: 2, base_url: null, repo: null };
