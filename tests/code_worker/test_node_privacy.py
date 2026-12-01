@@ -244,10 +244,24 @@ def test_fastify_hook_that_reads_no_request_value_needs_no_reason():
     assert "hook_not_traced" in plain and "hook_not_traced" in with_id
 
 
-def test_fastify_hook_that_reads_only_the_url_marks_apis_with_url_values():
-    plain, with_id = _fastify_app("const app = fastify();\napp.addHook('onResponse', async (req, reply) => "
-                                  "{ req.log.info({ url: req.url, status: reply.statusCode }); });")
-    assert "hook_not_traced" not in plain and "hook_not_traced" in with_id
+def test_fastify_hook_that_reads_only_the_url_marks_apis_with_personal_url_values():
+    hook = ("const app = fastify();\napp.addHook('onResponse', async (req, reply) => "
+            "{ req.log.info({ url: req.url, status: reply.statusCode }); });")
+    plain, with_id = _fastify_app(hook)
+    assert "hook_not_traced" not in plain and "hook_not_traced" not in with_id     # an id is not personal
+    routes = {"/users/:email": "async (request) => ({ ok: true })",
+              "/search": "async (request) => ({ page: request.query.page })",
+              "/lookup": "async (request) => ({ found: request.query.phone })",
+              "/find": "async (request) => { const { page, size } = request.query; return { page, size }; }",
+              "/pass": "async (request) => find(request.query)"}
+    files = {"package.json": json.dumps({"name": "f", "dependencies": {"fastify": "4"}}),
+             "src/server.js": ("const fastify = require('fastify');\n" + hook + "\nfunction find(q) { return q; }\n"
+                               + "".join(f"app.get('{path}', {handler});\n" for path, handler in routes.items())
+                               + "app.listen({ port: 3000 });\n")}
+    taints, _ = _taint(files)
+    marked = {path for (_, path), taint in taints.items() if "hook_not_traced" in (taint or {}).get("unresolved", [])}
+    # a personal path parameter, a personal query key, a query passed on whole: kept; ids and paging keys: dropped
+    assert marked == {"/users/{email}", "/lookup", "/pass"}
 
 
 def test_fastify_hook_not_written_inline_keeps_the_reason_everywhere():

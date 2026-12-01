@@ -666,6 +666,8 @@ def _plugin_scoped(src: str, receiver: str) -> bool:
 # A Fastify hook that reads no request value but the URL: it can only expose what the URL carries (path and query
 # parameters), so it keeps the result partial only for an API that takes some
 HOOK_READS_URL = "hook_reads_url"
+# ... and this API's URL may carry a personal value: hook_not_traced, and the API takes personal data
+HOOK_URL_PERSONAL = "hook_url_personal"
 # request properties that carry no request value (headers only read by a literal name, never the credentials)
 _HOOK_SAFE_PROPS = {"id", "method", "routeOptions", "routerPath", "routeConfig", "hostname", "host", "ip", "ips",
                     "protocol", "log", "is404", "server", "headers"}
@@ -859,6 +861,20 @@ class NodePrivacy:
         root = self.tracer.library_root(self.tracer._value(fn, frame.ctx))
         return (root[0], tuple(name for name in root[1] if name not in ("()", "#"))) if root else None
 
+    def url_personal(self, api: dict, handler: FuncV | None) -> bool:
+        """Whether the URL of this API may carry a personal value: a path or query parameter whose name the rules
+        classify, or a query the handler reads without a schema (personal unless every key it reads is shown and none
+        is classified)."""
+        params = ((api.get("fields") or {}).get("request") or {}).get("parameters") or []
+        names = [p.get("name") for p in params if isinstance(p, dict) and p.get("in") in ("path", "query")]
+        names += [a or b for a, b in re.findall(r"\{([^}]+)\}|:([\w$]+)", api.get("path") or "")]
+        if any(self.types_of(str(name)) for name in names if name):
+            return True
+        keys = _query_keys(handler)
+        if keys is None:                         # read without its keys shown: the schema's keys, else any key
+            return not any(isinstance(p, dict) and p.get("in") == "query" for p in params)
+        return any(self.types_of(key) for key in keys)
+
     # ---------- request shape from the converted API row ----------
     def _schema_fields(self, schema, prefix="", depth=0) -> list[str]:
         if not isinstance(schema, dict) or depth > 4:
@@ -935,13 +951,14 @@ class NodePrivacy:
                 review.unresolved.add("thrown_value_unresolved")
         except (_Stop, BudgetExceeded, RecursionError):
             review.unresolved.add("analysis_limit")
-        review.unresolved |= set(path[1])
+        url_personal = HOOK_URL_PERSONAL in path[1]
+        review.unresolved |= set(path[1]) - {HOOK_URL_PERSONAL} | ({"hook_not_traced"} if url_personal else set())
         findings = list(review.findings.values())
         if entry:
             for finding in findings:
                 if len(self.flows) < MAX_SCAN_FLOWS:
                     self.flows.append({"entry_api": entry, **finding})
-        if not (seeded or has_sources or review.sourced or findings or review.touched and review.unresolved):
+        if not (seeded or has_sources or url_personal or review.sourced or findings or review.touched and review.unresolved):
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         return {"status": "partial" if review.unresolved else "complete",
                 "findings": findings, "unresolved": sorted(review.unresolved)}
@@ -1006,6 +1023,37 @@ class NodePrivacy:
                          "responses, databases and outbound HTTP calls in source. Per-API status and what was not read "
                          "are in each API's code.privacy_taint. Not runtime proof.",
                 "flows": self.flows, "truncated": len(self.flows) >= MAX_SCAN_FLOWS}
+
+
+def _query_keys(handler: FuncV | None) -> set | None:
+    """Keys the handler reads from request.query: () when it does not read it, None when it reads it some way whose
+    keys are not shown (the whole object passed on, a computed key, a query parameter of its own)."""
+    if handler is None or handler.node is None:
+        return set()
+    src = text(handler.node, handler.file.src)
+    patterns = [pattern for _, pattern, *_ in param_patterns(handler.node)]
+    if patterns and patterns[0] is not None and patterns[0].type != "identifier":
+        return None if re.search(r"\bquery\b", text(patterns[0], handler.file.src)) else set()
+    request = text(patterns[0], handler.file.src) if patterns and patterns[0] is not None else None
+    if not request:
+        return set()
+    keys = set()
+    for use in re.finditer(r"(?<![\w$.])" + re.escape(request) + r"\s*\.\s*query\b", src):
+        after, before = src[use.end():], src[:use.start()]
+        key = re.match(r"\s*\??\.\s*([\w$]+)|\s*\[\s*['\"]([\w$-]+)['\"]\s*\]", after)
+        if key:
+            keys.add(key.group(1) or key.group(2))
+            continue
+        destructured = re.search(r"\{([^{}]*)\}\s*=\s*$", before)
+        if destructured and re.match(r"\s*(?:as\s+[\w$.<>\[\]{}:;,\s]+?)?\s*[;\n)]", after):
+            for item in destructured.group(1).split(","):
+                name = re.match(r"\s*([\w$]+)", item)
+                if name is None or "..." in item:
+                    return None
+                keys.add(name.group(1))
+            continue
+        return None
+    return keys
 
 
 def sink_sites(edges: list[dict], nodes: dict[str, dict]) -> dict:
