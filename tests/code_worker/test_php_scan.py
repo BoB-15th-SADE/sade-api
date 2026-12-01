@@ -245,6 +245,9 @@ def test_php_without_a_framework_is_mapped_by_file_path():
     artifacts = scan_snapshot(snapshot(PLAIN, frozenset(p for p in PLAIN if p.endswith(".php"))), "scan-1")
     validate_artifacts(artifacts)
     inventory, flow = artifacts["code_inventory.json"], artifacts["code_flow.json"]
+    # the sensitive data classification reads both; a call made right in the file has no `via`
+    validation.validate("inventory", inventory)
+    validation.validate("flow", flow)
     rows = {(api["service"]["name"], api["method"], api["path"]): api for api in inventory["apis"]}
     # included-only files (db.php, header.php) and uploaded files are not APIs; paths come from the mounted root
     assert sorted(rows) == [("web", "GET", "/login.php"), ("web", "GET", "/upload.php"),
