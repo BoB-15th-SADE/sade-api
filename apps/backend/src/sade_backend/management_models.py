@@ -176,6 +176,30 @@ class CodeInventoriesView(BaseModel):
     routes: list[RouteMapView]
 
 
+class ScanCommitView(BaseModel):
+    """The commit the scan read. committed_at, author and message are null when GitHub did not give them."""
+    sha: str
+    committed_at: str | None = None
+    author: str | None = None
+    message: str | None = None
+
+
+class ScanFilesView(BaseModel):
+    """While the source is read: files chosen to read, and read so far."""
+    identified: int
+    read: int
+
+
+class ScanFetchView(BaseModel):
+    """After the source is read. method: one commit archive, or the API file by file. unread: chosen files that
+    could not be read (over a read limit, Git LFS, not UTF-8), with up to 20 of their paths."""
+    method: Literal["archive", "api"]
+    identified: int
+    read: int
+    unread: int
+    unread_examples: list[str]
+
+
 class ScanView(BaseModel):
     job_id: str
     scan_id: str | None
@@ -188,6 +212,11 @@ class ScanView(BaseModel):
     progress: int
     error: str | None
     created_at: datetime
+    commit: ScanCommitView | None = None
+    files: ScanFilesView | None = None
+    fetch: ScanFetchView | None = None
+    # APIs the finished scan found
+    api_count: int | None = None
 
 
 class ScansView(BaseModel):

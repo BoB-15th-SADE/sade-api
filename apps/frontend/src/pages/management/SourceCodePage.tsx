@@ -102,8 +102,39 @@ function ActiveScan({ scan }: { scan: Scan }) {
   return <motion.li layout className="grid gap-2 px-5 py-3" {...reveal}>
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-medium">{scan.repo ?? '—'}{scan.branch && <span className="ml-2 font-mono text-xs text-muted-foreground">{scan.branch}</span>}</span><span className="tabular-nums text-muted-foreground">{t(scan.status)}, {scan.progress}%</span></div>
     <Bar value={scan.progress} />
+    <ScanCounts scan={scan} />
     <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label={t('Scan stages')}>{STAGES.map(([key,label],i) => <li key={key} className={cn('flex items-center gap-1.5', i < current ? 'text-muted-foreground' : i === current ? 'font-medium text-foreground' : 'text-faint')}><span aria-hidden className={cn('size-1.5 rounded-full', i < current ? 'bg-ok' : i === current ? 'bg-primary' : 'bg-line')} />{t(label)}</li>)}</ol>
   </motion.li>;
+}
+
+// How far reading the source has gone, in files, and the APIs a finished scan found.
+function ScanCounts({ scan }: { scan: Scan }) {
+  const t = useT(), files = scan.fetch ?? scan.files;
+  if (!files && scan.api_count == null) return null;
+  return <p className="m-0 flex flex-wrap gap-x-4 text-xs tabular-nums text-muted-foreground" data-scan-counts="">
+    {files && <span>{t('{identified} files found, {read} read', { identified: files.identified, read: files.read })}</span>}
+    {!!scan.fetch?.unread && <span className="text-amber">{t('{n} files could not be read', { n: scan.fetch.unread })}</span>}
+    {scan.api_count != null && <span>{t('{n} APIs', { n: scan.api_count })}</span>}
+  </p>;
+}
+
+// The commit read and how the source came in: files read, and the chosen files that could not be read.
+function ScanSource({ scan }: { scan: Scan }) {
+  const t = useT(), commit = scan.commit, fetch = scan.fetch;
+  if (!commit && !fetch) return null;
+  return <section className="grid gap-2 text-sm" aria-label={t('Source read')}>
+    {commit && <p className="m-0 break-words"><span className="font-mono">{commit.sha.slice(0, 12)}</span>
+      {commit.committed_at && <span className="ml-2 text-muted-foreground"><Time value={commit.committed_at} why="Not available" /></span>}
+      {commit.author && <span className="ml-2 text-muted-foreground">{commit.author}</span>}
+      {commit.message && <span className="ml-2 text-muted-foreground">{commit.message}</span>}</p>}
+    <ScanCounts scan={scan} />
+    {!!fetch?.unread && <details className="rounded border border-border px-3 py-2">
+      <summary className="cursor-pointer">{t('Files that could not be read')}</summary>
+      <p className="mb-1 mt-2 text-xs text-muted-foreground">{t('Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.')}</p>
+      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs break-all">{fetch.unread_examples.map(path => <li key={path}>{path}</li>)}
+        {fetch.unread > fetch.unread_examples.length && <li className="text-muted-foreground">{t('and {n} more', { n: fetch.unread - fetch.unread_examples.length })}</li>}</ul>
+    </details>}
+  </section>;
 }
 
 function ScanCell({ scan, onDetails }: { scan: Scan; onDetails: (scan: Scan) => void }) {
@@ -183,13 +214,14 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
 }
 
 type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };
-function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) {
+function ScanResults({ scan, info, onClose }: { scan: ScanRef; info?: Scan; onClose: () => void }) {
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
   return <Editor title="Scan details" onClose={onClose}>{detail.isLoading && <Loading />}{detail.error && <ErrorState error={detail.error} what="scan details" flush />}
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
+    {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd><dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {detail.data.artifacts.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Artifacts')}</p><div className="flex flex-wrap gap-x-4 gap-y-2">{detail.data.artifacts.map(a => <Download key={a.name} name={a.name} href={`/api/v1/sources/code/scans/${encodeURIComponent(scan.scan_id)}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}`} />)}</div></div>}
@@ -285,7 +317,7 @@ export function SourceCodePage() {
       })}</TableBody></Table></>}
     </TabsContent><TabsContent value="routes" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : <RouteMaps routes={routes} repoOfScan={repoOfScan} />}</TabsContent>
     </Tabs></Section>
-    {scan && <ScanResults scan={scan} onClose={() => setScan(null)} />}
+    {scan && <ScanResults scan={scan} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
     {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } })}>{t('Delete selected')}</Button></div></div></Editor>}
   </MotionConfig>;
 }

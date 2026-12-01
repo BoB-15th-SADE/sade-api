@@ -2875,7 +2875,12 @@
   "Load models": "모델 불러오기",
   "Other models for the chat (optional)": "채팅에서 함께 쓸 모델 (선택)",
   "Find missed personal data fields": "놓친 개인정보 필드 찾기",
-  "Part of the value": "값 일부"
+  "Part of the value": "값 일부",
+  "{identified} files found, {read} read": "파일 {identified}개 찾음, {read}개 읽음",
+  "{n} files could not be read": "읽지 못한 파일 {n}개",
+  "Source read": "읽은 소스",
+  "Files that could not be read": "읽지 못한 파일",
+  "Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.": "읽기 상한을 넘었거나 Git LFS에 있거나 UTF-8이 아닌 파일입니다. 이 파일의 API는 결과에서 빠졌습니다."
  },
  "patterns": [
   [

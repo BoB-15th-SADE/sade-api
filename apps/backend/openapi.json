@@ -10782,6 +10782,53 @@
         "title": "ScanBuildInput",
         "type": "object"
       },
+      "ScanCommitView": {
+        "description": "The commit the scan read. committed_at, author and message are null when GitHub did not give them.",
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "committed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Committed At"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "sha": {
+            "title": "Sha",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha"
+        ],
+        "title": "ScanCommitView",
+        "type": "object"
+      },
       "ScanConfigInput": {
         "description": "An external configuration repository (Spring Cloud Config git backend) read with the application.",
         "properties": {
@@ -10870,6 +10917,66 @@
           "artifacts"
         ],
         "title": "ScanDetailView",
+        "type": "object"
+      },
+      "ScanFetchView": {
+        "description": "After the source is read. method: one commit archive, or the API file by file. unread: chosen files that\ncould not be read (over a read limit, Git LFS, not UTF-8), with up to 20 of their paths.",
+        "properties": {
+          "identified": {
+            "title": "Identified",
+            "type": "integer"
+          },
+          "method": {
+            "enum": [
+              "archive",
+              "api"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          },
+          "unread": {
+            "title": "Unread",
+            "type": "integer"
+          },
+          "unread_examples": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unread Examples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "method",
+          "identified",
+          "read",
+          "unread",
+          "unread_examples"
+        ],
+        "title": "ScanFetchView",
+        "type": "object"
+      },
+      "ScanFilesView": {
+        "description": "While the source is read: files chosen to read, and read so far.",
+        "properties": {
+          "identified": {
+            "title": "Identified",
+            "type": "integer"
+          },
+          "read": {
+            "title": "Read",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "identified",
+          "read"
+        ],
+        "title": "ScanFilesView",
         "type": "object"
       },
       "ScanInput": {
@@ -10995,6 +11102,17 @@
       },
       "ScanView": {
         "properties": {
+          "api_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Count"
+          },
           "branch": {
             "anyOf": [
               {
@@ -11005,6 +11123,16 @@
               }
             ],
             "title": "Branch"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanCommitView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "format": "date-time",
@@ -11021,6 +11149,26 @@
               }
             ],
             "title": "Error"
+          },
+          "fetch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFetchView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFilesView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "inventory_available": {
             "title": "Inventory Available",

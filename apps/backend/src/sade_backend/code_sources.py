@@ -810,8 +810,17 @@ def get_converted_spec(spec_id: UUID):
 def list_scans(limit:int=Query(30,ge=1,le=100)):
     with db.connect() as conn:
         rows=conn.execute("""SELECT j.id,j.payload,j.status,j.stage,j.progress,j.error,j.created_at,
-            EXISTS (SELECT 1 FROM staging.code_inventory i WHERE i.scan_id=j.payload->>'scan_id')
+            EXISTS (SELECT 1 FROM staging.code_inventory i WHERE i.scan_id=j.payload->>'scan_id'),
+            j.detail,
+            (SELECT jsonb_array_length(i.payload->'apis') FROM staging.code_inventory i
+              WHERE i.job_id=j.id AND jsonb_typeof(i.payload->'apis')='array')
             FROM ops.jobs j WHERE j.kind='code_scan' ORDER BY j.created_at DESC LIMIT %s""",(limit,)).fetchall()
+    def detail(value, key):
+        part = (value or {}).get(key)
+        return part if isinstance(part, dict) else None
     return {"items":[dict(job_id=str(r[0]),scan_id=r[1].get("scan_id"),source_id=r[1].get("source_id"),repo=r[1].get("repo"),
                          branch=r[1].get("branch"),status=r[2],stage=r[3],progress=r[4],error=r[5],created_at=r[6],
-                         inventory_available=r[7]) for r in rows]}
+                         inventory_available=r[7],
+                         commit=detail(r[8], "commit") or ({"sha": r[1]["commit"]} if r[1].get("commit") else None),
+                         files=detail(r[8], "files"), fetch=detail(r[8], "fetch") or None, api_count=r[9])
+                    for r in rows]}
