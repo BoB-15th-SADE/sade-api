@@ -10,6 +10,9 @@ A PHP file is an API at its path below the document root, the way Apache or ngin
 - Database: mysqli / PDO / mysql_* calls with their SQL (a literal, or a variable assigned a literal in the file);
   the connection from mysqli / PDO constructor literals, DB_* constants, or a database service linked in Compose.
 - HTTP: curl_init and file_get_contents of a literal http(s) URL.
+- Login: a session check that ends the request when the session value is missing or wrong
+  (`if (!isset($_SESSION['user'])) { header('Location: …'); exit; }`), in the file's own top-level code, in a file it
+  includes, or in a function it calls that does that check. Not found is unknown, never "anonymous".
 Nothing is executed; what a literal does not say stays unknown.
 """
 
@@ -50,6 +53,16 @@ PDO = re.compile(r"new\s+PDO\s*\(\s*(['\"])(mysql|pgsql|sqlite):([^'\"]*)\1")
 DEFINE = re.compile(r"define\s*\(\s*['\"](DB_HOST|DB_SERVER|DB_NAME|DB_DATABASE)['\"]\s*,\s*['\"]([^'\"]+)['\"]")
 ENV_DEFAULT = re.compile(r"getenv\s*\(\s*['\"](DB_HOST|DB_NAME|DB_DATABASE|MYSQL_HOST|MYSQL_DATABASE)['\"]\s*\)\s*"
                          r"(?:\?:|\?\?)\s*['\"]([^'\"]+)['\"]")
+# if (<condition on $_SESSION['k']>) <body>: the body is a block or one statement
+GUARD = re.compile(r"\bif\s*\((?P<cond>[^{};]{0,300}?\$_SESSION\s*\[\s*['\"](?P<key>[^'\"]{1,60})['\"]"
+                   r"\s*\][^{};]{0,300}?)\)\s*(?P<body>\{[^{}]{0,800}\}|[^;{}]{0,300};)", re.S)
+# the condition is true when the session value is missing or not the expected one
+MISSING = re.compile(r"!\s*isset|!\s*\$_SESSION|empty\s*\(|!\s*array_key_exists|!==?|===?\s*(?:null|false|''|\"\"|0)\b",
+                     re.I)
+# the body ends the request: exit / die, a redirect, or a 401 / 403 status
+ENDS = re.compile(r"\b(?:exit|die)\b|header\s*\(\s*['\"]\s*Location\s*:|http_response_code\s*\(\s*(40[13])\s*\)"
+                  r"|header\s*\([^)]*\b(40[13])\b", re.I)
+FUNCTION_SPANS = {"function_definition", "class_declaration", "interface_declaration", "trait_declaration"}
 
 
 def _line(text: str, offset: int) -> int:
@@ -211,6 +224,107 @@ def _sinks(path: str, text: str) -> list[SimpleNamespace]:
     return sinks
 
 
+# if (!is_logged_in()) <body>: a negated call to a function that answers from the session
+PREDICATE_GUARD = re.compile(r"\bif\s*\(\s*!\s*(?P<fn>[A-Za-z_]\w*)\s*\(\s*\)\s*\)\s*(?P<body>\{[^{}]{0,800}\}|[^;{}]{0,300};)",
+                             re.S)
+SESSION_KEY = re.compile(r"\$_SESSION\s*\[\s*['\"]([^'\"]{1,60})['\"]\s*\]")
+
+
+def _guard_in(text: str, predicates: dict[str, str] | None = None) -> tuple[int, str, str | None] | None:
+    """(offset, session key, '401' / '403' or None) of a session check that ends the request."""
+    for match in GUARD.finditer(text):
+        ends = ENDS.search(match.group("body"))
+        if ends and MISSING.search(match.group("cond")):
+            return match.start(), match.group("key"), ends.group(1) or ends.group(2)
+    for match in PREDICATE_GUARD.finditer(text):
+        key = (predicates or {}).get(match.group("fn").lower())
+        ends = ENDS.search(match.group("body"))
+        if key and ends:
+            return match.start(), key, ends.group(1) or ends.group(2)
+    return None
+
+
+def _split(path: str, text: str) -> tuple[str, dict[str, str]]:
+    """(top-level code with function and class bodies blanked, {function name: its source})."""
+    from sade_code_worker.scan.php.source import PARSER
+    raw = text.encode("utf-8", "replace")
+    tree = PARSER.parse(raw)
+    top, functions = bytearray(raw), {}
+    for node in tree.root_node.named_children:
+        if node.type in FUNCTION_SPANS:
+            if node.type == "function_definition" and node.child_by_field_name("name") is not None:
+                functions[node.child_by_field_name("name").text.decode("utf-8", "replace").lower()] = \
+                    node.text.decode("utf-8", "replace")
+            top[node.start_byte:node.end_byte] = re.sub(rb"[^\n]", b" ", raw[node.start_byte:node.end_byte])
+    return top.decode("utf-8", "replace"), functions
+
+
+class Logins:
+    """Session login checks reachable from a file's top-level code."""
+
+    def __init__(self, php: dict[str, str]):
+        self.php = php
+        self.top: dict[str, str] = {}
+        self.functions: dict[str, tuple[str, str]] = {}         # name -> (defining file, source)
+        for path, text in php.items():
+            self.top[path], functions = _split(path, text)
+            for name, source in functions.items():
+                self.functions.setdefault(name, (path, source))
+        # functions that answer "logged in?" from the session: is_logged_in() { return isset($_SESSION['uid']); }
+        self.predicates = {name: key.group(1) for name, (_, source) in self.functions.items()
+                           if re.search(r"\breturn\b[^;]*\$_SESSION", source) and (key := SESSION_KEY.search(source))}
+        self.guards: dict[str, tuple] = {}                     # function name -> (file, line, key, status)
+        for _ in range(3):                                      # a guard function may call another one
+            for name, (path, source) in self.functions.items():
+                if name in self.guards:
+                    continue
+                found = _guard_in(source, self.predicates)
+                if found:
+                    offset, key, status = found
+                    line = _line(self.php[path], self.php[path].find(source)) + _line(source, offset) - 1
+                    self.guards[name] = (path, line, key, status)
+                    continue
+                called = self._calls(source)
+                if called:
+                    self.guards[name] = self.guards[called]
+        self.memo: dict[str, tuple | None] = {}
+
+    def _calls(self, code: str) -> str | None:
+        for name in self.guards:
+            if re.search(rf"(?<![\w$>:]){re.escape(name)}\s*\(", code, re.I):
+                return name
+        return None
+
+    def of(self, path: str, depth: int = 0) -> tuple | None:
+        """(file, line, session key, '401' / '403' or None) of the check that guards a request to `path`."""
+        if path in self.memo:
+            return self.memo[path]
+        self.memo[path] = None                                  # include cycles end here
+        code = self.top.get(path, "")
+        found = _guard_in(code, self.predicates)
+        if found:
+            offset, key, status = found
+            result = (path, _line(code, offset), key, status)
+        elif (called := self._calls(code)) is not None:
+            result = self.guards[called]
+        else:
+            result = None
+            directory = posixpath.dirname(path)
+            for match in INCLUDE.finditer(code) if depth < 4 else []:
+                for quoted in QUOTED.finditer(match.group(1)):
+                    name = quoted.group(2)
+                    for candidate in (posixpath.normpath(posixpath.join(directory, name.lstrip("/"))),
+                                      posixpath.normpath(name.lstrip("/"))):
+                        if candidate in self.php and (result := self.of(candidate, depth + 1)):
+                            break
+                    if result:
+                        break
+                if result:
+                    break
+        self.memo[path] = result
+        return result
+
+
 def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
     """Per method: (parameters, required, body)."""
     reads: dict[str, dict[str, dict]] = {"query": {}, "body": {}, "file": {}, "cookie": {}}
@@ -256,6 +370,7 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
                 sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
         roots[path] = sites[root]
     included = _included(php)
+    logins = Logins(php)
     services: dict[str, ServiceSettings] = {}
     found: list[tuple[str, Route]] = []
     issues: list[dict] = []
@@ -282,10 +397,21 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
         fields = _fields(text, methods)
         sinks = _sinks(path, text)
         url = "/" + relative
+        login = logins.of(path)
         for method in methods:
             route = Route("php", [method], url, {"file": path, "line": 1})
+            auth = None
+            if login is not None:
+                guard_file, guard_line, key, status = login
+                source = {"file": guard_file, "line": guard_line}
+                route.middleware = [{"name": "$_SESSION", "arguments": [key], "source": source,
+                                     "scope": "handler_method", "access": True}]
+                auth = {"mode": "required", "conditions": ["request_ends_without_credential"],
+                        "declarations": [{"name": "$_SESSION", "values": [key], "source": source}],
+                        "checks": [{"kind": "credential_check", **source},
+                                   *([{"kind": status, **source}] if status else [])]}
             route.plain = SimpleNamespace(fields=fields[method], sinks=sinks if method == methods[-1] else [],
-                                          database=databases[site.directory])
+                                          database=databases[site.directory], auth=auth)
             found.append((site.directory, route))
     if found:
         issues.append({"code": "PLAIN_PHP_MAPPING", "at": "/apis",

@@ -225,6 +225,12 @@ PLAIN = {
       MYSQL_DATABASE: shop
 """,
     "site/www/includes/db.php": "<?php\n$conn = new mysqli('db', 'u', 'p', 'shop');\n",
+    "site/www/includes/auth.php": """<?php
+function is_logged_in() { return isset($_SESSION['user_id']); }
+function require_login() {
+    if (!is_logged_in()) { header('Location: /login.php'); exit; }
+}
+""",
     "site/www/header.php": "<?php echo 'menu';\n",
     "site/www/login.php": """<?php
 require_once 'includes/db.php';
@@ -235,8 +241,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 $next = $_GET['next'] ?? '/';
 """,
-    "site/www/upload.php": "<?php\nmove_uploaded_file($_FILES['avatar']['tmp_name'], 'uploads/a');\n"
+    "site/www/upload.php": "<?php\nrequire 'includes/auth.php';\nrequire_login();\n"
+                           "move_uploaded_file($_FILES['avatar']['tmp_name'], 'uploads/a');\n"
                            "$conn->query(\"INSERT INTO files (name) VALUES ('x')\");\n",
+    "site/www/admin.php": "<?php\nif ($_SESSION['role'] !== 'admin') {\n    http_response_code(403);\n    exit;\n}\n"
+                          "echo $_GET['tab'];\n",
     "site/www/uploads/shell.php": "<?php system($_GET['c']);\n",
 }
 
@@ -250,8 +259,15 @@ def test_php_without_a_framework_is_mapped_by_file_path():
     validation.validate("flow", flow)
     rows = {(api["service"]["name"], api["method"], api["path"]): api for api in inventory["apis"]}
     # included-only files (db.php, header.php) and uploaded files are not APIs; paths come from the mounted root
-    assert sorted(rows) == [("web", "GET", "/login.php"), ("web", "GET", "/upload.php"),
+    assert sorted(rows) == [("web", "GET", "/admin.php"), ("web", "GET", "/login.php"), ("web", "GET", "/upload.php"),
                             ("web", "POST", "/login.php"), ("web", "POST", "/upload.php")]
+    # login: a session check that ends the request, through a guard function in an included file, or in the file
+    auth = {key: (api["code"].get("auth_evidence") or {}) for key, api in rows.items()}
+    assert auth[("web", "POST", "/upload.php")]["declarations"][0]["values"] == ["user_id"]
+    assert auth[("web", "POST", "/upload.php")]["declarations"][0]["source"]["file"] == "site/www/includes/auth.php"
+    assert {"kind": "403", "file": "site/www/admin.php", "line": 2} in auth[("web", "GET", "/admin.php")]["checks"]
+    assert auth[("web", "GET", "/login.php")] == {} and rows[("web", "GET", "/login.php")]["code"]["access"] == []
+    assert rows[("web", "GET", "/admin.php")]["code"]["access"][0]["name"] == "$_SESSION"
     login = rows[("web", "POST", "/login.php")]
     assert login["code"]["framework"] == "php"
     assert [p["name"] for p in login["fields"]["request"]["parameters"]] == ["next"]
