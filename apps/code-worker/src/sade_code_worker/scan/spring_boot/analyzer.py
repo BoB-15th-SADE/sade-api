@@ -701,6 +701,24 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
     return [result], sources
 
 
+_EXTRA_TABLE_MAPPINGS = {"SecondaryTable", "SecondaryTables", "ElementCollection", "CollectionTable",
+                         "OneToMany", "ManyToMany", "OneToOne", "ManyToOne", "JoinTable", "Inheritance"}
+
+
+def _single_table_entity(entity: JavaClass | None, classes: dict[tuple[str, str], JavaClass]) -> bool:
+    seen = set()
+    while entity is not None and (entity.module, entity.qualified_name) not in seen:
+        seen.add((entity.module, entity.qualified_name))
+        annotations = {name for name, _, _ in entity.annotations}
+        annotations.update(name for fields in entity.field_annotations.values() for name, _, _ in fields)
+        if annotations & _EXTRA_TABLE_MAPPINGS:
+            return False
+        if not entity.superclass:
+            return True
+        entity = _resolve_class(classes, entity, entity.superclass)
+    return False
+
+
 def _operation(method_name: str) -> str | None:
     if method_name in {"findAll", "findAllById", "findById", "getById", "getOne",
                        "getReferenceById", "count", "existsById"}:
@@ -1304,9 +1322,15 @@ def _statement_details(query: dict | None, operation: str | None,
         if len(parsed) == 1:
             complete = bool(known and parsed[0]["tables_complete"]
                             and len(parsed[0]["tables"] or []) == len(known))
-            return [{"command": parsed[0]["command"], "tables_complete": complete,
-                     "tables": known}]
-    return [{"command": None, "tables_complete": False, "tables": known}]
+            statement = {"command": parsed[0]["command"], "tables_complete": complete,
+                         "tables": known}
+            if known and not complete:
+                statement["tables_incomplete_reason"] = "unresolved_mapping"
+            return [statement]
+    statement = {"command": None, "tables_complete": False, "tables": known}
+    if known:
+        statement["tables_incomplete_reason"] = "unresolved_query"
+    return [statement]
 
 
 def _append_mybatis_edges(fact: MyBatisCallFact, call_ref: dict, service_id: str,
@@ -1360,6 +1384,8 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
         jpql_statement = {"command": parsed[0]["command"] if len(parsed) == 1 else None,
                           "tables_complete": complete,
                           "tables": mapped or None}
+        if mapped and not complete:
+            jpql_statement["tables_incomplete_reason"] = "unresolved_mapping"
         tables = [{key: item[key] for key in ("name", "schema") if key in item}
                   for item in mapped] if complete else None
     detail = {"technology": fact.technology, "execution": fact.execution,
@@ -2036,6 +2062,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
                         statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
+                        if not query and target_method == "save" and tables:
+                            if _single_table_entity(entity, classes):
+                                statements = [{"command": None, "tables_complete": True,
+                                               "tables": [{**table, "access": "write"} for table in tables]}]
+                            else:
+                                statements[0]["tables_incomplete_reason"] = "unresolved_mapping"
                         if query and query["language"] == "sql":
                             statements = analyze_sql(query["statement"])
                             tables, table_sources = physical_tables(statements), []
@@ -2054,6 +2086,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             parsed = analyze_sql(query["statement"])
                             statements = [{"command": parsed[0]["command"] if len(parsed) == 1 else None,
                                            "tables_complete": complete, "tables": mapped or None}]
+                            if mapped and not complete:
+                                statements[0]["tables_incomplete_reason"] = "unresolved_mapping"
                             tables = [{key: table[key] for key in ("name", "schema") if key in table}
                                       for table in mapped] if complete else None
                         execution = {"type_name": target.name, "method_name": target_method}

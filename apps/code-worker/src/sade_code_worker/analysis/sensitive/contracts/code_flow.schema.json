@@ -825,6 +825,9 @@
               "tables_complete": {
                 "type": "boolean"
               },
+              "tables_incomplete_reason": {
+                "enum": ["unresolved_query", "unresolved_mapping"]
+              },
               "tables": {
                 "anyOf": [
                   {

@@ -1924,6 +1924,8 @@ export interface components {
       tables: components["schemas"]["DbStatementTable"][] | null;
       /** Tables Complete */
       tables_complete: boolean;
+      /** Tables Incomplete Reason */
+      tables_incomplete_reason?: ("unresolved_query" | "unresolved_mapping") | null;
     };
     /** DbStatementTable */
     DbStatementTable: {

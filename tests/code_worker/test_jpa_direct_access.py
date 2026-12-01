@@ -240,3 +240,4 @@ def test_jpql_association_join_does_not_claim_complete_table_list():
     assert detail["tables"] is None
     assert detail["statements"][0]["tables_complete"] is False
     assert detail["statements"][0]["tables"] == [{"name": "app_users", "access": "read"}]
+    assert detail["statements"][0]["tables_incomplete_reason"] == "unresolved_mapping"

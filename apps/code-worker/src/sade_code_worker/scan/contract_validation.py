@@ -303,6 +303,9 @@ def validate_flow(value: dict) -> None:
                     }, where + "/database/statements/command")
                     _require(isinstance(statement.get("tables_complete"), bool),
                              where + "/database/statements/tables_complete")
+                    if "tables_incomplete_reason" in statement:
+                        _require(statement["tables_incomplete_reason"] in {"unresolved_query", "unresolved_mapping"},
+                                 where + "/database/statements/tables_incomplete_reason")
                     for table in _list(statement.get("tables"), where + "/database/statements/tables", True) or []:
                         table = _dict(table, where + "/database/statements/tables")
                         _string(table.get("name"), where + "/database/statements/tables/name")

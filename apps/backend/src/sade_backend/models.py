@@ -186,6 +186,7 @@ class DbStatementTable(DbTable):
 class DbStatement(Model):
     command: Literal["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE"] | None
     tables_complete: bool
+    tables_incomplete_reason: Literal["unresolved_query", "unresolved_mapping"] | None = None
     tables: list[DbStatementTable] | None
 
 

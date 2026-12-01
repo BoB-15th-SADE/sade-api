@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import type { ApiDetail } from '../../api/types';
 import { useSaveApiOwners, useStatus } from '../../api/hooks';
 import { KeyValue, KeyValueList, Section } from '../../components/section';
-import { NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
+import { InfoHint, NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
 import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
 import { analysisState } from '../../api/analysis';
@@ -72,6 +72,10 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
 }
 
 const OPERATION_WORD: Record<string, string> = { read: 'Read', write: 'Write', read_write: 'Read and Write' };
+const TABLE_REASON: Record<string, string> = {
+  unresolved_query: 'SQL text could not be fully resolved.',
+  unresolved_mapping: 'Some entity mappings could not be resolved.',
+};
 
 // Automatic owners come from CODEOWNERS or the last API editor; manual changes outlive scans.
 // Only the latest analysis can be changed.
@@ -209,9 +213,12 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             {d.statements?.map((statement, index) => <div key={index} className="ml-3 flex flex-wrap gap-x-2 text-[13.5px] text-muted-foreground">
               <span className={mono}>{statement.command ?? t('SQL command unresolved')}</span>
               {statement.tables?.map((table, tableIndex) => <span key={tableIndex}>
-                <span className={mono}>{table.schema ? `${table.schema}.${table.name}` : table.name}</span> · {t(OPERATION_WORD[table.access])}
+                <span className={mono}>{table.schema ? `${table.schema}.${table.name}` : table.name}</span>
+                {!statement.tables_complete && tableIndex === statement.tables!.length - 1 && <>{' '}<InfoHint hint={t(TABLE_REASON[statement.tables_incomplete_reason ?? ''] ?? 'Some tables could not be identified.')}>
+                  <span className="cursor-help font-semibold text-foreground" aria-label={t('Additional tables may be accessed')}>+</span>
+                </InfoHint></>} · {t(OPERATION_WORD[table.access])}
               </span>)}
-              {!statement.tables_complete && <span>{t('Table list incomplete')}</span>}
+              {!statement.tables_complete && !statement.tables?.length && <span>{t('Table not identified')}</span>}
             </div>)}
             {d.conditional_call && <span className="ml-2 text-muted-foreground">{t('Conditional call candidate')}</span>}
           </li>)}</ul>

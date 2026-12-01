@@ -4334,6 +4334,21 @@
           "tables_complete": {
             "title": "Tables Complete",
             "type": "boolean"
+          },
+          "tables_incomplete_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "unresolved_query",
+                  "unresolved_mapping"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tables Incomplete Reason"
           }
         },
         "required": [

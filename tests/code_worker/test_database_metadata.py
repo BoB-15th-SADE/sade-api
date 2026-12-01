@@ -31,6 +31,27 @@ def test_table_schema_is_preserved_with_annotation_evidence():
         "type_name": "ItemRepository", "method_name": "findAll"}
 
 
+def test_repository_save_with_known_entity_table_has_complete_direct_table_list():
+    edges = _edges('''@MappedSuperclass class Audit { String createdBy; }
+                   @Entity @Table(name="cart_item") class Item extends Audit { Long productId; }''',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.save(new Item());")
+    assert edges[0]["database"]["statements"] == [{
+        "command": None, "tables_complete": True,
+        "tables": [{"name": "cart_item", "access": "write"}],
+    }]
+
+
+def test_repository_save_with_relation_keeps_table_list_incomplete():
+    edges = _edges('@Entity @Table(name="cart_item") class Item { @ManyToMany java.util.List<Tag> tags; }',
+                   "interface ItemRepository extends JpaRepository<Item, Long> {}",
+                   "repository.save(new Item());")
+    statement = edges[0]["database"]["statements"][0]
+    assert statement["tables"] == [{"name": "cart_item", "access": "write"}]
+    assert statement["tables_complete"] is False
+    assert statement["tables_incomplete_reason"] == "unresolved_mapping"
+
+
 def test_generic_crud_repository_does_not_claim_jpa():
     edges = _edges('@Entity class Item {}',
                    "interface ItemRepository extends CrudRepository<Item, Long> {}",

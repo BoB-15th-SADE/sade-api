@@ -489,6 +489,25 @@ describe('API details', () => {
     expect(screen.getByText('orders').parentElement).toHaveTextContent('orders · Read');
   });
 
+  it('shows one plus after the last confirmed table with the incomplete reason on focus', async () => {
+    const api = API_DETAILS.find(a => a.path_template === '/api/orders')!;
+    server.use(http.get(`/api/v1/apis/${api.api_ref}`, () => HttpResponse.json({
+      ...api, code: { ...api.code!, db_access: [{
+        ...api.code!.db_access[0]!, statements: [{
+          command: 'SELECT', tables_complete: false, tables_incomplete_reason: 'unresolved_mapping',
+          tables: [{ name: 'users', access: 'read' }, { name: 'orders', access: 'read' }],
+        }],
+      }] },
+    })));
+    renderApp(`/apis/${api.api_ref}`);
+    expect(await screen.findByText('SELECT')).toBeInTheDocument();
+    expect(screen.queryByText('Table list incomplete')).toBeNull();
+    expect(screen.getAllByText('+')).toHaveLength(1);
+    expect(screen.getByText('+').parentElement).toHaveTextContent('orders +');
+    fireEvent.focus(screen.getByText('+'));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Some entity mappings could not be resolved.');
+  });
+
   it('shows a dash for access rule arguments the scan could not read', async () => {
     const api = API_DETAILS.find(a => a.code?.access?.length)!;
     server.use(
