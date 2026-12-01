@@ -53,7 +53,8 @@ def test_first_matching_rule_decides_each_api():
     assert auth[("GET", "/users/me")] == "anonymous"
     assert auth[("POST", "/orders")] == "required"
     assert auth[("GET", "/orders")] == "required"            # falls to anyRequest().authenticated()
-    assert auth[("GET", "/users/{id}")] == "required"        # a path variable does not match the literal /users/me
+    # /users/me (permitAll) takes the {id} value "me": only part of the API's requests, so no mode is claimed
+    assert auth[("GET", "/users/{id}")] is None
 
 
 def test_method_security_annotation_wins_over_an_open_path():
@@ -139,6 +140,7 @@ def test_two_unordered_catch_all_chains_are_not_guessed():
 @pytest.mark.parametrize(("pattern", "path", "expected"), [
     ("/api/**", "/api", True), ("/api/**", "/api/a/b", True), ("/api/*", "/api/a/b", False),
     ("/users/{id}", "/users/{userId}", True), ("/users/me", "/users/{id}", False), ("/users/*", "/users/{id}", True),
+    ("/users/a*", "/users/{id}", False),
     ("/files/*.png", "/files/a.png", True), ("/v?/x", "/v1/x", True), ("/{*rest}", "/a/b", True),
 ])
 def test_path_patterns(pattern, path, expected):
@@ -157,3 +159,122 @@ def test_any_method_handler_split_by_a_method_rule_is_not_claimed():
 @RestController class ShopController { @RequestMapping("/ping") String ping() { return ""; } }
 """)
     assert auth == {("*", "/ping"): None}
+
+
+def _config(body: str) -> str:
+    return "@Configuration class SecurityConfig {\n" + body + "\n}\n"
+
+
+@pytest.mark.parametrize(("security", "api", "expected"), [
+    pytest.param(_config("""
+      @Bean @Order(0) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.securityMatcher("/orders/**").authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }
+      @Bean @Order(1) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), "required", id="order-zero-is-an-order"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers(HttpMethod.POST).hasRole("ADMIN")
+          .anyRequest().permitAll()).build(); }"""),
+        ("POST", "/orders"), "required", id="method-only-matcher-takes-every-path"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers(new AntPathRequestMatcher("/orders", "GET")).permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("POST", "/orders"), "required", id="ant-path-request-matcher-method"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.regexMatchers("/orders.*").authenticated()
+          .anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), None, id="unread-matcher-stops"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> { common(a); a.anyRequest().permitAll(); }).build(); }"""),
+        ("GET", "/orders"), None, id="helper-adds-rules"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(this::rules).build(); }"""),
+        ("GET", "/orders"), None, id="customizer-reference"),
+    pytest.param(_config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.securityMatchers().requestMatchers("/orders/**").and()
+          .authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }
+      @Bean @Order(2) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), None, id="empty-security-matchers-scope"),
+    pytest.param(_config("""
+      @Bean @Order(1) @Profile("local") SecurityFilterChain local(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }
+      @Bean @Order(2) SecurityFilterChain prod(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), None, id="conditional-chain"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders").access("permitAll")
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "anonymous", id="access-permit-all"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers("/orders").access(manager)
+          .anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), None, id="access-manager-not-read"),
+    pytest.param(_config("""
+      @Bean @Order(1) SecurityFilterChain oauth(HttpSecurity http) throws Exception {
+        return http.requestMatcher(new AntPathRequestMatcher("/oauth/**")).authorizeRequests()
+          .anyRequest().authenticated().and().build(); }
+      @Bean @Order(2) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), "anonymous", id="singular-request-matcher-scope"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.requestMatchers(antMatcher("/orders")).permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "anonymous", id="static-ant-matcher-helper"),
+    pytest.param(_config("""
+      @Bean @Order(Ordered.HIGHEST_PRECEDENCE + 1) SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""),
+        ("GET", "/orders"), None, id="order-expression"),
+    pytest.param(_config("""
+      @Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.FORWARD).permitAll()
+          .anyRequest().authenticated()).build(); }"""),
+        ("GET", "/orders"), "required", id="dispatcher-type-matchers"),
+])
+def test_rules_read_the_way_spring_decides(security, api, expected):
+    assert _auth(security)[api] == expected
+
+
+def test_adapter_default_order_is_100():
+    auth = _auth("""
+@Configuration @Order(200) class Open extends WebSecurityConfigurerAdapter {
+  @Override protected void configure(HttpSecurity http) throws Exception { http.authorizeRequests().anyRequest().permitAll(); }
+}
+@Configuration class SecurityConfig extends WebSecurityConfigurerAdapter {
+  @Override protected void configure(HttpSecurity http) throws Exception {
+    http.antMatcher("/orders/**").authorizeRequests().anyRequest().authenticated();
+  }
+}
+""")
+    assert auth[("GET", "/orders")] == "required"
+
+
+def test_post_authorize_keeps_the_api_required():
+    controller = """package shop;
+@RestController class ShopController {
+  @PostAuthorize("hasRole('ADMIN')") @GetMapping("/public/report") String report() { return ""; }
+}
+"""
+    assert _auth(LAMBDA_CHAIN, controller)[("GET", "/public/report")] == "required"
+
+
+def test_servlet_path_setting_stops_url_rules():
+    files = {"src/main/java/shop/ShopController.java": CONTROLLER,
+             "src/main/java/shop/ShopApplication.java": "package shop; @SpringBootApplication class ShopApplication {}",
+             "src/main/java/shop/SecurityConfig.java": "package shop;\n" + LAMBDA_CHAIN,
+             "src/main/resources/application.yml": "spring:\n  mvc:\n    servlet:\n      path: /app\n"}
+    artifacts = scan_snapshot(SourceSnapshot("example/shop", "https://github.com/example/shop", "a" * 40, None, files),
+                              "security-rules")
+    modes = {(a["method"], a["path"]): (a["code"].get("auth_evidence") or {}).get("mode")
+             for a in artifacts["code_inventory.json"]["apis"]}
+    assert modes[("GET", "/public/info")] is None
+    assert modes[("GET", "/public/admin")] == "required"
