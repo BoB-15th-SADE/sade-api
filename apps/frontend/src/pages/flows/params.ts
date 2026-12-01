@@ -18,6 +18,8 @@ export interface FlowParams {
   // The sensitive data type whose flow is lit (a label id such as card_number). It and a chosen request replace each other.
   data: string | null;
   externalsExpanded: boolean;
+  // The whole map shows services with no line one by one instead of as one box.
+  isolatedExpanded: boolean;
   // API view only: the API's impact (up to three steps and its data stores) instead of its direct relations.
   impact: boolean;
   // 'api': the Flows by API tab, an API list beside the chosen API's flow. 'map': the service map.
@@ -39,13 +41,14 @@ export function readFlowParams(p: URLSearchParams): FlowParams {
     trace: p.get('trace') || null,
     data: p.get('data') || null,
     externalsExpanded: p.get('externals') === 'expanded',
+    isolatedExpanded: p.get('isolated') === 'expanded',
     impact: p.get('impact') === '1',
     mode: p.get('mode') === 'api' ? 'api' : 'map',
   };
 }
 
 // null removes a key. Defaults are removed too, so the address stays short.
-export type FlowChange = Partial<Record<'run_id' | 'api' | 'layers' | 'focus' | 'dir' | 'depth' | 'trace' | 'data' | 'externals' | 'impact' | 'mode', string | null>>;
+export type FlowChange = Partial<Record<'run_id' | 'api' | 'layers' | 'focus' | 'dir' | 'depth' | 'trace' | 'data' | 'externals' | 'isolated' | 'impact' | 'mode', string | null>>;
 
 export function applyFlowChange(prev: URLSearchParams, change: FlowChange): URLSearchParams {
   const next = new URLSearchParams(prev);

@@ -20,6 +20,8 @@ export interface ViewNode {
   component: string;
   // Local presentation metadata. Members and their evidence remain original objects.
   externalGroup?: { members: FlowNode[]; internalEdges: FlowEdge[] };
+  // Services with no line at all, folded into one box on the whole map. Members are the original view nodes.
+  isolatedGroup?: { members: ViewNode[] };
   unresolvedDatabase?: { source: string; count: number; evidence: UnresolvedDatabaseEvidence[] };
 }
 

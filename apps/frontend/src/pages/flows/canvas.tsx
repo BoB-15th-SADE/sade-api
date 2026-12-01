@@ -96,7 +96,8 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
   const strong = data.selected || data.focus;
   const border = data.lit && data.tone === 'attack' ? ATTACK : data.lit || strong ? 'var(--primary)' : '#b9c0c4';
   const name = v.unresolvedDatabase ? t('Unresolved database')
-    : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})` : nodeLabel(v.node, t);
+    : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})`
+    : v.isolatedGroup ? t('Unconnected services ({n})', { n: v.isolatedGroup.members.length }) : nodeLabel(v.node, t);
   const publicMark = v.node.type !== 'clients' && v.exposed;
   const kicker = kickerText(kickerOf(v.node), t) ?? databaseSystem(v);
   return (
