@@ -21,7 +21,7 @@ from sade_code_worker.scan.node.settings import ServiceSettings, resolve_service
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 ENGINE_TIMEOUT_SECONDS = 600
-SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|tsx|json|ya?ml)$|(?:^|/)\.env(?:\..+)?$")
+SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml)$|(?:^|/)\.env(?:\..+)?$")
 
 
 @dataclass
@@ -54,7 +54,7 @@ def _materialize(files: dict[str, str], root: Path, entry_files: set[str]) -> No
 
 
 @contextmanager
-def _engine(files: dict[str, str], services: dict[str, ServiceSettings], dependency_data=None):
+def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_apps: set[str], dependency_data=None):
     """The static engine over a folder holding the snapshot's files; the folder lives while the caller reads."""
     from sade_code_worker.scan.node.engine.node_adapter import NodeAdapter
     from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
@@ -64,7 +64,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], depende
         entry_files = extensionless_entries(files)
         _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
-                  "nextjs": False, "source_startup": True, "entry_files": entry_files,
+                  "nextjs": bool(next_apps), "next_app_roots": next_apps, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
         adapter.ev.routing_controller_versions = package_versions(
@@ -112,7 +112,8 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
     supported = [package for package in packages if package.frameworks]
     if not supported:
         return NodeScan(Analysis([], {}, {}, [], inventory_issues, flow_issues), packages, services)
-    with _engine(files, services, dependency_data) as (adapter, report, applications, controllers):
+    next_apps = {p.directory for p in supported if "nextjs" in p.frameworks}
+    with _engine(files, services, next_apps, dependency_data) as (adapter, report, applications, controllers):
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
                         inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 
@@ -241,7 +242,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 continue
             conditions = op.get("application_conditions", verdict)
         api, meta, issues = convert.convert_operation(op, op["service"], language_of.get(op["source"]["file"], "javascript"))
-        if op.get("framework") in ("express", "nestjs"):
+        if op.get("framework") in ("express", "nestjs", "nextjs"):
             sites = [*op.get("registration_sites", ())]
             sites.extend({**evidence, "rule": "mount"} for evidence in reversed(op.get("mounted_by", ())))
             sites.append({**op["source"], "rule": "declaration"})

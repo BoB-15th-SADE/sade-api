@@ -85,6 +85,10 @@ def string_value(node, src):
     return None
 
 
+def module_export_name(node, src):
+    return string_value(node, src) if node is not None and node.type == 'string' else text(node, src)
+
+
 def strip_json_comments(raw):
     """JSONC (tsconfig / nest-cli) -> JSON: drop comments outside strings and trailing commas."""
     out, i, n, in_str = [], 0, len(raw), False
@@ -231,8 +235,9 @@ def pattern_names(pattern, src, path=()):
 
 
 class NodeIndex:
-    def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None, entry_files=()):
+    def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None, entry_files=(), next_app_roots=()):
         self.root = Path(root).resolve()
+        self.app_dirs = {self.root / pkg / part for pkg in next_app_roots for part in ("app", "src/app")}
         self.include_tests = include_tests
         self.source_encoding = source_encoding    # --source-encoding: forced decoding of JS/TS sources
         self.entry_files = set(entry_files)
@@ -251,6 +256,9 @@ class NodeIndex:
 
     # ---------- discovery ----------
     def _skip_dir(self, name, path=None):
+        # Inside App Router these names are URL segments (e.g. /test or /assets).
+        if path and name not in ('node_modules', '.next', '.git') and any(parent in self.app_dirs for parent in path.parents):
+            return False
         if name.startswith('.') and name not in ('.',): return True
         if name in self.excluded: return True
         if not self.include_tests and name in TEST_DIRS:
@@ -376,7 +384,7 @@ class NodeIndex:
                                 for s in x.named_children:
                                     if s.type != 'import_specifier': continue
                                     name = s.child_by_field_name('name'); alias = s.child_by_field_name('alias')
-                                    nm = string_value(name, src) if name.type == 'string' else text(name, src)
+                                    nm = module_export_name(name, src)
                                     f.imports[text(alias or name, src)] = Binding('import', stmt, f, spec=spec, imported=nm)
                     elif c.type == 'import_require_clause':
                         ident = c.named_children[0] if c.named_children else None
@@ -416,8 +424,8 @@ class NodeIndex:
                 for s in c.named_children:
                     if s.type != 'export_specifier': continue
                     name = s.child_by_field_name('name'); alias = s.child_by_field_name('alias')
-                    nm = text(name, src)
-                    out = text(alias, src) if alias is not None else nm
+                    nm = module_export_name(name, src)
+                    out = module_export_name(alias, src) if alias is not None else nm
                     f.es_exports[out] = ('reexport', spec, nm) if spec else ('local', nm)
             elif c.type == 'namespace_export':
                 ident = c.named_children[-1] if c.named_children else None

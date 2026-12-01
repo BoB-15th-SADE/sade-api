@@ -31,7 +31,8 @@ def last_param_takes_rest() -> bool:
     return os.environ.get(LAST_PARAM_TAIL_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def declared_match(observed_key: str, declared_key: str, ignore_case: bool = False, tail: bool = False) -> tuple[int, ...] | None:
+def declared_match(observed_key: str, declared_key: str, ignore_case: bool = False, tail: bool = False, *,
+                   next_catch_all: str | None = None) -> tuple[int, ...] | None:
     """How a log key meets a declared key: None when it does not, else the positions where a declared `{}` took a
     plain log segment (`iphone-15` for `{slug}`). An empty tuple is the 11-06 rule alone: log `{}` meets declared
     `{}` or a value-looking fixed segment, anything else is equal. With `tail`, a last declared `{}` also takes
@@ -41,6 +42,21 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
     probes like `/admin` or `/actuator`, which must stay log-only (Shadow).
     """
     observed, declared = observed_key.split("/"), declared_key.split("/")
+    if next_catch_all in ("optional", "required") and declared[-1] == PARAM:
+        # A file-system catch-all has a known arity, including at the root.
+        parts = [] if observed_key == "/" else observed[1:]
+        prefix = declared[1:-1]
+        if len(parts) < len(prefix) + int(next_catch_all == "required"):
+            return None
+        taken = []
+        for i, (value, pattern) in enumerate(zip(parts, prefix), start=1):
+            if value == pattern or (ignore_case and value.lower() == pattern.lower()):
+                continue
+            if pattern == PARAM and value:
+                taken.append(i)
+            elif value != PARAM or not is_value_segment(pattern):
+                return None
+        return tuple(taken + [len(prefix) + 1])
     if len(observed) != len(declared) and not (tail and len(observed) > len(declared) and declared[-1] == PARAM):
         return None
     taken = []

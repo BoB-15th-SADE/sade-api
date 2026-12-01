@@ -345,15 +345,17 @@ class InventoryBuilder:
         matched = []
         for entry in self.entries.values():
             if entry.group == group and (entry.code or entry.spec):
-                taken = declared_match(observed_key, entry.path_key, fold, self._tail)
+                catch_all = next((kind for ref in entry.codes
+                                  if (kind := (ref.api["code"].get("next_route") or {}).get("catch_all"))), None)
+                taken = declared_match(observed_key, entry.path_key, fold, self._tail, next_catch_all=catch_all)
                 if taken is not None and (not taken) == fixed_first:
-                    matched.append((entry, taken))
+                    matched.append((entry, taken, bool(catch_all)))
         for wanted in (method, "*"):
-            found = [(e, taken) for e, taken in matched if e.method == wanted and (wanted == method or e.code)]
+            found = [(e, taken, catch_all) for e, taken, catch_all in matched if e.method == wanted and (wanted == method or e.code)]
             if found and fixed_first:
-                return sorted((e for e, _ in found), key=lambda e: e.key)
+                return sorted((e for e, _, _ in found), key=lambda e: e.key)
             if found:
-                return [min(found, key=lambda item: (match_rank(item[1]), item[0].key))[0]]
+                return [min(found, key=lambda item: (item[2], match_rank(item[1]), item[0].key))[0]]
         return []
 
     def _find(self, log: LogApi) -> tuple[str, list[Entry], Callable[[str], str] | None]:

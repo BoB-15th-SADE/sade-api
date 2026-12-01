@@ -725,7 +725,7 @@ describe('API relations in the current view', () => {
     const endpoint = `/apis/${api.api_ref}/impact`;
     const impact = await apiGet<ApiImpact>(endpoint, { run_id: runId });
     server.use(http.get('/api/v1' + endpoint, () => HttpResponse.json({
-      ...impact, tables: [],
+      ...impact, upstream: [], downstream: [], tables: [],
       unresolved_databases: [{
         parent: api.api_key, count: 2, evidence: [{
           method: 'POST', path: '/api/orders', operation: 'write', tables: ['orders'],

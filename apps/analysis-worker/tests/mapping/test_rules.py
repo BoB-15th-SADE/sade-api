@@ -284,6 +284,23 @@ def test_3_single_match_needs_no_count_call():
     assert apis(inv)["s:GET:/r/{}"]["sade.usage"]["calls"] == 1
 
 
+def test_next_catch_all_matches_zero_or_many_segments_only_for_the_declared_route():
+    optional = code_api("web", "GET", "/files/{path}")
+    required = code_api("web", "GET", "/docs/{path}")
+    for row, mode in ((optional, "optional"), (required, "required")):
+        row["code"]["next_route"] = {"catch_all": mode}
+    mapped, _ = run(code_inventory=inventory(optional, required, code_api("web", "GET", "/files/help")),
+                    log_inventory=logs(log_api("web", "GET", "/files", 2), log_api("web", "GET", "/files/a/b", 3),
+                                       log_api("web", "GET", "/files/help", 1), log_api("web", "GET", "/docs", 4),
+                                       log_api("web", "GET", "/docs/v1/intro", 5)))
+    found = apis(mapped)
+    assert found["web:GET:/files/{}"]["sade.usage"]["calls"] == 5
+    assert found["web:GET:/files/{}"]["sade.usage"]["last_seen"] == "2026-11-01T02:00:00Z"
+    assert found["web:GET:/files/help"]["sade.usage"]["calls"] == 1
+    assert not found["web:GET:/docs"]["sade.sources"]["code"]
+    assert found["web:GET:/docs/{}"]["sade.usage"]["calls"] == 5
+
+
 def test_3_plain_log_value_joins_the_declared_param():
     inv, _ = run(
         code_inventory=inventory(code_api("s", "GET", "/products/{slug}")),

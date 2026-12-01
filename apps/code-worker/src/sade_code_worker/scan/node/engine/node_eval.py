@@ -1205,6 +1205,16 @@ class Evaluator:
             if isinstance(left, Const) and left.value not in (None, '', False, 0): return left
             if isinstance(left, Const) and op == '??' and left.value is not None: return left
             right = self.ev(node.child_by_field_name('right'), ctx)
+            # Mongoose caches compiled models across hot reloads. Both branches
+            # must name the same registry, connection and literal model.
+            if (isinstance(left, ExtV) and left.module == 'mongoose'
+                    and len(left.path) >= 2 and left.path[-2] == 'models'
+                    and isinstance(right, CallV) and isinstance(right.callee, ExtV)
+                    and right.callee.module == left.module
+                    and right.callee.path == left.path[:-2] + ('model',) and right.args):
+                model_name = self.ev(right.args[0], right.ctx or ctx)
+                if isinstance(model_name, Const) and model_name.value == left.path[-1]:
+                    return right
             ltext = text(node.child_by_field_name('left'), ctx.file.src)
             if is_unknown(left) and isinstance(right, Const) and isinstance(right.value, (str, int, float)) and \
                     re.search(r'process\.env|\benv\b|config|Config|options|opts', ltext):

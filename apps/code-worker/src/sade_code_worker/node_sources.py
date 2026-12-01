@@ -18,7 +18,7 @@ from pathlib import PurePosixPath
 EXCLUDED_DIRS = {"node_modules", "dist", "build", "coverage", ".next", ".nuxt", ".turbo", ".cache", ".git",
                  "__tests__", "__mocks__", "e2e", "target", ".gradle"}
 TEST_FILE = re.compile(r"[.-](?:spec|test|e2e-spec|e2e-test)\.[cm]?[jt]sx?$")
-SOURCE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")
+SOURCE_EXT = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx", ".jsx")
 MANIFESTS = {"package.json", "jsconfig.json", "nest-cli.json", "pnpm-workspace.yaml", "lerna.json", "project.json"}
 TSCONFIG = re.compile(r"tsconfig(?:\.[^/]+)?\.json$")
 LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}
@@ -141,8 +141,36 @@ def manifest_paths(paths: Iterable[str], scan_root: str | None) -> list[str]:
 NEXT_ROUTE = re.compile(r"(?:^|/)(?:src/)?(?:pages/api/.+|app/(?:.+/)?route)\.[cm]?[jt]sx?$")
 
 
-def next_dirs(manifests: dict[str, str]) -> set[str]:
-    """Next.js packages: only their API route files are read, so the scan can say Next.js APIs are not listed."""
+APP_ROUTE = re.compile(r"(?:src/)?app/(?:[^/]+/)*route\.(?:[^/]+\.)?(?:[cm]?[jt]s|[jt]sx)$")
+
+
+def _package_owner(path: str, packages: set[str]) -> str | None:
+    directory = _package_dir(path)
+    while directory not in packages:
+        if directory == ".":
+            return None
+        directory = _package_dir(directory)
+    return directory
+
+
+def _app_route(path: str, package: str) -> bool:
+    relative = path if package == "." else path[len(package) + 1:]
+    parts = relative.split("/")
+    return (APP_ROUTE.fullmatch(relative) is not None
+            and not any(p in ("node_modules", ".next", ".git") or p.startswith("_") for p in parts[:-1]))
+
+
+def app_router_dirs(paths: Iterable[str], manifests: dict[str, str]) -> set[str]:
+    """An App Router tree belongs to its nearest package, including in workspaces."""
+    roots = next_dirs(manifests, include_build_dependencies=True)
+    owners = {_package_dir(path) for path in manifests if PurePosixPath(path).name == "package.json"}
+    return {owner for path in paths if "/route." in path
+            if (owner := _package_owner(path, owners)) in roots and _app_route(path, owner)}
+
+
+def next_dirs(manifests: dict[str, str], *, include_build_dependencies: bool = False) -> set[str]:
+    """Also consider build-time Next declarations when looking for App Router files."""
+    groups = ("dependencies", "peerDependencies", "optionalDependencies", "devDependencies") if include_build_dependencies else ("dependencies",)
     found = set()
     for path, text in manifests.items():
         if PurePosixPath(path).name != "package.json":
@@ -151,12 +179,12 @@ def next_dirs(manifests: dict[str, str]) -> set[str]:
             data = json.loads(text)
         except ValueError:
             continue
-        if isinstance(data, dict) and "next" in _deps(data, "dependencies"):
+        if isinstance(data, dict) and "next" in _deps(data, *groups):
             found.add(_package_dir(path))
     return found
 
 
-def backend_dirs(manifests: dict[str, str]) -> tuple[set[str], set[str]]:
+def backend_dirs(manifests: dict[str, str], app_dirs: set[str] | None = None) -> tuple[set[str], set[str]]:
     """(backend package dirs, all package dirs) from the package.json texts read in phase 1. A workspace package a
     backend depends on is a backend dir too, so its sources are read."""
     packages: dict[str, dict] = {}
@@ -169,7 +197,7 @@ def backend_dirs(manifests: dict[str, str]) -> tuple[set[str], set[str]]:
             data = {}
         packages[_package_dir(path)] = data if isinstance(data, dict) else {}
     by_name = {data.get("name"): directory for directory, data in packages.items() if isinstance(data.get("name"), str)}
-    chosen = {directory for directory, data in packages.items() if backend_package(data)}
+    chosen = {directory for directory, data in packages.items() if backend_package(data)} | (app_dirs or set())
     pending = list(chosen)
     while pending:
         data = packages[pending.pop()]
@@ -181,21 +209,19 @@ def backend_dirs(manifests: dict[str, str]) -> tuple[set[str], set[str]]:
     return chosen, set(packages)
 
 
-def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], packages: set[str]) -> list[str]:
+def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], packages: set[str],
+                 app_dirs: set[str] | None = None) -> list[str]:
     """Phase 2: sources, config files and .env files of the backend packages (the nearest package.json owns a
     file), then lockfiles."""
-    def owner(path: str) -> str | None:
-        directory = _package_dir(path)
-        while True:
-            if directory in packages:
-                return directory
-            if directory == ".":
-                return None
-            directory = _package_dir(directory)
-
-    sources, lockfiles = [], []
+    routes, sources, lockfiles = [], [], []
     for path in paths:
-        if not _within(path, scan_root) or _excluded(path):
+        if not _within(path, scan_root):
+            continue
+        package = _package_owner(path, packages)
+        if app_dirs and package in app_dirs and _app_route(path, package):
+            routes.append(path)
+            continue
+        if _excluded(path):
             continue
         name = PurePosixPath(path).name
         if name in LOCKFILES:
@@ -203,7 +229,6 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
             if chosen and (directory == "." or any(_within(root, directory) for root in chosen)):
                 lockfiles.append(path)
             continue
-        package = owner(path)
         if package not in chosen:
             continue
         relative = path[len(package) + 1:] if package != "." else path
@@ -213,7 +238,7 @@ def source_paths(paths: Iterable[str], scan_root: str | None, chosen: set[str], 
             sources.append(path)
         elif name == ".env" or name.startswith(".env."):
             sources.append(path)
-    return sorted(sources) + sorted(lockfiles)
+    return sorted(routes) + sorted(sources) + sorted(lockfiles)
 
 
 def data_references(path: str, source: str, working_directory: str | None = None) -> set[str]:
@@ -271,14 +296,15 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
             return
         if isinstance(text, str):
             manifests[path] = text
-    chosen, packages = backend_dirs(manifests)
+    apps = app_router_dirs(paths, manifests)
+    chosen, packages = backend_dirs(manifests, apps)
     nexts = next_dirs(manifests) - chosen
     allowed_data = {path for path in paths if path.endswith(DATA_EXT) and _within(path, scan_root) and not _excluded(path)}
     read_paths = set(manifests)
     backend_manifests = {path: text for path, text in manifests.items() if _package_dir(path) in chosen}
     entry_files = {path for path in extensionless_entries(backend_manifests)
                    if path in paths and _within(path, scan_root) and not _excluded(path)}
-    ordinary = source_paths(paths, scan_root, chosen, packages) if chosen else []
+    ordinary = source_paths(paths, scan_root, chosen, packages, apps) if chosen else []
     working_directories = set()
     for directory in chosen:
         try:

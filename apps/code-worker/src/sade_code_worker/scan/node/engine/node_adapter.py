@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-from .node_index import NodeIndex, text, line_of, string_value, param_patterns, pattern_names
+from .node_index import NodeIndex, text, line_of, string_value, module_export_name, param_patterns, pattern_names
 from .node_eval import Evaluator, Ctx, Const, ObjV, ArrV, FuncV, CallV, ExtV, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
@@ -71,7 +71,8 @@ class NodeAdapter:
         self.config = config or {}
         self.root = Path(root).resolve()
         self.ix = NodeIndex(self.root, self.config.get('exclude_dirs'), include_tests=self.config.get('include_tests', False),
-                            source_encoding=self.config.get('source_encoding'), entry_files=self.config.get('entry_files', ()))
+                            source_encoding=self.config.get('source_encoding'), entry_files=self.config.get('entry_files', ()),
+                            next_app_roots=self.config.get('next_app_roots', ()))
         timeout = self.config.get('analysis_timeout_seconds', DEFAULT_TIMEOUT_SECONDS)   # same default as the other languages
         self.ev = Evaluator(self.ix, time.monotonic() + float(timeout) * 0.7 if timeout else None)
         self.schemas = NodeSchemas(self.ix, self.ev)
@@ -134,7 +135,7 @@ class NodeAdapter:
                 self.ix.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': label + ' route collection failed: ' +
                                             type(exc).__name__ + (': ' + str(exc)[:160] if str(exc) else '')})
         try:
-            if self.config.get('nextjs', True):   # code-worker: Next.js file routes are out of scope (reported, not listed)
+            if self.config.get('nextjs', True):
                 operations += self.nextjs_operations()
         except Exception as exc:
             self.ix.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Next.js route analysis failed: ' + type(exc).__name__ + ': ' + str(exc)[:160]})
@@ -261,7 +262,12 @@ class NodeAdapter:
         ops, self._next_unresolved, self._next_diagnostics = [], [], []
         has_next = {d for d, pkg in self.ix.packages.items() if isinstance(pkg, dict) and
                     any('next' in (pkg.get(k) or {}) for k in ('dependencies', 'devDependencies'))}
+        app_roots = self.config.get('next_app_roots')
+        if app_roots is not None:
+            has_next = set(app_roots)
         if not has_next: return ops
+        # Next resolves <pkg>/app before <pkg>/src/app per project.
+        app_dirs = {pkg: ('app' if (self.root / pkg / 'app').is_dir() else 'src/app') for pkg in has_next}
         base_paths = {d: self.next_base_path(d) for d in sorted(has_next)}
         exts = {d: self.next_page_extensions(d) for d in sorted(has_next)}
         ha = HandlerAnalyzer(self.ix, self.ev, self.schemas)
@@ -270,13 +276,13 @@ class NodeAdapter:
             pkg = self.ix.package_of(rel)
             if pkg not in has_next: continue
             sub = rel[len(pkg) + 1:] if pkg != '.' else rel
-            ext = exts.get(pkg) or r'[cm]?[jt]sx?'
+            ext = exts.get(pkg) or r'[jt]sx?'
             m_pages = re.match(r'(?:src/)?pages/(api/.*)\.(?:' + ext + ')$', sub)
             m_app = re.match(r'(?:src/)?app/(.*/)?route\.(?:' + ext + ')$', sub)
             if re.fullmatch(r'(?:src/)?(middleware|proxy)\.[cm]?[jt]s', sub): middleware.setdefault(pkg, rel)
             f = self.ix.files[rel]
             found = []
-            if m_pages:
+            if m_pages and app_roots is None:
                 route = m_pages.group(1)
                 if route.endswith('.d') or re.search(r'(^|/)_middleware$', route): continue   # Next.js 12 middleware, not a route
                 route = re.sub(r'/index$', '', route)
@@ -285,11 +291,19 @@ class NodeAdapter:
                     for op in found:
                         op['diagnostics'].append({'code': 'NEXT_UNDERSCORE_FILE', 'message': 'File name starts with "_" (often a helper module); '
                                                   'the pages router still serves it as an API route, so it is listed.'})
-            elif m_app:
+            elif m_app and sub.startswith(app_dirs[pkg] + '/'):
                 segs = [s for s in (m_app.group(1) or '').strip('/').split('/') if s]
                 if any(s.startswith('_') for s in segs): continue        # private folder
-                segs = [s for s in segs if not (s.startswith('(') and s.endswith(')')) and not s.startswith('@')]
+                segs = [s.replace('%5F', '_') for s in segs if not (s.startswith('(') and s.endswith(')')) and not s.startswith('@')]
                 found = self.next_app_ops(f, '/' + '/'.join(segs), ha)
+                methods = {op['method'] for op in found}
+                automatic = (['HEAD'] if 'GET' in methods and 'HEAD' not in methods else [])
+                if 'OPTIONS' not in methods:
+                    automatic.append('OPTIONS')
+                for op in found:
+                    op['next_route'] = {'automatic_methods': automatic, 'handler_resolved': op['id'] in self.handler_funcs}
+                    if op.get('wildcard'):
+                        op['next_route']['catch_all'] = 'optional' if op.get('optional_segments') else 'required'
             for op in found: op['_next_pkg'] = pkg
             ops += found
         for pkg, rel in sorted(middleware.items()):
@@ -343,7 +357,7 @@ class NodeAdapter:
         cfg = self.next_config_src(pkg)
         if cfg is not None:
             rel, src = cfg
-            m = re.search(r'''\bbasePath\s*:\s*(['"`])([^'"`$]*)\1''', src)
+            m = re.search(r'''\bbasePath\s*:\s*(['"`])([^'"`$]*)\1\s*(?=[,}])''', src)
             if m:
                 value = m.group(2).strip()
                 return {'value': value, 'file': rel, 'line': src[:m.start()].count('\n') + 1} if value not in ('', '/') else None
@@ -353,9 +367,9 @@ class NodeAdapter:
             expr = m.group(1).strip() if m.groups() else 'basePath'
             d = re.search(r'''(?:\|\||\?\?)\s*(['"`])([^'"`$]*)\1''', expr)
             if d is None and re.fullmatch(r'[A-Za-z_$][\w$]*', expr):
-                c = re.search(r'''\b(?:const|let|var)\s+''' + re.escape(expr) + r'''\s*=\s*(['"`])([^'"`$]*)\1''', src)
+                c = re.search(r'''\bconst\s+''' + re.escape(expr) + r'''\s*=\s*(['"`])([^'"`$]*)\1[ \t]*(?=;|\n|$)''', src)
                 if c: return {'value': c.group(2).strip(), 'file': rel, 'line': line} if c.group(2).strip() not in ('', '/') else None
-            if d is not None:
+            if d is not None and 'next_app_roots' not in self.config:
                 self._next_diagnostics.append({'code': 'NEXT_BASE_PATH_FROM_ENV_DEFAULT', 'file': rel, 'line': line,
                                                'message': 'next.config basePath depends on the environment (' + expr[:80] + '); the source default '
                                                           + d.group(2) + ' is used for every Next.js route.'})
@@ -584,6 +598,9 @@ class NodeAdapter:
             if wrapper is not None: self.merge_wrapper_facts(facts, wrapper, wf)
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, 'default'),
                               v.name or 'handler', facts)
+            self.handler_funcs[op['id']] = v
+            if wrapper is not None:
+                self.wrapper_funcs[op['id']] = wrapper
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             op['diagnostics'] += [dict(n) for n in notes if n['code'] != 'METHOD_FROM_ELSE_BRANCH' or m == 'GET']
             if len(methods) > 1 and not own.get(m):
@@ -593,36 +610,87 @@ class NodeAdapter:
         return out
 
     def closure_target(self, fv):
-        return ExpressBuilder.closure_target(self, fv)
+        forwarded = ExpressBuilder.closure_target(self, fv)
+        if forwarded is not None:
+            return forwarded
+        # A handler with no request arguments can directly delegate to a captured callback.
+        body = fv.node.child_by_field_name('body')
+        if body is not None and body.type == 'call_expression' and not self.ev.args_of(body):
+            fn = body.child_by_field_name('function')
+            if fn is not None and fn.type == 'identifier':
+                name = text(fn, fv.file.src)
+                binding = self.ix.lookup(fv.file, fn, name)
+                if binding is not None and binding.kind == 'param' and binding.node != fv.node:
+                    target = fv.env.get((binding.file.rel, binding.node.id, name))
+                    if isinstance(target, FuncV) and target.node != fv.node:
+                        return target
+        return None
+
+    def app_method_sites(self, f, seen=frozenset()):
+        """Value exports only. A local star re-export must identify a unique provider."""
+        if f.rel in seen:
+            return {}
+        direct, stars = {}, {}
+        for stmt in f.root.named_children:
+            if stmt.type != 'export_statement' or any(c.type in ('type', 'default') for c in stmt.children):
+                continue
+            decl = stmt.child_by_field_name('declaration')
+            names = []
+            if decl is not None:
+                if decl.type in ('lexical_declaration', 'variable_declaration'):
+                    for item in decl.named_children:
+                        if item.type == 'variable_declarator':
+                            names += [key for key, *_ in pattern_names(item.child_by_field_name('name'), f.src)]
+                elif decl.type in ('function_declaration', 'generator_function_declaration'):
+                    names.append(text(decl.child_by_field_name('name'), f.src))
+            else:
+                clause = next((c for c in stmt.named_children if c.type == 'export_clause'), None)
+                if clause is not None:
+                    for spec in clause.named_children:
+                        if spec.type == 'export_specifier' and not any(c.type == 'type' for c in spec.children):
+                            exported = spec.child_by_field_name('alias') or spec.child_by_field_name('name')
+                            names.append(module_export_name(exported, f.src))
+                elif any(c.type == '*' for c in stmt.children):
+                    module = stmt.child_by_field_name('source')
+                    target = self.ix.resolve_module(f.rel, string_value(module, f.src)) if module else None
+                    if target in self.ix.files:
+                        for name in self.app_method_sites(self.ix.files[target], seen | {f.rel}):
+                            stars.setdefault(name, []).append(stmt)
+                    else:
+                        self._next_diagnostics.append({'code': 'NEXT_HANDLER_OPAQUE', 'file': f.rel,
+                                                       'line': line_of(stmt), 'message': 'Star export target unavailable'})
+            direct.update((name, stmt) for name in names if name in NEXT_METHODS)
+        return {**{name: sites[0] for name, sites in stars.items() if len(sites) == 1}, **direct}
 
     def next_app_ops(self, f, route, ha):
         path, wildcard, optional = self.next_path(route)
         out = []
+        sites = self.app_method_sites(f)
         for m in NEXT_METHODS:
-            if m not in f.es_exports: continue
+            if m not in sites: continue
             try:
                 raw = self.ev.export_value(f.rel, m)
             except Exception:
                 raw = None
             v = self.ev.deref(raw) if raw is not None else None
             facts = HandlerFacts()
-            wrapper, fnode, wrappers = None, None, []
+            wrapper, wrappers = None, []
             if isinstance(v, CallV):
                 # export const POST = auth(async (req) => ...) / withAuth(handler): the function argument is the handler
-                inner = None
+                callbacks = []
                 for a in self.ev.args_of(v.node):
                     av = self.ev.deref(self.ev.ev(a, v.ctx))
-                    if isinstance(av, FuncV): inner = av; break
-                if inner is not None:
+                    if isinstance(av, FuncV): callbacks.append(av)
+                if len(callbacks) == 1:
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
-                    v = inner
+                    v = callbacks[0]
             if isinstance(v, FuncV):
                 target = self.closure_target(v)
                 if target is not None:           # withAuth(fn) returns a closure that calls fn: fn is the handler
                     wrapper, v = v, target
                     wrappers.append((self.export_call_name(f, m) or wrapper.name or 'wrapper') + ' (wrapper closure)')
             if not isinstance(v, FuncV):
-                out.append(self.next_opaque_op(f, m, path, route, wildcard, optional, raw))
+                out.append(self.next_opaque_op(f, m, path, route, wildcard, optional, raw, site=sites[m]))
                 continue
             self.ev.begin_unit()
             try:
@@ -633,7 +701,10 @@ class NodeAdapter:
                     self.merge_wrapper_facts(facts, wrapper, wf)
             except Exception as exc:
                 facts.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Handler analysis failed: ' + type(exc).__name__})
-            op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, m), m, facts)
+            op = self.next_op(f, m, path, route, wildcard, optional, sites[m], m, facts)
+            self.handler_funcs[op['id']] = v
+            if wrapper is not None:
+                self.wrapper_funcs[op['id']] = wrapper
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             out.append(op)
         return out
@@ -805,10 +876,10 @@ class NodeAdapter:
                 call = fn.child_by_field_name('object')
         return out
 
-    def next_opaque_op(self, f, m, path, route, wildcard, optional, raw, export=None):
+    def next_opaque_op(self, f, m, path, route, wildcard, optional, raw, export=None, site=None):
         """The file exports `m`, so Next.js serves that method, but the handler is created by a library or value not
         readable from source (NextAuth(...), `export const { GET, POST } = handlers`): listed, request and response unknown."""
-        node = self.export_node(f, export or m)
+        node = site if site is not None else self.export_node(f, export or m)
         op = self.next_op(f, m, path, route, wildcard, optional, node, export or m, HandlerFacts())
         what = '`' + re.sub(r'\s+', ' ', text(node, f.src))[:80] + '`'
         lib = raw.callee if isinstance(raw, CallV) else raw
