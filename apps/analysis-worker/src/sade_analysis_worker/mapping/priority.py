@@ -114,15 +114,22 @@ def code_anonymous(ref):
     code = ref.api.get("code") or {}
     if evidence := code.get("auth_evidence"):
         issues = scan.get("issues") or []
+        # Issues that say nothing about who may call an API (types, responses, an upload's missing commit history,
+        # PHP mapped from file paths) leave the evidence usable.
         if not complete and not (scan.get("status") == "partial" and issues and all(
             issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
-                                  "RESPONSE_STATUS_UNRESOLVED") for issue in issues
+                                  "RESPONSE_STATUS_UNRESOLVED", "COMMIT_UNKNOWN", "PLAIN_PHP_MAPPING")
+            for issue in issues
         )):
             return None
         mode = evidence.get("mode")
         checks = [check for check in evidence.get("checks") or [] if _location_ok(check)]
         declarations = [item for item in evidence.get("declarations") or [] if _location_ok(item.get("source"))]
         if mode == "required" and any(check.get("kind") in ("401", "403") for check in checks):
+            return False
+        # A check that ends the request (exit, redirect to login) when the credential is missing also requires it.
+        if mode == "required" and "request_ends_without_credential" in (evidence.get("conditions") or []) and \
+                declarations and any(check.get("kind") == "credential_check" for check in checks):
             return False
         if declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
             if mode == "anonymous" and not checks:

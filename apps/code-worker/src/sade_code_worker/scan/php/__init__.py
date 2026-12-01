@@ -252,6 +252,8 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
                               "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                       "items": declarations},
                               "language": "php", "framework": route.framework}})
+        if plain is not None and plain.auth is not None:
+            apis[-1]["code"]["auth_evidence"] = plain.auth
         metas.append({"parameters_required": required})
         eligible.append(route.path is not None)
         where = f"{route.source['file']}:{route.source['line']}"

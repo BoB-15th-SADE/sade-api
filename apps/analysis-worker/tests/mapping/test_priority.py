@@ -143,6 +143,23 @@ def test_fastify_auth_and_response_evidence_reach_inventory_and_priority(mode, a
                for item in result_priority["evidence"])
 
 
+@pytest.mark.parametrize(("conditions", "issues", "anonymous"), [
+    (["request_ends_without_credential"], [{"code": "COMMIT_UNKNOWN"}, {"code": "PLAIN_PHP_MAPPING"}], False),
+    ([], [{"code": "COMMIT_UNKNOWN"}], None),                         # a check that does not end the request
+    (["request_ends_without_credential"], [{"code": "API_MAPPING_UNRESOLVED"}], None),  # untrusted scan
+])
+def test_a_session_check_that_ends_the_request_requires_login(conditions, issues, anonymous):
+    code = code_api("web", "GET", "/admin/users.php")
+    source = {"file": "www/includes/auth.php", "line": 9}
+    code["code"]["auth_evidence"] = {"mode": "required", "conditions": conditions,
+                                     "declarations": [{"name": "$_SESSION", "values": ["user_id"], "source": source}],
+                                     "checks": [{"kind": "credential_check", **source}]}
+    result, _ = build_results(MappingInputs("r", code_inventory=inventory(code, status="partial", issues=issues)))
+    value = result["sade.apis"][0]["sade.priority"]
+    jsonschema.validate(value, SCHEMA)
+    assert value["context"]["anonymous_allowed"] is anonymous
+
+
 def test_public_declared_delete_with_permitall_needs_write_or_sensitive_response_for_floor():
     value = priority(code_inventory=inventory(declared_api()), log_inventory=logs(log_row()))
     assert value["signals"]["M"] is None and value["context"]["W"] is True
