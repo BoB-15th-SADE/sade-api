@@ -332,9 +332,11 @@ def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
         where, name = match.group(1).upper(), match.group(3)
         target = {"GET": ["query"], "POST": ["body"], "REQUEST": ["query", "body"], "FILES": ["file"],
                   "COOKIE": ["cookie"]}[where]
+        # A superglobal value is the request's text as PHP received it: a string (an array only for name[] keys,
+        # which the key pattern above does not match).
         for place in target:
             reads[place].setdefault(name, {"type": "string", "format": "binary"} if place == "file"
-                                    else {"state": "unresolved"})
+                                    else {"type": "string"})
     result = {}
     for method in methods:
         parameters = [{"in": "query", "name": name, "schema": schema} for name, schema in sorted(reads["query"].items())]

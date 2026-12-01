@@ -271,6 +271,9 @@ def test_php_without_a_framework_is_mapped_by_file_path():
     login = rows[("web", "POST", "/login.php")]
     assert login["code"]["framework"] == "php"
     assert [p["name"] for p in login["fields"]["request"]["parameters"]] == ["next"]
+    # superglobal values are strings, so the sensitive data classification can judge them by name
+    assert login["fields"]["request"]["parameters"][0]["schema"] == {"type": "string"}
+    assert login["fields"]["request"]["body"]["content"][0]["schema"]["properties"]["email"] == {"type": "string"}
     assert list(login["fields"]["request"]["body"]["content"][0]["schema"]["properties"]) == ["email"]
     upload = rows[("web", "POST", "/upload.php")]["fields"]["request"]["body"]["content"][0]
     assert upload["media_type"] == "multipart/form-data"
