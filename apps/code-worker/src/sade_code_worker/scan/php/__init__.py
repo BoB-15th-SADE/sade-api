@@ -149,7 +149,21 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
             inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
                                      "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
                                                "no PHP APIs are listed"})
-        return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        if projects:
+            return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        # No Composer project at all: PHP served file by file (scan/php/plain.py).
+        from sade_code_worker.scan.php.plain import plain_routes
+        services, found, issues = plain_routes(files, compose, scan_root)
+        inventory_issues.extend(issues)
+        if not found:
+            return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        index = Index({path: text for path, text in files.items() if path.endswith(".php")})
+        for path in index.parse_errors:
+            inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
+                                     "detail": f"{path} has syntax the parser could not read; its fields may be missing"})
+        for _, route in found:
+            route.inline = (index.files[route.source["file"]], index.files[route.source["file"]].root)
+        return _analysis(index, services, found, inventory_issues, flow_issues, compose, sensitive_rules)
     index = Index(files)
     for path in index.parse_errors:
         inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
@@ -205,7 +219,13 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
         service = services[directory].name
         owner, file, function, name, problem = _handler(index, route)
         method = route.methods[0] if route.methods else None
-        if file is not None:
+        plain = getattr(route, "plain", None)
+        if plain is not None:                    # a file served without a framework: fields read by plain.py
+            parameters, required, body = plain.fields
+            responses = None
+            source = route.source
+            name = "(file)"
+        elif file is not None:
             parameters, required, body = handlers.request_fields(index, file, function, method, route.path,
                                                                     route.framework)
             responses = handlers.responses(file, function, route.framework)
@@ -288,6 +308,8 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
     from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
     privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
     for position, directory, owner, file, function, route in starts:
+        if getattr(route, "plain", None) is not None:
+            continue                             # request values of $_GET / $_POST are not traced yet
         api = apis[position]
         entry = {"method": api["method"], "path": api["path"]}
         api["code"]["privacy_taint"] = privacy.run(
@@ -300,14 +322,17 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
 def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
     edges: list[dict] = []
     unresolved: dict[str, list] = {}
-    for position, directory, owner, file, function, _ in starts:
+    for position, directory, owner, file, function, route in starts:
         settings = services[directory]
         service_id = service_node_id(directory, settings.name)
         api = apis[position]
-        database = _database(settings.env)
+        plain = getattr(route, "plain", None)
+        database = plain.database if plain is not None else _database(settings.env)
         entry = {"service": settings.name, "method": api["method"], "path": api["path"]} \
             if api["method"] and api["path"] else None
-        for sink in calls.sinks(owner, file, function, service=settings.name, entry=entry):
+        found_sinks = plain.sinks if plain is not None else calls.sinks(owner, file, function, service=settings.name,
+                                                                         entry=entry)
+        for sink in found_sinks:
             base = {"from": service_id, "evidence": [sink.site], "via": sink.via}
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
