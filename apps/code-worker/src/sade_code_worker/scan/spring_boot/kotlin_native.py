@@ -37,6 +37,37 @@ def _error_count(root: Node) -> int:
 def _repair(source: bytes) -> bytes:
     """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities."""
     data = source
+    root = _PARSER.parse(data).root_node
+    if _error_count(root):
+        # Keep offsets intact: the grammar rejects Kotlin's trailing type-argument
+        # comma and multi-dollar Spring @Value placeholders in some controllers.
+        protected = bytearray(len(data))
+        for node in walk(root):
+            if node.type in {"string_literal", "multiline_string_literal", "character_literal",
+                             "line_comment", "multiline_comment", "block_comment"}:
+                protected[node.start_byte:node.end_byte] = b"\x01" * (node.end_byte - node.start_byte)
+
+        comma_edits = [match.start() for match in re.finditer(rb",(?=\s*>)", data)
+                       if not protected[match.start()]]
+        if comma_edits:
+            fixed = bytearray(data)
+            for pos in comma_edits:
+                fixed[pos] = ord(" ")
+            candidate = bytes(fixed)
+            if _error_count(_PARSER.parse(candidate).root_node) < _error_count(root):
+                data = candidate
+                root = _PARSER.parse(data).root_node
+
+        value_pattern = rb'@param:Value\(\$+"[^"\n]*"\)'
+        value_edits = [match for match in re.finditer(value_pattern, data)
+                       if not protected[match.start()]]
+        if value_edits:
+            fixed = data
+            for match in reversed(value_edits):
+                replacement = b'@param:Value("x"' + b' ' * (len(match.group()) - len(b'@param:Value("x")')) + b')'
+                fixed = fixed[:match.start()] + replacement + fixed[match.end():]
+            if _error_count(_PARSER.parse(fixed).root_node) < _error_count(root):
+                data = fixed
     # The grammar gives an empty annotation array a missing identifier and can swallow
     # the following class.  arrayOf() is only a parsing stand-in for the same empty value.
     empty_arrays = []
@@ -458,8 +489,12 @@ def _parameter(node: Node, source: bytes,
 
 
 def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
-    source = _repair(content.encode("utf-8"))
-    root = _PARSER.parse(source).root_node
+    original = content.encode("utf-8")
+    parse_source = _repair(original)
+    root = _PARSER.parse(parse_source).root_node
+    source = (original if len(original) == len(parse_source) and
+              [i for i, byte in enumerate(original) if byte == 10] ==
+              [i for i, byte in enumerate(parse_source) if byte == 10] else parse_source)
     issues = ([{"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"}]
               if _error_count(root) else [])
     package = text(child(child(root, "package_header"), "qualified_identifier"), source)

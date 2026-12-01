@@ -67,6 +67,54 @@ class ForumRestController {
         ("PUT", "/forum/topics/{id}"), ("DELETE", "/forum/topics/{id}")}
 
 
+def test_kotlin_trailing_type_argument_commas_keep_controller_methods():
+    path = "app/src/main/kotlin/demo/ClientSettingsController.kt"
+    source = '''package demo
+@RestController
+@RequestMapping("/api/settings")
+class ClientSettingsController {
+    @GetMapping("/list") fun list(): String = "ok"
+    @PatchMapping("/global")
+    fun save(values: Map<
+        @Pattern(regexp = KEY_REGEX)
+        String,
+        @NotNull @Valid
+        Setting,
+    >): String = "ok"
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")
+    assert {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]} == {
+        ("GET", "/api/settings/list"), ("PATCH", "/api/settings/global")}
+    classes, issues = _parse_classes(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                                   None, {path: source}))
+    assert not issues
+    assert classes[("app", "demo.ClientSettingsController")].source == source.encode()
+
+
+def test_kotlin_multidollar_value_annotation_does_not_hide_controller_methods():
+    path = "app/src/main/kotlin/demo/SettingsController.kt"
+    source = '''package demo
+@RestController
+@RequestMapping("/api/server-settings")
+class SettingsController(
+    @param:Value($$"${server.port:#{null}}") private val port: Int?,
+) {
+    @GetMapping fun get(): String = "ok"
+    @PatchMapping fun update(): String = "ok"
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")
+    assert {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]} == {
+        ("GET", "/api/server-settings"), ("PATCH", "/api/server-settings")}
+    classes, issues = _parse_classes(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                                   None, {path: source}))
+    assert not issues
+    assert classes[("app", "demo.SettingsController")].source == source.encode()
+
+
 def _walk(node):
     yield node
     for child in node.named_children:
