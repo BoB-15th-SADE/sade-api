@@ -5,6 +5,8 @@ import re
 import json
 import hashlib
 from base64 import b64decode
+import zipfile
+from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 from urllib.parse import quote, urlparse
 
@@ -604,25 +606,33 @@ def delete_code_inventories(body: DeleteCodeInventoriesInput):
                             (identifiers,)).fetchall()
         if len(rows) != len(identifiers):
             raise HTTPException(404, "Code inventory not found")
-        job_ids = [row[1] for row in rows if row[1] is not None]
-        scan_ids = [row[2] for row in rows]
-        conn.execute("""UPDATE ops.jobs SET
-            status=CASE WHEN status IN ('queued','running') THEN 'failed' ELSE status END,
-            error=CASE WHEN status IN ('queued','running') THEN 'Code inventory deleted' ELSE error END,
-            finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END,
-            lease_token=NULL, lease_until=NULL, result_ref=NULL
-            WHERE kind='sensitive_classify' AND payload->>'target_type'='code_inventory'
-                AND payload->>'target_id'=ANY(%s)""", ([str(identifier) for identifier in identifiers],))
-        conn.execute("DELETE FROM staging.sensitive_result WHERE target_type='code_inventory' AND parent_id=ANY(%s)",
-                     (identifiers,))
-        conn.execute("DELETE FROM staging.code_flow WHERE scan_id=ANY(%s)", (scan_ids,))
-        conn.execute("DELETE FROM staging.openapi_spec WHERE source='generated' AND scan_id=ANY(%s)",
-                     (scan_ids,))
-        conn.execute("DELETE FROM staging.code_inventory WHERE id=ANY(%s)", (identifiers,))
-        if job_ids:
-            conn.execute("UPDATE ops.jobs SET result_ref=NULL WHERE id=ANY(%s)", (job_ids,))
+        _delete_inventory_rows(conn, rows)
         mapping_jobs.request(conn)
     return {"deleted": len(identifiers)}
+
+
+def _delete_inventory_rows(conn, rows) -> None:
+    """Delete code inventories (id, job_id, scan_id rows) with their flow, generated OpenAPI and sensitive results.
+    The scan jobs stay as history; their result reference is cleared."""
+    identifiers = [row[0] for row in rows]
+    job_ids = [row[1] for row in rows if row[1] is not None]
+    scan_ids = [row[2] for row in rows]
+    if not identifiers:
+        return
+    conn.execute("""UPDATE ops.jobs SET
+        status=CASE WHEN status IN ('queued','running') THEN 'failed' ELSE status END,
+        error=CASE WHEN status IN ('queued','running') THEN 'Code inventory deleted' ELSE error END,
+        finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END,
+        lease_token=NULL, lease_until=NULL, result_ref=NULL
+        WHERE kind='sensitive_classify' AND payload->>'target_type'='code_inventory'
+            AND payload->>'target_id'=ANY(%s)""", ([str(identifier) for identifier in identifiers],))
+    conn.execute("DELETE FROM staging.sensitive_result WHERE target_type='code_inventory' AND parent_id=ANY(%s)",
+                 (identifiers,))
+    conn.execute("DELETE FROM staging.code_flow WHERE scan_id=ANY(%s)", (scan_ids,))
+    conn.execute("DELETE FROM staging.openapi_spec WHERE source='generated' AND scan_id=ANY(%s)", (scan_ids,))
+    conn.execute("DELETE FROM staging.code_inventory WHERE id=ANY(%s)", (identifiers,))
+    if job_ids:
+        conn.execute("UPDATE ops.jobs SET result_ref=NULL WHERE id=ANY(%s)", (job_ids,))
 
 
 @router.post("/specs", status_code=202)
@@ -872,15 +882,130 @@ def get_converted_spec(spec_id: UUID, request: Request, response: Response, cred
     return row[0]
 
 
+# Code uploaded from a person's computer: kept in a volume the code worker also mounts, until the scan has read it.
+UPLOAD_SOURCE = "upload"
+_UPLOAD_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+
+def _upload_dir() -> Path:
+    return Path(os.environ.get("SADE_CODE_UPLOAD_DIR", "/var/lib/sade/code-uploads"))
+
+
+def _upload_limit() -> int:
+    value = os.environ.get("SADE_CODE_UPLOAD_MAX_BYTES", "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else 500_000_000
+
+
+def _upload_path(name: str) -> str:
+    """A file's path inside an uploaded folder: relative, forward slashes, no '..', no drive or absolute path."""
+    path = name.replace("\\", "/")
+    parts = PurePosixPath(path).parts
+    if not path or path.startswith("/") or ":" in path or any(part in {"", ".", ".."} for part in path.split("/")) or not parts:
+        raise HTTPException(422, "Upload paths must be relative paths inside the folder")
+    return path
+
+
+@code_router.post("/uploads", status_code=202)
+def upload_code(name: str = Form(min_length=1, max_length=100), files: list[UploadFile] = File()):
+    """Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+    a repository with no commit history: commit, owners and change times are unknown."""
+    label = name.strip()
+    if not _UPLOAD_LABEL.fullmatch(label):
+        raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
+    if not files:
+        raise HTTPException(422, "Upload one zip file or a folder's files")
+    limit, upload_id = _upload_limit(), str(uuid4())
+    directory = _upload_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{upload_id}.zip"
+    try:
+        if len(files) == 1 and (files[0].filename or "").lower().endswith(".zip"):
+            with target.open("wb") as out:
+                written = 0
+                while chunk := files[0].file.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > limit:
+                        raise HTTPException(413, "Upload is larger than the limit")
+                    out.write(chunk)
+            if not zipfile.is_zipfile(target):
+                raise HTTPException(422, "The file is not a zip archive")
+        else:
+            total = 0
+            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+                for item in files:
+                    path = _upload_path(item.filename or "")
+                    with archive.open(path, "w") as out:
+                        while chunk := item.file.read(1024 * 1024):
+                            total += len(chunk)
+                            if total > limit:
+                                raise HTTPException(413, "Upload is larger than the limit")
+                            out.write(chunk)
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    scan_id = str(uuid4())
+    payload = {"source_id": UPLOAD_SOURCE, "upload_id": upload_id, "repo": f"upload/{label}", "branch": None,
+               "scan_root": None, "scan_id": scan_id}
+    try:
+        with db.connect() as conn, conn.transaction():
+            job_id = jobs.enqueue(conn, "code_scan", payload, created_by="backend", dedupe_key=f"code_scan:{scan_id}")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return {"job_id": job_id, "scan_id": scan_id}
+
+
+@code_router.delete("/uploads/{name}", responses=problems.responses(404, 409))
+def remove_upload(name: str):
+    """Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+    produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+    jobs stay as history, marked removed, so the upload list no longer shows them."""
+    label = name.strip()
+    if not _UPLOAD_LABEL.fullmatch(label):
+        raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
+    with db.connect() as conn, conn.transaction():
+        mapping_jobs.lock_inputs(conn)
+        scans = conn.execute("""SELECT id,status,payload->>'upload_id' FROM ops.jobs WHERE kind='code_scan'
+            AND payload->>'source_id'=%s AND payload->>'repo'=%s AND NOT payload ? 'removed_at' FOR UPDATE""",
+            (UPLOAD_SOURCE, f"upload/{label}")).fetchall()
+        if not scans:
+            raise HTTPException(404, "Upload not found")
+        if any(status in ("queued", "running") for _, status, _ in scans):
+            raise HTTPException(409, "A scan of this upload is still running; remove it after the scan ends")
+        job_ids = [job_id for job_id, _, _ in scans]
+        inventories = conn.execute("SELECT id,job_id,scan_id FROM staging.code_inventory WHERE job_id=ANY(%s) FOR UPDATE",
+                                   (job_ids,)).fetchall()
+        _delete_inventory_rows(conn, inventories)
+        conn.execute("""UPDATE ops.jobs SET payload=payload || jsonb_build_object('removed_at', now())
+            WHERE id=ANY(%s)""", (job_ids,))
+        if inventories:
+            mapping_jobs.request(conn)
+    directory = _upload_dir()
+    for _, _, upload_id in scans:
+        if upload_id and re.fullmatch(r"[0-9a-f-]{36}", upload_id):
+            (directory / f"{upload_id}.zip").unlink(missing_ok=True)
+    return {"removed_scans": len(scans), "removed_inventories": len(inventories)}
+
+
 @code_router.get("/scans", response_model=ScansView)
 def list_scans(limit:int=Query(30,ge=1,le=100)):
     with db.connect() as conn:
         rows=conn.execute("""SELECT j.id,j.payload,j.status,j.stage,j.progress,j.error,j.created_at,
-            EXISTS (SELECT 1 FROM staging.code_inventory i WHERE i.scan_id=j.payload->>'scan_id')
-            FROM ops.jobs j WHERE j.kind='code_scan' ORDER BY j.created_at DESC LIMIT %s""",(limit,)).fetchall()
+            EXISTS (SELECT 1 FROM staging.code_inventory i WHERE i.scan_id=j.payload->>'scan_id'),
+            j.detail,
+            (SELECT jsonb_array_length(i.payload->'apis') FROM staging.code_inventory i
+              WHERE i.job_id=j.id AND jsonb_typeof(i.payload->'apis')='array')
+            FROM ops.jobs j WHERE j.kind='code_scan' AND NOT j.payload ? 'removed_at'
+            ORDER BY j.created_at DESC LIMIT %s""",(limit,)).fetchall()
+    def detail(value, key):
+        part = (value or {}).get(key)
+        return part if isinstance(part, dict) else None
     return {"items":[dict(job_id=str(r[0]),scan_id=r[1].get("scan_id"),source_id=r[1].get("source_id"),repo=r[1].get("repo"),
                          branch=r[1].get("branch"),status=r[2],stage=r[3],progress=r[4],error=r[5],created_at=r[6],
-                         inventory_available=r[7]) for r in rows]}
+                         inventory_available=r[7],
+                         commit=detail(r[8], "commit") or ({"sha": r[1]["commit"]} if r[1].get("commit") else None),
+                         files=detail(r[8], "files"), fetch=detail(r[8], "fetch") or None, api_count=r[9])
+                    for r in rows]}
 
 
 router.include_router(code_scan_auth.router)

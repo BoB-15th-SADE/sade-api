@@ -61,6 +61,8 @@ def test_code_scan_routes_reject_missing_wrong_and_query_tokens(monkeypatch):
         ("GET", f"{CODE}/scans/scan-1", None),
         ("GET", f"{CODE}/scans/scan-1/artifacts/code_flow", None),
         ("GET", f"{CODE}/scans", None),
+        ("POST", f"{CODE}/uploads", None),
+        ("DELETE", f"{CODE}/uploads/example", None),
         ("GET", f"{CODE}/inventories", None),
         ("GET", f"/api/v1/jobs/{CODE_JOB}", None),
         ("GET", f"/api/v1/specs/{GENERATED}", None),

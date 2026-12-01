@@ -3,10 +3,11 @@
 import base64
 import fnmatch
 import hashlib
-import io
+import os
 import posixpath
 import re
 import tarfile
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
@@ -25,6 +26,25 @@ BUILD_INDEX_DECLARATION = ".github/sade-build-index.yml"
 # files of an external configuration repository read with the application (config_repository.py); a repository's
 # own files there are never read, so nothing in it passes for that configuration
 EXTERNAL_CONFIG_PREFIX = ".sade-config/"
+# Read limits, set in .env. A repository over them is read up to the limit; what was not read is reported.
+DEFAULT_MAX_FILES = 20_000
+DEFAULT_MAX_BYTES = 100_000_000
+DEFAULT_MAX_ARCHIVE_BYTES = 1_000_000_000
+UNREAD_EXAMPLES = 20
+
+
+def _env_int(name: str, default: int) -> int:
+    value = os.environ.get(name, "").strip()
+    return int(value) if value.isdigit() and int(value) > 0 else default
+
+
+def _fetch_report(method: str, wanted: list[str], files: dict[str, str]) -> dict:
+    """How the source came in: files chosen to read, files read, and the chosen ones that could not be read
+    (over a limit, Git LFS, not UTF-8, an unsupported entry)."""
+    unread = [path for path in wanted if path not in files and not path.startswith(EXTERNAL_CONFIG_PREFIX)]
+    # files read besides the first selection (named by settings, a routing declaration, the Node.js phase) count too
+    return {"method": method, "identified": len(set(wanted) | set(files)), "read": len(files), "unread": len(unread),
+            "unread_examples": unread[:UNREAD_EXAMPLES]}
 
 
 def _read_order(path: str) -> tuple[int, str]:
@@ -61,6 +81,8 @@ class SourceSnapshot:
     config_source: dict | None = None
     # Virtual files whose module build inputs matched the scanned commit's Git objects.
     verified_build_modules: dict[str, str] = field(default_factory=dict)
+    # how the source came in (_fetch_report): read method and counts, for the scan's progress and result screens
+    fetch: dict = field(default_factory=dict)
 
 
 class GitHubSourceReader:
@@ -70,11 +92,15 @@ class GitHubSourceReader:
         token: str,
         *,
         client: httpx.Client | None = None,
-        max_files: int = 2000,
-        max_bytes: int = 20_000_000,
+        max_files: int | None = None,
+        max_bytes: int | None = None,
         max_tree_requests: int = 1000,
         dependency_transport: httpx.BaseTransport | None = None,
+        archive: bool | None = None,
+        max_archive_bytes: int | None = None,
     ) -> None:
+        """archive: read github.com through one commit archive, with or without a token (SADE_SCAN_ARCHIVE=0 turns
+        it off); any other host, or an archive that cannot be used, is read file by file through the API."""
         parsed = urlparse(api_base_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
             raise ValueError("GitHub API base URL must be HTTPS with a host")
@@ -82,8 +108,10 @@ class GitHubSourceReader:
         self.token = token
         self._owns_client = client is None
         self.client = client or httpx.Client(timeout=20, follow_redirects=False)
-        self.max_files = max_files
-        self.max_bytes = max_bytes
+        self.max_files = max_files or _env_int("SADE_SCAN_MAX_FILES", DEFAULT_MAX_FILES)
+        self.max_bytes = max_bytes or _env_int("SADE_SCAN_MAX_BYTES", DEFAULT_MAX_BYTES)
+        self.max_archive_bytes = max_archive_bytes or _env_int("SADE_SCAN_MAX_ARCHIVE_BYTES", DEFAULT_MAX_ARCHIVE_BYTES)
+        self.archive = archive if archive is not None else os.environ.get("SADE_SCAN_ARCHIVE", "1").strip() != "0"
         self.max_tree_requests = max_tree_requests
         self.dependency_transport = dependency_transport
 
@@ -124,6 +152,17 @@ class GitHubSourceReader:
         if not re.fullmatch(r"[a-fA-F0-9]{40}", sha):
             raise ValueError("GitHub returned an invalid commit SHA")
         return sha.lower()
+
+    def commit_info(self, repo: str, commit: str) -> dict:
+        """The scanned commit as recorded with the scan: its SHA, when it was committed and by whom."""
+        if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
+            raise ValueError("invalid commit SHA")
+        result = self._get(f"{self._repo_path(repo)}/commits/{commit.lower()}")
+        detail = result.get("commit") or {}
+        committer, author = detail.get("committer") or {}, detail.get("author") or {}
+        login = (result.get("author") or {}).get("login") if isinstance(result.get("author"), dict) else None
+        return {"sha": commit.lower(), "committed_at": committer.get("date") or author.get("date"),
+                "author": login or author.get("name"), "message": (detail.get("message") or "").split("\n", 1)[0][:200]}
 
     def list_file_commits(self, repo: str, commit: str, path: str) -> tuple[list[dict], bool]:
         if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
@@ -267,39 +306,57 @@ class GitHubSourceReader:
         node_sources.plan(paths, scan_root, read)
         return frozenset(added), [*issues, *_skipped_issue(skipped)]
 
-    def _public_archive(self, repo: str, commit: str, scan_root: str | None,
-                        on_progress: Callable[[float], None] | None = None,
-                        declaration: str | None = None,
-                        only: Callable[[str], bool] | None = None) -> SourceSnapshot | None:
-        response = self.client.get(self.base + f"{self._repo_path(repo)}/tarball/{commit}")
+    def _archive(self, repo: str, commit: str, scan_root: str | None,
+                 on_progress: Callable[[float], None] | None = None,
+                 declaration: str | None = None,
+                 only: Callable[[str], bool] | None = None,
+                 on_count: Callable[[int, int], None] | None = None) -> SourceSnapshot | None:
+        """The commit's archive in one download, kept in a temporary file deleted on return. A token is sent only to
+        the API; GitHub answers with a short-lived codeload address. None: read file by file instead."""
+        try:
+            response = self.client.get(self.base + f"{self._repo_path(repo)}/tarball/{commit}",
+                                       headers={"Authorization": f"Bearer {self.token}"} if self.token else {})
+        except httpx.HTTPError:
+            return None
         if response.status_code != 302:
-            response.raise_for_status()
             return None
         location = response.headers.get("location", "")
         parsed = urlparse(location)
         if (parsed.scheme != "https" or parsed.hostname != "codeload.github.com"
-                or parsed.username or parsed.password or not parsed.path.startswith("/" + repo + "/")):
+                or parsed.username or parsed.password or not parsed.path.lower().startswith("/" + repo.lower() + "/")):
             return None
-        limit = self.max_bytes * 4
-        with self.client.stream("GET", location) as download:
-            download.raise_for_status()
-            archive_bytes = bytearray()
-            length_header = download.headers.get("content-length", "")
-            expected_bytes = int(length_header) if length_header.isdigit() else 0
-            for chunk in download.iter_bytes():
-                archive_bytes.extend(chunk)
-                if len(archive_bytes) > limit:
-                    return None
-                if on_progress and expected_bytes:
-                    on_progress(min(0.2, 0.2 * len(archive_bytes) / expected_bytes))
-        if on_progress:
-            on_progress(0.2)
+        with tempfile.TemporaryFile(prefix="sade-source-") as stored:
+            try:
+                with self.client.stream("GET", location) as download:
+                    if download.status_code != 200:
+                        return None
+                    length_header = download.headers.get("content-length", "")
+                    expected_bytes = int(length_header) if length_header.isdigit() else 0
+                    received = 0
+                    for chunk in download.iter_bytes():
+                        received += len(chunk)
+                        if received > self.max_archive_bytes:
+                            return None
+                        stored.write(chunk)
+                        if on_progress and expected_bytes:
+                            on_progress(min(0.2, 0.2 * received / expected_bytes))
+            except httpx.HTTPError:
+                return None
+            stored.seek(0)
+            if on_progress:
+                on_progress(0.2)
+            return self._read_archive(stored, repo, commit, scan_root, on_progress, declaration, only, on_count)
+
+    def _read_archive(self, stored, repo: str, commit: str, scan_root: str | None,
+                      on_progress: Callable[[float], None] | None, declaration: str | None,
+                      only: Callable[[str], bool] | None,
+                      on_count: Callable[[int, int], None] | None) -> SourceSnapshot | None:
         files: dict[str, str] = {}
         blob_shas: dict[str, str] = {}
         issues: list[dict[str, str]] = []
         total = 0
         try:
-            with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as archive:
+            with tarfile.open(fileobj=stored, mode="r:gz") as archive:
                 members = {}
                 for member in archive:
                     _, _, path = member.name.partition("/")
@@ -341,6 +398,8 @@ class GitHubSourceReader:
                         return True
                     total += len(raw)
                     blob_shas[path] = hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+                    if on_count:
+                        on_count(max(len(wanted), len(files)), len(files))
                     return True
 
                 skipped: list[str] = []
@@ -366,23 +425,26 @@ class GitHubSourceReader:
                 if on_progress:
                     on_progress(1.0)
                 return SourceSnapshot(repo, f"https://github.com/{repo}", commit.lower(), scan_root,
-                                      files, issues, blob_shas, node_paths, node_issues)
-        except tarfile.TarError:
+                                      files, issues, blob_shas, node_paths, node_issues,
+                                      fetch=_fetch_report("archive", wanted, files))
+        except (tarfile.TarError, EOFError, OSError):
             return None
 
     def read(self, repo: str, commit: str, scan_root: str | None = None,
              *, on_progress: Callable[[float], None] | None = None,
-             declaration: str | None = None, only: Callable[[str], bool] | None = None) -> SourceSnapshot:
+             declaration: str | None = None, only: Callable[[str], bool] | None = None,
+             on_count: Callable[[int, int], None] | None = None) -> SourceSnapshot:
         """declaration: routing YAML entered with the scan; the files it names are read too.
-        only: read just the paths it accepts (a configuration repository), under the same size limit."""
+        only: read just the paths it accepts (a configuration repository), under the same size limit.
+        on_count(identified, read): the files chosen to read and those read so far, as reading goes on."""
         if not re.fullmatch(r"[a-fA-F0-9]{40}", commit):
             raise ValueError("invalid commit SHA")
         if scan_root in {"", ".", "./"}:
             scan_root = None
         if scan_root and (scan_root.startswith("/") or ".." in PurePosixPath(scan_root).parts):
             raise ValueError("scan_root must be a repository-relative path")
-        if not self.token and self.base == "https://api.github.com":
-            archived = self._public_archive(repo, commit, scan_root, on_progress, declaration, only)
+        if self.archive and self.base == "https://api.github.com":
+            archived = self._archive(repo, commit, scan_root, on_progress, declaration, only, on_count)
             if archived is not None:
                 return self._node_dependencies(archived)
         prefix = self._repo_path(repo)
@@ -461,6 +523,8 @@ class GitHubSourceReader:
                 return True
             total += len(raw)
             blob_shas[path] = entry["sha"]
+            if on_count:
+                on_count(max(len(wanted), len(files)), len(files))
             return True
 
         skipped: list[str] = []
@@ -494,4 +558,5 @@ class GitHubSourceReader:
         elif parsed.hostname and parsed.hostname.startswith("api.") and parsed.hostname.endswith(".ghe.com"):
             repo_url = f"https://{parsed.hostname[4:]}/{repo}"
         return self._node_dependencies(SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
-                                                      node_paths, node_issues))
+                                                      node_paths, node_issues,
+                                                      fetch=_fetch_report("api", [e["path"] for e in wanted], files)))

@@ -511,6 +511,23 @@ export interface paths {
     /** Get Artifact */
     get: operations["get_artifact_api_v1_sources_code_scans__scan_id__artifacts__name__get"];
   };
+  "/api/v1/sources/code/uploads": {
+    /**
+     * Upload Code
+     * @description Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+     * a repository with no commit history: commit, owners and change times are unknown.
+     */
+    post: operations["upload_code_api_v1_sources_code_uploads_post"];
+  };
+  "/api/v1/sources/code/uploads/{name}": {
+    /**
+     * Remove Upload
+     * @description Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+     * produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+     * jobs stay as history, marked removed, so the upload list no longer shows them.
+     */
+    delete: operations["remove_upload_api_v1_sources_code_uploads__name__delete"];
+  };
   "/api/v1/sources/code/{source_id}": {
     /** Delete Connection */
     delete: operations["delete_connection_api_v1_sources_code__source_id__delete"];
@@ -1392,6 +1409,13 @@ export interface components {
        * @default
        */
       version?: string;
+    };
+    /** Body_upload_code_api_v1_sources_code_uploads_post */
+    Body_upload_code_api_v1_sources_code_uploads_post: {
+      /** Files */
+      files: string[];
+      /** Name */
+      name: string;
     };
     /** Body_upload_spec_file_api_v1_specs_files_post */
     Body_upload_spec_file_api_v1_specs_files_post: {
@@ -3972,6 +3996,20 @@ export interface components {
       module?: string;
     };
     /**
+     * ScanCommitView
+     * @description The commit the scan read. committed_at, author and message are null when GitHub did not give them.
+     */
+    ScanCommitView: {
+      /** Author */
+      author?: string | null;
+      /** Committed At */
+      committed_at?: string | null;
+      /** Message */
+      message?: string | null;
+      /** Sha */
+      sha: string;
+    };
+    /**
      * ScanConfigInput
      * @description An external configuration repository (Spring Cloud Config git backend) read with the application.
      */
@@ -4001,6 +4039,36 @@ export interface components {
       scan_id: string;
       /** Scan Status */
       scan_status: string | null;
+    };
+    /**
+     * ScanFetchView
+     * @description After the source is read. method: one commit archive, or the API file by file. unread: chosen files that
+     * could not be read (over a read limit, Git LFS, not UTF-8), with up to 20 of their paths.
+     */
+    ScanFetchView: {
+      /** Identified */
+      identified: number;
+      /**
+       * Method
+       * @enum {string}
+       */
+      method: "archive" | "api" | "upload";
+      /** Read */
+      read: number;
+      /** Unread */
+      unread: number;
+      /** Unread Examples */
+      unread_examples: string[];
+    };
+    /**
+     * ScanFilesView
+     * @description While the source is read: files chosen to read, and read so far.
+     */
+    ScanFilesView: {
+      /** Identified */
+      identified: number;
+      /** Read */
+      read: number;
     };
     /** ScanInput */
     ScanInput: {
@@ -4035,8 +4103,11 @@ export interface components {
     };
     /** ScanView */
     ScanView: {
+      /** Api Count */
+      api_count?: number | null;
       /** Branch */
       branch: string | null;
+      commit?: components["schemas"]["ScanCommitView"] | null;
       /**
        * Created At
        * Format: date-time
@@ -4044,6 +4115,8 @@ export interface components {
       created_at: string;
       /** Error */
       error: string | null;
+      fetch?: components["schemas"]["ScanFetchView"] | null;
+      files?: components["schemas"]["ScanFilesView"] | null;
       /** Inventory Available */
       inventory_available: boolean;
       /** Job Id */
@@ -7569,6 +7642,115 @@ export interface operations {
       };
       /** @description Forbidden */
       403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Upload Code
+   * @description Scan code uploaded as one zip, or as a folder's files (each named by its path in the folder). It is scanned like
+   * a repository with no commit history: commit, owners and change times are unknown.
+   */
+  upload_code_api_v1_sources_code_uploads_post: {
+    requestBody: {
+      content: {
+        "multipart/form-data": components["schemas"]["Body_upload_code_api_v1_sources_code_uploads_post"];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      202: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        content: {
+          "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+      /** @description Service Unavailable */
+      503: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Remove Upload
+   * @description Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+   * produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+   * jobs stay as history, marked removed, so the upload list no longer shows them.
+   */
+  remove_upload_api_v1_sources_code_uploads__name__delete: {
+    parameters: {
+      path: {
+        name: string;
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+      /** @description Unauthorized */
+      401: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Forbidden */
+      403: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Not Found */
+      404: {
+        content: {
+          "application/json": components["schemas"]["Problem"];
+          "application/problem+json": unknown;
+        };
+      };
+      /** @description Conflict */
+      409: {
         content: {
           "application/json": components["schemas"]["Problem"];
           "application/problem+json": unknown;
