@@ -466,3 +466,50 @@ def test_compose_names_the_service_and_configures_the_database():
     assert api["service"]["name"] == "shop-api"
     database = [n for n in artifacts["code_flow.json"]["nodes"].values() if n["kind"] == "database"]
     assert [(d["system"], d["host"], d["port"], d["name"]) for d in database] == [("postgresql", "postgres", 5432, "shop")]
+
+
+def test_array_rule_without_children_keeps_items_unknown():
+    controller = ("use Illuminate\\Http\\Request;\n"
+                  "class C { public function run(Request $r) { $r->validate(['tags' => 'array', 'ids' => 'nullable|array']); } }")
+    schema = by_key(api_routes("Route::post('/t', [C::class, 'run']);", controller))[("POST", "/api/t")][
+        "fields"]["request"]["body"]["content"][0]["schema"]
+    assert schema["properties"]["tags"] == {"type": "array", "items": {"state": "unresolved"}}
+    assert schema["properties"]["ids"] == {"type": ["array", "null"], "items": {"state": "unresolved"}}
+
+
+def test_model_calls_that_are_not_queries_are_not_database_access():
+    models = {"app/Models/User.php": r"""<?php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+class User extends Model {
+    public function promote() { DB::table('roles')->insert([]); }
+}"""}
+    controller = r"""use App\Models\User;
+use Illuminate\Support\Facades\DB;
+class C { public function run(User $user) {
+    $user->fill(['a' => 1]); $user->setAttribute('b', 2); $user->toArray(); DB::raw('1');
+    $user->promote(); $user->save();
+} }"""
+    edges = flows(api_routes("Route::post('/r', [C::class, 'run']);", controller, **models))
+    assert [(e[3], e[4], e[6], e[8]) for e in edges] == [("write", "roles", "insert", 1), ("write", None, "save", 0)]
+
+
+def test_class_middleware_with_option_array():
+    middleware = {"app/Http/Middleware/Authenticate.php": r"""<?php
+namespace App\Http\Middleware;
+use Illuminate\Auth\Middleware\Authenticate as Middleware;
+class Authenticate extends Middleware {}""",
+                  "app/Http/Middleware/Trace.php": "<?php\nnamespace App\\Http\\Middleware;\nclass Trace {}\n"}
+    controller = r"""use App\Http\Middleware\Authenticate;
+use App\Http\Middleware\Trace;
+class C {
+    public function __construct() { $this->middleware([Authenticate::class, Trace::class], ['except' => ['index']]); }
+    public function index() {} public function store() {}
+}"""
+    apis = by_key(api_routes("Route::get('/a', [C::class, 'index']); Route::post('/a', [C::class, 'store']);",
+                             controller, **middleware))
+    assert [i["name"] for i in apis[("GET", "/api/a")]["code"]["access_declarations"]["items"]] == ["api"]
+    assert [i["name"] for i in apis[("POST", "/api/a")]["code"]["access_declarations"]["items"]] == [
+        "api", "Authenticate", "Trace"]
+    assert [i["name"] for i in apis[("POST", "/api/a")]["code"]["access"]] == ["Authenticate"]
