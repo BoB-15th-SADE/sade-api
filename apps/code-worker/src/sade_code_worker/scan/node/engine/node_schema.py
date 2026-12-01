@@ -397,6 +397,10 @@ class NodeSchemas:
         found = self.find_type(f, at, name.split('.')[0]) if '.' not in name else None
         if found is None and '.' in name:
             return self.ts_nested(name, f, at, tv, depth)
+        if found is not None and found[0] == 'external' and 'prisma' in str(found[1]) and '.' not in name:
+            # the generated Prisma client is not in source: its enums and models are the schema.prisma ones
+            if found[2] in self.prisma_enums: return {'type': 'string', 'enum': list(self.prisma_enums[found[2]])}
+            if found[2] in self.prisma_models: return self.prisma_model(found[2])
         if found is None or found[0] == 'external':
             if last in WELL_KNOWN: return dict(WELL_KNOWN[last])
             where = (' (' + found[1] + ')') if found else ''
