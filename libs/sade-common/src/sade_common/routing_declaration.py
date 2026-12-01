@@ -51,14 +51,20 @@ def validate(doc):
     if doc.get('version') not in (1, '1', None):
         problems.append(f'unsupported version {doc.get("version")} (only 1 is supported)')
     gateways = []
-    for i, g in enumerate((doc.get('gateways') or [])[:MAX_GATEWAYS]):
+    gateway_defs = doc.get('gateways', [])
+    if not isinstance(gateway_defs, list):
+        problems.append('gateways must be a list')
+        gateway_defs = []
+    if len(gateway_defs) > MAX_GATEWAYS:
+        problems.append(f'at most {MAX_GATEWAYS} gateways may be declared')
+    for i, g in enumerate(gateway_defs[:MAX_GATEWAYS]):
         if not isinstance(g, dict):
             problems.append(f'gateways[{i}]: must be a mapping')
             continue
         if not isinstance(g.get('name'), str) or not g['name'].strip():
             problems.append(f'gateways[{i}]: requires a non-empty name')
             continue
-        if g.get('kind') not in KINDS:
+        if not isinstance(g.get('kind'), str) or g['kind'] not in KINDS:
             problems.append(f'gateways[{i}] ({g["name"]}): kind must be one of {", ".join(sorted(KINDS))}')
             continue
         if g.get('role') and g['role'] not in ('edge', 'internal'):
@@ -71,7 +77,11 @@ def validate(doc):
                          'hosts': [str(h).lower() for h in listed(g.get('hosts')) if h],
                          'env': str(g['env']) if g.get('env') else None})
     services = []
-    for i, s in enumerate(doc.get('services') or []):
+    service_defs = doc.get('services', [])
+    if not isinstance(service_defs, list):
+        problems.append('services must be a list')
+        service_defs = []
+    for i, s in enumerate(service_defs):
         if not isinstance(s, dict) or not s.get('name'):
             problems.append(f'services[{i}]: requires a name')
             continue
@@ -95,7 +105,7 @@ def match(normalized, paths):
     for i, gateway in enumerate((normalized or {}).get('gateways', [])):
         found, unmatched = set(), []
         for pattern in gateway['files']:
-            hits = [path for path in paths if fnmatch.fnmatch(path, pattern)]
+            hits = [path for path in paths if fnmatch.fnmatchcase(path, pattern)]
             found.update(hits)
             if not hits:
                 unmatched.append(pattern)

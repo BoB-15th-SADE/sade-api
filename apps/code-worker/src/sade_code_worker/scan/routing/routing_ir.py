@@ -51,7 +51,7 @@ def load_declaration(read, files, config=None):
 
 
 def ignored(declaration, rel):
-    return any(fnmatch.fnmatch(rel, p) for p in (declaration or {}).get('ignore') or [])
+    return any(fnmatch.fnmatchcase(rel, p) for p in (declaration or {}).get('ignore') or [])
 
 
 # ---------- rule matching ----------

@@ -17,14 +17,12 @@ import httpx
 import yaml
 
 from sade_common import routing_declaration
+from sade_common.spring_project import EXTERNAL_CONFIG_PREFIX
 
 from sade_code_worker import node_sources
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
-# files of an external configuration repository read with the application (config_repository.py); a repository's
-# own files there are never read, so nothing in it passes for that configuration
-EXTERNAL_CONFIG_PREFIX = ".sade-config/"
 # Read limits, set in .env. A repository over them is read up to the limit; what was not read is reported.
 DEFAULT_MAX_FILES = 20_000
 DEFAULT_MAX_BYTES = 100_000_000
@@ -412,7 +410,7 @@ class GitHubSourceReader:
                         break
                 patterns = self._declared_patterns(files, declaration) if not only else []
                 for path in sorted(members):
-                    if (path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+                    if (path not in files and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
                             and not fetch(path)):
                         break
                 issues.extend(_skipped_issue(skipped))
@@ -538,7 +536,7 @@ class GitHubSourceReader:
                 break
         patterns = self._declared_patterns(files, declaration) if not only else []
         for path in sorted(entries):
-            if path not in files and any(fnmatch.fnmatch(path, pattern) for pattern in patterns) and not fetch(entries[path]):
+            if path not in files and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns) and not fetch(entries[path]):
                 break
         issues.extend(_skipped_issue(skipped))
         node_paths, node_issues = self._node_phase(

@@ -5,6 +5,7 @@ description = "Connection, settings and table definitions shared by SADE apps"
 requires-python = ">=3.12"
 dependencies = [
     "cryptography>=43",
+    "PyYAML>=6",
     "psycopg[binary]>=3.2",
 ]
 

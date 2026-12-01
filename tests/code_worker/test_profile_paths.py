@@ -63,3 +63,59 @@ def test_profile_group_members_follow_the_group():
              "spring:\n  application:\n    name: orders\n  profiles:\n    active: prod\n    group:\n      prod: dev\n"
              "orders:\n  path: /orders\n  key: id\n"}
     assert orders_api(files)[0]["path"] == "/dev/orders"
+
+
+def test_group_does_not_move_an_explicitly_ordered_member():
+    files = {**BASE, "src/main/resources/application.properties":
+             "spring.profiles.group.release[0]=dev\nspring.profiles.active=release,preview,dev\n",
+             "src/main/resources/application-preview.yml": "orders:\n  path: /preview\n  key: preview\n"}
+    snapshot = SourceSnapshot("example/shop", "https://github.com/example/shop", "a" * 40, None, files)
+    for requested in (None, {"orders": ["release", "preview", "dev"]}):
+        result = scan_snapshot(snapshot, "order", profiles=requested)["code_inventory.json"]
+        assert result["active_profiles"]["."]["profiles"] == ["release", "preview", "dev"]
+        assert result["apis"][0]["path"] == "/dev/orders"
+
+
+def test_profile_preview_uses_scanner_names_and_keeps_incomplete_service_unknown():
+    from sade_common.spring_profiles import candidate_file, discover
+
+    files = {**{"app/" + path: text for path, text in BASE.items()},
+             "compose.yml": "services:\n  web:\n    build: app\n    environment:\n      OTEL_SERVICE_NAME: telemetry-app\n",
+             "other/src/main/resources/application-separate.properties": "spring.application.name=other"}
+    selected = {path: text for path, text in files.items() if candidate_file(path, "app")}
+    rows, partial = discover(list(files), selected, "app")
+    assert not partial
+    assert len(rows) == 1 and rows[0]["service"] == "telemetry-app"
+    assert rows[0]["profiles"] == [{"name": "dev", "sources": ["app/src/main/resources/application-dev.yml"]}]
+    assert discover(list(files), selected, "app", tree_truncated=True)[0][0]["service"] is None
+    for omitted in ("app/src/main/resources/application.yml", "compose.yml"):
+        assert discover(list(files), {k:v for k,v in selected.items() if k != omitted}, "app")[0][0]["service"] is None
+    selected["compose.yml"] = "services:\n  web:\n    build: app\n    env_file: build.env\n"
+    assert discover(list(files), selected, "app")[0][0]["service"] is None
+
+
+def test_malformed_profile_config_only_invalidates_its_own_service():
+    from sade_common.spring_profiles import discover
+
+    paths = {"broken/src/main/resources/application.yml": "spring: [",
+             "broken/src/main/resources/application-dev.yml": "page: dev",
+             "ok/src/main/resources/application.yml": "spring.application.name: working"}
+    for invalid in ("spring: [", "scalar", "[" * 150 + "x" + "]" * 150, "[" * 1500 + "x" + "]" * 1500):
+        paths["broken/src/main/resources/application.yml"] = invalid
+        services, partial = discover(list(paths), paths)
+        assert partial and [(row["module"], row["service"]) for row in services] == [("broken", None), ("ok", "working")]
+        assert services[0]["profiles"] == [{"name":"dev", "sources":["broken/src/main/resources/application-dev.yml"]}]
+    for invalid in ("services: [", "services: {app: {build: ok, networks: 3}}"):
+        with_compose = {**paths, "compose.yml": invalid}
+        services, partial = discover(list(with_compose), with_compose)
+        assert partial and all(row["service"] is None for row in services)
+
+
+def test_yaml_line_reader_bounds_expanded_aliases_and_supports_normal_reuse():
+    from sade_common.source_yaml import documents
+    import pytest
+
+    assert documents("a: &base [value]\nb: *base")[0][0]["b"] == ["value"]
+    text = "a0: &a0 [x]\n" + "\n".join(f"a{i}: &a{i} [*a{i-1}, *a{i-1}]" for i in range(1, 18))
+    with pytest.raises(ValueError, match="expansion limit"):
+        documents(text)

@@ -1580,12 +1580,14 @@ source = { editable = "libs/sade-common" }
 dependencies = [
     { name = "cryptography" },
     { name = "psycopg", extra = ["binary"] },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=43" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
+    { name = "pyyaml", specifier = ">=6" },
 ]
 
 [[package]]

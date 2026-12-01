@@ -332,7 +332,8 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
 
 
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
-                    build_evidence: list[dict] | None = None) -> dict[str, dict]:
+                    build_evidence: list[dict] | None = None,
+                    requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
     flow_issues = deepcopy(snapshot.issues) + deepcopy(analysis.flow_issues)
     inventory = {"schema_version": "1.0.0", "scan": _scan(scan_id, inv_issues),
@@ -394,6 +395,9 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
         inventory["inactive_apis"] = analysis.inactive_apis
     if analysis.active_profiles:
         inventory["active_profiles"] = analysis.active_profiles
+    if requested_profiles:
+        matched = {row["service"] for row in analysis.active_profiles.values() if "requested_profiles" in row}
+        inventory["unapplied_profile_services"] = sorted(requested_profiles.keys() - matched)
     flow = {"schema_version": "1.0.0", "scan": _scan(scan_id, flow_issues),
             "repo": _repo(snapshot, analysis.active_profiles), "nodes": analysis.nodes, "edges": analysis.edges}
     if analysis.routing:

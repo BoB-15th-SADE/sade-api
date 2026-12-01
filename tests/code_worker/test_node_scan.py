@@ -456,6 +456,24 @@ SPRING = {
 }
 
 
+def test_spring_profile_request_does_not_override_a_node_environment_or_hide_an_unmatched_service():
+    node = {**EXPRESS, "package.json": json.dumps({"name": "orders", "dependencies": {"express": "^4"},
+            "scripts": {"start": "NODE_ENV=production node src/server.js"}})}
+    # Same declared name: here the Node service actually takes its folder name in the mixed scan.
+    mixed = {**SPRING, **{"web-api/" + path: text for path, text in node.items()}}
+    result = _scan(mixed, profiles={"orders": ["dev"], "web-api": ["qa"]}, profiles_framework="spring")["code_inventory.json"]
+    assert result["active_profiles"]["orders"]["requested_profiles"] == ["dev"]
+    node_row = result["active_profiles"]["web-api"]
+    assert node_row["profiles"] == ["production"] and "requested_profiles" not in node_row
+    assert result["unapplied_profile_services"] == ["web-api"]
+    scoped = _scan(node, profiles={"orders": ["qa"]}, profiles_framework="spring")["code_inventory.json"]
+    assert scoped["active_profiles"]["."]["profiles"] == ["production"]
+    assert scoped["unapplied_profile_services"] == ["orders"]
+    legacy = _scan(node, profiles={"orders": ["qa"]})["code_inventory.json"]
+    assert legacy["active_profiles"]["."]["requested_profiles"] == ["qa"]
+    assert legacy["unapplied_profile_services"] == []
+
+
 def test_monorepo_with_spring_and_node_keeps_the_spring_rows_unchanged():
     alone = _scan(SPRING)
     mixed = _scan({**SPRING, **{"web-api/" + path: text for path, text in EXPRESS.items()}})

@@ -694,11 +694,14 @@
   },
   "active_profiles": {
    "order-service": {
+    "service": "order-api",
+    "framework": "spring",
     "profiles": [
      "default"
     ],
     "unknown": false,
-    "sources": []
+    "sources": [],
+    "explicit": false
    }
   }
  },
@@ -743,6 +746,9 @@
    }
   },
   "edges": [],
+  "routing": {
+   "source": "automatic"
+  },
   "call_graph": {
    "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
    "functions": [
