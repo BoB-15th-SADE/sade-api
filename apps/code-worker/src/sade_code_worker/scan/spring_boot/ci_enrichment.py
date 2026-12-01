@@ -4,7 +4,9 @@ from hashlib import sha1, sha256
 import re
 from typing import NamedTuple
 
-from sade_common.ci_symbols import verify_compiler_symbols
+from sade_common.ci_symbols import (
+    MODULE_SOURCE_SCOPE, module_source_manifest, module_source_path, verify_compiler_symbols,
+)
 from sade_common.code_evidence import definition_id
 from sade_common.spring_path_resolution import canonical_sha256
 from sade_code_worker.github_source_reader import SourceSnapshot
@@ -58,13 +60,15 @@ def _source_callsite(owner, node, name, snapshot):
     return (line, matches[0].start() + 1) if len(matches) == 1 else None
 
 
-def _callsite_index(snapshot, methods, module):
+def _callsite_index(snapshot, methods, module, *, scoped=False):
     anchors, callers, offsets, files = {}, {}, {}, {}
     conflicts = set()
     for owner, method in methods:
         if owner.file not in snapshot.files or owner.language not in {"java", "kotlin"}:
             continue
         if module != "." and not owner.file.startswith(module + "/"):
+            continue
+        if scoped and not module_source_path(owner.file, module):
             continue
         if owner.file not in files:
             data = snapshot.files[owner.file].encode("utf-8")
@@ -80,8 +84,13 @@ def _callsite_index(snapshot, methods, module):
         for node in _walk(body):
             if node.type != "method_invocation" or node.child_by_field_name("object") is None:
                 continue
-            name = _text(node.child_by_field_name("name"), owner.source)
-            position = _source_callsite(owner, node, name, snapshot)
+            name_node = node.child_by_field_name("name")
+            if name_node is None:
+                continue
+            name = _text(name_node, owner.source)
+            position = _source_callsite(
+                owner, name_node if scoped and owner.language == "java" else node, name, snapshot
+            )
             if position is None:
                 continue
             key = (owner.file, *position)
@@ -165,10 +174,13 @@ def pinned_library_classes(snapshot, build, ci_input, approved_attachments):
     identity, mismatch = pinned_identity(snapshot, build)
     if mismatch:
         return {}
+    hashes = source_hashes(snapshot)
     artifact = {"payload": {"build": identity,
-                            "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
+                            "source_manifest_sha256": canonical_sha256(hashes)}}
     try:
-        module_record, attachments = ci_module(artifact, ci_input)
+        module_record, attachments = ci_module(
+            artifact, ci_input, module_manifest=module_source_manifest(hashes, identity["module"])
+        )
     except LibraryInputError:
         return {}
     # A coordinate or an attested digest alone does not prove which bytecode was scanned.
@@ -203,20 +215,24 @@ def pinned_library_classes(snapshot, build, ci_input, approved_attachments):
 def enrich_code_artifact(snapshot, analysis, artifact, ci_input, approved_attachments):
     if ci_input is None:
         return
+    from sade_code_worker.scan.spring_boot.code_declarations import source_hashes
+
     code = artifact["payload"]
+    module = code["build"]["module"]
+    module_manifest = module_source_manifest(source_hashes(snapshot), module)
     try:
-        module_record, attachments = ci_module(artifact, ci_input)
+        module_record, attachments = ci_module(artifact, ci_input, module_manifest=module_manifest)
     except LibraryInputError as error:
         _write_enrichment(artifact, {"status": "ignored", "reasons": [str(error)], "symbols": []}, code["evidence"])
         return
     approved = approved_attachments if isinstance(approved_attachments, dict) else {}
-    module = code["build"]["module"]
     all_methods = list(_methods(analysis.classes))
     methods = defaultdict(list)
     for owner, method in all_methods:
         methods[_method_location(owner, method)].append((owner, method))
-    anchors, callers, _ = _callsite_index(snapshot, all_methods, module)
-    compiler = verify_compiler_symbols(artifact, ci_input, approved, anchors)
+    anchors, callers, _ = _callsite_index(snapshot, all_methods, module,
+                                          scoped=module_record.get("source_manifest_scope") == MODULE_SOURCE_SCOPE)
+    compiler = verify_compiler_symbols(artifact, ci_input, approved, anchors, module_manifest=module_manifest)
     libraries, reasons = _load_libraries(module, module_record["dependencies"], attachments, approved)
     evidence = {row["id"]: row for row in code["evidence"]}
     dtos = {}

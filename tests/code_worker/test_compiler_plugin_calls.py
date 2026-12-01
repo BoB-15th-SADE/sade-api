@@ -4,7 +4,10 @@ import json
 import textwrap
 from hashlib import sha1, sha256
 
+import pytest
+
 from sade_common.ci_capture import package_compiler_capture
+from sade_common.ci_symbols import MODULE_SOURCE_SCOPE, module_source_manifest
 from sade_common.spring_path_resolution import canonical_sha256
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
@@ -72,6 +75,58 @@ def http_edges(artifacts):
 
 def test_source_alone_stops_at_the_untyped_call():
     assert not http_edges(scan())
+
+
+@pytest.mark.parametrize(("change", "status", "reasons"), [
+    ("repo_config", "accepted", []),
+    ("omitted_call", "partial", ["callsite_uncovered"]),
+    ("module_source", "ignored", ["source_mismatch"]),
+])
+def test_module_sources_validate_without_a_prior_scan(change, status, reasons):
+    files = {**FILES, CONTROLLER: FILES[CONTROLLER].replace(
+        "var client = factory.create();\n        client.send(to);", "factory.create().send(to);"
+    )}
+    approved = {}
+    for path, text in files.items():
+        if path.endswith(".java"):
+            raw = text.encode()
+            approved[path] = {"source_sha256": sha256(raw).hexdigest(),
+                              "source_blob_hash": sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest()}
+
+    def location(path, name):
+        line, text = next((line, text) for line, text in enumerate(files[path].splitlines(), 1) if f".{name}(" in text)
+        column = text.index(f".{name}(") + 2
+        return f"{path}\t{line}\t{column}\t{approved[path]['source_sha256']}"
+
+    library = "src/main/java/demo/EmailClient.java"
+    rows = ["sade-javac-symbols-v2"]
+    rows.extend(f"F\t{path}\t{source['source_sha256']}" for path, source in approved.items())
+    rows.extend([
+        f"C\t{location(CONTROLLER, 'create')}\tdemo.Clients\tdemo.Clients\tcreate():java.lang.Object\tmodule",
+        f"C\t{location(CONTROLLER, 'send')}\tdemo.EmailClient\tdemo.EmailClient\tsend(java.lang.String):void\tmodule",
+    ])
+    if change != "omitted_call":
+        rows.append(f"O\t{location(library, 'postForObject')}\tpostForObject")
+    manifest, symbols = package_compiler_capture(
+        build=BUILD, toolchain={}, approved_sources=approved, raw_report=("\n".join(rows) + "\n").encode(),
+        source_manifest_scope=MODULE_SOURCE_SCOPE,
+        source_manifest_sha256=module_source_manifest(
+            {path: source["source_sha256"] for path, source in approved.items()}, "."),
+        resolved_gavs=set(), approved_dependencies=[], approved_attachments={}, symbol_ref="ci-artifact:compiler-symbols")
+    files[".sade-ci/sade-ci-input.json"] = json.dumps({
+        "build": {key: value for key, value in BUILD.items() if key != "repository_id"},
+        "ci": {"manifest": manifest, "attachments": {"ci-artifact:compiler-symbols": base64.b64encode(symbols).decode()}},
+    })
+    if change == "repo_config":
+        files["build.gradle"] += "// unrelated repository file\n"
+    if change == "module_source":
+        files[library] += "// changed after the build\n"
+    compiler = scan(files)["code_evidence.json"]["payload"]["ci_enrichment"]["compiler"]
+    assert compiler["status"] == status
+    assert compiler["reasons"] == reasons
+    if status == "accepted":
+        assert compiler["unbound_call_count"] == 1
+        assert {row["declaration"]["signature"].partition("(")[0] for row in compiler["symbols"]} == {"create", "send"}
 
 
 def test_plugin_records_continue_the_trace_into_the_called_method():

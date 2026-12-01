@@ -21,6 +21,8 @@ After packaging, record the source commit, a unique build ID, and the SHA-256 of
 
 `sha256` is 64 lowercase hexadecimal digits without a prefix. An optional dependency `sha256` uses the same format. If you also collect JVM compiler symbols, include the existing `sade-ci-input.json` in the CI artifact. Compiler symbol capture requires the corresponding language adapter.
 
+To collect compiler evidence before the first scan, set `source_manifest_scope` to `module-jvm-main-v1` in the compiler approval file. Include all Java and Kotlin sources under the build module's `src/main/java` and Kotlin sources under `src/main/kotlin` in `approved_sources`. Append `module-jvm-main-v1` to the Java plugin arguments. `ci_scan.py package` computes the manifest digest from those files, and CodeScan checks it against the target commit. Upload the evidence before requesting the scan. For Java, `unbound_call_count` counts checked source locations whose targets could not be bound to approved module sources or JARs.
+
 ## After deploying
 
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.

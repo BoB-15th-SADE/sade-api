@@ -236,7 +236,7 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     those whose declaration is source in the scan, so the trace can continue into it."""
     if ci_input is None:
         return {}, []
-    from sade_common.ci_symbols import verify_compiler_symbols
+    from sade_common.ci_symbols import module_source_manifest, uses_module_source_manifest, verify_compiler_symbols
     from sade_common.code_evidence import SCHEMA_VERSION
     from sade_common.spring_path_resolution import canonical_sha256
     from sade_code_worker.scan.spring_boot.ci_enrichment import _callsite_index, _methods
@@ -245,11 +245,14 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     identity, mismatch = pinned_identity(snapshot, build)
     if mismatch:
         return {}, []
+    hashes = source_hashes(snapshot)
     artifact = {"schema_version": SCHEMA_VERSION, "kind": "code_artifact",
-                "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
-    anchors, _, offsets = _callsite_index(snapshot, [(owner, method) for owner, method in _methods(classes)
-                                                   if owner.file in snapshot.files], identity["module"])
-    verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors)
+                "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(hashes)}}
+    module = identity["module"]
+    anchors, _, offsets = _callsite_index(snapshot, _methods(classes), module,
+                                          scoped=uses_module_source_manifest(ci_input, module))
+    verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors,
+                                       module_manifest=module_source_manifest(hashes, module))
     issues = []
     if verified["status"] != "accepted":
         reasons = verified["reasons"]
