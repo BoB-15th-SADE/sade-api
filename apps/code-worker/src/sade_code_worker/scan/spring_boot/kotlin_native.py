@@ -404,6 +404,30 @@ def annotations(node: Node | None, source: bytes) -> list[tuple[str, str, int]]:
     return result
 
 
+def _detached_annotations(node: Node, source: bytes) -> list[tuple[str, str, int]]:
+    """Read annotations parsed as a standalone expression before a class."""
+    result = []
+    while node.type == "annotated_expression":
+        parts = node.named_children
+        if not parts or parts[0].type != "annotation":
+            return []
+        annotation = parts[0]
+        remaining = parts[1:]
+        end = annotation.end_byte
+        if remaining and remaining[0].type == "parenthesized_expression" and remaining[0].start_byte == end:
+            end = remaining.pop(0).end_byte
+        if remaining and (len(remaining) != 1 or remaining[0].type != "annotated_expression"):
+            return []
+        name_node = next((part for part in walk(annotation) if part.type == "user_type"), None)
+        raw = source[annotation.start_byte:end].decode("utf-8", "replace")
+        name = text(name_node, source).rsplit(".", 1)[-1] if name_node else raw.lstrip("@").split("(", 1)[0]
+        result.append((name, raw, annotation.start_point.row + 1))
+        if not remaining:
+            return result
+        node = remaining[0]
+    return []
+
+
 def _modifiers(node: Node, source: bytes) -> set[str]:
     modifiers = child(node, "modifiers")
     return {text(part, source) for part in modifiers.children if not part.is_named} if modifiers else set()
@@ -474,7 +498,7 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
         extension_receiver = type_name(receiver_node, source)[0] if receiver_node else None
         return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver)
 
-    def declaration(node: Node, parents: list[str]) -> None:
+    def declaration(node: Node, parents: list[str], extra_annotations: list[tuple[str, str, int]] | None = None) -> None:
         name = text(node.child_by_field_name("name") or child(node, "identifier"), source)
         if not name:
             return
@@ -485,7 +509,7 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
         if re.search(r"\bannotation\b", text(child(node, "modifiers"), source)):
             kind = "annotation_type_declaration"
         clazz = JavaClass(_module(path), name, path, node.start_point.row + 1, source,
-                          annotations(node, source))
+                          [*(extra_annotations or ()), *annotations(node, source)])
         clazz.node = node
         clazz.language = "kotlin"
         clazz.package = package
@@ -546,9 +570,13 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                         clazz.methods.setdefault(parsed.name, []).append(parsed)
         classes.append(clazz)
 
-    for item in root.named_children:
+    for index, item in enumerate(root.named_children):
         if item.type in {"class_declaration", "object_declaration"}:
-            declaration(item, [])
+            previous = root.named_children[index - 1] if index else None
+            detached = (_detached_annotations(previous, source)
+                        if previous and previous.type == "annotated_expression"
+                        and not source[previous.end_byte:item.start_byte].strip() else [])
+            declaration(item, [], detached)
     top_level = [item for item in root.named_children
                  if item.type == "function_declaration" or
                  item.type == "property_declaration" and re.search(r"\bconst\s+val\b", text(item, source))]

@@ -28,6 +28,27 @@ def test_kotlin_class_keeps_original_source_and_native_function_body():
                for node in _walk(method.node))
 
 
+def test_kotlin_controller_annotations_survive_adjacent_constructor_classes():
+    path = "app/src/main/kotlin/blog/HttpControllers.kt"
+    source = '''package blog
+@RestController
+@RequestMapping("/api/article")
+class ArticleController(private val articles: Articles) {
+    @GetMapping("/") fun findAll() = articles.all()
+    @GetMapping("/{slug}") fun findOne(slug: String) = articles.one(slug)
+}
+@RestController
+@RequestMapping("/api/user")
+class UserController(private val users: Users) {
+    @GetMapping("/") fun findAll() = users.all()
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("blog/app", "https://example.test/blog/app", "a" * 40,
+                                             None, {path: source}), "scan")
+    assert {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]} == {
+        ("GET", "/api/article/"), ("GET", "/api/article/{slug}"), ("GET", "/api/user/")}
+
+
 def _walk(node):
     yield node
     for child in node.named_children:
