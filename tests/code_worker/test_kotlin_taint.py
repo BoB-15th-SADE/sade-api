@@ -17,7 +17,7 @@ class Notes(private val repository: MemberRepository) {
     fun record(email: String, note: String = "") { log.info("{}", email) }
 }
 @RestController
-class C(private val repository: MemberRepository, private val notes: Notes) {
+class C(private val repository: MemberRepository, private val notes: Notes, private val scope: kotlinx.coroutines.CoroutineScope) {
     private val log = LoggerFactory.getLogger(C::class.java)
 '''
 
@@ -43,6 +43,19 @@ FOUND = {
     "for": ('for (n in r.emails) { log.info("{} {}", n, r.email) }', ("email", "log", "C.x")),
     "for_range": ('for (i in 0 until 2) { log.info(r.email) }', ("email", "log", "C.x")),
     "named_args": ('notes.record(note = r.note, email = r.email)', ("email", "log", "Notes.record")),
+    "run_blocking": ('kotlinx.coroutines.runBlocking { log.info(r.email) }', ("email", "log", "C.x")),
+    "launch": ('scope.launch { log.info(r.email) }', ("email", "log", "C.x")),
+    "async_await": ('val d = scope.async { r.email }\n        log.info(d.await())', ("email", "log", "C.x")),
+    "with_context": ('val e = withContext(Dispatchers.IO) { r.email }\n        log.info(e)', ("email", "log", "C.x")),
+    "flow": ('flow { emit(r.email) }.map { "to:" + it }.collect { log.info(it) }', ("email", "log", "C.x")),
+    "destructure_pair": ('val (a, b) = Pair(r.note, r.email)\n        log.info(b)', ("email", "log", "C.x")),
+    "destructure_data": ('val (e, n) = Member(r.email, r.note)\n        log.info(e)', ("email", "log", "C.x")),
+    "lazy": ('val d by lazy { r.email }\n        log.info(d)', ("email", "log", "C.x")),
+    "return_at_let": ('val v = r.email.let { if (it.isEmpty()) return@let "none"\n            it }\n        log.info(v)', ("email", "log", "C.x")),
+    "return_at_foreach": ('r.emails.forEach { if (it.isEmpty()) return@forEach\n            log.info(r.email) }', ("email", "log", "C.x")),
+    "compound": ('var s = "to:"\n        s += r.email\n        log.info(s)', ("email", "log", "C.x")),
+    "object_expression": ('val cb = object : Runnable { override fun run() { log.info(r.email) } }\n        cb.run()', ("email", "log", "C.x")),
+    "list_of": ('for (e in listOf(r.note, r.email)) { log.info(e) }', ("email", "log", "C.x")),
     "copy": ('val m = Member()\n        repository.save(m.copy(email = r.email))', ("email", "database", "C.x")),
 }
 
@@ -86,10 +99,31 @@ def test_dropped_statements_no_longer_hide_a_flow_behind_complete():
     assert ("email", "log", "C.x") in {s[:3] for s in sinks}
 
 
+def test_a_suspend_handler_and_service_are_followed_and_complete():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    suspend fun x(@RequestBody r: Req): String {
+        notes.record(r.email)
+        return "ok"
+    }''')
+    assert ("email", "log", "Notes.record") in {s[:3] for s in sinks}
+    assert taint["status"] == "complete", taint
+
+
+def test_a_data_class_constructor_carries_each_value_into_its_member():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {
+        repository.save(Member(email = r.email))
+        return "ok"
+    }''')
+    assert ("email", "database", "C.x") in {s[:3] for s in sinks}
+    assert "constructor_unresolved" not in taint["unresolved"], taint
+
+
 @pytest.mark.parametrize("statement, reason", [
-    ("kotlinx.coroutines.runBlocking { log.info(r.email) }", "kotlin_coroutine_untranslated"),
-    ("val (a, b) = Pair(r.email, r.note)", "kotlin_destructuring_untranslated"),
-    ("val d by lazy { r.email }", "kotlin_delegated_property_untranslated"),
+    ("val d by kotlin.properties.Delegates.notNull<String>()", "kotlin_delegated_property_untranslated"),
+    ("val (a, b) = repository.findAll()", "kotlin_destructuring_untranslated"),
+    ("log.info(buildString { append(r.email) })", "kotlin_builder_untranslated"),
+    ("outer@ for (e in r.emails) { for (f in r.emails) { break@outer } }", "kotlin_label_untranslated"),
     ("audit(where = r.email)", "kotlin_named_arguments_uncertain"),
 ])
 def test_an_untranslated_kotlin_statement_makes_the_api_partial(statement, reason):

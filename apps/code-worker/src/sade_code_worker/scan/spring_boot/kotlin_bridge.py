@@ -374,6 +374,14 @@ class Bridge:
             elif p.type == 'class_parameter':
                 self.class_parameter(p, data=data or kind == 'class')
         body = first(node, 'class_body')
+        cparams = kids(params_node, 'class_parameter') if params_node is not None else []
+        if kind == 'class' and cparams and all({'val', 'var'} & {c.type for c in p.children if not c.is_named} for p in cparams) \
+                and not any(c.type in ('anonymous_initializer', 'secondary_constructor') for c in (body.named_children if body else [])):
+            # the primary constructor: each parameter is stored in its property (privacy taint follows the values in)
+            names = [t(first(p, 'identifier'), s) for p in cparams]
+            types = [self.jtype(first(p, 'user_type', 'nullable_type', 'function_type')) for p in cparams]
+            self.put(row, name + '(' + ', '.join(f'{ty} {n}' for ty, n in zip(types, names)) + ') { ' +
+                     ' '.join(f'this.{n} = {n};' for n in names) + ' }')
         if body: self.body(body, kind, static_members=(kind == 'object'))
         self.put(node.end_point[0], '}')
 
@@ -474,9 +482,9 @@ class Bridge:
         ret = self.jtype(ret_node) if ret_node is not None else None
         statements = []
         if body is not None:
-            translator = kotlin_body.Body(self, getattr(self.members, 'signatures', {}), self.param_types(plist), receiver)
-            if 'suspend' in mods:
-                translator.mark(body.start_point[0], 'kotlin_coroutine_untranslated')
+            # a suspend function's body runs statement after statement too: it is translated like any other
+            translator = kotlin_body.Body(self, getattr(self.members, 'signatures', {}), self.param_types(plist), receiver,
+                                          self.param_elements(plist))
             tps = first(f, 'type_parameters')
             if 'inline' in mods and tps is not None and 'reified' in t(tps, s):
                 translator.mark(body.start_point[0], 'kotlin_reified_untranslated')
@@ -509,7 +517,9 @@ class Bridge:
             cursor = f.start_point[0]
             for row, statement in statements:      # rows never go back: Java order is Kotlin order
                 cursor = max(cursor, row)
-                if statement: self.put(cursor, statement)
+                if statement:
+                    self.put_block(cursor, statement)   # a lambda / anonymous class keeps its inner lines
+                    cursor += statement.count('\n')
             self.put(f.end_point[0], '}')
 
     def branch_values(self, node, depth=0):
@@ -545,6 +555,29 @@ class Bridge:
             inner = kids(node)
             return self.branch_values(inner[0], depth + 1) if inner else []
         return [node]
+    def param_elements(self, plist):
+        """Element type of List<T> / Set<T> / Flow<T> .. parameters (destructuring their elements)."""
+        out = {}
+        for c in (plist.named_children if plist else []):
+            ut = first(c, 'user_type', 'nullable_type') if c.type == 'parameter' else None
+            if ut is not None and ut.type == 'nullable_type': ut = kids(ut)[0] if kids(ut) else None
+            args = first(ut, 'type_arguments') if ut is not None else None
+            proj = kids(args, 'type_projection') if args is not None else []
+            if len(proj) == 1:
+                out[t(first(c, 'identifier'), self.src)] = simple_type(first(proj[0], 'user_type', 'nullable_type'), self.src)
+        return out
+
+    def function_text(self, f, outer):
+        """A member function of an object expression as Java text (lines kept), for kotlin_body's anonymous class."""
+        saved = self.lines
+        self.lines = [''] * len(saved)
+        try:
+            self.function(f)
+            rows = self.lines[f.start_point[0]:f.end_point[0] + 1]
+        finally:
+            self.lines = saved
+        return f.start_point[0], '\n'.join(rows)
+
     def param_types(self, plist):
         return {t(first(c, 'identifier'), self.src): simple_type(first(c, 'user_type', 'nullable_type'), self.src)
                 for c in (plist.named_children if plist else []) if c.type in ('parameter', 'parameter_with_optional_type')}
@@ -689,8 +722,12 @@ def prepass(path_bytes):
             names = sig['members'].setdefault(name, set())
             ctor = first(d, 'primary_constructor')
             cparams = first(ctor, 'class_parameters') if ctor else None
-            plist = [{'name': t(first(p, 'identifier'), data), 'default': default_value(p) is not None}
+            plist = [{'name': t(first(p, 'identifier'), data), 'default': default_value(p) is not None,
+                      'property': bool({'val', 'var'} & {c.type for c in p.children if not c.is_named})}
                      for p in (kids(cparams, 'class_parameter') if cparams else [])]
+            dmods = first(d, 'modifiers')
+            if dmods is not None and 'data' in t(dmods, data).split():
+                sig.setdefault('components', {})[name] = [p['name'] for p in plist if p['property']]
             sig['constructors'].setdefault(name, []).append(plist)
             names |= {p['name'] for p in plist}
             body = first(d, 'class_body', 'enum_class_body')
