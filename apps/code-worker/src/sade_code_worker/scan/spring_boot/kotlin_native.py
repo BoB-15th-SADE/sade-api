@@ -238,6 +238,8 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
         declared = child(var, "user_type", "nullable_type")
         if declared:
             return type_name(declared, owner.source)[0]
+        if inferred := owner.compiler_types.get((declaration.start_point.row + 1, written)):
+            return inferred
         if any(item.type == "var" for item in declaration.children):
             return None
         value = next((part for part in declaration.named_children

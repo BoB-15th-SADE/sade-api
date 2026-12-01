@@ -49,7 +49,7 @@ def _method_location(owner, method):
 
 
 def _source_callsite(owner, node, name, snapshot):
-    """Map a Kotlin bridge call back to one unambiguous call on its original source line."""
+    """Locate a source call on its original line."""
     line = node.start_point.row + 1
     if owner.language != "kotlin":
         return line, node.start_point.column + 1
@@ -61,9 +61,53 @@ def _source_callsite(owner, node, name, snapshot):
     return (line, matches[0].start() + 1) if len(matches) == 1 else None
 
 
+def _type_index(snapshot, methods, module):
+    """Original-source anchors for Kotlin local declarations."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, walk, text
+    anchors = {}
+    conflicts = set()
+    for owner, method in methods:
+        if owner.language != "kotlin" or owner.file not in snapshot.files or (
+                module != "." and not owner.file.startswith(module + "/")):
+            continue
+        body = child(method.node, "function_body")
+        if body is None:
+            continue
+        raw = snapshot.files[owner.file].encode("utf-8")
+        blob = snapshot.blob_shas.get(owner.file)
+        hasher = sha256 if len(blob or snapshot.commit or "") == 64 else sha1
+        computed = hasher(f"blob {len(raw)}\0".encode() + raw).hexdigest()
+        if blob is not None and blob != computed:
+            continue
+        lines = raw.splitlines()
+        provenance = {"source_sha256": sha256(raw).hexdigest(), "source_blob_hash": computed,
+                      "language": "kotlin"}
+        for declaration in walk(body):
+            if declaration.type != "property_declaration":
+                continue
+            variable = child(declaration, "variable_declaration")
+            name = text(child(variable, "identifier"), owner.source)
+            line = declaration.start_point.row + 1
+            if not name or line > len(lines):
+                continue
+            pattern = rb"\b(?:val|var)\s+(" + re.escape(name.encode()) + rb")\b"
+            matches = list(re.finditer(pattern, lines[line - 1]))
+            if len(matches) != 1:
+                continue
+            key = (owner.file, line, matches[0].start(1) + 1)
+            if key in anchors:
+                conflicts.add(key)
+            anchors[key] = {**provenance, "name": name}
+    for key in conflicts:
+        del anchors[key]
+    return anchors
+
+
 def _callsite_index(snapshot, methods, module, *, scoped=False):
     anchors, callers, offsets, files = {}, {}, {}, {}
     conflicts = set()
+    methods = list(methods)
+    top_level_names = {method.name for owner, method in methods if owner.kind == "kotlin_file"}
     for owner, method in methods:
         if owner.file not in snapshot.files or owner.language not in {"java", "kotlin"}:
             continue
@@ -87,10 +131,21 @@ def _callsite_index(snapshot, methods, module, *, scoped=False):
             continue
         if owner.language == "kotlin":
             from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
-            for call in kotlin_calls(body, owner.source):
-                if call.receiver is None:
+            native_calls = [call for call in kotlin_calls(body, owner.source)
+                            if call.receiver is not None or call.name in top_level_names]
+            by_line_name = defaultdict(list)
+            for call in native_calls:
+                by_line_name[(call.site_line, call.name)].append(call)
+            for call in native_calls:
+                original = snapshot.files[owner.file].encode("utf-8").splitlines()
+                if call.site_line > len(original):
                     continue
-                position = _source_callsite(owner, call.node, call.name, snapshot)
+                pattern = rb"(?<![A-Za-z_0-9])(?:[A-Za-z_][A-Za-z_0-9]*\.)*" + re.escape(
+                    call.name.encode()) + rb"\s*\("
+                matches = list(re.finditer(pattern, original[call.site_line - 1]))
+                peers = by_line_name[(call.site_line, call.name)]
+                position = ((call.site_line, matches[peers.index(call)].start() + 1)
+                            if len(matches) == len(peers) else None)
                 if position is None:
                     continue
                 key = (owner.file, *position)

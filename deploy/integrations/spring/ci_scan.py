@@ -126,18 +126,19 @@ def scan_request(conf, build, report, resolved_path, kotlin_report=None):
     reports = []
     java_header = "sade-javac-symbols-v2" if scope == MODULE_SOURCE_SCOPE else "sade-javac-symbols-v1"
     for path, header, required in ((report, java_header, False),
-                                   (kotlin_report, "sade-kotlin-symbols-v1", True)):
+                                   (kotlin_report, "sade-kotlin-symbols-v2", True)):
         if path is None:
             continue
         if not path.exists():
             require(not required, "Requested Kotlin compiler report is missing")
             continue
         lines = read_bounded(path).decode("utf-8").splitlines()
-        require(lines and lines[0] == header, "Unsupported compiler report")
+        require(lines and (lines[0] == header or
+                path == kotlin_report and lines[0] == "sade-kotlin-symbols-v1"), "Unsupported compiler report")
         # Compiler reports use module-relative files; CodeScan uses repository-relative files.
         for i, line in enumerate(lines[1:], 1):
             fields = line.split("\t")
-            if len(fields) > 1 and fields[0] in {"C", "F", "O", "U"}:
+            if len(fields) > 1 and fields[0] in {"C", "F", "O", "U", "T"}:
                 fields[1] = prefix + fields[1]
                 lines[i] = "\t".join(fields)
         raw = ("\n".join(lines) + "\n").encode("utf-8")

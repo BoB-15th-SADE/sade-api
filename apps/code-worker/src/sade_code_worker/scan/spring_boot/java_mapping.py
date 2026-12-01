@@ -383,6 +383,7 @@ class JavaClass:
     imports: dict[str, str] = field(default_factory=dict)
     static_imports: dict[str, list[str]] = field(default_factory=dict)
     wildcard_imports: list[str] = field(default_factory=list)
+    compiler_types: dict[tuple[int, str], str] = field(default_factory=dict)
     generated: bool = False      # rebuilt from an OpenAPI spec: the generator writes it at build time
     node: Node | None = None     # the declaration in the parsed source
     language: str = "java"

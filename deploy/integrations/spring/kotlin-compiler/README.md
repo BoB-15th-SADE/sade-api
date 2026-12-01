@@ -1,9 +1,10 @@
 # Kotlin compiler call evidence
 
 This Gradle project builds a read-only Kotlin IR compiler plugin. During a successful
-Kotlin/JVM compile it writes `sade-kotlin-symbols-v1` records for approved `.kt`
-sources: the original source position, selected method owner and signature, and
-whether the owner came from this compilation or an approved binary JAR. The
+Kotlin/JVM compile it writes `sade-kotlin-symbols-v2` records for approved `.kt`
+sources: the original source position, selected method owner and signature,
+inferred local variable types, and whether the owner came from this compilation
+or an approved binary JAR. The
 plugin does not change the compiled program.
 
 Build the plugin with the **same Kotlin compiler version** as the application.
@@ -29,11 +30,11 @@ between releases. The Gradle integration snippet is in
    `sade-code-evidence`, then scan the same commit and module again. The SADE
    GitHub source connection needs Actions artifact read access.
 
-The capture skips ambiguous calls with more than one same-name invocation on
-the same source line. An incremental build may record only recompiled files;
-the resulting evidence is marked partial. The plugin currently captures member
-calls in Kotlin/JVM sources; Kotlin top-level and extension calls remain on the
-source-analysis path.
+The capture distinguishes repeated same-name calls by their source spans and
+records top-level and extension functions when their source owner is known.
+An incremental build may record only recompiled files; the resulting evidence
+is marked partial. Synthetic calls without an unambiguous source span are skipped.
+The worker also accepts existing `sade-kotlin-symbols-v1` reports.
 
 To compare the two scan results against a reviewed answer key, write JSON such
 as `{"apis": [["GET", "/orders"]], "calls": [["Orders.get", "OrderService.get"]]}`

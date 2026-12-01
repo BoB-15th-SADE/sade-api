@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.config.CompilerConfigurationKey
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFile
+import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.types.classOrNull
@@ -95,6 +96,9 @@ private class SymbolCollector(rootText: String, policyText: String, reportText: 
     override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
         val localOwners = javaOwners.toMutableSet()
         moduleFragment.files.forEach { file ->
+            val facade = file.fileEntry.name.substringAfterLast('/').substringBeforeLast('.')
+                .replaceFirstChar { it.uppercase() } + "Kt"
+            localOwners.add("${file.packageFqName.asString()}.$facade".removePrefix("."))
             file.acceptChildrenVoid(object : IrElementVisitorVoid {
                 override fun visitElement(element: IrElement) { element.acceptChildrenVoid(this) }
                 override fun visitClass(declaration: IrClass) {
@@ -112,13 +116,48 @@ private class SymbolCollector(rootText: String, policyText: String, reportText: 
             val bytes = Files.readAllBytes(path)
             require(sha256(bytes) == expected) { "SADE approved Kotlin source changed: $relative" }
             records += "F\t$relative\t$expected"
-            val lines = bytes.toString(Charsets.UTF_8).lines()
+            val source = bytes.toString(Charsets.UTF_8)
+            val lines = source.lines()
+            val lineStarts = mutableListOf(0)
+            source.forEachIndexed { index, c -> if (c == '\n') lineStarts.add(index + 1) }
+            fun position(start: Int, end: Int, line: Int, pattern: Regex, group: Int = 0): Int? {
+                val written = lines.getOrNull(line) ?: return null
+                val lineStart = lineStarts.getOrNull(line) ?: return null
+                val match = pattern.findAll(written).filter {
+                    val from = lineStart + it.range.first
+                    val to = lineStart + it.range.last + 1
+                    from < end && to > start
+                }.minByOrNull { kotlin.math.abs(lineStart + it.range.first - start) } ?: return null
+                val offset = if (group == 0) match.range.first else match.groups[group]?.range?.first ?: return null
+                return written.substring(0, offset).toByteArray(Charsets.UTF_8).size + 1
+            }
             file.acceptChildrenVoid(object : IrElementVisitorVoid {
                 override fun visitElement(element: IrElement) { element.acceptChildrenVoid(this) }
 
+                override fun visitVariable(declaration: IrVariable) {
+                    val name = declaration.name.asString()
+                    val type = typeName(declaration.type)
+                    if (declaration.startOffset >= 0 && name.matches(Regex("[A-Za-z_][A-Za-z_0-9]*"))
+                            && type != "java.lang.Object") {
+                        val line = file.fileEntry.getLineNumber(declaration.startOffset)
+                        val column = position(declaration.startOffset, declaration.endOffset, line,
+                            Regex("\\b(?:val|var)\\s+(${Regex.escape(name)})\\b"), group = 1)
+                        if (column != null) {
+                            records += listOf("T", relative, line + 1, column, expected, name, type)
+                                .joinToString("\t")
+                        }
+                    }
+                    super.visitVariable(declaration)
+                }
+
                 override fun visitCall(expression: IrCall) {
                     val target = expression.symbol.owner
-                    val owner = target.parentClassOrNull?.fqNameWhenAvailable?.asString()
+                    val parentFile = target.parent as? IrFile
+                    val owner = target.parentClassOrNull?.fqNameWhenAvailable?.asString() ?: parentFile?.let {
+                        val facade = it.fileEntry.name.substringAfterLast('/').substringBeforeLast('.')
+                            .replaceFirstChar { c -> c.uppercase() } + "Kt"
+                        "${it.packageFqName.asString()}.$facade".removePrefix(".")
+                    }
                     val name = target.name.asString()
                     val origin = when {
                         owner == null -> null
@@ -128,15 +167,13 @@ private class SymbolCollector(rootText: String, policyText: String, reportText: 
                     }
                     if (origin != null && expression.startOffset >= 0 && name.matches(Regex("[A-Za-z_][A-Za-z_0-9]*"))) {
                         val line = file.fileEntry.getLineNumber(expression.startOffset)
-                        val sourceLine = lines.getOrNull(line)
-                        val call = sourceLine?.let { source ->
-                            Regex("(?<![A-Za-z_0-9])(?:[A-Za-z_][A-Za-z_0-9]*\\.)*${Regex.escape(name)}\\s*\\(")
-                                .findAll(source).toList().singleOrNull()
-                        }
-                        if (call != null) {
-                            val column = sourceLine.substring(0, call.range.first).toByteArray().size + 1
+                        val column = position(expression.startOffset, expression.endOffset, line,
+                            Regex("(?<![A-Za-z_0-9])(?:[A-Za-z_][A-Za-z_0-9]*\\.)*${Regex.escape(name)}\\s*\\("))
+                        if (column != null) {
                             val signature = "$name(${target.valueParameters.joinToString(",") { typeName(it.type) }}):${typeName(target.returnType)}"
-                            records += listOf("C", relative, line + 1, column, expected, owner, owner, signature, origin)
+                            val receiver = expression.dispatchReceiver?.type ?: expression.extensionReceiver?.type
+                            records += listOf("C", relative, line + 1, column, expected,
+                                receiver?.let(::typeName) ?: owner, owner, signature, origin)
                                 .joinToString("\t")
                         }
                     }
@@ -145,7 +182,7 @@ private class SymbolCollector(rootText: String, policyText: String, reportText: 
             })
         }
         Files.createDirectories(report.toAbsolutePath().parent)
-        Files.writeString(report, "sade-kotlin-symbols-v1\n" + records.joinToString("\n") + "\n",
+        Files.writeString(report, "sade-kotlin-symbols-v2\n" + records.joinToString("\n") + "\n",
             StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
     }
 }

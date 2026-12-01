@@ -239,7 +239,7 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     from sade_common.ci_symbols import module_source_manifest, uses_module_source_manifest, verify_compiler_symbols
     from sade_common.code_evidence import SCHEMA_VERSION
     from sade_common.spring_path_resolution import canonical_sha256
-    from sade_code_worker.scan.spring_boot.ci_enrichment import _callsite_index, _methods
+    from sade_code_worker.scan.spring_boot.ci_enrichment import _callsite_index, _methods, _type_index
     from sade_code_worker.scan.spring_boot.code_declarations import pinned_identity, source_hashes
 
     identity, mismatch = pinned_identity(snapshot, build)
@@ -251,8 +251,10 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     module = identity["module"]
     anchors, _, offsets = _callsite_index(snapshot, _methods(classes), module,
                                           scoped=uses_module_source_manifest(ci_input, module))
+    type_anchors = _type_index(snapshot, _methods(classes), module)
     verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors,
-                                       module_manifest=module_source_manifest(hashes, module))
+                                       module_manifest=module_source_manifest(hashes, module),
+                                       expected_types=type_anchors)
     issues = []
     if verified["status"] != "accepted":
         reasons = verified["reasons"]
@@ -278,6 +280,10 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         else:
             project_owners.setdefault(name, []).append(clazz)
     sources = {clazz.file: clazz.source for clazz in classes.values() if clazz.file in snapshot.files}
+    for inferred in verified["types"]:
+        for clazz in classes.values():
+            if clazz.file == inferred["file"] and clazz.language == "kotlin":
+                clazz.compiler_types[(inferred["line"], inferred["name"])] = inferred["type"]
     calls: dict[tuple[str, int, str], CompilerCall] = {}
     for symbol in verified["symbols"]:
         declaration = symbol["declaration"]
