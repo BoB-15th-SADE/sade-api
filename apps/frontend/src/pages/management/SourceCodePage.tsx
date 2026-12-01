@@ -1,3 +1,4 @@
+import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -16,7 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
-import { Building2Icon, CheckIcon, ChevronRightIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
+import { FileArchive, FolderClosed, Pencil, Building2Icon, CheckIcon, ChevronRightIcon, GitBranchIcon, GlobeIcon, ServerIcon, Trash2Icon } from 'lucide-react';
 import { Editor, Field, Note, Download } from './shared';
 import { RouteMaps } from './RouteMapView';
 import { ColumnFilter, DateRangeFilter, inRange, type ColumnOption, type DateRange } from './column-filter';
@@ -116,7 +117,8 @@ const nameFrom = (text: string) => text.replace(/\.zip$/i, '').replace(/[^A-Za-z
 // repository with no commit history, so owners and change times stay unknown.
 function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan: Scan) => void }) {
   const t = useT(), upload = useManagementWrite<{ job_id: string; scan_id: string }>('POST', '/sources/code/uploads');
-  const zip = useRef<HTMLInputElement>(null), folder = useRef<HTMLInputElement>(null);
+  const [editingName, setEditingName] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(''), [files, setFiles] = useState<File[]>([]), [kind, setKind] = useState<'zip' | 'folder' | null>(null);
   const size = files.reduce((sum, file) => sum + file.size, 0);
   // Newest first, as the scan list comes: the first scan under a name is its latest.
@@ -125,8 +127,10 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
     const label = (scan.repo ?? '').replace(/^upload\//, '');
     byName.set(label, [...(byName.get(label) ?? []), scan]);
   }
-  const pick = (list: FileList | null, as: 'zip' | 'folder') => {
+  const pick = (list: FileList | null) => {
+    const as = list?.[0]?.webkitRelativePath ? 'folder' : 'zip';
     const all = [...(list ?? [])].filter(file => as === 'zip' || !NOT_SENT.test(file.webkitRelativePath));
+    setEditingName(false);
     setFiles(all); setKind(all.length ? as : null); upload.reset();
     if (all[0]) setName(nameFrom(as === 'zip' ? all[0].name : all[0].webkitRelativePath.split('/')[0] ?? ''));
   };
@@ -138,25 +142,28 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
     for (const file of files) form.append('files', file, kind === 'folder' ? file.webkitRelativePath : file.name);
     await upload.mutateAsync(form);
     setFiles([]); setKind(null); setName('');
-    if (zip.current) zip.current.value = '';
-    if (folder.current) folder.current.value = '';
+    if (picker.current) picker.current.value = '';
   };
-  return <section className="grid gap-3 border-t border-line px-5 py-4" aria-label={t('Upload code')}>
+  return <section className="grid min-w-0 grid-cols-1 gap-3 border-t border-line px-5 py-4" aria-label={t('Upload code')}>
     <div><h3 className="m-0 text-sm font-medium">{t('Upload code')}</h3>
       <p className="m-0 mt-1 text-xs text-muted-foreground">{t('Scan code that is not on GitHub: one zip file or a folder. With no commit history, owners and change times are unknown.')}</p></div>
-    <form className="grid gap-3" onSubmit={e => void submit(e)}>
-      <div className="flex flex-wrap items-center gap-2">
-        <input ref={zip} type="file" accept=".zip,application/zip" className="hidden" aria-label={t('Choose a zip file')} onChange={e => pick(e.target.files, 'zip')} />
-        <input ref={folder} type="file" className="hidden" aria-label={t('Choose a folder')} onChange={e => pick(e.target.files, 'folder')}
-          {...{ webkitdirectory: '', directory: '' }} />
-        <Button type="button" variant="outline" size="sm" onClick={() => zip.current?.click()}>{t('Choose a zip file')}</Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => folder.current?.click()}>{t('Choose a folder')}</Button>
-        {kind && <span className="text-xs tabular-nums text-muted-foreground">{t('{n} files, {mb} MB', { n: files.length, mb: (size / 1_000_000).toFixed(1) })}</span>}
+    <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={e => void submit(e)}>
+      <div className="@container">
+        <div className={cn('grid min-w-0 items-center gap-2', kind && '@min-[32rem]:grid-cols-[minmax(0,1fr)_auto]')}>
+          <UploadZone inputRef={picker} label={t('Drop a ZIP file or folder here')} accept=".zip"
+            icon={kind === 'zip' ? FileArchive : FolderClosed} selectedName={kind ? name || files[0]?.name : undefined}
+            detail={kind ? [kind === 'zip' ? 'ZIP' : t('{n} files', { n: files.length }), uploadSize(size)].join(' · ') : undefined}
+            onChange={e => pick(e.target.files)} folderPicker={{ skipDirectory: dir => NOT_SENT.test(dir) }} />
+          {kind && <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {editingName || !UPLOAD_NAME.test(name)
+              ? <Input aria-label={t('Name')} autoFocus value={name} onChange={e => setName(e.target.value)}
+                  className="w-40 max-w-full" aria-invalid={!UPLOAD_NAME.test(name)} />
+              : <Button type="button" size="icon-sm" variant="ghost" aria-label={t('Edit project name')} title={t('Edit project name')}
+                  onClick={() => setEditingName(true)}><Pencil /></Button>}
+            <Button type="submit" size="sm" className="flex-1" disabled={upload.isPending || !UPLOAD_NAME.test(name)}>{t(upload.isPending ? 'Uploading…' : 'Upload and scan')}</Button>
+          </div>}
+        </div>
       </div>
-      {kind && <div className="flex flex-wrap items-end gap-2">
-        <Field label="Name"><Input value={name} onChange={e => setName(e.target.value)} className="w-72" aria-invalid={!UPLOAD_NAME.test(name)} /></Field>
-        <Button type="submit" size="sm" disabled={upload.isPending || !UPLOAD_NAME.test(name)}>{t(upload.isPending ? 'Uploading…' : 'Upload and scan')}</Button>
-      </div>}
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
       {upload.error && <ErrorState error={upload.error} what="upload" flush />}
     </form>
@@ -175,7 +182,7 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
     <span className="grid gap-0.5"><span className="font-medium">{label}
       {scans.length > 1 && <span className="ml-2 text-xs font-normal text-muted-foreground">{t('{n} uploads', { n: scans.length })}</span>}</span>
       <ScanCounts scan={latest} /></span>
-    <span className="flex items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
+    <span className="flex flex-wrap items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
       <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
       <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
     {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
