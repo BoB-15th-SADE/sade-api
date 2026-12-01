@@ -241,6 +241,8 @@ class ScanBuildEvidenceView(BaseModel):
     file: str
     service: str
     build_sha256: str
+    build_revision: str | None = None
+    build_inputs_match: Literal["match"] | None = None
     revision_match: Literal["match", "different", "unknown"]
     ci_build_match: Literal["match", "different", "unknown"] | None = None
     profile: str | None = None

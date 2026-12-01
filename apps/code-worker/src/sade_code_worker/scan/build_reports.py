@@ -20,6 +20,7 @@ from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 MAX_REPORT_BYTES = 4 * 1024**2
 MAX_REPORTS = 20
+MAX_INDEXED_REPORTS = 64
 MAX_DEPENDENCIES = 1_000
 ARCHIVE = re.compile(r"BOOT-INF/lib/[A-Za-z0-9][A-Za-z0-9._+!-]{0,230}\.jar")
 SHA256 = re.compile(r"[a-f0-9]{64}")
@@ -204,17 +205,26 @@ def _revision_match(revision: str | None, commit: str | None) -> str:
 
 
 def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True) -> list[dict]:
-    paths = sorted(path for path in snapshot.files if PurePosixPath(path).name == BUILD_EVIDENCE_FILE)
-    if len(paths) > MAX_REPORTS:
+    modules = snapshot.verified_build_modules
+    paths = sorted((path for path in snapshot.files if PurePosixPath(path).name == BUILD_EVIDENCE_FILE),
+                   key=lambda path: (path not in modules, path))
+    limit = MAX_INDEXED_REPORTS if modules else MAX_REPORTS
+    if len(paths) > limit:
         analysis.inventory_issues.append({
             "code": "BUILD_EVIDENCE_LIMIT", "at": "/build_evidence",
-            "detail": f"Only the first {MAX_REPORTS} build evidence reports were examined.",
+            "detail": f"Only the first {limit} build evidence reports were examined.",
         })
     by_service: dict[str, list[tuple[str, dict]]] = {}
     report_digests = set()
+    verified_builds = {}
+    verified_paths = {}
+
+    def source_identity(report):
+        return report["service"], report["build"].get("revision")
+
     scanned = ({api["service"]["name"] for api in analysis.apis}
                | {node["name"] for node in analysis.nodes.values() if node.get("kind") == "service"})
-    for path in paths[:MAX_REPORTS]:
+    for path in paths[:limit]:
         try:
             report = _parse(snapshot.files[path])
             if report["schema_version"] == 3:
@@ -223,8 +233,11 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                     raise ValueError("Generic evidence must describe this source and match its CI/CD artifact type.")
             elif not include_spring:
                 continue
-            if path.startswith(".sade-ci/") and (path in snapshot.blob_shas or
-                    _revision_match(report["build"].get("revision"), snapshot.commit) != "match"):
+            module = modules.get(path)
+            if module is None and DEPLOY_PATH.match(path):
+                module = verified_builds.get(source_identity(report))
+            if path.startswith(".sade-ci/") and (path in snapshot.blob_shas or (module is None
+                    and _revision_match(report["build"].get("revision"), snapshot.commit) != "match")):
                 raise ValueError("Workflow report does not match the selected revision.")
         except (ValueError, RecursionError):
             analysis.inventory_issues.append({
@@ -243,6 +256,10 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
         if digest not in report_digests:
             report_digests.add(digest)
             by_service.setdefault(report["service"], []).append((path, report))
+            if module is not None:
+                verified_paths[path] = module
+                if path in modules:
+                    verified_builds[source_identity(report)] = module
 
     def key(report):
         return (report["build"]["sha256"], report["build"].get("revision"),
@@ -271,7 +288,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                      and "environment" not in report.get("capture", {})}
         selected = selections[service] = []
         for path, report in reports:
-            if _revision_match(report["build"].get("revision"), snapshot.commit) != "match":
+            if path not in verified_paths and _revision_match(report["build"].get("revision"), snapshot.commit) != "match":
                 continue
             # Legacy standalone mapping snapshots can still describe registration. A CI-backed
             # capture or a report with deployment metadata must verify the actual build first.
@@ -321,12 +338,14 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                 **({"capture": {k: v for k, v in report["capture"].items() if k != "database_connections"}}
                    if "capture" in report else {}),
             }
+            if path in verified_paths:
+                item.update(module=verified_paths[path], build_inputs_match="match")
             if path in comparisons:
                 item["ci_build_match"] = comparisons[path]
                 if "registered_routes" in report:
                     item["registered_routes"] = report["registered_routes"]
             evidence.append(item)
-            if match != "match" and report["library_routes"]:
+            if match != "match" and path not in verified_paths and report["library_routes"]:
                 analysis.inventory_issues.append({
                     "code": "BUILD_EVIDENCE_REVISION_UNVERIFIED", "at": f"/build_evidence/{len(evidence) - 1}",
                     "detail": f"Library mappings in {path} describe the supplied build. "
@@ -347,8 +366,10 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                                                            for route in routes}})
         spring_reports = [(path, report) for path, report in selected if report["schema_version"] != 3]
         if spring_reports:
+            path, report = spring_reports[0]
             apply_library_routes(analysis, spring_reports, environments=environments,
-                                 revision_match=_revision_match(spring_reports[0][1]["build"].get("revision"), snapshot.commit))
+                                 revision_match=("match" if path in verified_paths else
+                                                 _revision_match(report["build"].get("revision"), snapshot.commit)))
     mark_unconfirmed_environments(analysis, {service for service, selected in selections.items() if selected},
                                   environments)
     link_deployments(analysis, deployments, unverified_services=unverified_services)

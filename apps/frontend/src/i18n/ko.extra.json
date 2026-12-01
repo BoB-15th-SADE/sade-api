@@ -1157,6 +1157,7 @@
   "Download the inventory artifact for all library candidates.": "전체 후보는 Inventory 결과 파일에서 확인할 수 있어요.",
   "From the supplied build mapping snapshot": "제공된 빌드의 매핑 자료에서 확인",
   "Build revision needs verification against this scan.": "빌드와 스캔이 같은 커밋인지 확인이 필요해요.",
+  "Reused CI evidence for unchanged build inputs.": "빌드 입력이 동일해 이전 CI 근거를 재사용했습니다.",
   "Personal data flow": "개인정보 흐름",
   "No personal data flow found in the checked scope.": "확인한 범위에서 개인정보 흐름이 발견되지 않았어요.",
   "No supported personal data input to trace.": "추적할 수 있는 개인정보 입력이 없어요.",

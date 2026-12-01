@@ -407,6 +407,8 @@ def get_scan(scan_id: str):
         registered = evidence.get("library_routes", [])
         builds.append({"file": evidence["file"], "service": evidence["service"],
                        "build_sha256": evidence["build"]["sha256"], "revision_match": evidence["revision_match"],
+                       "build_revision": evidence["build"].get("revision"),
+                       "build_inputs_match": evidence.get("build_inputs_match"),
                        "ci_build_match": evidence.get("ci_build_match"),
                        "profile": capture.get("profile"), "deployment_version": capture.get("deployment_version"),
                        "environment": capture.get("environment"), "target": capture.get("target"),

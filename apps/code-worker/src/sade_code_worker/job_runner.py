@@ -92,7 +92,7 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         if isinstance(reader, GitHubSourceReader):
             link = deployment_sources.lookup(conn, payload["source_id"], payload["repo"])
             if link is None:
-                snapshot = add_build_artifact(reader, snapshot)
+                snapshot = add_build_artifact(reader, snapshot, pinned_build=payload.get("build"))
             else:
                 deployment_reader = None
                 try:
@@ -104,7 +104,7 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                     else:
                         deployment_reader = GitHubSourceReader(deployment_base, deployment_token)
                     snapshot = add_build_artifact(reader, snapshot, deployment_repo=link[1],
-                                                  deployment_reader=deployment_reader)
+                                                  deployment_reader=deployment_reader, pinned_build=payload.get("build"))
                 finally:
                     if deployment_reader is not None:
                         deployment_reader.close()

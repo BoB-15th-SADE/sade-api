@@ -134,7 +134,7 @@
     },
     "build_evidence": {
       "type": "array",
-      "maxItems": 20,
+      "maxItems": 64,
       "items": {
         "type": "object",
         "properties": {
@@ -180,6 +180,8 @@
             }]}
           },
           "revision_match": {"enum": ["match", "different", "unknown"]},
+          "module": {"$ref": "#/$defs/source_path"},
+          "build_inputs_match": {"const": "match"},
           "ci_build_match": {"enum": ["match", "different", "unknown"]},
           "capture": {"$ref": "#/$defs/build_capture"},
           "registered_routes": {"type": "array", "maxItems": 5000, "items": {"$ref": "#/$defs/observed_route"}},

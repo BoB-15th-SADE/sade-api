@@ -3858,6 +3858,10 @@ export interface components {
     };
     /** ScanBuildEvidenceView */
     ScanBuildEvidenceView: {
+      /** Build Inputs Match */
+      build_inputs_match?: "match" | null;
+      /** Build Revision */
+      build_revision?: string | null;
       /** Build Sha256 */
       build_sha256: string;
       /** Bytecode Complete */

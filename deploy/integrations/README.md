@@ -23,6 +23,12 @@ After packaging, record the source commit, a unique build ID, and the SHA-256 of
 
 To collect compiler evidence before the first scan, set `source_manifest_scope` to `module-jvm-main-v1` in the compiler approval file. Include all Java and Kotlin sources under the build module's `src/main/java` and Kotlin sources under `src/main/kotlin` in `approved_sources`. Append `module-jvm-main-v1` to the Java plugin arguments. `ci_scan.py package` computes the manifest digest from those files, and CodeScan checks it against the target commit. Upload the evidence before requesting the scan. For Java, `unbound_call_count` counts checked source locations whose targets could not be bound to approved module sources or JARs.
 
+### Incremental Maven builds
+
+To use per-module artifacts, add `.github/sade-build-index.yml` with `schema_version: 1`. Each run uploads `sade-build-index.json` as `sade-code-evidence-index` for the scanned commit. The JSON has `schema_version: 1` and a `modules` array of `{module, inputs, fingerprint}` objects. Include the module directory, root `pom.xml`, and every shared or dependency path that can affect the build in `inputs`. The fingerprint is the SHA-256 of compact JSON with sorted keys containing `{module, inputs: {path: git_object_sha_or_null}}`.
+
+For each new fingerprint, upload `sade-ci-input.json` and `sade-build-evidence.json` as `sade-module-<fingerprint>`. Build the image from that exact JAR. SADE checks the Git objects at both the scanned and original build commits before reusing the report. Reused reports retain the original `build.revision` and gain `build_inputs_match: match`. A same-repository deployment observation is linked when its JAR digest matches the verified CI build for that service.
+
 ## After deploying
 
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.

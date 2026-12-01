@@ -10635,6 +10635,29 @@
       },
       "ScanBuildEvidenceView": {
         "properties": {
+          "build_inputs_match": {
+            "anyOf": [
+              {
+                "const": "match",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Inputs Match"
+          },
+          "build_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Revision"
+          },
           "build_sha256": {
             "title": "Build Sha256",
             "type": "string"

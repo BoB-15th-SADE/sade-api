@@ -21,6 +21,7 @@ from sade_code_worker import node_sources
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
+BUILD_INDEX_DECLARATION = ".github/sade-build-index.yml"
 # files of an external configuration repository read with the application (config_repository.py); a repository's
 # own files there are never read, so nothing in it passes for that configuration
 EXTERNAL_CONFIG_PREFIX = ".sade-config/"
@@ -58,6 +59,8 @@ class SourceSnapshot:
     node_dependency_data: dict = field(default_factory=dict)
     # the external configuration repository read with it (config_repository.py): {repo, ref, path?, commit, readable}
     config_source: dict | None = None
+    # Virtual files whose module build inputs matched the scanned commit's Git objects.
+    verified_build_modules: dict[str, str] = field(default_factory=dict)
 
 
 class GitHubSourceReader:
@@ -160,7 +163,8 @@ class GitHubSourceReader:
 
     @staticmethod
     def _wanted(path: str, scan_root: str | None) -> bool:
-        if path in {".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", *routing_declaration.NAMES}:
+        if path in {".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", BUILD_INDEX_DECLARATION,
+                    *routing_declaration.NAMES}:
             return True
         name = PurePosixPath(path).name
         components = PurePosixPath(path).parts

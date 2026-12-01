@@ -208,7 +208,10 @@ function ScanResults({ scan, onClose }: { scan: ScanRef; onClose: () => void }) 
             {build.registered_api_count != null && <><dt>{t('Registered app APIs')}</dt><dd>{build.registered_api_count}</dd></>}
             {build.gateway_route_count != null && <><dt>{t('Observed gateway routes')}</dt><dd>{build.gateway_route_count}</dd></>}
           </dl>}
-          {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">{t('Build revision needs verification against this scan.')}</p>}
+          {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">
+            {t(build.build_inputs_match === 'match' ? 'Reused CI evidence for unchanged build inputs.' : 'Build revision needs verification against this scan.')}
+            {build.build_inputs_match === 'match' && build.build_revision && <code className="ml-2" title={build.build_revision}>{build.build_revision.slice(0, 12)}</code>}
+          </p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
             {build.candidates.map((route, index) => <li key={index} className="break-all">
