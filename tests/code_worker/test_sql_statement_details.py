@@ -34,6 +34,21 @@ def test_select_join_records_both_read_tables():
     }]
 
 
+def test_unsupported_postgres_syntax_does_not_claim_complete_without_dialect():
+    sql = "SELECT * FROM users WHERE data @> ?::jsonb AND id IN (SELECT user_id FROM orders)"
+    assert analyze_sql(sql) == [{"command": "SELECT", "tables_complete": False, "tables": None}]
+
+
+def test_postgres_jsonb_cast_preserves_subquery_table():
+    sql = "SELECT * FROM users WHERE data @> ?::jsonb AND id IN (SELECT user_id FROM orders)"
+    detail = _detail(f'jdbc.queryForList("{sql}");')
+    assert detail["tables"] == [{"name": "users"}, {"name": "orders"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "users", "access": "read"}, {"name": "orders", "access": "read"}],
+    }]
+
+
 def test_update_from_records_target_write_and_source_read():
     detail = _detail('jdbc.update("UPDATE users u SET active = true FROM orders o WHERE o.user_id = u.id");')
     assert detail["operation"] == "write"

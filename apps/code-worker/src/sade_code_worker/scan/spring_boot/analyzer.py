@@ -1380,6 +1380,7 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
             for table in physical:
                 mapped.append({**table, "access": access})
             table_sources.extend(source for source in sources if source not in table_sources)
+        mapped.extend(fact.jpql_join_tables)
         parsed = analyze_sql(fact.query["statement"])
         jpql_statement = {"command": parsed[0]["command"] if len(parsed) == 1 else None,
                           "tables_complete": complete,
@@ -2073,7 +2074,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             tables, table_sources = physical_tables(statements), []
                             query_operation = operation_of_statements(statements)
                         elif query and query["language"] == "jpql":
-                            refs, complete = _jpql_refs(classes, target, query["statement"])
+                            refs, join_tables, complete = _jpql_refs(classes, target, query["statement"])
                             mapped, table_sources = [], []
                             for referenced, access in refs:
                                 physical, sources = _physical_table(
@@ -2083,6 +2084,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                     continue
                                 mapped.extend({**table, "access": access} for table in physical)
                                 table_sources.extend(source for source in sources if source not in table_sources)
+                            mapped.extend(join_tables)
                             parsed = analyze_sql(query["statement"])
                             statements = [{"command": parsed[0]["command"] if len(parsed) == 1 else None,
                                            "tables_complete": complete, "tables": mapped or None}]

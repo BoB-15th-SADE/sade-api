@@ -3,7 +3,8 @@
 import re
 
 from sqlglot import Dialect, exp, parse
-from sqlglot.errors import ParseError, TokenError
+from sqlglot.errors import ErrorLevel, ParseError, TokenError
+from sqlglot.tokens import TokenType
 
 
 _READ = {"SELECT"}
@@ -92,7 +93,18 @@ def analyze_sql(sql: str | None, dialect: str | None = None) -> list[dict]:
     if read is None and ("`" in sql or re.search(r"\b(?:FROM|JOIN|UPDATE|INTO)\s*\[", sql, re.I)):
         return [{"command": command_prefix(sql), "tables_complete": False, "tables": None}]
     try:
-        trees = parse(sql, read=read, error_level="RAISE")
+        parse_sql = sql
+        if read == "postgres":
+            # JDBC's ?::type token is not accepted by SQLGlot; CAST is equivalent for analysis.
+            tokens = Dialect.get_or_raise(read).tokenize(sql)
+            for index in range(len(tokens) - 2, -1, -1):
+                token, type_token = tokens[index:index + 2]
+                if (token.token_type == TokenType.QDCOLON
+                        and type_token.start == token.end + 1
+                        and re.fullmatch(r"[A-Za-z_][\w]*", type_token.text)):
+                    parse_sql = (parse_sql[:token.start] + f"CAST(? AS {type_token.text})"
+                                 + parse_sql[type_token.end + 1:])
+        trees = parse(parse_sql, read=read, error_level=ErrorLevel.RAISE)
     except (ParseError, TokenError, ValueError, RecursionError):
         return [{"command": command_prefix(sql), "tables_complete": False, "tables": None}]
     if not trees or len(trees) > 100:
