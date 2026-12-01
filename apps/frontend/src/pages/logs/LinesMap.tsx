@@ -76,7 +76,7 @@ export function LinesMap({ fields, files, value, onChange }: {
       <p className={cn('m-0 text-[14px]', unread ? 'text-amber' : 'text-muted-foreground')}>
         {t('Read {n} lines from the start of the files: {m} parsed, {k} not read', { n: read, m: read - unread, k: unread })}
       </p>
-      {formats.has('console') && <Help>{t('Caddy console lines are read as JSON; their time is read as UTC, Caddy\'s default.')}</Help>}
+      {formats.has('console') && <Help>{t('Caddy console lines are read as JSON; their time is read as UTC, the Caddy default.')}</Help>}
       {unread > 0 && <Note>{t('Lines that are neither JSON nor an nginx or Apache access log are not stored.')}</Note>}
       <Help>{t('Keys found in the lines. Suggestions come from common key names (Caddy, Traefik, nginx); check each value. Other formats in the same file are read with the suggested keys too.')}</Help>
       <div className="flex flex-col gap-2 border border-line px-4 py-3">
