@@ -48,6 +48,7 @@ from sade_code_worker.scan.spring_boot.functional_routes import functional_route
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
+from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
@@ -1522,6 +1523,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
+    security_rules = SecurityRules(classes, constants)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
     composed = _composed_annotations(
@@ -1729,6 +1731,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
+            if auth_evidence := security_rules.evidence(
+                    application, module, api_path, method_name, access,
+                    servlet_path=bool(config.values(module, "spring.mvc.servlet.path"))):
+                api["code"]["auth_evidence"] = auth_evidence
             if method_owner.language == "kotlin":
                 api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
