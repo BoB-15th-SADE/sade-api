@@ -1592,10 +1592,15 @@ class HandlerAnalyzer:
             elif name in ('aggregate', 'groupBy'): s = unknown('prisma-aggregate')
             else: return None
             return self.inferred(s, 'prisma-client ' + name)
+        doc = thunk
+        # code-worker: applied to Next.js route handlers (their analyzer sets mongoose_projection); Express / Nest keep
+        # the model's full document as before
+        if kind == 'mongoose' and self.__dict__.get('mongoose_projection') and (name in MANY or name in ONE):
+            doc = lambda: self.mongoose_selected(thunk(), calls, frame)
         if name in MANY:
-            s = {'type': 'array', 'items': thunk()}
+            s = {'type': 'array', 'items': doc()}
         elif name in ONE or (name == 'update' and kind in ('typeorm',)):
-            s = thunk()
+            s = doc()
         elif name in COUNTS:
             s = {'type': 'integer'}
         elif name == 'findAndCountAll':
@@ -1609,6 +1614,42 @@ class HandlerAnalyzer:
         else:
             return None
         return self.inferred(s, kind + ' model ' + name)
+
+    def mongoose_selected(self, ref, calls, frame):
+        """The model's document as the query returns it: `.select('-password')` / `.select('name email')` /
+        `.select({ password: 0 })`, schema paths with `select: false` (unless `.select('+path')`), and paths a
+        toJSON transform deletes (not for `.lean()` results, which are plain objects). Unchanged: the model's $ref."""
+        comp = ref.get('$ref', '').rsplit('/', 1)[-1] if isinstance(ref, dict) else ''
+        hidden, dropped = self.sc.mongoose_hidden.get(comp, (frozenset(), frozenset()))
+        excluded, included, added = set(hidden), None, set()
+        names = [name for name, _, _ in calls]
+        if 'lean' not in names: excluded |= dropped
+        for name, args, _ in calls:
+            if name != 'select' or not args: continue
+            value = self.ev.deref(self.ev.ev(args[0], frame.ctx))
+            if isinstance(value, Const) and isinstance(value.value, str):
+                words = value.value.split()
+                excluded |= {w[1:] for w in words if w.startswith('-')}
+                added |= {w[1:] for w in words if w.startswith('+')}
+                plain = [w for w in words if w[:1] not in ('-', '+')]
+                if plain: included = set(plain)
+            elif isinstance(value, ObjV) and value.complete:
+                for k in value.props:
+                    flag = self.ev.deref(self.ev.obj_get(value, k))
+                    if isinstance(flag, Const) and flag.value in (0, False): excluded.add(k)
+                    elif isinstance(flag, Const) and flag.value in (1, True): included = (included or set()) | {k}
+            else:
+                return ref                              # a projection not known statically: the whole document
+        excluded -= added
+        if included is not None: included |= {'_id'} | added
+        if not excluded and included is None: return ref
+        base = self.sc.deref(ref)
+        props = {k: v for k, v in (base.get('properties') or {}).items()
+                 if k not in excluded and (included is None or k in included)}
+        out = {**base, 'properties': props}
+        if base.get('required'): out['required'] = [k for k in base['required'] if k in props]
+        out['x-sade-projection'] = sorted(set(base.get('properties') or {}) - set(props))
+        return out
 
     def inferred(self, s, how):
         s = dict(s)

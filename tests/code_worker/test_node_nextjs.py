@@ -400,3 +400,245 @@ export default async function handler(req, res) {
     put = apis[("PUT", "/shop/api/orders/{id}")]
     assert _request(put)[1] == {"application/json": ["status"]}
     assert put["code"]["auth_evidence"]["mode"] == "required"
+
+
+def test_api_handler_wrapper_body_schema_option_return_value_and_role_arguments():
+    files = {
+        "package.json": json.dumps({"name": "shop", "dependencies": {"next": "14.0.0", "joi": "17", "@clerk/nextjs": "6"}}),
+        "jsconfig.json": json.dumps({"compilerOptions": {"paths": {"@/*": ["./*"]}}}),
+        "helpers/api.js": """import { NextResponse } from 'next/server';
+export function apiHandler(handler, { schema } = {}) {
+  return async (req, ...args) => {
+    try {
+      const responseBody = await handler(req, ...args);
+      return NextResponse.json(responseBody || {});
+    } catch (err) {
+      return NextResponse.json({ message: String(err) }, { status: 500 });
+    }
+  };
+}
+export const setJson = ({ data, message } = {}) => ({ code: 0, message: message || 'ok', data: data || null });
+""",
+        "helpers/roles.ts": """import { auth } from '@clerk/nextjs/server';
+export class ForbiddenError extends Error {}
+export async function requireRole(req: Request, roles: string[]) {
+  const { userId, sessionClaims } = await auth();
+  if (!userId) throw new Error('login');
+  if (!roles.includes((sessionClaims as any).role)) throw new ForbiddenError();
+  return userId;
+}
+""",
+        "app/api/banner/route.js": """import joi from 'joi';
+import { apiHandler, setJson } from '@/helpers/api';
+const create = apiHandler(
+  async req => {
+    const body = await req.json();
+    return setJson({ data: body });
+  },
+  { schema: joi.object({ title: joi.string().required(), uri: joi.string() }) }
+);
+export const POST = create;
+""",
+        "app/api/admin/lock/route.ts": """import { requireRole } from '@/helpers/roles';
+interface Lock { reason: string; minutes?: number }
+export async function POST(req: Request) {
+  await requireRole(req, ['superadmin', 'admin']);
+  const body = await req.json().catch(() => ({}));
+  const reason = body?.reason;
+  return Response.json({ reason });
+}
+export async function PUT(req: Request) {
+  const lock = await req.json<Lock>();
+  return Response.json(lock);
+}
+""",
+    }
+    artifacts = _scan(files)
+    apis = _apis(artifacts)
+    banner = apis[("POST", "/api/banner")]
+    assert _request(banner)[1] == {"application/json": ["title", "uri"]}
+    response = {r["status_code"]: r for r in banner["fields"]["responses"]}
+    assert set(response) == {"200", "500"}
+    assert set(response["200"]["body"]["content"][0]["schema"]["properties"]) == {"code", "message", "data"}
+    lock = apis[("POST", "/api/admin/lock")]
+    assert _request(lock)[1] == {"application/json": ["reason"]}
+    evidence = lock["code"]["auth_evidence"]
+    assert evidence["mode"] == "required"
+    assert [(d["name"], d["values"]) for d in evidence["declarations"]] == [("role_check", ["admin", "superadmin"])]
+    assert apis[("PUT", "/api/admin/lock")]["fields"]["request"]["body"]["content"][0]["schema"] == {"$ref": "#/$defs/Lock"}
+
+
+MONGO_ENV = "services:\n  web:\n    build: .\n    environment:\n      MONGODB_URI: mongodb://mongo:27017/app\n"
+USER_MODEL = """import mongoose from 'mongoose';
+const UserSchema = new mongoose.Schema({ email: String, phone: String, password: { type: String, required: true } });
+export default mongoose.models.User || mongoose.model('User', UserSchema);
+"""
+
+
+def _flows(api):
+    taint = api["code"]["privacy_taint"]
+    return taint["status"], {(f["source"]["field"], f["sink"]["kind"], f["sink"].get("table") or f["sink"].get("target") or "")
+                             for f in taint["findings"]}
+
+
+def test_personal_values_from_next_requests_reach_database_http_log_and_response():
+    files = {
+        "package.json": json.dumps({"name": "people", "dependencies": {"next": "15.0.0", "mongoose": "8", "zod": "3"}}),
+        "tsconfig.json": json.dumps({"compilerOptions": {"paths": {"@/*": ["./*"]}}}),
+        "docker-compose.yml": MONGO_ENV,
+        "models/User.ts": USER_MODEL,
+        "app/api/profile/route.ts": """import { z } from 'zod';
+import User from '@/models/User';
+const Profile = z.object({ email: z.string().email(), phone: z.string() });
+export async function PUT(req: Request) {
+  const body = await req.json();
+  await User.updateOne({ email: body.email }, { phone: body.phone });
+  return Response.json({ ok: true });
+}
+export async function PATCH(req: Request) {
+  const parsed = Profile.safeParse(await req.json());
+  if (!parsed.success) return Response.json({ error: 'bad' }, { status: 400 });
+  console.log('profile update', parsed.data.email);
+  return Response.json({ email: parsed.data.email });
+}
+""",
+        "app/api/lookup/route.ts": """import { NextRequest, NextResponse } from 'next/server';
+export async function GET(req: NextRequest) {
+  const email = req.nextUrl.searchParams.get('email');
+  const res = await fetch('https://api.example.com/v1/verify', { method: 'POST', body: JSON.stringify({ email }) });
+  return NextResponse.json({ email, valid: res.ok });
+}
+""",
+        "app/api/contact/route.ts": """import User from '@/models/User';
+export async function POST(req: Request) {
+  const form = await req.formData();
+  const phone = form.get('phone') as string;
+  const user = new User({ phone });
+  await user.save();
+  return new Response('ok');
+}
+""",
+        "app/api/users/[email]/route.ts": """import User from '@/models/User';
+export async function GET(_req: Request, { params }: { params: Promise<{ email: string }> }) {
+  const { email } = await params;
+  const user = await User.findOne({ email });
+  return Response.json(user);
+}
+""",
+    }
+    artifacts = _scan(files)
+    apis = _apis(artifacts)
+    assert _flows(apis[("PUT", "/api/profile")]) == ("complete", {("email", "database", "User"), ("phone", "database", "User")})
+    assert _flows(apis[("PATCH", "/api/profile")]) == ("complete", {("email", "log", ""), ("email", "response", "")})
+    assert _flows(apis[("GET", "/api/lookup")]) == ("complete", {("email", "http", "api.example.com"), ("email", "response", "")})
+    assert _flows(apis[("POST", "/api/contact")]) == ("complete", {("phone", "database", "User")})
+    assert _flows(apis[("GET", "/api/users/{email}")]) == ("complete", {("email", "database", "User")})
+    # the whole document goes back: the model's fields, password included, are the response
+    user = apis[("GET", "/api/users/{email}")]["fields"]["responses"][0]["body"]["content"][0]["schema"]
+    assert user == {"$ref": "#/$defs/User"}
+    assert "password" in artifacts["code_inventory.json"]["$defs"]["User"]["properties"]
+    validate("inventory", artifacts["code_inventory.json"])
+
+
+def test_mongoose_projection_hidden_paths_and_tojson_transform_leave_response_fields_out():
+    files = {
+        "package.json": json.dumps({"name": "people", "dependencies": {"next": "15.0.0", "mongoose": "8"}}),
+        "models/User.ts": USER_MODEL,
+        "models/Account.ts": """import { Schema, model, models } from 'mongoose';
+const AccountSchema = new Schema({
+  provider: String,
+  accessToken: { type: String, select: false },
+  refreshToken: String,
+  apiKey: String,
+}, { toJSON: { transform(doc, ret) { delete ret.refreshToken; return ret; } } });
+export default models.Account || model('Account', AccountSchema);
+""",
+        "app/api/members/route.ts": """import User from '../../../models/User';
+import Account from '../../../models/Account';
+export async function GET() {
+  const users = await User.find().select('-password').lean();
+  const accounts = await Account.find({});
+  const raw = await Account.find({}).select('+accessToken').lean();
+  return Response.json({ users, accounts, raw });
+}
+""",
+    }
+    api = _apis(_scan(files))[("GET", "/api/members")]
+    body = api["fields"]["responses"][0]["body"]["content"][0]["schema"]["properties"]
+    assert set(body["users"]["items"]["properties"]) == {"_id", "email", "phone"}
+    assert set(body["accounts"]["items"]["properties"]) == {"_id", "provider", "apiKey"}
+    assert body["raw"]["items"] == {"$ref": "#/$defs/Account"}     # nothing left out: the whole model
+
+
+def test_authorization_and_owner_checks_are_recorded_apart_from_authentication():
+    files = {
+        "package.json": json.dumps({"name": "desk", "dependencies": {"next": "15.0.0", "next-auth": "4.24.0",
+                                                                     "@clerk/nextjs": "6", "mongoose": "8"}}),
+        "tsconfig.json": json.dumps({"compilerOptions": {"paths": {"@/*": ["./*"]}}}),
+        "lib/models.ts": """import mongoose from 'mongoose';
+export const Note = mongoose.models.Note || mongoose.model('Note', new mongoose.Schema({ text: String, userId: String }));
+export const Order = mongoose.models.Order || mongoose.model('Order', new mongoose.Schema({ total: Number, userId: String }));
+""",
+        "lib/guard.ts": """import { getServerSession } from 'next-auth';
+export class ForbiddenError extends Error {}
+export async function requireAdmin() {
+  const session: any = await getServerSession();
+  if (!session) throw new Error('login');
+  if (session.user.role !== 'admin') throw new ForbiddenError('admins only');
+  return session;
+}
+""",
+        "app/api/admin/users/route.ts": """import { requireAdmin } from '@/lib/guard';
+export async function GET() {
+  await requireAdmin();
+  return Response.json([]);
+}
+""",
+        "app/api/notes/[id]/route.ts": """import { getServerSession } from 'next-auth';
+import { Note } from '@/lib/models';
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session: any = await getServerSession();
+  if (!session) return Response.json({ error: 'login' }, { status: 401 });
+  const { id } = await params;
+  const note = await Note.findById(id);
+  if (note.userId !== session.user.id) return Response.json({ error: 'forbidden' }, { status: 403 });
+  return Response.json(note);
+}
+""",
+        "app/api/orders/[id]/route.ts": """import { getServerSession } from 'next-auth';
+import { Order } from '@/lib/models';
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const session: any = await getServerSession();
+  if (!session) return Response.json({ error: 'login' }, { status: 401 });
+  const { id } = await params;
+  await Order.deleteOne({ _id: id });
+  return new Response(null, { status: 204 });
+}
+""",
+        "app/api/orders/route.ts": """import { getServerSession } from 'next-auth';
+import { Order } from '@/lib/models';
+export async function GET() {
+  const session: any = await getServerSession();
+  if (!session) return Response.json({ error: 'login' }, { status: 401 });
+  return Response.json(await Order.find({ userId: session.user.id }));
+}
+""",
+        "app/api/reports/route.ts": """import { auth } from '@clerk/nextjs/server';
+export async function GET() {
+  const { userId, has } = await auth();
+  if (!userId) return Response.json({ error: 'login' }, { status: 401 });
+  if (!has({ role: 'org:admin' })) return Response.json({ error: 'forbidden' }, { status: 403 });
+  return Response.json([]);
+}
+""",
+    }
+    apis = _apis(_scan(files))
+
+    def evidence(key):
+        e = apis[key]["code"]["auth_evidence"]
+        return e["mode"], e["conditions"], [(d["name"], d["values"]) for d in e["declarations"]]
+    assert evidence(("GET", "/api/admin/users")) == ("required", ["authorization_check"], [("role_check", ["admin"])])
+    assert evidence(("GET", "/api/reports")) == ("required", ["authorization_check"], [("role_check", ["org:admin"])])
+    assert evidence(("GET", "/api/notes/{id}")) == ("required", ["owner_check"], [("owner_check", [])])
+    assert evidence(("GET", "/api/orders")) == ("required", ["owner_check"], [("owner_check", [])])
+    assert evidence(("DELETE", "/api/orders/{id}")) == ("required", [], [])     # no owner check: an IDOR review hint

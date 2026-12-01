@@ -52,6 +52,15 @@ COOKIE_STORE = re.compile(r"""\b([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:cookies
 CREDENTIAL_COOKIE = re.compile(r"token|session|auth|jwt|sid\b|access", re.I)
 REJECTION = re.compile(r"\b(401|403)\b")
 PATH_CONDITION = re.compile(r"pathname|startsWith|nextUrl|isPublic|isProtected|matches?\(|Route\(", re.I)
+# Authorization (heuristics on names, reported as evidence, not judged): a branch that ends the request when a role,
+# admin flag or permission does not match; Clerk has({ role }) / protect({ permission }). Owner checks: a branch
+# comparing a document's owner field with the signed-in user, or a query filtered by it (IDOR review hints).
+ROLE = re.compile(r"\b(?:role|roles|isAdmin|is_admin|isSuperAdmin|permission|permissions|scope|scopes)\b")
+OWNER_FIELD = r"(?:userId|user_id|ownerId|owner|createdBy|authorId|author|uid|memberId|clerkId)"
+SIGNED_IN = r"(?:session|user|userId|uid|auth|currentUser|me|member|clerkId)"
+OWNER_COMPARE = re.compile(r"\." + OWNER_FIELD + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\b" + SIGNED_IN + r"\b|\b"
+                           + SIGNED_IN + r"\b[^&|]*?(?:[!=]==?|\.equals\()[^&|]*?\." + OWNER_FIELD + r"\b")
+OWNER_FILTER = re.compile(r"""^\s*['"]?""" + OWNER_FIELD + r"""['"]?\s*:\s*[\w.?]*?\b""" + SIGNED_IN + r"\b")
 FUNCTIONS = {"function_declaration", "function_expression", "arrow_function", "method_definition", "function"}
 MAX_DEPTH = 3
 
@@ -63,6 +72,15 @@ def _calls(node):
         if current.type in ("call_expression", "new_expression"):
             yield current
         stack.extend(current.named_children)
+
+
+def _rejection(code: str) -> str | None:
+    """'401' / '403' when a return or throw answers that status (a literal status, an Unauthorized / Forbidden error)."""
+    found = REJECTION.search(code)
+    if found and re.search(r"status|Response|Error|Exception|\(\s*40[13]|,\s*40[13]", code):
+        return found.group(1)
+    named = re.search(r"\bnew\s+\w*?(Forbidden|Unauthori[sz]ed)\w*\s*\(", code)
+    return ("403" if named.group(1) == "Forbidden" else "401") if named else None
 
 
 def _site(f, node) -> tuple[str, int]:
@@ -109,7 +127,7 @@ class NextAuthEvidence:
         key = (fv.file.rel, fv.node.id, depth)
         if key in self._facts:
             return self._facts[key]
-        out = {"reads": [], "rejects": [], "guards": []}
+        out = {"reads": [], "rejects": [], "guards": [], "roles": [], "owner": []}
         self._facts[key] = out
         f, body = fv.file, fv.node.child_by_field_name("body") or fv.node
         src = f.src
@@ -129,10 +147,20 @@ class NextAuthEvidence:
         while stack:
             node = stack.pop()
             stack.extend(node.named_children)
-            if node.type in ("return_statement", "throw_statement") and depth > 0:
-                found = REJECTION.search(text(node, src))
-                if found and re.search(r"status|Response|Error|Exception|\(\s*40[13]", text(node, src)):
-                    out["rejects"].append((f.rel, line_of(node), found.group(1)))
+            if node.type in ("return_statement", "throw_statement"):
+                found = _rejection(text(node, src))
+                if found and (depth > 0 or node.type == "throw_statement"):
+                    out["rejects"].append((f.rel, line_of(node), found))
+            elif node.type == "if_statement":
+                condition = text(node.child_by_field_name("condition"), src)
+                ends = _rejection(text(node.child_by_field_name("consequence"), src))
+                if ends and ROLE.search(condition):
+                    out["roles"].append((f.rel, line_of(node), tuple(sorted(set(re.findall(r"""['"`]([\w:.-]{1,40})['"`]""", condition))))))
+                if ends and OWNER_COMPARE.search(condition):
+                    out["owner"].append((f.rel, line_of(node)))
+            elif node.type == "pair" and OWNER_FILTER.search(text(node, src)) and node.parent is not None \
+                    and node.parent.parent is not None and node.parent.parent.type == "arguments":
+                out["owner"].append((f.rel, line_of(node)))     # Model.find({ _id: id, userId: session.user.id })
         for call in _calls(body):
             callee = call.child_by_field_name("function") or call.child_by_field_name("constructor")
             if callee is None:
@@ -149,13 +177,23 @@ class NextAuthEvidence:
                     out["reads"].append(_site(f, call))
                 if any((module, name) in GUARDS for name in path):
                     out["guards"].append((*_site(f, call), module))
+                if module.startswith("@clerk/") and {"has", "protect"} & set(path):
+                    args = text(call.child_by_field_name("arguments") or call, src)
+                    values = re.findall(r"""\b(?:role|permission)\s*:\s*['"`]([\w:.-]{1,60})['"`]""", args)
+                    if values:                         # has({ role: 'org:admin' }) / auth.protect({ permission: '…' })
+                        out["roles"].append((*_site(f, call), tuple(sorted(set(values)))))
                 continue
-            inner = {"reads": [], "rejects": [], "guards": []}
+            inner = {"reads": [], "rejects": [], "guards": [], "roles": [], "owner": []}
             if isinstance(value, FuncV) and value.node is not None and depth < MAX_DEPTH \
                     and value.node.type in FUNCTIONS:
                 inner = self.facts(value, depth + 1)
+                given = tuple(sorted(set(re.findall(r"""['"`]([\w:.-]{1,40})['"`]""", text(call.child_by_field_name("arguments") or call, src)))))
                 for kind in out:
-                    out[kind].extend(item for item in inner[kind] if item not in out[kind])
+                    for item in inner[kind]:
+                        if kind == "roles" and not item[2] and given:
+                            item = (item[0], item[1], given)       # requireRole(req, ['admin']): the roles are the call's
+                        if item not in out[kind]:
+                            out[kind].append(item)
             name = text(callee, src)
             if not inner["reads"] and re.fullmatch(r"[A-Za-z_$][\w$]*", name) and self._imported_from_auth_module(f, name):
                 out["reads"].append(_site(f, call))
@@ -164,12 +202,15 @@ class NextAuthEvidence:
     # ---------- one route ----------
     def evidence(self, op: dict) -> dict:
         reads, rejects, guards, declarations, conditions = [], [], [], [], set()
+        roles, owners = [], []
         for fv in (self.a.handler_funcs.get(op["id"]), self.a.wrapper_funcs.get(op["id"])):
             if isinstance(fv, FuncV) and fv.node is not None:
                 found = self.facts(fv)
                 reads += found["reads"]
                 rejects += found["rejects"]
                 guards += found["guards"]
+                roles += found["roles"]
+                owners += found["owner"]
         self._wrappers(op, reads, guards)
         for status, items in (op.get("responses") or {}).items():
             if status in ("401", "403"):
@@ -182,6 +223,12 @@ class NextAuthEvidence:
             self._middleware(op, middleware, reads, rejects, guards, declarations, conditions)
         for file, line, name in guards:
             declarations.append({"name": name, "values": [], "source": {"file": file, "line": line}})
+        for file, line, values in roles:              # authorization: who among signed-in users may call it
+            declarations.append({"name": "role_check", "values": list(values), "source": {"file": file, "line": line}})
+            conditions.add("authorization_check")
+        for file, line in owners:                     # the document's owner compared with the signed-in user
+            declarations.append({"name": "owner_check", "values": [], "source": {"file": file, "line": line}})
+            conditions.add("owner_check")
         checks = {(file, line, "credential_read") for file, line in reads}
         checks |= {(file, line, kind) for file, line, kind in rejects}
         checks |= {(file, line, "credential_check") for file, line, _ in guards}
@@ -271,6 +318,9 @@ class NextAuthEvidence:
             return
         reads += found["reads"]
         guards += [(file, line, name) for file, line, name in found["guards"]]
+        for file, line, values in found["roles"]:
+            declarations.append({"name": "role_check", "values": list(values), "source": {"file": file, "line": line}})
+            conditions.add("authorization_check")
         if found["reads"] and (statuses or found["rejects"]):
             rejects += statuses + found["rejects"]
         elif found["reads"] and redirect:

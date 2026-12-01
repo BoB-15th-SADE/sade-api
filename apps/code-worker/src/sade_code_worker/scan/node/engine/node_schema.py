@@ -136,6 +136,7 @@ class NodeSchemas:
         self.ix = index
         self.ev = evaluator
         self.components = {}
+        self.mongoose_hidden = {}   # component name -> (select: false paths, toJSON-deleted paths) of a mongoose model
         self.names = {}             # (rel, node id) / ('prisma', name) / ('model', key) -> component name
         self.building = set()
         self.prisma_models, self.prisma_enums = {}, {}
@@ -1341,6 +1342,24 @@ class NodeSchemas:
                     props.setdefault(k, {'type': 'string', 'format': 'date-time', 'readOnly': True, 'x-sade-origin': 'mongoose timestamps option'})
         return out
 
+    def mongoose_hidden_fields(self, v):
+        """(paths with `select: false`, paths a toJSON transform deletes) of a mongoose Schema: what a query result
+        leaves out unless asked for, and what JSON serialization of a document (res.json, NextResponse.json) drops."""
+        hidden, dropped = set(), set()
+        obj = self.ev.deref(self.ev.ev(v.args[0], v.ctx)) if v.args else None
+        if isinstance(obj, ObjV):
+            for k in obj.props:
+                val = self.ev.deref(self.ev.obj_get(obj, k))
+                if isinstance(val, ObjV) and 'select' in val.props:
+                    sel = self.ev.deref(self.ev.obj_get(val, 'select'))
+                    if isinstance(sel, Const) and sel.value is False: hidden.add(k)
+        opts_node = v.args[1] if len(v.args) > 1 else None
+        opts = text(opts_node, v.file.src) if opts_node is not None else ''
+        m = re.search(r'toJSON\s*:\s*\{.*?transform', opts, re.S)
+        if m:
+            dropped |= set(re.findall(r'delete\s+\w+\s*\.\s*([A-Za-z_$][\w$]*)', opts[m.end():]))
+        return frozenset(hidden), frozenset(dropped)
+
     def mongoose_fields(self, obj, depth):
         props, required = {}, []
         for k in obj.props:
@@ -1435,6 +1454,8 @@ class NodeSchemas:
             schema['x-sade-evidence'] = [v.file.evidence(v.node, 'mongoose-model')]
             schema['x-sade-model'] = 'mongoose ' + cname
             self.components[comp] = schema
+            if isinstance(sv, CallV) and self.library_of(sv) == 'mongoose-schema':
+                self.mongoose_hidden[comp] = self.mongoose_hidden_fields(sv)
             return self.ref(comp)
         reg = self.models().get(cname)
         if reg: return reg()

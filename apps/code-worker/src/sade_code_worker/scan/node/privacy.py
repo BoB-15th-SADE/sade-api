@@ -40,6 +40,13 @@ SUFFIXES = {"request", "response", "dto", "entity", "model", "form", "vo", "info
 LOCATIONS = {"body": "body", "query": "query", "params": "path", "headers": "header", "cookies": "cookie",
              "signedCookies": "cookie"}
 NEST_SOURCES = {"Body": "body", "Query": "query", "Param": "path", "Headers": "header"}
+# Next.js containers that hold a request part: new URL(req.url) / req.nextUrl -> searchParams, the route context
+# -> params (Next 15: a promise of them), schema.safeParse(body) -> data
+NEXT_CONTAINERS = {"url": {"searchParams": "query"}, "context": {"params": "path"}, "parsed": {"data": "body"}}
+NEXT_BODY_READS = {"json": "body", "formData": "body", "text": "body"}
+NEXT_RESPONSES = {"NextResponse.json", "Response.json"}
+NEXT_HEADERS = {"headers": "header", "cookies": "cookie"}
+SCHEMA_LIBRARIES = {"zod", "yup", "joi", "valibot", "superstruct"}
 LOG_LIBRARIES = {"winston", "pino", "bunyan", "log4js", "loglevel", "signale", "consola", "npmlog", "debug"}
 LOG_METHODS = {"log", "info", "warn", "error", "debug", "trace", "fatal", "verbose", "silly", "http", "notice"}
 RESPONSE_METHODS = {"json", "send", "jsonp", "end", "write", "render"}
@@ -150,7 +157,13 @@ class _Review:
     def member(self, values: frozenset, name: str, node, file) -> frozenset:
         out = set()
         for item in values:
-            if isinstance(item, Bag):
+            if isinstance(item, Bag) and item.location in NEXT_CONTAINERS:
+                # Next.js: the URL's searchParams, a route context's params, a schema check's parsed data
+                inner = NEXT_CONTAINERS[item.location].get(name)
+                if inner is not None:
+                    self.touched = True
+                    out.add(Bag(inner, file, line_of(node), (), item.fields, item.owner))
+            elif isinstance(item, Bag):
                 self.touched = True
                 prefix = (*item.prefix, name)
                 dotted = ".".join(prefix)
@@ -197,6 +210,8 @@ class _Review:
         if t == "member_expression":
             base = node.child_by_field_name("object")
             prop = text(node.child_by_field_name("property"), src)
+            if self.framework == "nextjs" and base is not None and text(base, src) in frame.requests and prop == "nextUrl":
+                return frozenset({Bag("url", frame.file.rel, line_of(node), fields=self.e.request_fields(frame.api, "query"))})
             if base is not None and text(base, src) in frame.requests and prop in LOCATIONS:
                 return frozenset({Bag(LOCATIONS[prop], frame.file.rel, line_of(node),
                                       fields=self.e.request_fields(frame.api, LOCATIONS[prop]),
@@ -302,8 +317,14 @@ class _Review:
         site = (frame.file.rel, line_of(node))
         sink = self.e.sinks.get(site)
         if sink is not None:
+            if self.framework == "nextjs" and sink.get("kind") == "database" and method == "save":
+                carried = carried | receiver          # doc.save(): the document holds the values it writes
             self.record(self.flatten(carried, node, frame.file.rel), sink, frame, node)
             return frozenset()
+        if self.framework == "nextjs":
+            found = self.next_call(node, fn, args, values, receiver, receiver_node, method, callee, frame)
+            if found is not None:
+                return found
         if self.is_log(fn, node, frame):
             self.record(self.flatten(carried, node, frame.file.rel), {"kind": "log", "call": callee[-80:]}, frame, node)
             return frozenset()
@@ -396,6 +417,45 @@ class _Review:
             return self.flatten(carried, node, frame.file.rel)  # parseInt(phone), new Date(birthday), new Error(email)
         self.unresolved.add("call_target_unresolved")
         return frozenset()
+
+    def next_call(self, node, fn, args, values, receiver, receiver_node, method, callee, frame):
+        """Next.js route handler request reads and responses; None when the call is not one of them."""
+        src, rel, line = frame.file.src, frame.file.rel, line_of(node)
+        api = frame.api
+        root = re.sub(r"\s+", "", callee)
+        if receiver_node is not None and text(receiver_node, src) in frame.requests and method in NEXT_BODY_READS:
+            self.touched = True                       # await req.json() / req.formData() / req.text()
+            return frozenset({Bag("body", rel, line, fields=self.e.request_fields(api, "body"), owner=self.e.body_owner(api))})
+        if method in ("get", "getAll") and args and any(isinstance(item, Bag) for item in receiver):
+            key = string_value(args[0], src)           # form.get('email') / searchParams.get('q') / headers.get('x')
+            if key is not None:
+                return self.member(frozenset(item for item in receiver if isinstance(item, Bag)), key, node, rel)
+            self.unresolved.add("dynamic_property_access")
+            return frozenset()
+        if fn is not None and fn.type == "identifier" and root in NEXT_HEADERS:
+            library = self.e.library(fn, frame)
+            if library is not None and library[0] == "next/headers":
+                return frozenset({Bag(NEXT_HEADERS[root], rel, line, fields=self.e.request_fields(api, NEXT_HEADERS[root]))})
+        if node.type == "new_expression" and root == "URL" and args and \
+                any(text(args[0], src) == request + ".url" for request in frame.requests):
+            return frozenset({Bag("url", rel, line, fields=self.e.request_fields(api, "query"))})
+        if node.type == "new_expression" and values:
+            library = self.e.library(fn, frame)
+            if library is not None and library[0] == "mongoose" and "model" in library[1]:
+                return frozenset().union(*values)     # new User({ phone }): a document holding the values
+        if root in NEXT_RESPONSES or node.type == "new_expression" and root in ("NextResponse", "Response"):
+            # the response body is the first argument; the second holds status and headers
+            self.record(self.flatten(values[0], node, rel) if values else frozenset(), {"kind": "response"}, frame, node)
+            return frozenset()
+        if method in ("parse", "parseAsync", "safeParse", "safeParseAsync", "validate", "validateSync") and values:
+            library = self.e.library(fn, frame)
+            if library is not None and library[0] in SCHEMA_LIBRARIES:
+                checked = values[0]                   # a schema check gives the value it was given back
+                if method.startswith("safeParse"):
+                    return frozenset(Bag("parsed", item.file, item.line, (), item.fields, item.owner)
+                                     if isinstance(item, Bag) else _prefixed(item, "data") for item in checked)
+                return checked
+        return None
 
     def collection_kind(self, node, frame) -> str | None:
         """new Map() / new Set() / [] / Array.from(..): a built-in collection whose methods are modelled."""
@@ -917,6 +977,17 @@ class NodePrivacy:
                                                                        fields=self.request_fields(api, location),
                                                                        owner=self.body_owner(api) if location == "body" else None)})
                     seeded = seeded or bool(frame.vars[text(pattern, src)])
+        elif framework == "nextjs" and re.search(r"(?:^|/)app/(?:.*/)?route\.[cm]?[jt]sx?$", api["code"].get("file") or ""):
+            # App Router: handler(request, { params }); the response is the value it returns (NextResponse.json …)
+            patterns = [pattern for _, pattern, *_ in param_patterns(handler.node)]
+            if patterns and patterns[0] is not None and patterns[0].type == "identifier":
+                frame.requests.add(text(patterns[0], src))
+            if len(patterns) > 1 and patterns[1] is not None:
+                context = frozenset({Bag("context", handler.file.rel, line_of(patterns[1]),
+                                         fields=self.request_fields(api, "path"))})
+                frame_review = _Review(self, framework)
+                frame_review.assign(patterns[1], context, frame)
+            seeded = bool(frame.requests) or any(frame.vars.values())
         else:
             seeded = self._seed_positional(handler, frame, api, 0, 1)
         return seeded

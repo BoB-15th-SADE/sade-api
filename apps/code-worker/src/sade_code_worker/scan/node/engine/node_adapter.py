@@ -286,6 +286,7 @@ class NodeAdapter:
         base_paths = {d: self.next_base_path(d) for d in sorted(has_next)}
         exts = {d: self.next_page_extensions(d) for d in sorted(has_next)}
         ha = HandlerAnalyzer(self.ix, self.ev, self.schemas)
+        ha.mongoose_projection = True          # query projections and hidden paths shape Next.js responses
         middleware = {}
         for rel in sorted(self.ix.files):
             pkg = self.ix.package_of(rel)
@@ -643,6 +644,13 @@ class NodeAdapter:
                     if isinstance(av, FuncV): inner = av; break
                 if inner is not None:
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
+                    factory = self.ev.deref(v.callee)
+                    if isinstance(factory, FuncV) and factory.node is not None:
+                        # the closure the wrapper factory returns runs around the handler: read it as the wrapper
+                        made = [r for r in ha.return_exprs(factory.node) if r.type in ('arrow_function', 'function_expression')]
+                        if made:
+                            wrapper = FuncV(made[0], factory.file, factory.env or {}, None, factory.name)
+                            wrappers[-1] += ' (wrapper closure)'
                     v = inner
             if isinstance(v, FuncV):
                 target = self.closure_target(v) or self.export_call_handler(f, m, v)
@@ -659,6 +667,8 @@ class NodeAdapter:
                     wf = HandlerFacts()
                     self.app_route_facts(wrapper, ha.frame_for(wrapper), wf, ha)
                     self.merge_wrapper_facts(facts, wrapper, wf)
+                    self.wrapper_serialized_return(wrapper, v, facts, ha)
+                self.wrapper_body_schema(f, m, facts, ha)
             except Exception as exc:
                 facts.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Handler analysis failed: ' + type(exc).__name__})
             op = self.next_op(f, m, path, route, wildcard, optional, v.node if v.file is f else self.export_node(f, m), m, facts)
@@ -796,22 +806,68 @@ class NodeAdapter:
             stack.extend(n.named_children)
         return None
 
+    def wrapper_serialized_return(self, wrapper, handler, facts, ha):
+        """A wrapper that answers `NextResponse.json(await handler(req, ...args))` (apiHandler boilerplates): the
+        handler's return value is the response body, as for a Nest or Fastify handler."""
+        if any(r['status'].startswith('2') for r in facts.responses): return
+        factory = wrapper.node.parent
+        while factory is not None and factory.type not in ('function_declaration', 'function_expression', 'arrow_function', 'method_definition'):
+            factory = factory.parent
+        params = param_patterns(factory) if factory is not None else []
+        given = text(params[0][1], wrapper.file.src) if params and params[0][1] is not None and params[0][1].type == 'identifier' else None
+        if not given: return
+        src = wrapper.file.src
+        body = text(wrapper.node, src)
+        names = {given} | set(re.findall(r'(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+' + re.escape(given) + r'\s*\(', body))
+        m = re.search(r'\b(?:NextResponse|Response)\s*\.\s*json\(\s*(?:await\s+)?(' + '|'.join(map(re.escape, sorted(names))) + r')\b', body)
+        if m is None: return
+        frame = ha.frame_for(handler)
+        returned = [ha.infer(r, frame) for r in ha.return_exprs(handler.node)]
+        schema = ha.union([s for s in returned if s])
+        if not schema: return
+        line = wrapper.node.start_point[0] + 1 + body.count('\n', 0, m.start())
+        ha.add_response(facts, 200, 'application/json', schema, {'file': wrapper.file.rel, 'line': line, 'rule': 'next-wrapper-serializes-return'},
+                        'wrapper serializes the handler return value', {})
+
+    def wrapper_body_schema(self, f, name, facts, ha):
+        """`export const POST = apiHandler(fn, { schema: joi.object({...}) })`: a validation schema handed to the wrapper
+        as an option is the body the route accepts (a name heuristic on the option: schema / bodySchema / validate)."""
+        if facts.body_schemas or not facts.body_whole: return
+        call = self.export_call(f, name)
+        for a in self.ev.args_of(call) if call is not None else ():
+            if a.type != 'object': continue
+            for pair in a.named_children:
+                key = pair.child_by_field_name('key') if pair.type == 'pair' else None
+                if key is None or text(key, f.src) not in ('schema', 'bodySchema', 'validate', 'validation'): continue
+                sv = self.ev.ev(pair.child_by_field_name('value'), Ctx(f, {}))
+                if isinstance(sv, CallV) and self.schemas.library_of(sv) in ('zod', 'joi', 'yup'):
+                    s = self.schemas.strip_required_markers(self.schemas.chain_schema(sv.node, sv.ctx))
+                    ha.body_schema(s, facts, f.evidence(pair, 'wrapper-schema-option'), 'wrapper-schema-option')
+                    return
+
     def export_call_handler(self, f, name, closure):
         """`export const POST = withAuth(async (req) => …)` whose wrapper closure is not followed to the function it calls
         (several call sites, spread arguments): the function written in the export is the handler."""
-        node = self.export_node(f, name)
-        stack = [node]
+        call = self.export_call(f, name)
+        for a in self.ev.args_of(call) if call is not None else ():
+            av = self.ev.deref(self.ev.ev(a, Ctx(f, {})))
+            if isinstance(av, FuncV) and av.node is not None and av.node is not closure.node: return av
+        return None
+
+    def export_call(self, f, name):
+        """The call an export is made of: `export const POST = apiHandler(...)`, or `const login = apiHandler(...);
+        export const POST = login` in the same file; None for anything else."""
+        stack = [self.export_node(f, name)]
         while stack:
             n = stack.pop()
             if n.type == 'variable_declarator' and text(n.child_by_field_name('name'), f.src) == name:
                 val = n.child_by_field_name('value')
+                if val is not None and val.type == 'identifier':
+                    b = self.ix.lookup(f, val, text(val, f.src))
+                    val = b.node.child_by_field_name('value') if b is not None and b.kind == 'var' and b.file is f else None
                 while val is not None and val.type in ('as_expression', 'satisfies_expression', 'parenthesized_expression') and val.named_children:
                     val = val.named_children[0]
-                if val is None or val.type != 'call_expression': return None
-                for a in self.ev.args_of(val):
-                    av = self.ev.deref(self.ev.ev(a, Ctx(f, {})))
-                    if isinstance(av, FuncV) and av.node is not None and av.node is not closure.node: return av
-                return None
+                return val if val is not None and val.type == 'call_expression' else None
             stack.extend(n.named_children)
         return None
 
@@ -916,7 +972,11 @@ class NodeAdapter:
             """`req.json()` / `req.formData()` / `req.text()` -> 'json' | 'formData' | 'text' | None"""
             n = unwrap(n)
             if n is None or n.type != 'call_expression' or req is None: return None
-            ft = text(n.child_by_field_name('function'), src).replace(' ', '')
+            fn = n.child_by_field_name('function')
+            if fn is not None and fn.type == 'member_expression' and text(fn.child_by_field_name('property'), src) == 'catch':
+                n = unwrap(fn.child_by_field_name('object'))        # await req.json().catch(() => ({}))
+                if n is None or n.type != 'call_expression': return None
+            ft = text(unwrap(n.child_by_field_name('function')), src).replace(' ', '')   # `await req.json<T>()` parses as (await req.json)<T>()
             for kind in ('json', 'formData', 'text', 'arrayBuffer', 'blob'):
                 if ft == req + '.' + kind: return kind
             return None
@@ -940,6 +1000,10 @@ class NodeAdapter:
                         cast = cast.named_children[0]
                     if ta is None and cast is not None and cast.type in ('as_expression', 'satisfies_expression') and len(cast.named_children) > 1:
                         ta = cast.named_children[-1]          # `(await req.json()) as CreateNote`
+                    call = unwrap(n.child_by_field_name('value'))
+                    targs = call.child_by_field_name('type_arguments') if ta is None and call is not None and call.type == 'call_expression' else None
+                    if targs is not None and targs.named_children:
+                        ta = targs.named_children[0]          # `await req.json<CreateNote>()`
                     if ta is not None and text(ta, src).lstrip(':').strip() not in ('any', 'unknown'):
                         ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
                 elif kind is None and pattern is not None and pattern.type == 'object_pattern' and \

@@ -404,8 +404,11 @@ class FlowTracer:
                 return None
             if system == "mongoose" and last in {"model", "Schema", "lean", "select", "where",
                                                  "setOptions", "setQuery", "setUpdate",
-                                                 "connect", "createConnection", "disconnect", "set"}:
+                                                 "connect", "createConnection", "disconnect", "set",
+                                                 "collection", "db", "isValidObjectId"}:
                 return None
+            if system == "mongoose" and "Types" in names:
+                return None     # mongoose.Types.ObjectId.isValid(id) / new Types.ObjectId(): values, not queries
             if system == "mongoose" and last == "exec" and MONGOOSE_QUERY_WRITES.intersection(names[:-1]):
                 # The inner mutation is visited separately. exec() does not also issue a read.
                 return None
@@ -502,8 +505,9 @@ class FlowTracer:
             base = self.ev.deref(base.base)
         if isinstance(base, CallV):
             callee = self.ev.deref(base.callee)
-            if base.args and not base.new and (isinstance(callee, ExtV) and callee.path[-1:] == ("model",)
-                                               or isinstance(callee, MemberV) and callee.prop == "model"):
+            if base.args and not base.new and (isinstance(callee, ExtV) and callee.path[-1:] in (("model",), ("collection",))
+                                               or isinstance(callee, MemberV) and callee.prop in ("model", "collection")):
+                # mongoose.model('User', schema) / connection.collection('members'): the collection named
                 name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
                 return name
             # a query or document of the model: Model.find().populate(…), (await Model.findById(id)).save(),
