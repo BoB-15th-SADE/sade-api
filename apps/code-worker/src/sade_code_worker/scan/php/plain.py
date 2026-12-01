@@ -133,6 +133,19 @@ def _compose_roots(files: dict[str, str], compose: ComposeIndex) -> list[Site]:
     return list(chosen.values())
 
 
+def _dockerfile_roots(files: dict[str, str]) -> set[str]:
+    """Folders any Dockerfile copies into a web server root (its own folder for `COPY . /var/www/html`), with or
+    without a Compose file that builds it."""
+    roots = set()
+    for path, text in files.items():
+        if not re.fullmatch(r"(?:.*/)?Dockerfile(?:\.[\w.-]+)?", path):
+            continue
+        for match in re.finditer(r"^\s*(?:COPY|ADD)\s+(?:--\S+\s+)*(\S+)\s+(\S+)\s*$", text, re.M | re.I):
+            if match.group(2).rstrip("/") in DOCROOTS:
+                roots.add(posixpath.normpath(posixpath.join(posixpath.dirname(path), match.group(1))))
+    return roots
+
+
 def _fallback_root(path: str) -> str:
     parts = PurePosixPath(path).parts[:-1]
     for index in range(len(parts) - 1, -1, -1):
@@ -474,16 +487,22 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
     if not php:
         return {}, [], []
     sites = {site.directory: site for site in _compose_roots(files, compose)}
+    docker_roots = sorted(_dockerfile_roots(files), key=len, reverse=True) if require_root else []
     roots: dict[str, Site] = {}
     for path in php:
         root = next((directory for directory in sorted(sites, key=len, reverse=True)
                      if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
+        if root is None and require_root:
+            root = next((directory for directory in docker_roots
+                         if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
+            if root is None and PurePosixPath(_fallback_root(path)).name.lower() in ROOT_NAMES:
+                root = _fallback_root(path)
+            if root is None:
+                continue
         if root is None:
             root = _fallback_root(path)
-            if require_root and PurePosixPath(root).name.lower() not in ROOT_NAMES:
-                continue
-            if root not in sites:
-                sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
+        if root not in sites:
+            sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
         roots[path] = sites[root]
     included = _included(php)
     logins = Logins(php)

@@ -305,6 +305,15 @@ def test_composer_tooling_without_a_web_root_is_not_a_php_app(files):
       "src/api/auth/login.php": "<?php\nif ($_SERVER['REQUEST_METHOD'] !== 'POST') { exit; }\n$e = $_POST['email'];\n",
       "src/includes/mail.php": "<?php\nfunction send() {}\n"},
      {("GET", "/api/auth/login.php"), ("POST", "/api/auth/login.php")}),
+    # a Dockerfile without a Compose file
+    ({"site/composer.json": '{"require": {"phpmailer/phpmailer": "^6"}}',
+      "site/Dockerfile": "FROM php:8.2-apache\nCOPY pages /var/www/html\n",
+      "site/pages/contact.php": "<?php\n$m = $_POST['message'];\n", "site/tools/lint.php": "<?php\necho 1;\n"},
+     {("GET", "/contact.php"), ("POST", "/contact.php")}),
+    # the whole build context is the web root
+    ({"composer.json": '{"require": {"phpmailer/phpmailer": "^6"}}',
+      "Dockerfile": "FROM php:8.2-apache\nCOPY . /var/www/html/\n", "login.php": "<?php\n$e = $_POST['email'];\n"},
+     {("GET", "/login.php"), ("POST", "/login.php")}),
     # a public/ web root folder, Composer for Guzzle
     ({"app/composer.json": '{"require": {"guzzlehttp/guzzle": "^7"}}',
       "app/public/index.php": "<?php\necho 'home';\n", "app/public/search.php": "<?php\n$q = $_GET['q'];\n",
