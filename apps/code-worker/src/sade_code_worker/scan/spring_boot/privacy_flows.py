@@ -458,8 +458,45 @@ class _Review:
             frame.variables[name] = tuple(trace for trace in value if not trace.path)
 
     # ----- expressions -----
+    def anonymous_class(self, node: Node, frame: _Frame, depth: int) -> None:
+        """new Callback() { void on(..) { .. } }: each method may run later, like a lambda body: followed once on a copy
+        of the frame, its parameters unknown."""
+        body = next((child for child in node.named_children if child.type == "class_body"), None)
+        source = frame.owner.source
+        for member in (body.named_children if body else ()):
+            block = member.child_by_field_name("body") if member.type == "method_declaration" else None
+            if block is None:
+                continue
+            fork = frame.branch()
+            for parameter in _walk(member.child_by_field_name("parameters")):
+                if parameter.type == "formal_parameter" and parameter.child_by_field_name("name") is not None:
+                    fork.variables[_text(parameter.child_by_field_name("name"), source)] = ()
+            self.statements(block, fork, depth)
+            frame.objects_invalidated |= fork.objects_invalidated
+
+    @staticmethod
+    def assigned_fields(constructor: Node, source: bytes) -> list[str | None] | None:
+        """A constructor whose body only stores its parameters (`this.f = p;`): the field each parameter goes to
+        (None: not stored). None when the body does anything else."""
+        names = [_text(item.child_by_field_name("name"), source)
+                 for item in _walk(constructor.child_by_field_name("parameters")) if item.type == "formal_parameter"]
+        fields: dict[str, str] = {}
+        for statement in constructor.child_by_field_name("body").named_children:
+            expression = _first_expression(statement) if statement.type == "expression_statement" else None
+            if expression is None or expression.type != "assignment_expression":
+                return None
+            left, right = expression.child_by_field_name("left"), expression.child_by_field_name("right")
+            if (left.type != "field_access" or _text(left.child_by_field_name("object"), source) != "this"
+                    or right.type != "identifier" or _text(right, source) not in names
+                    or _text(expression.child_by_field_name("operator"), source) != "="):
+                return None
+            fields[_text(right, source)] = _text(left.child_by_field_name("field"), source)
+        return [fields.get(name) for name in names]
+
     def constructor(self, node: Node, frame: _Frame, depth: int) -> _Value:
         values = [self.expression(item, frame, depth) for item in invocation_arguments(node)]
+        if any(child.type == "class_body" for child in node.named_children):
+            self.anonymous_class(node, frame, depth)
         if not any(values):
             return ()
         written = _text(node.child_by_field_name("type"), frame.owner.source)
@@ -479,6 +516,17 @@ class _Review:
             members = (self.write_only_member(target, field) for field, _ in target.record_fields)
             return self.merge(*(tuple(replace(trace, path=(member, *trace.path)) for trace in value)
                                 for member, value in zip(members, values, strict=True)))
+        body = target.node.child_by_field_name("body") if target is not None and target.node else None
+        constructors = [item for item in (body.named_children if body else ())
+                        if item.type == "constructor_declaration"
+                        and len([p for p in _walk(item.child_by_field_name("parameters")) if p.type == "formal_parameter"])
+                        == len(values)]
+        stored = self.assigned_fields(constructors[0], target.source) if len(constructors) == 1 else None
+        if stored is not None:
+            # new User(email, phone) whose constructor only does this.email = email ..: each value is that member
+            return self.merge(*(tuple(replace(trace, path=(self.write_only_member(target, field), *trace.path))
+                                      for trace in value)
+                                for field, value in zip(stored, values) if field is not None))
         # new User(email, phone): the object holds the values somewhere; reading one member back is not modeled
         self.unresolved.add("constructor_unresolved")
         return self.merge(*(tuple(replace(trace, path=(_UNKNOWN_MEMBER, *trace.path)) for trace in value)
