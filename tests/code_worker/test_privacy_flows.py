@@ -283,7 +283,7 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         package demo;
         @org.aspectj.lang.annotation.Aspect
         public class Timing {
-            @org.aspectj.lang.annotation.Around("bean(*Controller)") Object time(Object p) { return null; }
+            @org.aspectj.lang.annotation.Around("cflow(execution(* *(..)))") Object time(Object p) { return null; }
         }
         """, "src/main/java/demo/Errors.java": """
         package demo;
@@ -294,6 +294,89 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         }
         """})
     assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"] & got["/signup"]
+
+
+def _aspect(pointcut):
+    return {"src/main/java/demo/Extra.java": f"""
+        package demo;
+        @org.aspectj.lang.annotation.Aspect
+        public class Audit {{
+            @org.aspectj.lang.annotation.Before("{pointcut}") void audit() {{ }}
+        }}
+        """}
+
+
+def test_pointcut_annotation_bean_and_negation_select_the_controllers():
+    marked = {"src/main/java/demo/admin/AdminController.java": """
+        package demo.admin;
+        import org.springframework.web.bind.annotation.*;
+        @RestController
+        public class AdminController {
+            @demo.Audited @GetMapping("/admin/find")
+            public String find(@RequestParam String email) { return ""; }
+        }
+        """}
+    for pointcut in ("@annotation(demo.Audited)", "bean(adminController)", "@within(org.springframework.web.bind."
+                     "annotation.RestController) && !within(demo.UserController)"):
+        got = _scoped_reasons({**_aspect(pointcut), **(marked if "Audited" in pointcut else {})})
+        assert "aspect_not_traced" in got["/admin/find"] and "aspect_not_traced" not in got["/signup"], pointcut
+
+
+_FILTER = """
+    package demo;
+    ANNOTATION
+    public class AuditFilter extends org.springframework.web.filter.OncePerRequestFilter { }
+    """
+
+
+def test_servlet_filter_url_patterns_select_the_apis():
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace(
+        "ANNOTATION", '@javax.servlet.annotation.WebFilter(urlPatterns = {"/admin/*"})')})
+    assert "filter_not_traced" in got["/admin/find"] and "filter_not_traced" not in got["/signup"]
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace("ANNOTATION", ""),
+                           "src/main/java/demo/Filters.java": """
+        package demo;
+        import org.springframework.boot.web.servlet.FilterRegistrationBean;
+        public class Filters {
+            @org.springframework.context.annotation.Bean
+            FilterRegistrationBean<AuditFilter> audit() {
+                FilterRegistrationBean<AuditFilter> bean = new FilterRegistrationBean<>(new AuditFilter());
+                bean.addUrlPatterns("/signup");
+                return bean;
+            }
+        }
+        """})
+    assert "filter_not_traced" not in got["/admin/find"] and "filter_not_traced" in got["/signup"]
+    # a @Component filter without patterns runs for every path
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace(
+        "ANNOTATION", "@org.springframework.stereotype.Component")})
+    assert "filter_not_traced" in got["/admin/find"] & got["/signup"]
+
+
+def _interceptor(chain):
+    return {"src/main/java/demo/AuditInterceptor.java": """
+        package demo;
+        public class AuditInterceptor implements org.springframework.web.servlet.HandlerInterceptor { }
+        """, "src/main/java/demo/WebConfig.java": f"""
+        package demo;
+        import org.springframework.web.servlet.config.annotation.*;
+        public class WebConfig implements WebMvcConfigurer {{
+            static final String[] PATHS = {{"/admin/**"}};
+            public void addInterceptors(InterceptorRegistry registry) {{
+                registry.addInterceptor(new AuditInterceptor()){chain};
+            }}
+        }}
+        """}
+
+
+def test_interceptor_path_patterns_select_the_apis():
+    got = _scoped_reasons(_interceptor('.addPathPatterns("/admin/**")'))
+    assert "interceptor_not_traced" in got["/admin/find"] and "interceptor_not_traced" not in got["/signup"]
+    got = _scoped_reasons(_interceptor('.addPathPatterns("/**").excludePathPatterns("/admin/{name}")'))
+    assert "interceptor_not_traced" in got["/signup"] and "interceptor_not_traced" not in got["/admin/find"]
+    # patterns that are not literals: the scope is not known, every API keeps the reason
+    got = _scoped_reasons(_interceptor(".addPathPatterns(PATHS)"))
+    assert "interceptor_not_traced" in got["/admin/find"] & got["/signup"]
 
 
 def test_jdk_digest_is_judged_one_way_and_get_bytes_keeps_the_value():

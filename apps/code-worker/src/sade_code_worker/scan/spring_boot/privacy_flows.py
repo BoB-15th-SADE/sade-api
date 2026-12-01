@@ -1222,6 +1222,7 @@ class PrivacyFlows:
         self.resolver_types: set[bytes] | None = None
         self.path_reasons: dict[str, tuple] = {}                 # module -> (reasons, aspects, exception handlers)
         self.scoped_reasons: dict[tuple, set[str]] = {}          # (module, controller) -> reasons
+        self.path_scoped: dict[str, list] = {}                   # module -> [(reason, class, path scope)]
 
     def resolved_argument(self, owner: JavaClass, declared: str) -> bool:
         """A handler argument Spring fills from the security context or a HandlerMethodArgumentResolver in the scan,
@@ -1246,15 +1247,24 @@ class PrivacyFlows:
         exception handlers whose scope takes `controller` (all of them when it is not known)."""
         if module not in self.path_reasons:
             reachable, found, aspects, handlers = self.reachable(module), set(), [], []
+            by_path = self.path_scoped.setdefault(module, [])
             for clazz in self.classes.values():
                 if clazz.module not in reachable:
                     continue
-                current, seen = clazz, set()
+                current, seen, kinds = clazz, set(), set()
                 while current is not None and (current.file, current.line) not in seen and len(seen) < 6:
                     seen.add((current.file, current.line))
                     types = {_full_type(current, t) for t in [*current.interfaces, current.superclass] if t}
-                    found |= {reason for reason, known in _REQUEST_PATH_TYPES.items() if types & known}
+                    kinds |= {reason for reason, known in _REQUEST_PATH_TYPES.items() if types & known}
                     current = _resolve_class(self.classes, current, current.superclass) if current.superclass else None
+                for reason in kinds:
+                    # a servlet filter or handler interceptor runs for the request paths it is registered for
+                    scope = (_filter_scope(clazz, self.classes) if reason in ("filter_not_traced", "request_logger_not_traced")
+                             else _interceptor_scope(clazz, self.classes) if reason == "interceptor_not_traced" else None)
+                    if scope is None:
+                        found.add(reason)
+                    else:
+                        by_path.append((reason, clazz, scope))
                 if any(name == "Aspect" for name, _, _ in clazz.annotations):
                     aspects.append(clazz)
                 if any(name == "ExceptionHandler" for methods in clazz.methods.values() for item in methods
@@ -1304,11 +1314,19 @@ class PrivacyFlows:
                controller.file if controller else None)
         if key not in self.results:
             self.results[key] = self.analyze(owner, method, route or method, controller, module)
+        result = self.results[key]
+        if result["status"] != "not_analyzed":
+            # filters and interceptors registered for some paths: only the APIs whose path they take
+            path = (entry_api or {}).get("path")
+            extra = {reason for reason, _, scope in self.path_scoped.get(module, ())
+                     if path is None or _path_in_scope(scope, path)} - set(result["unresolved"])
+            if extra:
+                result = {**result, "status": "partial", "unresolved": sorted({*result["unresolved"], *extra})}
         if entry_api:
             for finding in self.results[key]["findings"]:
                 if len(self.flows) < _MAX_SCAN_FLOWS:
                     self.flows.append({"entry_api": entry_api, **finding})
-        return self.results[key]
+        return result
 
     def analyze(self, owner: JavaClass, method: JavaMethod, route: JavaMethod, controller: JavaClass | None,
                 module: str) -> dict:
@@ -1417,6 +1435,140 @@ def _advice_scope(advice: JavaClass, controller: JavaClass, classes: dict) -> bo
     return False
 
 
+def _string_literals(text: str) -> list[str]:
+    return re.findall(r'"((?:[^"\\]|\\.)*)"', text)
+
+
+def _call_args(text: str, start: int) -> str | None:
+    """The argument text of the call whose `(` is at `start`; None when it does not close."""
+    depth = 0
+    for index in range(start, min(len(text), start + 4000)):
+        depth += {"(": 1, ")": -1}.get(text[index], 0)
+        if depth == 0:
+            return text[start + 1:index]
+    return None
+
+
+def _literal_args(args: str | None) -> list[str] | None:
+    """String literals of an argument list written only as literals (a constant, a variable: None)."""
+    if args is None:
+        return None
+    rest = re.sub(r'"(?:[^"\\]|\\.)*"', "", args)
+    if re.sub(r"(?:new\s+String\s*\[\s*\]|List\s*\.\s*of|Arrays\s*\.\s*asList|Set\s*\.\s*of|[\s,(){}])", "", rest):
+        return None
+    return _string_literals(args)
+
+
+def _filter_scope(clazz: JavaClass, classes: dict) -> tuple | None:
+    """("servlet", [url patterns]) a servlet filter is registered for: @WebFilter(urlPatterns / value) or the
+    addUrlPatterns / setUrlPatterns of a FilterRegistrationBean that names the class. None: every path (a plain
+    @Component filter, a registration bean without patterns) or not known."""
+    for name, raw, _ in clazz.annotations:
+        if name == "WebFilter":
+            inner = _annotation_inner(raw)
+            if re.search(r"\bservletNames\s*=", inner):
+                return None
+            keyed = re.search(r"\b(?:urlPatterns|value)\s*=\s*(\{[^}]*\}|\"(?:[^\"\\]|\\.)*\")", inner)
+            literal = keyed.group(1) if keyed else inner if not re.search(r"\w\s*=", inner) else ""
+            patterns = _literal_args(literal) if literal else None
+            return ("servlet", patterns) if patterns else None
+    patterns, named = [], re.compile(r"\b" + re.escape(clazz.name) + r"\b")
+    for other in classes.values():
+        if b"FilterRegistrationBean" not in other.source or clazz.name.encode() not in other.source:
+            continue
+        for methods in other.methods.values():
+            for method in methods:
+                text = method.node.text.decode("utf-8", "replace") if method.node is not None else ""
+                if "FilterRegistrationBean" not in text or not named.search(text):
+                    continue
+                calls = list(re.finditer(r"\b(?:addUrlPatterns|setUrlPatterns)\s*(?=\()", text))
+                if not calls:
+                    return None                  # registered without patterns: /*
+                for call in calls:
+                    found = _literal_args(_call_args(text, call.end()))
+                    if not found:
+                        return None
+                    patterns += found
+    return ("servlet", patterns) if patterns else None
+
+
+def _interceptor_scope(clazz: JavaClass, classes: dict) -> tuple | None:
+    """("ant", include patterns, exclude patterns) of the registry.addInterceptor(..) calls that name the class
+    (new X(..), or a field / parameter of type X); None when none is found or a pattern is not a literal."""
+    includes, excludes, found = [], [], False
+    for other in classes.values():
+        if b"addInterceptor" not in other.source or clazz.name.encode() not in other.source:
+            continue
+        text = other.source.decode("utf-8", "replace")
+        names = {clazz.name} | set(re.findall(r"\b" + re.escape(clazz.name) + r"(?:<[^>]*>)?\s+([\w$]+)\s*[,;)=]", text))
+        for call in re.finditer(r"\baddInterceptor\s*(?=\()", text):
+            args = _call_args(text, call.end())
+            if args is None:
+                return None
+            target = re.fullmatch(r"\s*(?:new\s+([\w$.]+)\s*\(.*\)|(?:this\s*\.\s*)?([\w$]+)(?:\s*\(\s*\))?)\s*", args, re.S)
+            if target is None:
+                if _named_in(clazz.name, args):
+                    return None
+                continue
+            if _simple(target.group(1) or "") != clazz.name and (target.group(2) or "") not in names:
+                continue
+            found, chain = True, text[call.end() + len(args) + 2:]
+            chain = chain[:chain.index(";")] if ";" in chain else chain
+            includes_here = []
+            for link in re.finditer(r"\.\s*(addPathPatterns|excludePathPatterns|pathMatcher)\s*(?=\()", chain):
+                if link.group(1) == "pathMatcher":
+                    return None
+                values = _literal_args(_call_args(chain, link.end()))
+                if values is None:
+                    return None
+                (includes_here if link.group(1) == "addPathPatterns" else excludes).extend(values)
+            includes += includes_here or ["/**"]
+    return ("ant", includes, excludes) if found else None
+
+
+def _named_in(name: str, text: str) -> bool:
+    return re.search(r"\b" + re.escape(name) + r"\b", text) is not None
+
+
+def _segments_match(pattern: list[str], path: list[str], loose: bool) -> bool:
+    """AntPath segments (**, *, ?, {var}) against an API path's segments; an API {var} segment takes any value when
+    `loose` (the pattern may name one of its values), only a wildcard otherwise."""
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        return any(_segments_match(pattern[1:], path[index:], loose) for index in range(len(path) + 1))
+    if not path:
+        return False
+    head, segment = pattern[0], path[0]
+    if "{" in segment:
+        ok = loose or bool(re.fullmatch(r"\*|\{[^}]*\}", head))
+    else:
+        regex = re.sub(r"\\\{[^}]*\\\}", "[^/]+", re.escape(head)).replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+        ok = re.fullmatch(regex, segment) is not None
+    return ok and _segments_match(pattern[1:], path[1:], loose)
+
+
+def _path_in_scope(scope: tuple, path: str) -> bool:
+    """Does the request path of an API fall in a filter's servlet url patterns or an interceptor's AntPath patterns."""
+    split = [part for part in path.split("/") if part]
+    if scope[0] == "servlet":
+        for pattern in scope[1]:
+            if pattern in ("/", "/*") or (pattern.startswith("*.") and (not split or split[-1].endswith(pattern[1:])
+                                                                       or "{" in split[-1])):
+                return True
+            if pattern.endswith("/*"):
+                if _segments_match([part for part in pattern[:-2].split("/") if part] + ["**"], split, True):
+                    return True
+            elif not pattern.startswith("*.") and _segments_match([part for part in pattern.split("/") if part],
+                                                                  split, True):
+                return True
+        return False
+    _, includes, excludes = scope
+    if any(_segments_match([part for part in item.split("/") if part], split, False) for item in excludes):
+        return False
+    return any(_segments_match([part for part in item.split("/") if part], split, True) for item in includes)
+
+
 def _handler_scope(clazz: JavaClass, controller: JavaClass, classes: dict) -> bool | None:
     """@ExceptionHandler methods of `clazz` run for `controller`: a controller advice that takes it, or the controller
     itself and the classes it extends (a handler in another controller is that controller's own)."""
@@ -1456,33 +1608,111 @@ def _type_matches(pattern: str, clazz: JavaClass, classes: dict) -> bool:
     return any(regex.fullmatch(name or "") for name in names)
 
 
-def _pointcut_types(expression: str) -> list[str] | None:
-    """The type patterns of execution(..) / within(..) in a pointcut (args(..) does not limit the type); None when
-    it has anything else (!, bean(), this(), target(), @annotation(), @within() ...)."""
-    if "!" in expression:
-        return None
-    patterns, position = [], 0
-    while found := re.compile(r"(@?[\w$]+)\s*\(").search(expression, position):
+_NO, _SOME, _ALL = 0, 1, 2                       # of a class's methods a pointcut takes
+
+
+def _pointcut_parse(expression: str) -> list | None:
+    """Tokens of a pointcut: (designator, body), "&&", "||", "!", "(", ")"; None when it does not read."""
+    tokens, index = [], 0
+    while index < len(expression):
+        rest = expression[index:]
+        if rest[0].isspace():
+            index += 1
+            continue
+        operator = re.match(r"&&|\|\||!|\(|\)|(?:and|or|not)\b", rest)
+        if operator:
+            tokens.append({"and": "&&", "or": "||", "not": "!"}.get(operator.group(0), operator.group(0)))
+            index += operator.end()
+            continue
+        call = re.match(r"(@?[\w$]+)\s*\(", rest)
+        if call is None:
+            return None
         depth, end = 0, None
-        for index in range(found.end() - 1, len(expression)):
-            depth += {"(": 1, ")": -1}.get(expression[index], 0)
+        for position in range(index + call.end() - 1, len(expression)):
+            depth += {"(": 1, ")": -1}.get(expression[position], 0)
             if depth == 0:
-                end = index
+                end = position
                 break
         if end is None:
             return None
-        designator, body = found.group(1), expression[found.end():end]
-        position = end + 1
-        if designator == "args":
-            continue
-        if designator not in ("execution", "within") or "@" in body:
-            return None
-        if designator == "within":
-            patterns.append(body.strip())
-        else:
-            head = body.split("(", 1)[0].split()
-            patterns.append(head[-1].rsplit(".", 1)[0] if head and "." in head[-1] else "*")
-    return patterns
+        tokens.append((call.group(1), expression[index + call.end():end].strip()))
+        index = end + 1
+    return tokens
+
+
+def _annotation_named(pattern: str, annotations) -> bool:
+    return _simple(pattern.strip()) in {name for name, _, _ in annotations}
+
+
+def _designator(name: str, body: str, clazz: JavaClass, classes: dict) -> int:
+    """How much of `clazz` one designator takes; ValueError for one not read."""
+    if name in ("args", "@args"):
+        return _ALL                              # does not limit the type
+    if name in ("within", "this", "target"):
+        return _ALL if body and "@" not in body and _type_matches(body, clazz, classes) else _NO
+    if name in ("@within", "@target"):
+        return _ALL if _annotation_named(body, clazz.annotations) else _NO
+    if name == "@annotation":
+        methods = [method for items in clazz.methods.values() for method in items]
+        hits = sum(_annotation_named(body, method.annotations) for method in methods)
+        return _NO if not hits else _ALL if hits == len(methods) else _SOME
+    if name == "bean":
+        bean = clazz.name[:1].lower() + clazz.name[1:]
+        regex = re.escape(body.strip()).replace(r"\*", ".*")
+        return _ALL if re.fullmatch(regex, bean) or re.fullmatch(regex, clazz.name) else _NO
+    if name == "execution":
+        if "@" in body:
+            raise ValueError(body)
+        head = body.split("(", 1)[0].split()
+        if not head:
+            raise ValueError(body)
+        declared, _, method = head[-1].rpartition(".")
+        if declared and not _type_matches(declared, clazz, classes):
+            return _NO
+        return _ALL if method == "*" else _SOME
+    raise ValueError(name)
+
+
+def _pointcut_scope(tokens: list, clazz: JavaClass, classes: dict) -> int:
+    """Evaluate the tokens for one class: || over && over !, with _SOME as 'maybe' (Kleene logic)."""
+    position = 0
+
+    def primary():
+        nonlocal position
+        token = tokens[position] if position < len(tokens) else None
+        position += 1
+        if token == "!":
+            return _ALL - primary()
+        if token == "(":
+            value = disjunction()
+            if position >= len(tokens) or tokens[position] != ")":
+                raise ValueError("(")
+            position += 1
+            return value
+        if isinstance(token, tuple):
+            return _designator(*token, clazz, classes)
+        raise ValueError(token)
+
+    def conjunction():
+        nonlocal position
+        value = primary()
+        while position < len(tokens) and tokens[position] == "&&":
+            position += 1
+            value = min(value, primary())
+        return value
+
+    def disjunction():
+        nonlocal position
+        value = conjunction()
+        while position < len(tokens) and tokens[position] == "||":
+            position += 1
+            value = max(value, conjunction())
+        return value
+
+    value = disjunction()
+    if position != len(tokens):
+        raise ValueError(tokens[position])
+    return value
 
 
 def _aspect_scope(aspect: JavaClass, controller: JavaClass, classes: dict) -> bool | None:
@@ -1490,7 +1720,7 @@ def _aspect_scope(aspect: JavaClass, controller: JavaClass, classes: dict) -> bo
     @Pointcut methods of the aspect. A type pattern that takes a class which is not a controller may wrap code a
     handler calls: it applies to every API (shortcut: following the controller's calls would narrow it).
     None: a pointcut not read."""
-    named, patterns = {}, []
+    named, parsed = {}, []
     advices = []
     for methods in aspect.methods.values():
         for method in methods:
@@ -1507,13 +1737,16 @@ def _aspect_scope(aspect: JavaClass, controller: JavaClass, classes: dict) -> bo
             if any(named.get(name) is None for name in reference.findall(expression)):
                 return None
             expression = reference.sub(lambda match: f"({named[match.group(1)]})", expression)
-        found = _pointcut_types(expression) if expression is not None and not reference.search(expression) else None
-        if found is None:
+        tokens = _pointcut_parse(expression) if expression is not None and not reference.search(expression) else None
+        if not tokens:
             return None
-        patterns += found
+        parsed.append(tokens)
     if not advices:
         return None                              # advice declared elsewhere (a superclass, XML): not read
-    if not patterns or any(_type_matches(pattern, controller, classes) for pattern in patterns):
-        return True
-    return any(_type_matches(pattern, clazz, classes) for pattern in patterns for clazz in classes.values()
-               if not {name for name, _, _ in clazz.annotations} & _CONTROLLER_ANNOTATIONS)
+    try:
+        # the controller's own methods, or any other class (a call the handler makes may reach it: shortcut)
+        return any(_pointcut_scope(tokens, clazz, classes) != _NO for tokens in parsed for clazz in [controller, *(
+            other for other in classes.values()
+            if not {name for name, _, _ in other.annotations} & _CONTROLLER_ANNOTATIONS)])
+    except (ValueError, IndexError):
+        return None                              # a designator or form not read: every API
