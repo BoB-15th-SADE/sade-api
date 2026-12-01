@@ -152,7 +152,7 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
         <div className={cn('grid min-w-0 items-center gap-2', kind && '@min-[32rem]:grid-cols-[minmax(0,1fr)_auto]')}>
           <UploadZone inputRef={picker} label={t('Drop a ZIP file or folder here')} accept=".zip"
             icon={kind === 'zip' ? FileArchive : FolderClosed} selectedName={kind ? name || files[0]?.name : undefined}
-            detail={kind ? [kind === 'zip' ? 'ZIP' : t('{n} files', { n: files.length }), uploadSize(size)].join(' · ') : undefined}
+            detail={kind ? [kind === 'zip' ? 'ZIP' : t('{n} files', { n: files.length }), uploadSize(size)].join(', ') : undefined}
             onChange={e => pick(e.target.files)} folderPicker={{ skipDirectory: dir => NOT_SENT.test(dir) }} />
           {kind && <div className="flex min-w-0 flex-wrap items-center gap-2">
             {editingName || !UPLOAD_NAME.test(name)
