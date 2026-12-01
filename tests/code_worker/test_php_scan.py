@@ -149,3 +149,64 @@ def test_scan_root_limits_projects():
     read = dataclasses.replace(snapshot(files, php_paths(files)), scan_root="api")
     apis = scan_snapshot(read, "s")["code_inventory.json"]["apis"]
     assert [(a["path"], a["code"]["file"]) for a in apis] == [("/ping", "api/public/index.php")]
+
+
+ORDERS = {
+    "orders/composer.json": '{"name": "acme/orders", "require": {"laravel/framework": "^11"}}',
+    "orders/bootstrap/app.php": "<?php\nreturn Application::configure()->withRouting("
+                                "api: __DIR__.'/../routes/api.php')->create();\n",
+    "orders/routes/api.php": """<?php
+use Illuminate\\Support\\Facades\\Http;
+Route::post('/orders', function () {
+    Http::get('http://inventory:8080/items/42');
+    Http::post('http://inventory:8080/nowhere');
+    Http::get('http://inventory:9999/items/1');
+    Http::get('https://partner.example.com/v1/stock');
+});
+""",
+}
+INVENTORY = {
+    "inventory/composer.json": '{"name": "acme/inventory", "require": {"slim/slim": "^4"}}',
+    "inventory/public/index.php": "<?php\nuse Slim\\Factory\\AppFactory;\n$app = AppFactory::create();\n"
+                                  "$app->get('/items/{id}', fn ($q, $r) => $r);\n",
+}
+COMPOSE = """services:
+  orders:
+    build: ./orders
+  inventory:
+    build: ./inventory
+    ports: ["18080:8080"]
+"""
+
+
+def test_http_calls_between_the_scan_s_services_are_linked():
+    files = {**ORDERS, **INVENTORY, "compose.yaml": COMPOSE}
+    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    validate_artifacts(artifacts)
+    flow = artifacts["code_flow.json"]
+    calls = {(edge["http_call"]["method"], edge["http_call"]["path"], edge["http_call"].get("library")): edge
+             for edge in flow["edges"] if edge["kind"] == "http_call"}
+    linked = calls[("GET", "/items/42", "laravel-http")]
+    assert flow["nodes"][linked["from"]]["name"] == "orders"
+    assert flow["nodes"][linked["to"]] | {"evidence": None} == {"kind": "service", "name": "inventory",
+                                                                 "evidence": None}
+    assert (linked["resolution"], linked["basis"]) == ("resolved", "configured_address")
+    assert linked["target_api"] == {"method": "GET", "path": "/items/{id}"}
+    unmatched = calls[("POST", "/nowhere", "laravel-http")]
+    assert flow["nodes"][unmatched["to"]]["name"] == "inventory" and "target_api" not in unmatched
+    assert any(issue["code"] == "TARGET_API_UNRESOLVED" and issue["at"].startswith(
+        f"/edges/{flow['edges'].index(unmatched)}") for issue in flow["scan"]["issues"])
+    other_port = calls[("GET", "/items/1", "laravel-http")]          # not a port the inventory container listens on
+    assert flow["nodes"][other_port["to"]]["kind"] == "http_endpoint"
+    external = calls[("GET", "/v1/stock", "laravel-http")]
+    assert flow["nodes"][external["to"]] | {"evidence": None} == {
+        "kind": "http_endpoint", "scheme": "https", "host": "partner.example.com", "port": None, "evidence": None}
+
+
+def test_a_service_is_also_found_by_its_name_without_compose():
+    files = {**ORDERS, **INVENTORY}
+    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    flow = artifacts["code_flow.json"]
+    linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
+    assert flow["nodes"][linked["to"]]["name"] == "inventory"
+    assert linked["target_api"] == {"method": "GET", "path": "/items/{id}"}

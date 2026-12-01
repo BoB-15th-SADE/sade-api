@@ -128,7 +128,9 @@ def _node(system, host, port, name, sources) -> dict | None:
 
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
-                requested_profiles: dict[str, list[str]] | None = None) -> Analysis:
+                requested_profiles: dict[str, list[str]] | None = None) -> tuple[Analysis, dict]:
+    """(analysis, service settings per project directory): the settings let scan.linking point HTTP calls between
+    the scan's services at the service they address, as for Node.js."""
     projects = php_projects(files, scan_root)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues)
@@ -143,7 +145,7 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
             inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
                                      "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
                                                "no PHP APIs are listed"})
-        return Analysis([], {}, {}, [], inventory_issues, flow_issues)
+        return Analysis([], {}, {}, [], inventory_issues, flow_issues), {}
     index = Index(files)
     for path in index.parse_errors:
         inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
@@ -158,7 +160,7 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
             reader.scan()
             inventory_issues.extend(reader.issues)
             found.extend((project.directory, route) for route in reader.routes)
-    return _analysis(index, services, found, inventory_issues, flow_issues)
+    return _analysis(index, services, found, inventory_issues, flow_issues), services
 
 
 def _handler(index: Index, route: routes.Route):
