@@ -41,10 +41,17 @@ NOT_RULE_MATCHERS = {"logoutRequestMatcher", "requireCsrfProtectionMatcher"}
 CONTROL_FLOW = {"if_statement", "ternary_expression", "switch_expression", "switch_block", "for_statement",
                 "enhanced_for_statement", "while_statement", "do_statement", "catch_clause"}
 RULE_CALLS = MATCHERS | SCOPES | AUTHORIZE | {"ignoring"}
-# login / logout configurers whose permitAll() opens their own URLs ahead of every authorization rule
-LOGIN_URLS = {"formLogin": ("/login",), "logout": ("/logout",)}
-LOGIN_URL_CALLS = {"loginPage", "loginProcessingUrl", "failureUrl", "logoutUrl", "logoutSuccessUrl"}
-LOGIN_CONFIGURERS = {"formLogin", "logout", "oauth2Login", "saml2Login", "httpBasic", "rememberMe", "sessionManagement"}
+# login / logout configurers whose permitAll() opens their own URLs ahead of every authorization rule:
+# configurer -> {URL-setting call: default URL when that call is absent}
+LOGIN_URLS = {
+    "formLogin": {"loginPage": "/login", "loginProcessingUrl": None, "failureUrl": None},
+    "logout": {"logoutUrl": "/logout", "logoutSuccessUrl": "/login"},
+    "oauth2Login": {"loginPage": "/login"},
+}
+OAUTH2_LOGIN_PATHS = ("/oauth2/authorization/**", "/login/oauth2/code/*")
+OAUTH2_ENDPOINT_CALLS = {"authorizationEndpoint", "redirectionEndpoint", "baseUri", "loginProcessingUrl"}
+LOGIN_CONFIGURERS = {"formLogin", "logout", "oauth2Login", "saml2Login", "httpBasic", "rememberMe", "sessionManagement",
+                     "oneTimeTokenLogin", "webAuthn"}
 AUTH_FUNCTIONS = r"isAuthenticated|isFullyAuthenticated|isRememberMe|hasRole|hasAnyRole|hasAuthority|hasAnyAuthority"
 MATCH, PARTIAL, NONE = 2, 1, 0
 
@@ -69,7 +76,10 @@ class PathRule:
             return level
         if method == "*":
             return PARTIAL
-        return level if method.upper() in self.methods else NONE
+        if method.upper() in self.methods:
+            return level
+        # a GET handler also answers HEAD: a HEAD-only rule takes some of its requests
+        return PARTIAL if method.upper() == "GET" and "HEAD" in self.methods else NONE
 
 
 @dataclass
@@ -109,9 +119,10 @@ def path_relation(pattern: str, path: str) -> int:
     """Ant / PathPattern match of a URL pattern against an API path template. A path variable ({id}) stands for any
     value of one segment: a wildcard or plain variable segment of the pattern takes all of them (MATCH), a literal,
     partial-wildcard or regex-variable segment only some (PARTIAL). A catch-all API segment (** or {*rest}) is taken
-    whole only by a catch-all pattern segment. A pattern with a trailing slash takes only paths that end with one."""
+    whole only by a catch-all pattern segment. A pattern with a trailing slash takes some requests of a path without
+    one (Spring MVC before 6 also maps /x/ to the /x handler)."""
     if pattern.endswith("/") and len(pattern) > 1 and not path.endswith("/"):
-        return NONE
+        return PARTIAL if path_relation(pattern.rstrip("/"), path) != NONE else NONE
     pattern_parts = [part for part in pattern.split("/") if part]
     path_parts = [part for part in path.split("/") if part]
 
@@ -129,6 +140,13 @@ def path_relation(pattern: str, path: str) -> int:
             return PARTIAL
         if re.fullmatch(r"\{[^}]+\}", value):
             level = MATCH if re.fullmatch(r"(?:\{[^}:*]+\}|\*)", part) else PARTIAL
+        elif regex := re.fullmatch(r"\{[^}:]+:(.+)\}", part):
+            try:
+                level = MATCH if re.fullmatch(regex.group(1), value) else NONE
+            except re.error:
+                level = PARTIAL
+        elif re.search(r"\{[^}]*:", part):
+            level = PARTIAL        # a regex variable inside a longer segment
         else:
             level = MATCH if _segment_regex(part).match(value) else NONE
         return min(level, match(i + 1, j + 1)) if level else NONE
@@ -141,10 +159,13 @@ def path_matches(pattern: str, path: str) -> bool:
 
 
 def spel_requires_authentication(expression: str) -> bool | None:
-    """True: the expression requires an authenticated caller; False: it lets anonymous callers in; None: not read."""
+    """True: the expression requires an authenticated caller; False: it lets anonymous callers in; None: not read.
+    With no disjunction, negation, comparison or boolean literal, the terms are joined by `and`: one term that
+    requires authentication (hasRole(@roles.ADMIN), isAuthenticated()) makes the whole expression require it."""
     if expression.strip() in {"permitAll", "permitAll()", "true", "isAnonymous()"}:
         return False
-    if re.search(r"\b(?:or|not|true)\b|!|\|\||#|@|permitAll|isAnonymous|anonymous|hasIpAddress", expression, re.I):
+    if re.search(r"\b(?:or|not|true|false|eq|ne)\b|!|\|\||==|\?|permitAll|isAnonymous|anonymous|hasIpAddress",
+                 expression, re.I):
         return None
     return True if re.search(AUTH_FUNCTIONS, expression) else None
 
@@ -170,6 +191,16 @@ def _receivers(node: Node, source: bytes) -> list[str]:
             names.append(_text(target, source))
             break
     return names
+
+
+def _receiver_calls(node: Node) -> list[Node]:
+    """The calls a chained call is made on, nearest first."""
+    calls = []
+    target = node.child_by_field_name("object")
+    while target is not None and target.type == "method_invocation":
+        calls.append(target)
+        target = target.child_by_field_name("object")
+    return calls
 
 
 def _conditional(annotations: list[tuple[str, str, int]]) -> bool:
@@ -269,7 +300,8 @@ class SecurityRules:
                               order_known=order_known)
         builders = {name for name, param_type, _ in method.params
                     if param_type.rsplit(".", 1)[-1] in {"HttpSecurity", "ServerHttpSecurity"}}
-        scopes: list[tuple[int, tuple[str, ...], bool]] = []
+        scopes: list[tuple[int, str, tuple[str, ...], bool]] = []
+        scope_matchers: set[tuple[int, int]] = set()
         for node in _walk(method.node):
             if node.type != "method_invocation":
                 continue
@@ -281,15 +313,33 @@ class SecurityRules:
             # a scope is set on the HttpSecurity chain; antMatcher("/x") without a receiver is a matcher helper
             elif name in SCOPES and target is not None and not re.fullmatch(r"[A-Z]\w*", _text(target, source)):
                 patterns, known = self._scope_patterns(clazz, node)
-                scopes.append((node.child_by_field_name("name").start_byte, patterns or (), known and bool(patterns)))
+                scopes.append((node.child_by_field_name("name").start_byte, name, patterns or (),
+                               known and bool(patterns)))
+            elif (name == "requestMatchers" and receivers and receivers[-1] in builders
+                  and not set(receivers) & AUTHORIZE):
+                # 5.x http.requestMatchers().antMatchers(...) / requestMatchers(m -> ...): the chain's scope
+                args = _arguments(node)
+                if args:
+                    patterns, known = self._scope_patterns(clazz, node)
+                else:
+                    following = node.parent if node.parent is not None and node.parent.type == "method_invocation" \
+                        and node.parent.child_by_field_name("object") == node else None
+                    patterns, known = ((), False) if following is None else self._scope_patterns(clazz, following)
+                    if following is not None:
+                        scope_matchers.add((following.start_byte, following.end_byte))
+                scopes.append((node.child_by_field_name("name").start_byte, "securityMatchers", patterns or (),
+                               known and bool(patterns)))
             elif name in AUTHORIZE and not self._authorize_readable(node, source):
                 chain.known = False
         if scopes:
-            # a later securityMatcher call replaces the earlier one
-            _, patterns, known = max(scopes, key=lambda item: item[0])
-            chain.scope = patterns
-            chain.known = chain.known and known
-        chain.rules = self._login_rules(clazz, method.node) + self._rules(clazz, method.node, ignoring=False)
+            # securityMatchers(...) calls add up; a later securityMatcher(...) replaces the earlier one
+            adding = [item for item in scopes if item[1] == "securityMatchers"]
+            chosen = adding if adding else [max(scopes, key=lambda item: item[0])]
+            chain.scope = tuple(pattern for _, _, patterns, _ in chosen for pattern in patterns)
+            chain.known = chain.known and all(known for *_, known in chosen) and (
+                not adding or len(adding) == len(scopes))
+        chain.rules = self._login_rules(clazz, method.node) + self._rules(
+            clazz, method.node, ignoring=False, exclude=scope_matchers)
         return chain
 
     def _scope_patterns(self, clazz: JavaClass, node: Node) -> tuple[tuple[str, ...] | None, bool]:
@@ -330,53 +380,72 @@ class SecurityRules:
             for n in (_walk(body) if body else []))
 
     def _login_rules(self, clazz: JavaClass, body: Node) -> list[PathRule]:
-        """formLogin(...).permitAll() and logout(...).permitAll() open their URLs ahead of every authorization rule."""
+        """formLogin / logout / oauth2Login(...).permitAll() open that configurer's own URLs ahead of every
+        authorization rule. The configurer is the one permitAll() is called on: the receiver chain up to and(), or
+        the configurer lambda permitAll() sits in."""
         source = clazz.source
         rules = []
         for node in _walk(body):
             if node.type != "method_invocation" or _name(node, source) != "permitAll":
                 continue
-            context = set(_receivers(node, source))
-            parent = node.parent
-            while parent is not None and parent is not body:
-                if parent.type == "method_invocation":
-                    context.add(_name(parent, source))
-                parent = parent.parent
-            configurers = context & LOGIN_CONFIGURERS
-            if not configurers or context & MATCHERS:
-                continue
-            line = node.start_point.row + 1
-            if not configurers <= set(LOGIN_URLS):
-                rules.append(PathRule(None, None, "unknown", f"{'/'.join(sorted(configurers))}(...).permitAll()",
-                                      clazz.file, line, patterns_known=False))
-                continue
-            urls = [url for name in configurers for url in LOGIN_URLS[name]]
-            known = True
-            chain_root = node
-            while chain_root.parent is not None and chain_root.parent.type in {"method_invocation", "lambda_expression",
-                                                                              "argument_list", "block",
-                                                                              "expression_statement"}:
-                chain_root = chain_root.parent
-                if chain_root.type == "lambda_expression":
+            segment = []
+            for call in _receiver_calls(node):
+                if _name(call, source) == "and":
                     break
-            for call in _walk(chain_root):
-                if call.type == "method_invocation" and _name(call, source) in LOGIN_URL_CALLS:
-                    args = _arguments(call)
-                    value = self.constants.value(args[0], source, clazz) if args else None
-                    if value is None:
-                        known = False
-                    else:
-                        urls.append(value.split("?", 1)[0])
-            rules.append(PathRule(tuple(dict.fromkeys(urls)), None, "anonymous",
-                                  f"{'/'.join(sorted(configurers))}(...).permitAll()", clazz.file, line,
+                segment.append(call)
+            names = [_name(call, source) for call in segment]
+            if any(name in MATCHERS or name in NON_API_HELPERS or re.search(r"[mM]atchers?$", name) for name in names):
+                continue           # an authorization rule, read by _rules
+            configurer = next((name for name in names if name in LOGIN_CONFIGURERS), None)
+            scope_calls = segment
+            if configurer is None:
+                lam = node.parent
+                while lam is not None and lam.type != "lambda_expression":
+                    lam = lam.parent
+                owner = lam.parent.parent if lam is not None and lam.parent is not None else None
+                if owner is None or owner.type != "method_invocation" or _name(owner, source) not in LOGIN_CONFIGURERS:
+                    continue
+                params = lam.child_by_field_name("parameters")
+                param_names = {_text(n, source) for n in (_walk(params) if params else []) if n.type == "identifier"}
+                root = _receivers(node, source)[-1] if _receivers(node, source) else ""
+                if root not in param_names:
+                    continue
+                configurer = _name(owner, source)
+                lambda_body = lam.child_by_field_name("body")
+                scope_calls = [n for n in (_walk(lambda_body) if lambda_body else []) if n.type == "method_invocation"]
+            line = node.start_point.row + 1
+            call_name = configurer + "(...).permitAll()"
+            if configurer not in LOGIN_URLS:
+                rules.append(PathRule(None, None, "unknown", call_name, clazz.file, line, patterns_known=False))
+                continue
+            settings = LOGIN_URLS[configurer]
+            urls, known, seen = [], True, set()
+            for call in scope_calls:
+                name = _name(call, source)
+                if configurer == "oauth2Login" and name in OAUTH2_ENDPOINT_CALLS:
+                    known = False          # moved OAuth2 endpoints are not read
+                if name not in settings:
+                    continue
+                seen.add(name)
+                args = _arguments(call)
+                value = self.constants.value(args[0], source, clazz) if args else None
+                if value is None:
+                    known = False
+                else:
+                    urls.append(value.split("?", 1)[0])
+            urls.extend(default for name, default in settings.items() if default and name not in seen)
+            if configurer == "oauth2Login":
+                urls.extend(OAUTH2_LOGIN_PATHS)
+            rules.append(PathRule(tuple(dict.fromkeys(urls)), None, "anonymous", call_name, clazz.file, line,
                                   patterns_known=known))
         return rules
 
-    def _rules(self, clazz: JavaClass, body: Node, *, ignoring: bool) -> list[PathRule]:
+    def _rules(self, clazz: JavaClass, body: Node, *, ignoring: bool,
+               exclude: set[tuple[int, int]] = frozenset()) -> list[PathRule]:
         source = clazz.source
         found: list[tuple[int, PathRule]] = []
         for node in _walk(body):
-            if node.type != "method_invocation":
+            if node.type != "method_invocation" or (node.start_byte, node.end_byte) in exclude:
                 continue
             name = _name(node, source)
             target = node.child_by_field_name("object")
@@ -393,6 +462,8 @@ class SecurityRules:
                 if target is None or target.type != "method_invocation":
                     continue
                 target_name = _name(target, source)
+                if (target.start_byte, target.end_byte) in exclude:
+                    continue
                 if target_name in MATCHERS:
                     matcher = target
                     mode = "skip" if name in CHANNEL_ACTIONS else self._decision(clazz, name, node)
@@ -413,6 +484,8 @@ class SecurityRules:
                     mode = "unknown"     # the paths are approximate: a request under them is not decided
             if patterns == () and known and mode != "unknown":
                 mode = "skip"
+            elif patterns == () and mode == "unknown":
+                known = False          # an unread rule with no read paths may take any request
             call = (re.sub(r"\s+", "", _text(matcher, source).rsplit(".", 1)[-1]) if ignoring
                     else _name(matcher, source) + "(...)." + name + "()")
             # a chained call's node starts where the whole chain starts: order by where its name is written
@@ -474,6 +547,8 @@ class SecurityRules:
                 inner_patterns, inner_methods, inner_known, _, _ = self._parse(clazz, inner[:1] if inner and
                                                                             arg.type == "object_creation_expression"
                                                                             else inner)
+                if arg.type == "object_creation_expression" and len(inner) > 2:
+                    inner_known = False    # the case-sensitivity flag: matching is not read
                 if arg.type == "object_creation_expression" and len(inner) > 1:
                     verb = self.constants.value(inner[1], source, clazz)
                     if verb is None or verb.upper() not in HTTP_METHODS:
