@@ -2,14 +2,38 @@ name: Collect SADE deployment evidence
 description: After a deployment, read the running application's registered APIs and summarize them with the deployed JAR.
 inputs:
   jar:
-    description: The deployed Spring Boot JAR (the same file the build produced)
-    required: true
+    description: Deployed Spring Boot JAR for URL mode
+    required: false
   service:
-    description: Exact service name used by SADE and the logs
-    required: true
+    description: Exact service name for URL mode
+    required: false
   mappings-url:
     description: Actuator mappings URL of the deployed application. Put a token in SADE_MAPPINGS_AUTHORIZATION, never in the URL
-    required: true
+    required: false
+  container:
+    description: Already running Docker container to collect from instead of a local JAR and mappings URL
+    required: false
+  ci-release:
+    description: Directory containing the CI release JAR, sade-ci-input.json and sade-build-evidence.json for container mode
+    required: false
+  ci-build-id:
+    description: Expected build ID from the CI receipt in container mode
+    required: false
+  release-image:
+    description: Optional digest-pinned image reference expected to be running in container mode
+    required: false
+  container-jar-path:
+    description: Optional absolute path when the container does not use a direct java -jar command
+    required: false
+  mappings-port:
+    description: Optional override of the container's internal Actuator port
+    required: false
+  mappings-path:
+    description: Optional override of the container's internal Actuator mappings path
+    required: false
+  gateway-export:
+    description: Optional JSON gateway capture including image_digest, config_revision, observed_at and gateway_routes
+    required: false
   environment:
     description: Environment emitted as deployment.environment.name (dev, prod, ...)
     required: true
@@ -35,7 +59,7 @@ inputs:
     description: Digest of the image actually deployed, including the sha256 prefix
     required: false
   config-revision:
-    description: Revision of the deployment configuration that was applied
+    description: Revision of the deployment configuration that was applied (required in container mode)
     required: false
   observed-at:
     description: RFC 3339 timestamp of the runtime capture, required with gateway-routes
@@ -52,12 +76,25 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@v6
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      env:
+        RUNNER_TOOL_CACHE: ${{ runner.temp }}/sade-uv-tool-cache
+      with:
+        version: '0.12.6'
+        enable-cache: false
     - shell: bash
       env:
         SADE_JAR: ${{ inputs.jar }}
         SADE_SERVICE: ${{ inputs.service }}
         SADE_MAPPINGS_URL: ${{ inputs.mappings-url }}
+        SADE_CONTAINER: ${{ inputs.container }}
+        SADE_CI_RELEASE: ${{ inputs.ci-release }}
+        SADE_CI_BUILD_ID: ${{ inputs.ci-build-id }}
+        SADE_RELEASE_IMAGE: ${{ inputs.release-image }}
+        SADE_CONTAINER_JAR_PATH: ${{ inputs.container-jar-path }}
+        SADE_MAPPINGS_PORT: ${{ inputs.mappings-port }}
+        SADE_MAPPINGS_PATH: ${{ inputs.mappings-path }}
+        SADE_GATEWAY_EXPORT: ${{ inputs.gateway-export }}
         SADE_ENVIRONMENT: ${{ inputs.environment }}
         SADE_VERSION: ${{ inputs.deployment-version }}
         SADE_PROFILE: ${{ inputs.profile }}
@@ -75,16 +112,39 @@ runs:
         set -euo pipefail
         test "$(basename "$SADE_OUTPUT")" = 'sade-build-evidence.json'
         mkdir -p "$(dirname "$SADE_OUTPUT")"
-        options=(--jar "$SADE_JAR" --service "$SADE_SERVICE" --mappings-url "$SADE_MAPPINGS_URL"
-                 --environment "$SADE_ENVIRONMENT" --deployment-version "$SADE_VERSION"
+        project="$GITHUB_ACTION_PATH/../../.."
+        runner=(uv run --frozen --no-dev --project "$project" --package sade-code-worker)
+        options=(--environment "$SADE_ENVIRONMENT" --deployment-version "$SADE_VERSION"
                  --revision "${SADE_REVISION:-$(git rev-parse HEAD)}" --out "$SADE_OUTPUT")
         if [[ -n "$SADE_PROFILE" ]]; then options+=(--profile "$SADE_PROFILE"); fi
         if [[ -n "$SADE_CONTEXT_PATH" ]]; then options+=(--context-path "$SADE_CONTEXT_PATH"); fi
         if [[ -n "$SADE_TARGET_HOST" ]]; then options+=(--target-host "$SADE_TARGET_HOST"); fi
         if [[ -n "$SADE_TARGET_PORT" ]]; then options+=(--target-port "$SADE_TARGET_PORT"); fi
         if [[ -n "$SADE_NAMESPACE" ]]; then options+=(--namespace "$SADE_NAMESPACE"); fi
-        if [[ -n "$SADE_IMAGE_DIGEST" ]]; then options+=(--image-digest "$SADE_IMAGE_DIGEST"); fi
         if [[ -n "$SADE_CONFIG_REVISION" ]]; then options+=(--config-revision "$SADE_CONFIG_REVISION"); fi
-        if [[ -n "$SADE_OBSERVED_AT" ]]; then options+=(--observed-at "$SADE_OBSERVED_AT"); fi
-        if [[ -n "$SADE_GATEWAY_ROUTES" ]]; then options+=(--gateway-routes "$SADE_GATEWAY_ROUTES"); fi
-        uv run --frozen --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python -m sade_code_worker.scan.build_evidence "${options[@]}"
+        if [[ -n "$SADE_CONTAINER" ]]; then
+          if [[ -n "$SADE_JAR$SADE_SERVICE$SADE_MAPPINGS_URL$SADE_IMAGE_DIGEST$SADE_OBSERVED_AT$SADE_GATEWAY_ROUTES" ]]; then
+            echo 'Provide either container-mode or URL-mode inputs' >&2
+            exit 1
+          fi
+          options+=(--container "$SADE_CONTAINER" --ci-release "${SADE_CI_RELEASE:?Set ci-release in container mode}"
+                    --ci-build-id "${SADE_CI_BUILD_ID:?Set ci-build-id in container mode}")
+          : "${SADE_CONFIG_REVISION:?Set config-revision in container mode}"
+          if [[ -n "$SADE_RELEASE_IMAGE" ]]; then options+=(--release-image "$SADE_RELEASE_IMAGE"); fi
+          if [[ -n "$SADE_CONTAINER_JAR_PATH" ]]; then options+=(--container-jar-path "$SADE_CONTAINER_JAR_PATH"); fi
+          if [[ -n "$SADE_MAPPINGS_PORT" ]]; then options+=(--mappings-port "$SADE_MAPPINGS_PORT"); fi
+          if [[ -n "$SADE_MAPPINGS_PATH" ]]; then options+=(--mappings-path "$SADE_MAPPINGS_PATH"); fi
+          if [[ -n "$SADE_GATEWAY_EXPORT" ]]; then options+=(--gateway-export "$SADE_GATEWAY_EXPORT"); fi
+          "${runner[@]}" python "$project/deploy/integrations/spring/collect_deployment.py" "${options[@]}"
+        else
+          if [[ -n "$SADE_CI_RELEASE$SADE_CI_BUILD_ID$SADE_RELEASE_IMAGE$SADE_CONTAINER_JAR_PATH$SADE_MAPPINGS_PORT$SADE_MAPPINGS_PATH$SADE_GATEWAY_EXPORT" ]]; then
+            echo 'Set container to use container-mode inputs' >&2
+            exit 1
+          fi
+          options+=(--jar "${SADE_JAR:?Set jar in URL mode}" --service "${SADE_SERVICE:?Set service in URL mode}"
+                    --mappings-url "${SADE_MAPPINGS_URL:?Set mappings-url in URL mode}")
+          if [[ -n "$SADE_IMAGE_DIGEST" ]]; then options+=(--image-digest "$SADE_IMAGE_DIGEST"); fi
+          if [[ -n "$SADE_OBSERVED_AT" ]]; then options+=(--observed-at "$SADE_OBSERVED_AT"); fi
+          if [[ -n "$SADE_GATEWAY_ROUTES" ]]; then options+=(--gateway-routes "$SADE_GATEWAY_ROUTES"); fi
+          "${runner[@]}" python -m sade_code_worker.scan.build_evidence "${options[@]}"
+        fi

@@ -9,6 +9,9 @@ from tree_sitter import Node
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _children, _receiver_type, _text, _walk,
 )
+from sade_code_worker.scan.spring_boot.sql_statements import (
+    analyze_sql, command_prefix, operation_for, operation_of_statements, physical_tables,
+)
 
 
 _TEMPLATES = {
@@ -40,6 +43,7 @@ class JdbcCallFact:
     connection_evidence: dict | None = None
     driver_manager: bool = False
     datasource_name: str | None = None
+    statements: list[dict] | None = None
 
 
 def _qualified_type(owner: JavaClass, type_name: str | None) -> str | None:
@@ -82,6 +86,36 @@ def _sql_expression(call: Node, owner: JavaClass, constants: JavaSymbols,
         initializer = declaration[1]
         return constants.value(initializer, owner.source, owner) if initializer else None
     return None
+
+
+def _sql_command(call: Node, owner: JavaClass, method: JavaMethod,
+                 constants: JavaSymbols) -> str | None:
+    args = call.child_by_field_name("arguments")
+    node = args.named_children[0] if args and args.named_children else None
+    if node is None:
+        return None
+
+    def prefix(value: Node, seen: frozenset[str] = frozenset()) -> tuple[str, bool]:
+        resolved = constants.value(value, owner.source, owner)
+        if resolved is not None:
+            return resolved, True
+        if value.type == "binary_expression" and _text(value.child_by_field_name("operator"), owner.source) == "+":
+            left = value.child_by_field_name("left")
+            right = value.child_by_field_name("right")
+            known, complete = prefix(left, seen) if left else ("", False)
+            if not complete:
+                return known, False
+            rest, complete = prefix(right, seen) if right else ("", False)
+            return known + rest, complete
+        if value.type == "identifier":
+            name = _text(value, owner.source)
+            if name not in seen:
+                declaration = _declaration(name, call, owner, method)
+                if declaration and _qualified_type(owner, declaration[0]) in {"String", "java.lang.String"}:
+                    return prefix(declaration[1], seen | {name}) if declaration[1] else ("", False)
+        return "", False
+
+    return command_prefix(prefix(node)[0])
 
 
 def _declaration(name: str, before: Node, owner: JavaClass, method: JavaMethod) -> tuple[str, Node | None] | None:
@@ -165,14 +199,17 @@ def raw_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
         connection, value, owner, method, constants)
     if not proven:
         return None
-    sql = (_sql_expression(value, owner, constants, method)
-           if constructor in {"prepareStatement", "prepareCall"} else
-           _sql_expression(call, owner, constants, method))
+    sql_call = value if constructor in {"prepareStatement", "prepareCall"} else call
+    sql = _sql_expression(sql_call, owner, constants, method)
     operation, tables, query = _sql_details(sql)
+    statements = analyze_sql(sql) if sql is not None else [{
+        "command": _sql_command(sql_call, owner, method, constants),
+        "tables_complete": False, "tables": None}]
+    operation = operation or operation_for(statements[0]["command"])
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{statement_type.rsplit('.', 1)[-1]}.{name}"),
                         "jdbc", {"type_name": statement_type, "method_name": name},
-                        address, connection_evidence, driver_manager, datasource_name)
+                        address, connection_evidence, driver_manager, datasource_name, statements)
 
 
 def _sql_details(sql: str | None) -> tuple[str | None, list[dict] | None, dict | None]:
@@ -183,25 +220,9 @@ def _sql_details(sql: str | None) -> tuple[str | None, list[dict] | None, dict |
     sanitized = re.sub(r"'(?:''|[^'])*'", "?", without_comments)
     sanitized = re.sub(r"\b\d+(?:\.\d+)?\b", "?", sanitized)
     statement = re.sub(r"\s+", " ", sanitized).strip()
-    leading = without_comments.lstrip()
-    verb = re.match(r"[A-Za-z]+", leading)
-    keyword = verb.group().upper() if verb else ""
-    operation = ("read" if keyword == "SELECT" else "write" if keyword in {
-        "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE",
-    } else None)
-    table = None
-    if keyword == "SELECT":
-        candidate = re.search(r"\bFROM\s+([A-Za-z_][\w.]*)\b", leading, re.I)
-        if candidate and "(" not in leading[:candidate.start()] and not re.search(r"\bJOIN\b", leading, re.I):
-            table = candidate
-    elif keyword in {"INSERT", "MERGE"}:
-        table = re.search(r"\bINTO\s+([A-Za-z_][\w.]*)\b", leading, re.I)
-    elif keyword == "UPDATE":
-        table = re.search(r"\bUPDATE\s+([A-Za-z_][\w.]*)\b", leading, re.I)
-    elif keyword == "DELETE":
-        table = re.search(r"\bFROM\s+([A-Za-z_][\w.]*)\b", leading, re.I)
-    tables = [{"name": table.group(1)}] if table else None
-    return operation, tables, {"language": "sql", "statement": statement}
+    statements = analyze_sql(sql)
+    return operation_of_statements(statements), physical_tables(statements), {
+        "language": "sql", "statement": statement}
 
 
 def _datasource_name(owner: JavaClass, method: JavaMethod,
@@ -226,8 +247,13 @@ def spring_jdbc_call(call: Node, owner: JavaClass, method: JavaMethod,
     template_type = _template_type(receiver, owner, method) if receiver else None
     if name not in _EXECUTIONS or not template_type:
         return None
-    operation, tables, query = _sql_details(_sql_expression(call, owner, constants, method))
+    sql = _sql_expression(call, owner, constants, method)
+    operation, tables, query = _sql_details(sql)
+    statements = analyze_sql(sql) if sql is not None else [{
+        "command": _sql_command(call, owner, method, constants),
+        "tables_complete": False, "tables": None}]
+    operation = operation or operation_for(statements[0]["command"])
     return JdbcCallFact(operation, tables, query,
                         owner.source_ref(call.start_point.row + 1, f"{template_type.rsplit('.', 1)[-1]}.{name}"),
                         "jdbc_template", {"type_name": template_type, "method_name": name},
-                        datasource_name=_datasource_name(owner, method, receiver))
+                        datasource_name=_datasource_name(owner, method, receiver), statements=statements)

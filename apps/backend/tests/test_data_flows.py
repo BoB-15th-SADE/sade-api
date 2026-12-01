@@ -86,6 +86,27 @@ def test_a_table_is_a_store_only_when_code_traces_the_value_into_it():
     assert [(r.field, r.target, r.file) for r in logged] == [("email", "log.info", "UserService.java")]
 
 
+def test_sql_statement_access_keeps_insert_target_and_select_source_separate():
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    signup.code.db_access = [DbAccess.model_validate({
+        "database": None, "system": "postgresql", "operation": "write",
+        "tables": [{"name": "archive", "schema": None}, {"name": "orders", "schema": None}],
+        "statements": [{"command": "INSERT", "tables_complete": True,
+                        "tables": [{"name": "archive", "access": "write"},
+                                   {"name": "orders", "access": "read"}]}],
+        "entity_type": None, "repository_call": {"type_name": "JdbcTemplate", "method_name": "update"},
+        "resolution": "unresolved", "evidence": [],
+    })]
+
+    result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
+    received = next(r for r in _rows(result, "email", "collect") if r.path == "/api/users")
+    assert [(t.name, t.operations, t.calls) for t in received.tables] == [
+        ("archive", ["insert"], ["update"]),
+        ("orders", ["read"], ["update"]),
+    ]
+
+
 def test_a_traced_call_to_a_resolved_host_that_is_no_service_of_ours_is_shared_outside():
     # The code worker names the call's resolved target: a service of ours or an outside host. No target: the address
     # is unknown (an environment variable), and may be ours.

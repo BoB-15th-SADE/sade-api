@@ -56,6 +56,47 @@ def test_annotated_mapper_call_reached_through_service():
     assert edge["database"]["query"]["statement"] == "SELECT email FROM users WHERE id = ?"
 
 
+def test_mapper_sql_join_records_all_read_tables():
+    flow = _flow({
+        "app/src/main/java/x/UserMapper.java": '''package x;
+            import org.apache.ibatis.annotations.Mapper;
+            import org.apache.ibatis.annotations.Select;
+            @Mapper interface UserMapper {
+              @Select("SELECT * FROM users u JOIN orders o ON o.user_id = u.id") Object all();
+            }''',
+        "app/src/main/java/x/Users.java": '''package x;
+            @RestController class Users {
+              private UserMapper mapper;
+              @GetMapping("/users") Object all() { return mapper.all(); }
+            }''',
+    })
+    detail = _edges(flow)[0]["database"]
+    assert detail["tables"] == [{"name": "users"}, {"name": "orders"}]
+    assert detail["statements"] == [{
+        "command": "SELECT", "tables_complete": True,
+        "tables": [{"name": "users", "access": "read"}, {"name": "orders", "access": "read"}],
+    }]
+
+
+def test_mapper_sql_verb_wins_over_annotation_name():
+    flow = _flow({
+        "app/src/main/java/x/UserMapper.java": '''package x;
+            import org.apache.ibatis.annotations.Mapper;
+            import org.apache.ibatis.annotations.Select;
+            @Mapper interface UserMapper {
+              @Select("INSERT INTO users (id) VALUES (1) RETURNING id") int add();
+            }''',
+        "app/src/main/java/x/Users.java": '''package x;
+            @RestController class Users {
+              private UserMapper mapper;
+              @PostMapping("/users") int add() { return mapper.add(); }
+            }''',
+    })
+    detail = _edges(flow)[0]["database"]
+    assert detail["operation"] == "write"
+    assert detail["statements"][0]["command"] == "INSERT"
+
+
 def test_xml_mapper_statement_supplies_write_table_and_source():
     flow = _flow({
         "app/src/main/java/x/UserMapper.java": '''package x;

@@ -1,12 +1,26 @@
 name: Collect SADE build evidence
-description: Summarize a packaged Spring Boot JAR and a mapping export from a test context.
+description: Collect evidence from existing Spring Boot JARs or build a Maven module with compiler evidence.
 inputs:
   jar:
     description: Path to the Spring Boot JAR produced by this build
-    required: true
+    required: false
   service:
-    description: Exact service name used by SADE and the logs
-    required: true
+    description: Service name for a single JAR. Optional override for a Maven module
+    required: false
+  jar-manifest:
+    description: JSON file containing an array of {jar, service} entries from an existing build
+    required: false
+  maven-module:
+    description: Maven module path relative to the reactor root, or . for a standalone project
+    required: false
+  maven-profile:
+    description: Maven profile that pins and loads the published SADE javac plugin
+    default: sade-ci
+    required: false
+  maven-flatten:
+    description: Enable the Maven flatten step for CI-friendly reactor versions
+    default: 'false'
+    required: false
   mappings:
     description: Optional Actuator mappings JSON from this test build
     required: false
@@ -26,16 +40,40 @@ inputs:
     description: Optional full source commit SHA (defaults to the workflow checkout commit)
     required: false
   output:
-    description: Destination ending in sade-build-evidence.json within the evidence directory
-    required: true
+    description: Report file for a single service, or a directory when using jar-manifest
+    required: false
+  artifact-name:
+    description: Optional GitHub Actions artifact name for the generated evidence files
+    required: false
+outputs:
+  jar:
+    description: Packaged JAR path for single-service evidence
+    value: ${{ steps.collect.outputs.jar }}
+  service:
+    description: Service name for single-service evidence
+    value: ${{ steps.collect.outputs.service }}
+  build-report:
+    description: Path to the single-service JAR evidence file
+    value: ${{ steps.collect.outputs.build-report }}
+  ci-input:
+    description: Path to the compiler evidence file in Maven mode
+    value: ${{ steps.collect.outputs.ci-input }}
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@v6
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      with:
+        version: '0.12.6'
+        enable-cache: false
     - shell: bash
+      id: collect
       env:
         SADE_JAR: ${{ inputs.jar }}
         SADE_SERVICE: ${{ inputs.service }}
+        SADE_JAR_MANIFEST: ${{ inputs.jar-manifest }}
+        SADE_MAVEN_MODULE: ${{ inputs.maven-module }}
+        SADE_MAVEN_PROFILE: ${{ inputs.maven-profile }}
+        SADE_MAVEN_FLATTEN: ${{ inputs.maven-flatten }}
         SADE_MAPPINGS: ${{ inputs.mappings }}
         SADE_PROFILE: ${{ inputs.profile }}
         SADE_VERSION: ${{ inputs.deployment-version }}
@@ -44,13 +82,11 @@ runs:
         SADE_REVISION: ${{ inputs.revision }}
         SADE_OUTPUT: ${{ inputs.output }}
       run: |
-        set -euo pipefail
-        test "$(basename "$SADE_OUTPUT")" = 'sade-build-evidence.json'
-        mkdir -p "$(dirname "$SADE_OUTPUT")"
-        options=(--jar "$SADE_JAR" --service "$SADE_SERVICE" --revision "${SADE_REVISION:-$(git rev-parse HEAD)}" --out "$SADE_OUTPUT")
-        if [[ -n "$SADE_MAPPINGS" ]]; then options+=(--mappings "$SADE_MAPPINGS"); fi
-        if [[ -n "$SADE_PROFILE" ]]; then options+=(--profile "$SADE_PROFILE"); fi
-        if [[ -n "$SADE_VERSION" ]]; then options+=(--deployment-version "$SADE_VERSION"); fi
-        if [[ -n "$SADE_ENVIRONMENT" ]]; then options+=(--environment "$SADE_ENVIRONMENT"); fi
-        if [[ -n "$SADE_CONTEXT_PATH" ]]; then options+=(--context-path "$SADE_CONTEXT_PATH"); fi
-        uv run --frozen --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python -m sade_code_worker.scan.build_evidence "${options[@]}"
+        uv run --frozen --no-dev --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker \
+          python "$GITHUB_ACTION_PATH/../../../deploy/integrations/spring/collect_ci_evidence.py"
+    - uses: actions/upload-artifact@v4
+      if: inputs.artifact-name != ''
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.collect.outputs.artifact-paths }}
+        if-no-files-found: error

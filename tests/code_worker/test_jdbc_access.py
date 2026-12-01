@@ -377,7 +377,7 @@ def test_qualified_raw_datasource_does_not_resolve_to_unrelated_primary():
     assert {edge["resolution"] for edge in edges} == {"candidate"}
 
 
-def test_join_query_does_not_claim_only_one_of_multiple_tables():
+def test_join_query_records_every_parsed_table():
     flow = _flow('''
         import org.springframework.jdbc.core.JdbcTemplate;
         @RestController class Items {
@@ -388,7 +388,7 @@ def test_join_query_does_not_claim_only_one_of_multiple_tables():
           }
         }
     ''')
-    assert _db_edges(flow)[0]["database"]["tables"] is None
+    assert _db_edges(flow)[0]["database"]["tables"] == [{"name": "items"}, {"name": "owners"}]
 
 
 def test_unreached_jdbc_candidates_with_same_host_keep_distinct_ports():

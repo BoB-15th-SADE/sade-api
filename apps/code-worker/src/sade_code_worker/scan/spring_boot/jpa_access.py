@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from sqlglot import exp, parse
+from sqlglot.errors import ErrorLevel, ParseError, TokenError
 from tree_sitter import Node
 
 from sade_code_worker.scan.spring_boot.java_mapping import (
@@ -12,6 +14,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 from sade_code_worker.scan.spring_boot.jdbc_access import (
     _declaration, _qualified_type, _sql_details,
 )
+from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql
 
 
 _MANAGERS = {"jakarta.persistence.EntityManager": "jpa",
@@ -42,6 +45,9 @@ class JpaCallFact:
     execution: dict[str, str]
     entity: JavaClass | None
     sources: list[dict]
+    jpql_refs: tuple[tuple[JavaClass, str], ...] = ()
+    jpql_join_tables: tuple[dict, ...] = ()
+    jpql_complete: bool = False
 
 
 def _qualified(owner: JavaClass, type_name: str | None) -> str | None:
@@ -59,23 +65,73 @@ def _entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
     return candidate if candidate and any(name == "Entity" for name, _, _ in candidate.annotations) else None
 
 
-def _jpql_entity(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
-                 statement: str) -> JavaClass | None:
-    if re.search(r"\bJOIN\b|,", statement, re.I):
-        return None
-    match = re.search(r"\b(?:FROM|UPDATE)\s+([A-Za-z_][\w.]*)\b", statement, re.I)
-    if match is None:
-        return None
-    name = match.group(1)
-    candidates = []
-    for clazz in classes.values():
-        if clazz.module != owner.module or not any(a == "Entity" for a, _, _ in clazz.annotations):
+def _jpql_refs(classes: dict[tuple[str, str], JavaClass], owner: JavaClass,
+               statement: str) -> tuple[tuple[tuple[JavaClass, str], ...], tuple[dict, ...], bool]:
+    normalized = re.sub(r"\bNEW\s+[A-Za-z_][\w.]*(?=\s*\()", "", statement, flags=re.I)
+    normalized = re.sub(r"\bJOIN\s+FETCH\b", "JOIN", normalized, flags=re.I)
+    parsed = analyze_sql(normalized)
+    if len(parsed) != 1 or not parsed[0]["tables_complete"]:
+        return (), (), False
+    try:
+        tree = parse(normalized, error_level=ErrorLevel.RAISE)[0]
+    except (ParseError, TokenError, ValueError, RecursionError):
+        return (), (), False
+    refs = []
+    join_tables = []
+    complete = True
+    aliases: dict[str, JavaClass] = {}
+    access_by_name = {(table.get("schema"), table["name"]): table["access"]
+                      for table in parsed[0]["tables"] or []}
+    for table in tree.find_all(exp.Table):
+        if not table.name:
+            complete = False
             continue
-        raw = next(raw for a, raw, _ in clazz.annotations if a == "Entity")
-        alias = next(iter(_annotation_attribute(raw, "name")), None) or clazz.name
-        if name in {alias, clazz.qualified_name, ".".join(filter(None, (clazz.package, clazz.qualified_name)))}:
-            candidates.append(clazz)
-    return candidates[0] if len(candidates) == 1 else None
+        if table.db:
+            source = aliases.get(table.db)
+            field_annotations = source.field_annotations.get(table.name, []) if source else []
+            annotations = {name for name, _, _ in field_annotations}
+            field_type = source.fields.get(table.name) if source else None
+            if not (annotations & {"ManyToOne", "OneToOne", "OneToMany", "ManyToMany"}) or not field_type:
+                complete = False
+                continue
+            if annotations & {"OneToMany", "ManyToMany"}:
+                match = re.search(r"<\s*([A-Za-z_][\w.]*)\s*>", field_type)
+                field_type = match.group(1) if match else None
+            join_annotation = next((raw for name, raw, _ in field_annotations if name == "JoinTable"), None)
+            if join_annotation:
+                join_name = next(iter(_annotation_attribute(join_annotation, "name")), None)
+                join_schema = next(iter(_annotation_attribute(join_annotation, "schema")), None)
+                if join_name:
+                    join_table = {"name": join_name, "access": "read"}
+                    if join_schema:
+                        join_table["schema"] = join_schema
+                    join_tables.append(join_table)
+                else:
+                    complete = False
+            elif annotations & {"OneToMany", "ManyToMany"}:
+                complete = False  # A collection may require another join table.
+            candidate = _entity(classes, source, field_type) if source and field_type else None
+            if candidate:
+                refs.append((candidate, access_by_name.get((table.db, table.name), "read")))
+                aliases[table.alias_or_name] = candidate
+            else:
+                complete = False
+            continue
+        name = table.name
+        candidates = []
+        for clazz in classes.values():
+            if clazz.module != owner.module or not any(a == "Entity" for a, _, _ in clazz.annotations):
+                continue
+            raw = next(raw for a, raw, _ in clazz.annotations if a == "Entity")
+            alias = next(iter(_annotation_attribute(raw, "name")), None) or clazz.name
+            if name in {alias, clazz.qualified_name, ".".join(filter(None, (clazz.package, clazz.qualified_name)))}:
+                candidates.append(clazz)
+        if len(candidates) == 1:
+            refs.append((candidates[0], access_by_name.get((None, name), "read")))
+            aliases[table.alias_or_name] = candidates[0]
+        else:
+            complete = False
+    return tuple(refs), tuple(join_tables), complete
 
 
 class JpaIndex:
@@ -131,12 +187,18 @@ class JpaIndex:
         sql = constants.value(first, owner.source, owner) if first and language else None
         parsed_operation, tables, query = _sql_details(sql)
         entity = None
+        jpql_refs = ()
+        jpql_join_tables = ()
+        jpql_complete = False
         if query:
             query["language"] = language
             if language == "jpql":
-                entity = _jpql_entity(self.classes, owner, query["statement"])
+                jpql_refs, jpql_join_tables, jpql_complete = _jpql_refs(
+                    self.classes, owner, query["statement"])
+                entity = jpql_refs[0][0] if jpql_complete and len(jpql_refs) == 1 else None
                 tables = None
-        operation = parsed_operation if parsed_operation == _QUERY_EXECUTION[name] else _QUERY_EXECUTION[name]
+        operation = parsed_operation or _QUERY_EXECUTION[name]
         sources = [owner.source_ref(creation.start_point.row + 1)]
         return JpaCallFact(technology, operation, tables, query,
-                           {"type_name": query_type, "method_name": name}, entity, sources)
+                           {"type_name": query_type, "method_name": name}, entity, sources,
+                           jpql_refs, jpql_join_tables, jpql_complete)

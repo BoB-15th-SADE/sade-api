@@ -797,6 +797,7 @@ class InventoryBuilder:
                     "system": (nodes.get(target) or {}).get("system") if resolved else None,
                     "operation": database.get("operation"),
                     "tables": None if tables is None else [{"name": t["name"], "schema": t.get("schema")} for t in tables],
+                    **({"statements": database["statements"]} if database.get("statements") is not None else {}),
                     "entity_type": database.get("entity_type"),
                     "repository_call": database.get("repository_call"),
                     "resolution": edge.get("resolution") if resolved else "unresolved",

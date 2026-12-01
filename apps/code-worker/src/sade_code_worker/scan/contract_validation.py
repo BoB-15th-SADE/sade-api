@@ -296,6 +296,22 @@ def validate_flow(value: dict) -> None:
             for table in _list(detail.get("tables"), where + "/database/tables", True) or []:
                 table = _dict(table, where + "/database/tables")
                 _string(table.get("name"), where + "/database/tables/name")
+            if "statements" in detail:
+                for statement in _list(detail["statements"], where + "/database/statements"):
+                    statement = _dict(statement, where + "/database/statements")
+                    _require(statement.get("command") in {
+                        "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE", None,
+                    }, where + "/database/statements/command")
+                    _require(isinstance(statement.get("tables_complete"), bool),
+                             where + "/database/statements/tables_complete")
+                    if "tables_incomplete_reason" in statement:
+                        _require(statement["tables_incomplete_reason"] in {"unresolved_query", "unresolved_mapping"},
+                                 where + "/database/statements/tables_incomplete_reason")
+                    for table in _list(statement.get("tables"), where + "/database/statements/tables", True) or []:
+                        table = _dict(table, where + "/database/statements/tables")
+                        _string(table.get("name"), where + "/database/statements/tables/name")
+                        _require(table.get("access") in {"read", "write", "read_write"},
+                                 where + "/database/statements/tables/access")
             if "repository_call" in detail:
                 call = _dict(detail["repository_call"], where + "/database/repository_call")
                 _string(call.get("type_name"), where + "/database/repository_call/type_name")

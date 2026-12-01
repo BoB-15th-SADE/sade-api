@@ -59,6 +59,27 @@ def test_catalog_does_not_guess_latest_input_links(client, stored):
     assert client.get("/api/v1/sensitive/catalog?source=invalid").status_code == 422
 
 
+def test_scan_detail_lists_code_evidence_alongside_build_evidence(client, conn, stored):
+    commit = "a" * 40
+    scan = stored("code_inventory", {
+        "repo": {"name": "example/orders", "commit": commit}, "apis": [],
+        "build_evidence": [{"file": ".sade-ci/sade-build-evidence.json", "service": "orders",
+                            "build": {"sha256": "b" * 64}, "revision_match": "match"}],
+    }, status="completed")
+    job = conn.execute("SELECT job_id FROM staging.code_inventory WHERE id=%s", (scan,)).fetchone()[0]
+    conn.execute("UPDATE ops.jobs SET payload=%s WHERE id=%s",
+                 (Jsonb({"scan_id": scan, "repo": "example/orders", "commit": commit}), job))
+    conn.execute("INSERT INTO staging.code_evidence (inventory_id,payload) VALUES (%s,%s)", (scan, Jsonb({
+        "schema_version": "code-evidence-v1", "kind": "code_artifact", "payload": {"status": "partial"},
+    })))
+
+    response = client.get(f"/api/v1/sources/code/scans/{scan}")
+    assert response.status_code == 200
+    detail = response.json()
+    assert {"name": "code_evidence", "scan_status": "partial"} in detail["artifacts"]
+    assert detail["build_evidence"][0]["service"] == "orders"
+
+
 def test_analyses_derive_source_from_typed_target_even_without_report_source(client, stored):
     key = stored("sensitive_result", report([decision()]))
     missing = stored("sensitive_result", {"status": "failed", "issues": []})

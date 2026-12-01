@@ -236,7 +236,7 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     those whose declaration is source in the scan, so the trace can continue into it."""
     if ci_input is None:
         return {}, []
-    from sade_common.ci_symbols import verify_compiler_symbols
+    from sade_common.ci_symbols import module_source_manifest, uses_module_source_manifest, verify_compiler_symbols
     from sade_common.code_evidence import SCHEMA_VERSION
     from sade_common.spring_path_resolution import canonical_sha256
     from sade_code_worker.scan.spring_boot.ci_enrichment import _callsite_index, _methods
@@ -245,11 +245,14 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
     identity, mismatch = pinned_identity(snapshot, build)
     if mismatch:
         return {}, []
+    hashes = source_hashes(snapshot)
     artifact = {"schema_version": SCHEMA_VERSION, "kind": "code_artifact",
-                "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(source_hashes(snapshot))}}
-    anchors, _, offsets = _callsite_index(snapshot, [(owner, method) for owner, method in _methods(classes)
-                                                   if owner.file in snapshot.files], identity["module"])
-    verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors)
+                "payload": {"build": identity, "source_manifest_sha256": canonical_sha256(hashes)}}
+    module = identity["module"]
+    anchors, _, offsets = _callsite_index(snapshot, _methods(classes), module,
+                                          scoped=uses_module_source_manifest(ci_input, module))
+    verified = verify_compiler_symbols(artifact, ci_input, attachments, anchors,
+                                       module_manifest=module_source_manifest(hashes, module))
     issues = []
     if verified["status"] != "accepted":
         reasons = verified["reasons"]
@@ -262,20 +265,31 @@ def plugin_calls(snapshot: SourceSnapshot, classes: dict[tuple[str, str], JavaCl
         languages = {anchor["language"] for anchor in anchors.values()}
         label = ("Kotlin compiler" if languages == {"kotlin"} else
                  "javac plugin" if languages == {"java"} else "compiler")
+        scope = "" if module == "." else f" for {module}"
         issues.append({"code": code, "at": "/edges",
-                       "detail": label + " call evidence: " + ", ".join(reasons)})
+                       "detail": label + " call evidence" + scope + ": " + ", ".join(reasons)})
     by_name = {}
+    project_owners = {}
     for clazz in classes.values():
         name = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
         dep = clazz.dependency
-        by_name[(name, dep["gav"] if dep else None, dep["binary_sha256"] if dep else None)] = clazz
+        if dep:
+            by_name[(name, dep["gav"], dep["binary_sha256"])] = clazz
+        else:
+            project_owners.setdefault(name, []).append(clazz)
     sources = {clazz.file: clazz.source for clazz in classes.values() if clazz.file in snapshot.files}
     calls: dict[tuple[str, int, str], CompilerCall] = {}
     for symbol in verified["symbols"]:
         declaration = symbol["declaration"]
         dep = declaration["dependency"]
-        target = by_name.get((declaration["owner"].replace("$", "."),
-                              dep["gav"] if dep else None, dep["binary_sha256"] if dep else None))
+        owner_name = declaration["owner"].replace("$", ".")
+        if dep:
+            target = by_name.get((owner_name, dep["gav"], dep["binary_sha256"]))
+        else:
+            owners = project_owners.get(owner_name, ())
+            local = [clazz for clazz in owners if clazz.module == declaration["module"]]
+            matches = local or (owners if declaration["module"] == "." else ())
+            target = matches[0] if len(matches) == 1 else None
         name, _, rest = declaration["signature"].partition("(")
         parameters = tuple(part for part in rest.partition(")")[0].split(",") if part)
         candidates = target.methods.get(name, []) if target else []

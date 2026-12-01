@@ -814,6 +814,43 @@
             }
           ]
         },
+        "statements": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "enum": ["SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP", "TRUNCATE", null]
+              },
+              "tables_complete": {
+                "type": "boolean"
+              },
+              "tables_incomplete_reason": {
+                "enum": ["unresolved_query", "unresolved_mapping"]
+              },
+              "tables": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {"type": "string", "minLength": 1},
+                        "schema": {"type": "string", "minLength": 1},
+                        "access": {"enum": ["read", "write", "read_write"]}
+                      },
+                      "required": ["name", "access"],
+                      "additionalProperties": false
+                    }
+                  },
+                  {"type": "null"}
+                ]
+              }
+            },
+            "required": ["command", "tables_complete", "tables"],
+            "additionalProperties": false
+          }
+        },
         "entity_type": {
           "type": "string",
           "minLength": 1

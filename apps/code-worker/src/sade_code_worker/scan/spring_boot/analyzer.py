@@ -16,6 +16,7 @@ from sade_code_worker.scan.spring_boot.application_context import (
 )
 from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
+from sade_code_worker.scan.ci_inputs import CompilerInput
 from sade_code_worker.scan.service_names import aliases as name_aliases, choose
 from sade_common.spring_project import _service_candidates, _service_name
 from sade_common.spring_profiles import expand_groups
@@ -25,8 +26,9 @@ from sade_code_worker.scan.spring_boot.call_resolution import (
 )
 from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
-from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex
+from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
+from sade_code_worker.scan.spring_boot.sql_statements import analyze_sql, operation_of_statements, physical_tables
 from sade_code_worker.scan.spring_boot.spring_config import (
     ConfigFact, ConfigIndex, _compose_for_module, _resolve_placeholders, profile_matches, profile_rank,
     resolve_config_expression, resolve_config_text, resolve_mapping_path, resolve_property,
@@ -673,6 +675,24 @@ def _physical_table(entity: JavaClass | None, module: str, config: ConfigIndex,
     return [result], sources
 
 
+_EXTRA_TABLE_MAPPINGS = {"SecondaryTable", "SecondaryTables", "ElementCollection", "CollectionTable",
+                         "OneToMany", "ManyToMany", "OneToOne", "ManyToOne", "JoinTable", "Inheritance"}
+
+
+def _single_table_entity(entity: JavaClass | None, classes: dict[tuple[str, str], JavaClass]) -> bool:
+    seen = set()
+    while entity is not None and (entity.module, entity.qualified_name) not in seen:
+        seen.add((entity.module, entity.qualified_name))
+        annotations = {name for name, _, _ in entity.annotations}
+        annotations.update(name for fields in entity.field_annotations.values() for name, _, _ in fields)
+        if annotations & _EXTRA_TABLE_MAPPINGS:
+            return False
+        if not entity.superclass:
+            return True
+        entity = _resolve_class(classes, entity, entity.superclass)
+    return False
+
+
 def _operation(method_name: str) -> str | None:
     if method_name in {"findAll", "findAllById", "findById", "getById", "getOne",
                        "getReferenceById", "count", "existsById"}:
@@ -1228,6 +1248,8 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
                        nodes: dict[str, dict], edges: list[dict]) -> None:
     detail = {"technology": fact.technology, "execution": fact.execution,
               "operation": fact.operation, "tables": fact.tables}
+    if fact.statements is not None:
+        detail["statements"] = fact.statements
     if fact.query:
         detail["query"] = fact.query
     targets = db_targets
@@ -1263,12 +1285,35 @@ def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
         edges.append(edge)
 
 
+def _statement_details(query: dict | None, operation: str | None,
+                       tables: list[dict] | None) -> list[dict]:
+    if query and query.get("language") == "sql":
+        return analyze_sql(query["statement"])
+    access = operation if operation in {"read", "write", "read_write"} else None
+    known = [{**table, "access": access} for table in tables] if tables and access else None
+    if query and query.get("language") == "jpql":
+        parsed = analyze_sql(query["statement"])
+        if len(parsed) == 1:
+            complete = bool(known and parsed[0]["tables_complete"]
+                            and len(parsed[0]["tables"] or []) == len(known))
+            statement = {"command": parsed[0]["command"], "tables_complete": complete,
+                         "tables": known}
+            if known and not complete:
+                statement["tables_incomplete_reason"] = "unresolved_mapping"
+            return [statement]
+    statement = {"command": None, "tables_complete": False, "tables": known}
+    if known:
+        statement["tables_incomplete_reason"] = "unresolved_query"
+    return [statement]
+
+
 def _append_mybatis_edges(fact: MyBatisCallFact, call_ref: dict, service_id: str,
                           db_targets: list[tuple[str, list[dict]]], db_evidence: list[dict],
                           db_resolved: bool, via: list[dict], entry: dict | None,
                           nodes: dict[str, dict], edges: list[dict]) -> None:
     detail = {"technology": "mybatis", "execution": fact.execution,
               "operation": fact.operation, "tables": fact.tables}
+    detail["statements"] = _statement_details(fact.query, fact.operation, fact.tables)
     if fact.query:
         detail["query"] = fact.query
     targets = [(db_id, evidence) for db_id, evidence in db_targets
@@ -1296,8 +1341,32 @@ def _append_jpa_edges(fact: JpaCallFact, call_ref: dict, module: str, service_id
                       nodes: dict[str, dict], edges: list[dict], config: ConfigIndex,
                       compose: ComposeIndex, profiles: ProfileContext | None) -> None:
     tables, table_sources = _physical_table(fact.entity, module, config, compose, profiles)
+    jpql_statement = None
+    if fact.query and fact.query.get("language") == "jpql":
+        mapped = []
+        complete = fact.jpql_complete
+        table_sources = []
+        for entity, access in fact.jpql_refs:
+            physical, sources = _physical_table(entity, module, config, compose, profiles)
+            if physical is None:
+                complete = False
+                continue
+            for table in physical:
+                mapped.append({**table, "access": access})
+            table_sources.extend(source for source in sources if source not in table_sources)
+        mapped.extend(fact.jpql_join_tables)
+        parsed = analyze_sql(fact.query["statement"])
+        jpql_statement = {"command": parsed[0]["command"] if len(parsed) == 1 else None,
+                          "tables_complete": complete,
+                          "tables": mapped or None}
+        if mapped and not complete:
+            jpql_statement["tables_incomplete_reason"] = "unresolved_mapping"
+        tables = [{key: item[key] for key in ("name", "schema") if key in item}
+                  for item in mapped] if complete else None
     detail = {"technology": fact.technology, "execution": fact.execution,
               "operation": fact.operation, "tables": fact.tables or tables}
+    detail["statements"] = [jpql_statement] if jpql_statement else _statement_details(
+        fact.query, fact.operation, detail["tables"])
     if fact.entity:
         detail["entity_type"] = fact.entity.name
     if fact.query:
@@ -1502,8 +1571,7 @@ def _sinks(edges: list[dict], nodes: dict[str, dict], sink_calls: dict[tuple[str
 
 def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex,
             on_progress: Callable[[float], None] | None = None, *, sensitive_rules: dict | None = None,
-            build: dict | None = None, ci_input: dict | None = None,
-            ci_attachments: dict[str, bytes] | None = None,
+            compiler_inputs: tuple[CompilerInput, ...] = (),
             requested_profiles: dict[str, list[str]] | None = None,
             routing_declaration: str | None = None) -> Analysis:
     """requested_profiles: {service_name: ["prod", …]} from the scan request.
@@ -1516,9 +1584,30 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     applications, gradle_reachable = discover_applications(project_classes, snapshot.files)
     json_modules = mvc_json_modules(snapshot.files, project_classes, gradle_reachable) if applications else set()
     from sade_code_worker.scan.spring_boot.ci_enrichment import pinned_library_classes
-    classes = {**project_classes, **pinned_library_classes(snapshot, build, ci_input, ci_attachments)}
-    # call targets the javac plugin recorded in the customer's own compile (deploy/integrations/spring/compiler)
-    compiler_calls, compiler_issues = plugin_calls(snapshot, classes, build, ci_input, ci_attachments or {})
+    classes = dict(project_classes)
+    contexts, ambiguous_sources = [], set()
+    for capture in compiler_inputs:
+        checked = capture.verification_snapshot(snapshot)
+        libraries = pinned_library_classes(checked, capture.build, capture.manifest, capture.attachments)
+        contexts.append((capture, checked, libraries))
+        for key, clazz in libraries.items():
+            if classes.setdefault(key, clazz).source != clazz.source:
+                ambiguous_sources.add(key)
+    for key in ambiguous_sources:
+        del classes[key]
+    compiler_calls, compiler_issues, conflicts = {}, [], set()
+    for capture, checked, libraries in contexts:
+        libraries = {key: clazz for key, clazz in libraries.items() if key not in ambiguous_sources}
+        calls, issues = plugin_calls(checked, {**project_classes, **libraries}, capture.build,
+                                     capture.manifest, capture.attachments)
+        conflicts.update(compiler_calls.keys() & calls.keys())
+        compiler_calls.update(calls)
+        compiler_issues.extend(issues)
+    if conflicts:
+        for key in conflicts:
+            del compiler_calls[key]
+        compiler_issues.append({"code": "COMPILER_PLUGIN_EVIDENCE_PARTIAL", "at": "/edges",
+                                "detail": "Compiler modules claimed overlapping source call sites."})
     parse_issues = [*parse_issues, *generated_issues]
     if on_progress:
         on_progress(0.25)
@@ -1952,6 +2041,36 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         entity = _resolve_class(classes, target, entity_name) if entity_name else None
                         query, query_operation, query_source = _repository_query(target, matches)
                         tables, table_sources = _physical_table(entity, module, config, compose, profile_cache.get(module))
+                        statements = _statement_details(query, query_operation if query_source else _operation(target_method), tables)
+                        if not query and target_method == "save" and tables:
+                            if _single_table_entity(entity, classes):
+                                statements = [{"command": None, "tables_complete": True,
+                                               "tables": [{**table, "access": "write"} for table in tables]}]
+                            else:
+                                statements[0]["tables_incomplete_reason"] = "unresolved_mapping"
+                        if query and query["language"] == "sql":
+                            statements = analyze_sql(query["statement"])
+                            tables, table_sources = physical_tables(statements), []
+                            query_operation = operation_of_statements(statements)
+                        elif query and query["language"] == "jpql":
+                            refs, join_tables, complete = _jpql_refs(classes, target, query["statement"])
+                            mapped, table_sources = [], []
+                            for referenced, access in refs:
+                                physical, sources = _physical_table(
+                                    referenced, module, config, compose, profile_cache.get(module))
+                                if physical is None:
+                                    complete = False
+                                    continue
+                                mapped.extend({**table, "access": access} for table in physical)
+                                table_sources.extend(source for source in sources if source not in table_sources)
+                            mapped.extend(join_tables)
+                            parsed = analyze_sql(query["statement"])
+                            statements = [{"command": parsed[0]["command"] if len(parsed) == 1 else None,
+                                           "tables_complete": complete, "tables": mapped or None}]
+                            if mapped and not complete:
+                                statements[0]["tables_incomplete_reason"] = "unresolved_mapping"
+                            tables = [{key: table[key] for key in ("name", "schema") if key in table}
+                                      for table in mapped] if complete else None
                         execution = {"type_name": target.name, "method_name": target_method}
                         database_detail = {"technology": _repository_technology(target),
                                            "execution": execution,
@@ -1959,6 +2078,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                            "tables": tables,
                                            "entity_type": entity_name,
                                            "repository_call": execution}
+                        database_detail["statements"] = statements
                         if query:
                             database_detail["query"] = query
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
@@ -2199,6 +2319,17 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     _zuul_edges(config, compose, nodes, edges, flow_issues)
     _link_http_services(classes, config, compose, apis, api_conditions, nodes, edges, flow_issues,
                         server_urls, server_issues)
+    for edge in edges:
+        if edge["kind"] != "database_access" or not edge.get("to"):
+            continue
+        detail = edge["database"]
+        query = detail.get("query") or {}
+        if query.get("language") != "sql":
+            continue
+        statements = analyze_sql(query["statement"], nodes[edge["to"]].get("system"))
+        detail = {**detail, "statements": statements, "tables": physical_tables(statements)}
+        detail["operation"] = operation_of_statements(statements) or detail["operation"]
+        edge["database"] = detail
     routing = analyze_routing(snapshot.files, apis, snapshot.repo.rsplit("/", 1)[-1], nodes, edges, flow_issues,
                               routing_declaration)
     privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(

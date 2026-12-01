@@ -23,6 +23,7 @@ from sade_code_worker import node_sources, php_sources
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
+BUILD_INDEX_DECLARATION = ".github/sade-build-index.yml"
 # Read limits, set in .env. A repository over them is read up to the limit; what was not read is reported.
 DEFAULT_MAX_FILES = 20_000
 DEFAULT_MAX_BYTES = 100_000_000
@@ -76,6 +77,8 @@ class SourceSnapshot:
     node_dependency_data: dict = field(default_factory=dict)
     # the external configuration repository read with it (config_repository.py): {repo, ref, path?, commit, readable}
     config_source: dict | None = None
+    # Virtual files whose module build inputs matched the scanned commit's Git objects.
+    verified_build_modules: dict[str, str] = field(default_factory=dict)
     # how the source came in (_fetch_report): read method and counts, for the scan's progress and result screens
     fetch: dict = field(default_factory=dict)
     # files only the PHP phase read (php_sources.plan, after the Node.js phase) and its own read issues: left out of
@@ -201,7 +204,8 @@ class GitHubSourceReader:
 
     @staticmethod
     def _wanted(path: str, scan_root: str | None) -> bool:
-        if path in {".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", *routing_declaration.NAMES}:
+        if path in {".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", BUILD_INDEX_DECLARATION,
+                    *routing_declaration.NAMES}:
             return True
         name = PurePosixPath(path).name
         components = PurePosixPath(path).parts

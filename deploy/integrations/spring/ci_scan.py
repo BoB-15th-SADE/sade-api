@@ -8,7 +8,9 @@ from pathlib import Path
 import re
 
 from sade_common.ci_capture import package_compiler_capture
-from sade_common.ci_symbols import MAX_ATTACHMENT_BYTES, source_path
+from sade_common.ci_symbols import (
+    MAX_ATTACHMENT_BYTES, MODULE_SOURCE_SCOPE, module_source_manifest, module_source_path, source_path,
+)
 
 
 def require(condition, reason):
@@ -51,11 +53,18 @@ def load_inputs(path):
     require(build["build_id"] is None or safe_text(build["build_id"]), "Invalid build_id")
     require(build["artifact_sha256"] is None or digest(build["artifact_sha256"]), "Invalid artifact_sha256")
     require(build["build_id"] or build["artifact_sha256"], "A build ID or deployed artifact SHA-256 is required")
-    require(digest(conf["source_manifest_sha256"]), "Expected the pinned CodeScan source manifest SHA-256")
+    scope = conf.get("source_manifest_scope")
+    require(scope is None or scope == MODULE_SOURCE_SCOPE, "Unsupported source manifest scope")
+    if scope is None:
+        require(digest(conf.get("source_manifest_sha256")), "Expected the pinned CodeScan source manifest SHA-256")
+    else:
+        require("source_manifest_sha256" not in conf, "A module source manifest is calculated from approved sources")
     sources = conf["approved_sources"]
     require(isinstance(sources, dict) and sources, "Provide an explicit nonempty source allowlist")
     for file, provenance in sources.items():
         require(repository_path(file) and source_path(file), "Invalid module-relative Java or Kotlin path")
+        if scope == MODULE_SOURCE_SCOPE:
+            require(module_source_path(file, "."), "Module scope requires JVM main sources in the standard source roots")
         require(set(provenance) == {"source_sha256", "source_blob_hash"}
                 and digest(provenance["source_sha256"]) and digest(provenance["source_blob_hash"], (40, 64)),
                 "Each approved source needs a SHA-256 and Git blob hash")
@@ -106,8 +115,17 @@ def scan_request(conf, build, report, resolved_path, kotlin_report=None):
 
     prefix = "" if build["module"] == "." else build["module"] + "/"
     sources = {prefix + file: data for file, data in conf["approved_sources"].items()}
+    scope = conf.get("source_manifest_scope")
+    if scope == MODULE_SOURCE_SCOPE:
+        source_manifest = module_source_manifest(
+            {path: data["source_sha256"] for path, data in sources.items()}, build["module"]
+        )
+    else:
+        source_manifest = conf["source_manifest_sha256"]
+    require(source_manifest is not None, "Module evidence needs JVM main sources")
     reports = []
-    for path, header, required in ((report, "sade-javac-symbols-v1", False),
+    java_header = "sade-javac-symbols-v2" if scope == MODULE_SOURCE_SCOPE else "sade-javac-symbols-v1"
+    for path, header, required in ((report, java_header, False),
                                    (kotlin_report, "sade-kotlin-symbols-v1", True)):
         if path is None:
             continue
@@ -119,7 +137,7 @@ def scan_request(conf, build, report, resolved_path, kotlin_report=None):
         # Compiler reports use module-relative files; CodeScan uses repository-relative files.
         for i, line in enumerate(lines[1:], 1):
             fields = line.split("\t")
-            if len(fields) > 1 and fields[0] in {"C", "F", "U"}:
+            if len(fields) > 1 and fields[0] in {"C", "F", "O", "U"}:
                 fields[1] = prefix + fields[1]
                 lines[i] = "\t".join(fields)
         raw = ("\n".join(lines) + "\n").encode("utf-8")
@@ -144,13 +162,13 @@ def scan_request(conf, build, report, resolved_path, kotlin_report=None):
         dependencies.append(dependency)
 
     manifest, _ = package_compiler_capture(
-        build=build, toolchain=toolchain, source_manifest_sha256=conf["source_manifest_sha256"],
+        build=build, toolchain=toolchain, source_manifest_sha256=source_manifest, source_manifest_scope=scope,
         approved_sources=sources, raw_report=None, resolved_gavs=resolved, approved_dependencies=dependencies,
         approved_attachments=approved, symbol_ref="ci-artifact:compiler-symbols:pending")
     coverages, captured_languages = [], set()
     for raw in reports:
         captured, symbols = package_compiler_capture(
-            build=build, toolchain=toolchain, source_manifest_sha256=conf["source_manifest_sha256"],
+            build=build, toolchain=toolchain, source_manifest_sha256=source_manifest, source_manifest_scope=scope,
             approved_sources=sources, raw_report=raw, resolved_gavs=resolved, approved_dependencies=dependencies,
             approved_attachments=approved, symbol_ref="ci-artifact:compiler-symbols:pending")
         if symbols is None:

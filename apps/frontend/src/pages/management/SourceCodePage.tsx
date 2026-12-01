@@ -1,11 +1,12 @@
 import { UploadZone, uploadSize } from '../../components/upload-zone';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useJob } from '../../api/hooks';
 import { useRun } from '../../api/run';
-import { ApiError } from '../../api/client';
-import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories } from '../../api/management';
+import { apiGet, ApiError, request } from '../../api/client';
+import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow, type CodeScanAuth } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { PageHead } from '../../layout/Shell';
@@ -256,6 +257,11 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const ownerUrl = /^https:\/\/github\.com\/[^/]+\/?$/i.test(source.base_url);
   const repos = useManagement<Repositories>(`/sources/code/${source.source_id}/repos`, { cursor, repo: source.authenticated || ownerUrl ? undefined : publicRepo }, source.authenticated || ownerUrl || !!publicRepo);
   const start = useManagementWrite('POST',`/sources/code/${source.source_id}/scans`), remove = useManagementWrite('DELETE',`/sources/code/${source.source_id}`);
+  const [workflowTarget, setWorkflowTarget] = useState<{ repo: string; branch: string } | null>(null);
+  const workflow = useMutation({
+    mutationFn: async (body: { repo: string; branch: string }) =>
+      (await request<CiWorkflow>('POST', `/sources/code/${source.source_id}/ci-workflow`, { body })).data,
+  });
   const [submitting,setSubmitting] = useState(false), [queued,setQueued] = useState(0), [batchError,setBatchError] = useState('');
   // An optional external configuration repository (Spring Cloud Config git backend), read with every selected repository.
   // Picked from the connected repositories that are not selected for scanning; at most one, since a scan takes one.
@@ -271,6 +277,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   const configChoices = [...seen.current.values()].filter(r => !(r.name in selected));
   const pickConfig = (r: Repository, on: boolean) => { setConfigRepo(on ? r.name : ''); setConfigRef(on ? r.default_branch ?? '' : ''); };
   const selectedCount = Object.keys(selected).length, showSelected = onlySelected && selectedCount > 0;
+  const [workflowRepo, workflowBranch] = Object.entries(selected)[0] ?? [];
   const rows = showSelected ? Object.keys(selected).flatMap(name => seen.current.get(name) ?? []) : repos.data?.items ?? [];
   // Older GitHub.com scans may belong to a deleted connection; keep their history by repository name.
   const scanOf = (name: string) => { const latest = (ownerUrl ? history : scans).find(s => s.repo === name); return latest?.status === 'done' && !latest.inventory_available ? null : latest ?? null; };
@@ -309,7 +316,13 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     </motion.section>}</AnimatePresence>
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
-      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button><Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
+      <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button>
+        {!source.authenticated || ownerUrl ? <Button variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
+          const target = { repo: workflowRepo, branch: workflowBranch };
+          setWorkflowTarget(target);
+          workflow.mutate(target);
+        }}>{t('Generate CI workflow')}</Button> : null}
+        <Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :
@@ -354,8 +367,38 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
         setOptionsByRepo(next);
         setOptionRepo(null);
       }} />}
+    {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
+      <div className="grid gap-4">
+        <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
+        {workflow.isPending && <Loading rows={2} />}
+        {workflow.error && <ErrorState error={workflow.error} what="CI workflow" onRetry={() => workflow.mutate(workflowTarget)} flush />}
+        {workflow.data && <CiWorkflowPreview workflow={workflow.data} />}
+      </div>
+    </Editor>}
+
     {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
+}
+
+function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
+  const t = useT(), missing = workflow.modules.filter(module => module.needs_maven_profile);
+  return <>
+    <div className="flex flex-wrap gap-2">
+      {workflow.modules.map(module => <Tag key={module.path} tone="neutral">{module.path} (JDK {module.java})</Tag>)}
+    </div>
+    {!!missing.length && <Note>
+      {t('Add or update the SADE profile in the Maven POM before running CI.')} {' '}
+      <Download href={workflow.profile_url} name="maven-pom.xml" /> {' '}
+      <span className="font-mono">({missing.map(module => module.path).join(', ')})</span>
+    </Note>}
+    <Field label="CI workflow YAML">
+      <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
+    </Field>
+    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
+    <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
+    <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
+      download="sade-code-evidence.yml">{t('Download YAML')}</a></Button></div>
+  </>;
 }
 
 type ScanRef = Pick<Scan, 'job_id' | 'repo'> & { scan_id: string };
@@ -370,7 +413,17 @@ function ConfigLine({ config }: { config: ConfigSource }) {
 function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?: Scan; hasRoutes: boolean; onClose: () => void }) {
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
+  const artifactWarnings = new Map<string, ScanDetail['issues'][number]>();
+  const otherIssues: ScanDetail['issues'] = [];
+  for (const issue of detail.data?.issues ?? []) {
+    if (issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' || issue.code === 'DEPLOY_ARTIFACT_UNAVAILABLE') {
+      artifactWarnings.set(`${issue.code}:${issue.detail}`, issue);
+    } else {
+      otherIssues.push(issue);
+    }
+  }
   const config = detail.data?.repo.config_source as ConfigSource | undefined;
+
   return <Editor title="Scan details" onClose={onClose}>{detail.isLoading && <Loading />}{detail.error && <ErrorState error={detail.error} what="scan details" flush />}
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
@@ -378,8 +431,13 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
     {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
+        <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
+        <span>{issue.detail}</span>
+      </Note>)}
       {config && !config.readable && <Note>{t('The configuration repository could not be read, so only the app settings were analyzed.')}</Note>}
       <AppliedScanOptions detail={detail.data} hasRoutes={hasRoutes} onClose={onClose} />
+
       {detail.data.artifacts.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Artifacts')}</p><div className="flex flex-wrap gap-x-4 gap-y-2">{detail.data.artifacts.map(a => <Download key={a.name} name={a.name} href={`/api/v1/sources/code/scans/${encodeURIComponent(scan.scan_id)}/artifacts/${a.name.split('/').map(encodeURIComponent).join('/')}`} />)}</div></div>}
       {!!detail.data.build_evidence?.length && <section className="grid gap-2" aria-label={t('Build evidence')}>
         <h3 className="text-sm font-medium">{t('Build evidence')}</h3>
@@ -396,7 +454,10 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
             {build.registered_api_count != null && <><dt>{t('Registered app APIs')}</dt><dd>{build.registered_api_count}</dd></>}
             {build.gateway_route_count != null && <><dt>{t('Observed gateway routes')}</dt><dd>{build.gateway_route_count}</dd></>}
           </dl>}
-          {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">{t('Build revision needs verification against this scan.')}</p>}
+          {build.revision_match !== 'match' && <p className="mb-2 text-muted-foreground">
+            {t(build.build_inputs_match === 'match' ? 'Reused CI evidence for unchanged build inputs.' : 'Build revision needs verification against this scan.')}
+            {build.build_inputs_match === 'match' && build.build_revision && <code className="ml-2" title={build.build_revision}>{build.build_revision.slice(0, 12)}</code>}
+          </p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
             {build.candidates.map((route, index) => <li key={index} className="break-all">
@@ -407,13 +468,55 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
           {(build.candidate_count ?? 0) > build.candidates.length && <p className="mt-2 text-muted-foreground">{t('Download the inventory artifact for all library candidates.')}</p>}
         </details>)}
       </section>}
-      {detail.data.issues.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Issues')} ({detail.data.issues.length})</p>{detail.data.issues.map((i,n) => <Note key={n}><strong>{i.code}</strong><p className="font-mono text-xs">{i.artifact} {i.at}</p><p>{i.detail}</p></Note>)}</div>}
+      {otherIssues.length > 0 && <div className="grid gap-2"><p className="text-xs font-medium text-muted-foreground">{t('Issues')} ({otherIssues.length})</p>{otherIssues.map((i,n) => <Note key={n}><strong>{i.code}</strong><span className="block font-mono text-xs">{i.artifact} {i.at}</span><span>{i.detail}</span></Note>)}</div>}
       {!detail.data.artifacts.length && <Note>{t(job.data && ['failed','superseded'].includes(job.data.status) ? 'No artifacts were published.' : 'Artifacts appear when the scan finishes.')}</Note>}
       <Link to="/inventory?sensitive=true" className="text-primary-text underline" onClick={onClose}>{t('View sensitive APIs')}</Link></div>}
   </Editor>;
 }
 
+const CODE_SCAN_AUTH = '/sources/code/auth';
+
 export function SourceCodePage() {
+  const t = useT(), client = useQueryClient();
+  const [pending, setPending] = useState(false), [error, setError] = useState<unknown>(null);
+  const [token, setToken] = useState('');
+  const auth = useQuery({ queryKey: [CODE_SCAN_AUTH], queryFn: ({ signal }) => apiGet<CodeScanAuth>(CODE_SCAN_AUTH, undefined, signal),
+    refetchInterval: 30_000 });
+
+  async function changeSession(method: 'POST' | 'DELETE') {
+    const bearerToken = token.trim();
+    setToken('');
+    setPending(true);
+    setError(null);
+    try {
+      await request(method, CODE_SCAN_AUTH, method === 'POST' ? { bearerToken } : {});
+      await client.cancelQueries({ queryKey: [CODE_SCAN_AUTH] });
+      const status = method === 'POST' ? await apiGet<CodeScanAuth>(CODE_SCAN_AUTH) : { required: true, authenticated: false };
+      client.setQueryData([CODE_SCAN_AUTH], status);
+      client.removeQueries({ queryKey: ['management'] });
+      if (method === 'POST' && !status.authenticated) throw new Error(t('Open SADE over HTTPS so your browser can start a secure session.'));
+    } catch (err) { setError(err); }
+    finally { setPending(false); }
+  }
+
+  if (auth.data?.authenticated && !auth.error) {
+    return <SourceCodeContent actions={auth.data.required && <Button variant="outline" disabled={pending}
+      onClick={() => void changeSession('DELETE')}>{t('Sign out of CodeScan')}</Button>}
+      sessionError={error} />;
+  }
+
+  return <><PageHead title={t('Source Code')} /><Section>
+    {auth.isLoading ? <Loading rows={2} /> : auth.error ? <ErrorState error={auth.error} what="CodeScan authentication" onRetry={() => void auth.refetch()} /> :
+      <form className="grid max-w-lg gap-4 p-5" onSubmit={event => { event.preventDefault(); void changeSession('POST'); }}>
+        <Field label="CodeScan API token"><Input type="password" autoComplete="off" required maxLength={128}
+          value={token} onChange={event => setToken(event.target.value)} /></Field>
+        <div><Button type="submit" disabled={pending || !token.trim()}>{t('Unlock CodeScan')}</Button></div>
+        {error != null && <ErrorState error={error} what="CodeScan authentication" flush />}
+      </form>}
+  </Section></>;
+}
+
+function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; sessionError: unknown }) {
   const t = useT(), sources = useManagement<Connections>('/sources/code'), scans = useManagement<Scans>('/sources/code/scans',undefined,true,true);
   const inputs = useManagement<Inventories>('/sources/code/inventories',undefined,true,true), [scan,setScan] = useState<ScanRef | null>(null);
   const followNextRun = useFollowNextRun();
@@ -436,7 +539,8 @@ export function SourceCodePage() {
   const view = ['inventories', 'routes'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'repositories';
   const routeScan = view === 'routes' ? params.get('scan_id') : null;
   const setView = (value: string) => setParams(value === 'repositories' ? {} : { tab: value }, { replace: true });
-  return <MotionConfig reducedMotion="user"><PageHead title={t('Source Code')} />
+  return <MotionConfig reducedMotion="user"><PageHead title={t('Source Code')} actions={actions} />
+    {sessionError != null && <ErrorState error={sessionError} what="CodeScan authentication" />}
     <Section><Tabs value={view} onValueChange={setView} className="gap-0">
       <PageTabsList aria-label={t('Source code views')} className="overflow-x-auto overflow-y-hidden">
         <PageTabsTrigger value="repositories">{t('Repositories')}</PageTabsTrigger>
