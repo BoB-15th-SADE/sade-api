@@ -981,7 +981,7 @@ describe('Line counts and widths', () => {
 describe('Flows address', () => {
   it('reads defaults for unknown values and drops defaults when writing', () => {
     const p = readFlowParams(new URLSearchParams('dir=sideways&depth=9&layers=log,bogus&attack=yes&view=zone'));
-    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, externalsExpanded: false, impact: false, mode: 'map' });
+    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, externalsExpanded: false, isolatedExpanded: false, impact: false, mode: 'map' });
     const next = applyFlowChange(new URLSearchParams(''), { dir: 'both', depth: '1', focus: 'svc:a', trace: 'abc' });
     expect(next.toString()).toBe('focus=svc%3Aa&trace=abc');
   });

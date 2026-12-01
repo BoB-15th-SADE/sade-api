@@ -20,6 +20,7 @@ import type { ApiListItem } from '../api/types';
 import { LEGACY_PRIORITY } from '../mocks/priority';
 import { CALL_STEPS, callStep, countShown, edgeLook, EXTERNAL_COLOR, LINE_GREY, lineFlow, LINE_FLOWS } from './appearance';
 import { databaseSystem, layoutInput } from './drawing';
+import { foldIsolated, isolatedHighlight } from './isolated';
 import { sameServer } from './grouping';
 import { layoutGraph, toElk, trunksFor } from './layout';
 import { drawnLines, lineEdge, lineLit } from './lines';
@@ -192,6 +193,30 @@ describe('drawn lines', () => {
     expect(drawn.find(l => l.target === 'd1')?.candidate).toBe(true);
     expect(drawn.find(l => l.target === 'd2')?.candidate).toBe(false);
     expect(small.nodes.filter(v => v.node.type === 'database').map(databaseSystem).sort()).toEqual(['MongoDB', 'MySQL']);
+  });
+});
+
+describe('services with no line', () => {
+  const graph = {
+    nodes: [n('s1'), n('s2'), n('d1'), n('s3', { sensitive: true }), n('s4')],
+    edges: [e('s1', 'd1', 'database')],
+    unresolved: [],
+  };
+
+  it('folds two or more into one box and keeps the connected part as it is', () => {
+    const folded = foldIsolated(buildView(graph));
+    const group = folded.nodes.find(v => v.isolatedGroup)!;
+    expect(group.isolatedGroup!.members.map(m => m.id).sort()).toEqual(['s2', 's3', 's4']);
+    expect(group.sensitive).toBe(true);
+    expect(folded.nodes.map(v => v.id).filter(id => id !== group.id).sort()).toEqual(['d1', 's1']);
+    expect(folded.edges).toEqual(buildView(graph).edges);
+    // A member lit by a data flow lights its box.
+    expect(isolatedHighlight({ nodes: new Set(['s3']), edges: new Set(), missing: [] }, folded)!.nodes.has(group.id)).toBe(true);
+  });
+
+  it('leaves a single one as itself', () => {
+    const one = { ...graph, nodes: graph.nodes.filter(x => x.id !== 's3' && x.id !== 's4') };
+    expect(foldIsolated(buildView(one)).nodes.some(v => v.isolatedGroup)).toBe(false);
   });
 });
 
