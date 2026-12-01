@@ -69,7 +69,10 @@ def test_times_caddy_writes_are_read():
 
 
 def test_suggested_keys_cover_caddy_traefik_and_istio():
-    keys = {f: r["keys"] for f, r in log_mapping.default_stream_mapping().items()}
+    keys = {f: r["keys"] for f, r in log_mapping.lines_default_mapping().items()}
+    stream = {f: r["keys"] for f, r in log_mapping.default_stream_mapping().items()}
+    # Kafka and syslog keep the keys they had: a saved source without a mapping names its services as before
+    assert not {"request.method", "RequestMethod", "authority", "ClientHost"} & {k for rule in stream.values() for k in rule}
     assert {"request.method", "RequestMethod"} <= set(keys["http.request.method"])
     assert {"request.uri", "RequestPath"} <= set(keys["url.path"])
     # Caddy's client_ip is the client after trusted_proxies: tried before the connection's remote_ip
@@ -77,7 +80,7 @@ def test_suggested_keys_cover_caddy_traefik_and_istio():
     assert {"request.host", "RequestHost", "authority"} <= set(keys["host.name"])
     # a forwarding header in an access log is what the client sent: suggested only for uploaded lines, whose transform
     # uses it only when the direct peer is an internal address (lines_upload_test.yaml)
-    assert not any("X-Forwarded-For" in k for rule in keys.values() for k in rule)
+    assert not any("X-Forwarded-For" in k for rule in stream.values() for k in rule)
     assert "request.headers.X-Forwarded-For" in log_mapping.lines_default_mapping()["network.forwarded_ip"]["keys"]
     vrl = log_mapping.lines_vrl(CASE.MAPPING)
     assert "ip_cidr_contains(cidr, peer)" in vrl and 'out."sade.auth" = "credential"' in vrl

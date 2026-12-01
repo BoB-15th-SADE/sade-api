@@ -104,35 +104,31 @@ transforms:
       , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
       \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
       \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
-      , \"datetime\", \"eventTime\", \"logTime\", \"StartUTC\", \"start_time\"],\n\
-      \  \"service.name\": [\"service.name\", \"service\", \"service_name\", \"app\"\
-      , \"application\", \"appName\", \"app_name\", \"serviceName\", \"kubernetes.labels.app\"\
-      , \"kubernetes.container.name\", \"kubernetes.container_name\", \"container.name\"\
-      , \"container_name\"],\n  \"http.request.method\": [\"http.request.method\"\
-      , \"method\", \"request_method\", \"http_method\", \"httpMethod\", \"requestMethod\"\
-      , \"request.method\", \"RequestMethod\"],\n  \"url.path\": [\"url.path\", \"\
-      url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"requestUri\"\
-      , \"requestPath\", \"requestUrl\", \"request.uri\", \"RequestPath\"],\n  \"\
-      host.name\": [\"host.name\", \"hostname\", \"host\", \"podName\", \"pod\", \"\
-      instance\", \"host.hostname\", \"kubernetes.pod.name\", \"kubernetes.pod_name\"\
-      , \"agent.hostname\", \"request.host\", \"RequestHost\", \"authority\"],\n \
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
       \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
-      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\", \"request.client_ip\"\
-      , \"request.remote_ip\", \"request.remote_addr\", \"ClientHost\", \"downstream_remote_address\"\
-      ],\n  \"network.forwarded_ip\": [\"network.forwarded_ip\", \"x_forwarded_for\"\
-      , \"forwarded_for\", \"http_x_forwarded_for\", \"xForwardedFor\"],\n  \"network.direction\"\
-      : [\"network.direction\", \"direction\"],\n  \"destination.address\": [\"destination.address\"\
-      , \"destination\", \"upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\"\
-      : [\"trace.id\", \"trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"\
-      span.id\", \"span_id\", \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\"\
-      , \"parentSpanId\", \"parent_span_id\"],\n  \"event.category\": [\"event.category\"\
-      , \"category\"],\n  \"service.type\": [\"service.type\", \"service_type\"],\n\
-      \  \"http.response.status_code\": [\"http.response.status_code\", \"status\"\
-      , \"status_code\", \"response_status\", \"statusCode\", \"httpStatus\", \"responseCode\"\
-      , \"DownstreamStatus\", \"response_code\"],\n  \"http.route\": [\"http.route\"\
-      , \"http_route\"],\n  \"service.version\": [\"service.version\", \"service_version\"\
-      ],\n  \"deployment.environment.name\": [\"deployment.environment.name\", \"\
-      deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
       : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
       , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
       , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\
@@ -509,35 +505,31 @@ transforms:
       , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
       \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
       \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
-      , \"datetime\", \"eventTime\", \"logTime\", \"StartUTC\", \"start_time\"],\n\
-      \  \"service.name\": [\"service.name\", \"service\", \"service_name\", \"app\"\
-      , \"application\", \"appName\", \"app_name\", \"serviceName\", \"kubernetes.labels.app\"\
-      , \"kubernetes.container.name\", \"kubernetes.container_name\", \"container.name\"\
-      , \"container_name\"],\n  \"http.request.method\": [\"http.request.method\"\
-      , \"method\", \"request_method\", \"http_method\", \"httpMethod\", \"requestMethod\"\
-      , \"request.method\", \"RequestMethod\"],\n  \"url.path\": [\"url.path\", \"\
-      url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"requestUri\"\
-      , \"requestPath\", \"requestUrl\", \"request.uri\", \"RequestPath\"],\n  \"\
-      host.name\": [\"host.name\", \"hostname\", \"host\", \"podName\", \"pod\", \"\
-      instance\", \"host.hostname\", \"kubernetes.pod.name\", \"kubernetes.pod_name\"\
-      , \"agent.hostname\", \"request.host\", \"RequestHost\", \"authority\"],\n \
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
       \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
-      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\", \"request.client_ip\"\
-      , \"request.remote_ip\", \"request.remote_addr\", \"ClientHost\", \"downstream_remote_address\"\
-      ],\n  \"network.forwarded_ip\": [\"network.forwarded_ip\", \"x_forwarded_for\"\
-      , \"forwarded_for\", \"http_x_forwarded_for\", \"xForwardedFor\"],\n  \"network.direction\"\
-      : [\"network.direction\", \"direction\"],\n  \"destination.address\": [\"destination.address\"\
-      , \"destination\", \"upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\"\
-      : [\"trace.id\", \"trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"\
-      span.id\", \"span_id\", \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\"\
-      , \"parentSpanId\", \"parent_span_id\"],\n  \"event.category\": [\"event.category\"\
-      , \"category\"],\n  \"service.type\": [\"service.type\", \"service_type\"],\n\
-      \  \"http.response.status_code\": [\"http.response.status_code\", \"status\"\
-      , \"status_code\", \"response_status\", \"statusCode\", \"httpStatus\", \"responseCode\"\
-      , \"DownstreamStatus\", \"response_code\"],\n  \"http.route\": [\"http.route\"\
-      , \"http_route\"],\n  \"service.version\": [\"service.version\", \"service_version\"\
-      ],\n  \"deployment.environment.name\": [\"deployment.environment.name\", \"\
-      deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
       : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
       , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
       , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\
@@ -910,35 +902,31 @@ transforms:
       , \"response\", \"body\", \"content\"]) ?? null }\nif res == null { res = b.response_body\
       \ }\nif res == null { res = b.resp_body }\n\nf = flatten(b)\naliases = {\n \
       \ \"@timestamp\": [\"@timestamp\", \"timestamp\", \"time\", \"ts\", \"time_local\"\
-      , \"datetime\", \"eventTime\", \"logTime\", \"StartUTC\", \"start_time\"],\n\
-      \  \"service.name\": [\"service.name\", \"service\", \"service_name\", \"app\"\
-      , \"application\", \"appName\", \"app_name\", \"serviceName\", \"kubernetes.labels.app\"\
-      , \"kubernetes.container.name\", \"kubernetes.container_name\", \"container.name\"\
-      , \"container_name\"],\n  \"http.request.method\": [\"http.request.method\"\
-      , \"method\", \"request_method\", \"http_method\", \"httpMethod\", \"requestMethod\"\
-      , \"request.method\", \"RequestMethod\"],\n  \"url.path\": [\"url.path\", \"\
-      url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"requestUri\"\
-      , \"requestPath\", \"requestUrl\", \"request.uri\", \"RequestPath\"],\n  \"\
-      host.name\": [\"host.name\", \"hostname\", \"host\", \"podName\", \"pod\", \"\
-      instance\", \"host.hostname\", \"kubernetes.pod.name\", \"kubernetes.pod_name\"\
-      , \"agent.hostname\", \"request.host\", \"RequestHost\", \"authority\"],\n \
+      , \"datetime\", \"eventTime\", \"logTime\"],\n  \"service.name\": [\"service.name\"\
+      , \"service\", \"service_name\", \"app\", \"application\", \"appName\", \"app_name\"\
+      , \"serviceName\", \"kubernetes.labels.app\", \"kubernetes.container.name\"\
+      , \"kubernetes.container_name\", \"container.name\", \"container_name\"],\n\
+      \  \"http.request.method\": [\"http.request.method\", \"method\", \"request_method\"\
+      , \"http_method\", \"httpMethod\", \"requestMethod\"],\n  \"url.path\": [\"\
+      url.path\", \"url.original\", \"path\", \"uri\", \"request_uri\", \"url\", \"\
+      requestUri\", \"requestPath\", \"requestUrl\"],\n  \"host.name\": [\"host.name\"\
+      , \"hostname\", \"host\", \"podName\", \"pod\", \"instance\", \"host.hostname\"\
+      , \"kubernetes.pod.name\", \"kubernetes.pod_name\", \"agent.hostname\"],\n \
       \ \"client.ip\": [\"client.ip\", \"client_ip\", \"remote_addr\", \"remote_ip\"\
-      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\", \"request.client_ip\"\
-      , \"request.remote_ip\", \"request.remote_addr\", \"ClientHost\", \"downstream_remote_address\"\
-      ],\n  \"network.forwarded_ip\": [\"network.forwarded_ip\", \"x_forwarded_for\"\
-      , \"forwarded_for\", \"http_x_forwarded_for\", \"xForwardedFor\"],\n  \"network.direction\"\
-      : [\"network.direction\", \"direction\"],\n  \"destination.address\": [\"destination.address\"\
-      , \"destination\", \"upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\"\
-      : [\"trace.id\", \"trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"\
-      span.id\", \"span_id\", \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\"\
-      , \"parentSpanId\", \"parent_span_id\"],\n  \"event.category\": [\"event.category\"\
-      , \"category\"],\n  \"service.type\": [\"service.type\", \"service_type\"],\n\
-      \  \"http.response.status_code\": [\"http.response.status_code\", \"status\"\
-      , \"status_code\", \"response_status\", \"statusCode\", \"httpStatus\", \"responseCode\"\
-      , \"DownstreamStatus\", \"response_code\"],\n  \"http.route\": [\"http.route\"\
-      , \"http_route\"],\n  \"service.version\": [\"service.version\", \"service_version\"\
-      ],\n  \"deployment.environment.name\": [\"deployment.environment.name\", \"\
-      deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
+      , \"ip\", \"remoteAddr\", \"clientIp\", \"remoteIp\"],\n  \"network.forwarded_ip\"\
+      : [\"network.forwarded_ip\", \"x_forwarded_for\", \"forwarded_for\", \"http_x_forwarded_for\"\
+      , \"xForwardedFor\"],\n  \"network.direction\": [\"network.direction\", \"direction\"\
+      ],\n  \"destination.address\": [\"destination.address\", \"destination\", \"\
+      upstream\", \"upstream_addr\", \"dest\"],\n  \"trace.id\": [\"trace.id\", \"\
+      trace_id\", \"traceId\", \"traceid\"],\n  \"span.id\": [\"span.id\", \"span_id\"\
+      , \"spanId\"],\n  \"parent.id\": [\"parent.id\", \"parent_id\", \"parentSpanId\"\
+      , \"parent_span_id\"],\n  \"event.category\": [\"event.category\", \"category\"\
+      ],\n  \"service.type\": [\"service.type\", \"service_type\"],\n  \"http.response.status_code\"\
+      : [\"http.response.status_code\", \"status\", \"status_code\", \"response_status\"\
+      , \"statusCode\", \"httpStatus\", \"responseCode\"],\n  \"http.route\": [\"\
+      http.route\", \"http_route\"],\n  \"service.version\": [\"service.version\"\
+      , \"service_version\"],\n  \"deployment.environment.name\": [\"deployment.environment.name\"\
+      , \"deployment.environment\", \"deployment_environment\"],\n  \"http.request.id\"\
       : [\"http.request.id\", \"request_id\", \"requestId\", \"req_id\", \"req.id\"\
       , \"x_request_id\", \"xRequestId\"],\n  \"destination.port\": [\"destination.port\"\
       , \"destination_port\", \"upstream_port\", \"dest_port\"],\n}\nout = {}\nfor_each(aliases)\

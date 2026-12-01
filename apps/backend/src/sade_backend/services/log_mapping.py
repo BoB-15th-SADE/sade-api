@@ -62,8 +62,7 @@ STREAM_TRANSFORMS = {
 # Forwarding headers in those logs (Caddy request.headers.X-Forwarded-For) are what the client sent: suggested only for
 # uploaded lines, whose transform checks the direct peer first (lines_default_mapping).
 DEFAULT_ALIASES = {
-    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime",
-                   "StartUTC", "start_time"],
+    "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime"],
     "event.category": ["event.category", "category"],
     "service.name": ["service.name", "service", "service_name", "app", "application", "appName", "app_name", "serviceName",
                      "kubernetes.labels.app", "kubernetes.container.name", "kubernetes.container_name", "container.name",
@@ -76,21 +75,28 @@ DEFAULT_ALIASES = {
     "http.request.id": ["http.request.id", "request_id", "requestId", "req_id", "req.id", "x_request_id", "xRequestId"],
     "destination.address": ["destination.address", "destination", "upstream", "upstream_addr", "dest"],
     "destination.port": ["destination.port", "destination_port", "upstream_port", "dest_port"],
-    "http.request.method": ["http.request.method", "method", "request_method", "http_method", "httpMethod", "requestMethod",
-                            "request.method", "RequestMethod"],
-    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl",
-                 "request.uri", "RequestPath"],
-    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status", "statusCode", "httpStatus", "responseCode",
-                                  "DownstreamStatus", "response_code"],
+    "http.request.method": ["http.request.method", "method", "request_method", "http_method", "httpMethod", "requestMethod"],
+    "url.path": ["url.path", "url.original", "path", "uri", "request_uri", "url", "requestUri", "requestPath", "requestUrl"],
+    "http.response.status_code": ["http.response.status_code", "status", "status_code", "response_status", "statusCode", "httpStatus", "responseCode"],
     "http.route": ["http.route", "http_route"],
     "service.version": ["service.version", "service_version"],
     "deployment.environment.name": ["deployment.environment.name", "deployment.environment", "deployment_environment"],
-    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp",
-                  "request.client_ip", "request.remote_ip", "request.remote_addr", "ClientHost", "downstream_remote_address"],
+    "client.ip": ["client.ip", "client_ip", "remote_addr", "remote_ip", "ip", "remoteAddr", "clientIp", "remoteIp"],
     "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor"],
-    # The requested host (request.host, RequestHost, authority) last: a proxy log names no machine of its own.
     "host.name": ["host.name", "hostname", "host", "podName", "pod", "instance", "host.hostname",
-                  "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname", "request.host", "RequestHost", "authority"],
+                  "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname"],
+}
+
+# Keys of reverse proxy access logs (Caddy, Traefik, Istio/Envoy), suggested for uploaded lines only: a saved
+# Kafka or syslog source without a mapping keeps the keys it had (DEFAULT_ALIASES), so its service names and
+# client addresses do not change after an upgrade.
+PROXY_ALIASES = {
+    "@timestamp": ["StartUTC", "start_time"],
+    "http.request.method": ["request.method", "RequestMethod"],
+    "url.path": ["request.uri", "RequestPath"],
+    "http.response.status_code": ["DownstreamStatus", "response_code"],
+    "client.ip": ["request.client_ip", "request.remote_ip", "request.remote_addr", "ClientHost", "downstream_remote_address"],
+    "host.name": ["request.host", "RequestHost", "authority"],
 }
 
 
@@ -524,6 +530,8 @@ LINES_FORWARDED_KEYS = ["request.headers.X-Forwarded-For", "request.headers.x-fo
 
 def lines_default_mapping() -> dict:
     mapping = default_stream_mapping()
+    for field, keys in PROXY_ALIASES.items():
+        mapping[field]["keys"] += keys
     mapping["network.forwarded_ip"]["keys"] += LINES_FORWARDED_KEYS
     return mapping
 
