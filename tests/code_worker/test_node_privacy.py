@@ -194,7 +194,7 @@ def test_fastify_route_hooks_are_followed_and_others_keep_the_result_partial():
     assert taints[("POST", "/b")]["unresolved"] == ["hook_not_traced"]
     assert taints[("POST", "/c")]["status"] == "complete"
     files = dict(FASTIFY)
-    files["src/hooks.ts"] = "export default async (app) => { app.addHook('onResponse', async (request) => {}); };\n"
+    files["src/hooks.ts"] = "export default async (app) => { app.addHook('onResponse', async (request) => { console.log(request.body); }); };\n"
     files["src/server.ts"] = files["src/server.ts"].replace("Fastify()", "Fastify({ logger: true })")
     taints, _ = _taint(files)
     assert taints[("POST", "/c")]["unresolved"] == ["hook_not_traced", "request_logger_not_traced"]
@@ -207,7 +207,7 @@ def test_fastify_hook_of_an_encapsulated_plugin_marks_only_its_routes():
                           "app.register(require('./audited'), { prefix: '/audited' });\n"
                           "app.register(require('./plain'), { prefix: '/plain' });\napp.listen({ port: 3000 });\n"),
         "src/audited.js": ("module.exports = async function audited(server) {\n"
-                           "  server.addHook('onResponse', async (request) => {});\n"
+                           "  server.addHook('onResponse', async (request) => { console.log(request.body); });\n"
                            "  server.post('/items', { schema: { body: BODY } }, async (request) => ({ ok: true }));\n};\n"),
         "src/plain.js": ("module.exports = async function plain(server) {\n"
                          "  server.post('/items', { schema: { body: BODY } }, async (request) => ({ ok: true }));\n};\n"),
@@ -219,9 +219,51 @@ def test_fastify_hook_of_an_encapsulated_plugin_marks_only_its_routes():
     assert "hook_not_traced" not in taints[("POST", "/plain/items")]["unresolved"]
     # the same hook on the root instance runs for every route
     files["src/server.js"] = files["src/server.js"].replace(
-        "const app = fastify();\n", "const app = fastify();\napp.addHook('onRequest', async (request) => {});\n")
+        "const app = fastify();\n", "const app = fastify();\napp.addHook('onRequest', async (request) => { console.log(request.query); });\n")
     taints, _ = _taint(files)
     assert "hook_not_traced" in taints[("POST", "/plain/items")]["unresolved"]
+
+
+def _fastify_app(setup, extra=None):
+    body = "{ type: 'object', properties: { email: { type: 'string' } } }"
+    files = {"package.json": json.dumps({"name": "f", "dependencies": {"fastify": "4"}}),
+             "src/server.js": ("const fastify = require('fastify');\n" + setup + "\n"
+                               f"app.post('/items', {{ schema: {{ body: {body} }} }}, async (request) => ({{ ok: true }}));\n"
+                               f"app.post('/items/:id', {{ schema: {{ body: {body} }} }}, async (request) => ({{ ok: true }}));\n"
+                               "app.listen({ port: 3000 });\n"), **(extra or {})}
+    taints, _ = _taint(files)
+    return taints[("POST", "/items")]["unresolved"], taints[("POST", "/items/{id}")]["unresolved"]
+
+
+def test_fastify_hook_that_reads_no_request_value_needs_no_reason():
+    plain, with_id = _fastify_app("const app = fastify();\napp.addHook('onSend', async (req, reply) => "
+                                  "{ reply.header('X-Request-ID', String(req.id)); });")
+    assert "hook_not_traced" not in plain and "hook_not_traced" not in with_id
+    plain, with_id = _fastify_app("const app = fastify();\napp.addHook('preHandler', async (req) => "
+                                  "{ console.log(req.method, req.body); });")
+    assert "hook_not_traced" in plain and "hook_not_traced" in with_id
+
+
+def test_fastify_hook_that_reads_only_the_url_marks_apis_with_url_values():
+    plain, with_id = _fastify_app("const app = fastify();\napp.addHook('onResponse', async (req, reply) => "
+                                  "{ req.log.info({ url: req.url, status: reply.statusCode }); });")
+    assert "hook_not_traced" not in plain and "hook_not_traced" in with_id
+
+
+def test_fastify_hook_not_written_inline_keeps_the_reason_everywhere():
+    plain, with_id = _fastify_app("const app = fastify();\nconst audit = require('./audit');\napp.addHook('onRequest', audit);")
+    assert "hook_not_traced" in plain and "hook_not_traced" in with_id
+
+
+def test_fastify_request_log_follows_the_instance_and_disable_request_logging():
+    plain, _ = _fastify_app("const app = fastify({ logger: true });")
+    assert "request_logger_not_traced" in plain
+    plain, _ = _fastify_app("const app = fastify({ logger: true, disableRequestLogging: true });")
+    assert "request_logger_not_traced" not in plain
+    standby = {"src/standby.js": ("const fastify = require('fastify');\nconst s = fastify({ logger: true });\n"
+                                  "s.get('/healthz', async () => ({ ok: true }));\nmodule.exports = s;\n")}
+    plain, _ = _fastify_app("const app = fastify();", standby)
+    assert "request_logger_not_traced" not in plain
 
 
 def test_nest_interceptors_filters_and_middleware_keep_the_result_partial():

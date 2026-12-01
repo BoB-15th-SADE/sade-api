@@ -663,6 +663,54 @@ def _plugin_scoped(src: str, receiver: str) -> bool:
     return bool(re.search(r"(?:\bfunction\b[^(]*\(|[(,])\s*" + name + r"\s*[:,)=]|\b" + name + r"\s*=>", src))
 
 
+# A Fastify hook that reads no request value but the URL: it can only expose what the URL carries (path and query
+# parameters), so it keeps the result partial only for an API that takes some
+HOOK_READS_URL = "hook_reads_url"
+# request properties that carry no request value (headers only read by a literal name, never the credentials)
+_HOOK_SAFE_PROPS = {"id", "method", "routeOptions", "routerPath", "routeConfig", "hostname", "host", "ip", "ips",
+                    "protocol", "log", "is404", "server", "headers"}
+_HOOK_PAYLOAD_THIRD = {"preParsing", "preSerialization", "onSend", "onError"}
+
+
+def _hook_reads(src: str, start: int, hook: str) -> str:
+    """What an inline addHook function (the argument after the hook name at `start`) reads from the request: "none"
+    (only properties that carry no request value), "url" (those and request.url) or "values" (anything else, or a
+    function not written inline: not read)."""
+    head = re.match(r"\s*,\s*(?:async\s+)?(?:function\b[^(]*\(([^)]*)\)|\(([^)]*)\)|([\w$]+))\s*(?::[^={]*)?(=>)?\s*\{",
+                    src[start:])
+    if head is None or (head.group(1) is None and not head.group(4)):
+        return "values"
+    params = [re.match(r"\s*([\w$]*)", item).group(1) for item in (head.group(1) or head.group(2) or head.group(3)).split(",")]
+    depth, end = 0, None
+    for index in range(start + head.end() - 1, min(len(src), start + head.end() + 20000)):
+        depth += {"{": 1, "}": -1}.get(src[index], 0)
+        if depth == 0:
+            end = index
+            break
+    if end is None or not params or not params[0]:
+        return "values"
+    body = src[start + head.end():end]
+    if re.search(r"\barguments\b|\.request\b", body):
+        return "values"
+    if hook in _HOOK_PAYLOAD_THIRD and len(params) > 2 and params[2]:
+        rest = re.sub(r"\breturn\s+" + re.escape(params[2]) + r"\s*;?|\bdone\s*\(\s*null\s*,\s*" + re.escape(params[2])
+                      + r"\s*\)", "", body)
+        if re.search(r"(?<![\w$.])" + re.escape(params[2]) + r"\b", rest):
+            return "values"
+    reads = "none"
+    for use in re.finditer(r"(?<![\w$.])" + re.escape(params[0]) + r"\b(\s*\??\.\s*([\w$]+))?", body):
+        prop = use.group(2)
+        if prop == "url":
+            reads = "url"
+        elif prop not in _HOOK_SAFE_PROPS:
+            return "values"
+        elif prop == "headers":
+            name = re.match(r"\s*(?:\??\.\s*([\w$]+)|\[\s*['\"]([\w-]+)['\"]\s*\])", body[use.end():])
+            if name is None or (name.group(1) or name.group(2)).lower() in {"authorization", "cookie", "proxy-authorization"}:
+                return "values"
+    return reads
+
+
 def service_paths(files: dict, service_of) -> dict:
     """{(service, framework): reasons} for code that runs on every request of a service and is declared outside the
     routes: Fastify addHook and the built-in request logger, NestJS global interceptors / filters / middleware and
@@ -674,14 +722,23 @@ def service_paths(files: dict, service_of) -> dict:
             continue
         src = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw or "")
         found = set()
-        for at in re.finditer(r"\b([\w$]+)\s*\.addHook\s*\(\s*['\"`](?:" + REQUEST_HOOKS + r")['\"`]", src):
+        for at in re.finditer(r"\b([\w$]+)\s*\.addHook\s*\(\s*['\"`](" + REQUEST_HOOKS + r")['\"`]", src):
+            reads = _hook_reads(src, at.end(), at.group(2))
+            if reads == "none":
+                continue                        # never reads request values: nothing to follow
+            reason = HOOK_READS_URL if reads == "url" else "hook_not_traced"
             if _plugin_scoped(src, at.group(1)):
                 # an encapsulated plugin's hook: only the routes registered through this file
-                out.setdefault((service_of(rel), "fastify", rel), set()).add("hook_not_traced")
+                out.setdefault((service_of(rel), "fastify", rel), set()).add(reason)
             else:
-                found.add(("fastify", "hook_not_traced"))
-        if re.search(r"\b[Ff]astify\s*\(\s*\{[^;]*?\blogger\s*:\s*(?!false\b)", src, re.S):
-            found.add(("fastify", "request_logger_not_traced"))
+                found.add(("fastify", reason))
+        for options in re.finditer(r"\b[Ff]astify\s*\(\s*(\{[^;]*)", src, re.S):
+            # the built-in request log (url with its query string) is on unless logger is false or it is disabled;
+            # keyed by the instance it configures: (service, "fastify", "instance", file, line)
+            if re.search(r"\blogger\s*:\s*(?!false\b)", options.group(1)) and not re.search(
+                    r"\bdisableRequestLogging\s*:\s*true\b", options.group(1)):
+                line = src.count("\n", 0, options.start()) + 1
+                out.setdefault((service_of(rel), "fastify", "instance", rel, line), set()).add("request_logger_not_traced")
         for kind, key in (("Interceptors", "UseInterceptors"), ("Guards", "UseGuards"), ("Pipes", "UsePipes"),
                           ("Filters", "UseFilters")):
             for at in re.finditer(r"useGlobal" + kind + r"\s*\(", src):
