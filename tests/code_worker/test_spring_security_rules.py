@@ -562,3 +562,40 @@ def test_scope_and_partial_overlaps(body, path, expected):
 def test_spel_reading(expression, expected):
     from sade_code_worker.scan.spring_boot.security_rules import spel_requires_authentication
     assert spel_requires_authentication(expression) is expected
+
+
+@pytest.mark.parametrize("expression", [
+    "@ss.hasAnyRoles('admin')", "@auth.hasRole('A')", "@guard.allow(hasRole('A'))", "hasAuthorityOrPublic()",
+])
+def test_bean_methods_named_like_spring_checks_are_not_read(expression):
+    from sade_code_worker.scan.spring_boot.security_rules import spel_requires_authentication
+    assert spel_requires_authentication(expression) is None
+
+
+def test_login_url_after_permit_all_in_a_legacy_chain():
+    auth = _auth(_config("""@Bean SecurityFilterChain c(HttpSecurity http) throws Exception {
+        http.authorizeRequests().anyRequest().authenticated().and().formLogin().permitAll().loginPage("/signin");
+        return http.build(); }"""), LOGIN_CONTROLLER)
+    assert (auth[("GET", "/signin")], auth[("GET", "/login")]) == ("anonymous", "required")
+
+
+def test_legacy_scope_reads_every_chained_matcher():
+    auth = _auth(_config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        http.requestMatchers().antMatchers("/internal/**").antMatchers("/orders/**").and()
+          .authorizeRequests().anyRequest().authenticated();
+        return http.build(); }
+      @Bean @Order(2) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""), LOGIN_CONTROLLER)
+    assert auth[("GET", "/orders/latest")] == "required"
+
+
+def test_scope_with_http_method_is_not_read():
+    auth = _auth(_config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        http.requestMatchers().antMatchers(HttpMethod.GET, "/orders/**").and()
+          .authorizeRequests().anyRequest().authenticated();
+        return http.build(); }
+      @Bean @Order(2) SecurityFilterChain web(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(a -> a.anyRequest().permitAll()).build(); }"""), LOGIN_CONTROLLER)
+    assert auth[("GET", "/orders/latest")] is None

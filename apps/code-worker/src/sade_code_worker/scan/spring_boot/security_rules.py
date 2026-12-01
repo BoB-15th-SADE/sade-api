@@ -140,7 +140,9 @@ def path_relation(pattern: str, path: str) -> int:
             return PARTIAL
         if re.fullmatch(r"\{[^}]+\}", value):
             level = MATCH if re.fullmatch(r"(?:\{[^}:*]+\}|\*)", part) else PARTIAL
-        elif regex := re.fullmatch(r"\{[^}:]+:(.+)\}", part):
+        elif (regex := re.fullmatch(r"\{[^}:]+:(.+)\}", part)) and re.search(r"&&|\\[pP]\{", regex.group(1)):
+            level = PARTIAL        # Java-only regex syntax (class intersection, Unicode classes)
+        elif regex:
             try:
                 level = MATCH if re.fullmatch(regex.group(1), value) else NONE
             except re.error:
@@ -167,7 +169,11 @@ def spel_requires_authentication(expression: str) -> bool | None:
     if re.search(r"\b(?:or|not|true|false|eq|ne)\b|!|\|\||==|\?|permitAll|isAnonymous|anonymous|hasIpAddress",
                  expression, re.I):
         return None
-    return True if re.search(AUTH_FUNCTIONS, expression) else None
+    for found in re.finditer(r"(?<![\w.@#$])(?:" + AUTH_FUNCTIONS + r")\s*\(", expression):
+        before = expression[:found.start()]
+        if before.count("(") == before.count(")"):
+            return True        # a top-level term, not an argument of a bean method (@ss.hasRole(...), @g.x(hasRole(...)))
+    return None
 
 
 def _name(node: Node, source: bytes) -> str:
@@ -200,6 +206,16 @@ def _receiver_calls(node: Node) -> list[Node]:
     while target is not None and target.type == "method_invocation":
         calls.append(target)
         target = target.child_by_field_name("object")
+    return calls
+
+
+def _following_calls(node: Node) -> list[Node]:
+    """The calls chained after a call (node.x().y()), nearest first."""
+    calls = []
+    while (node.parent is not None and node.parent.type == "method_invocation"
+           and node.parent.child_by_field_name("object") == node):
+        node = node.parent
+        calls.append(node)
     return calls
 
 
@@ -322,11 +338,14 @@ class SecurityRules:
                 if args:
                     patterns, known = self._scope_patterns(clazz, node)
                 else:
-                    following = node.parent if node.parent is not None and node.parent.type == "method_invocation" \
-                        and node.parent.child_by_field_name("object") == node else None
-                    patterns, known = ((), False) if following is None else self._scope_patterns(clazz, following)
-                    if following is not None:
+                    patterns, known = (), True
+                    for following in _following_calls(node):
+                        if not re.search(r"[mM]atchers?$", _name(following, source)):
+                            break
+                        more, ok = self._scope_patterns(clazz, following)
+                        patterns, known = (*patterns, *(more or ())), known and ok
                         scope_matchers.add((following.start_byte, following.end_byte))
+                    known = known and bool(patterns)
                 scopes.append((node.child_by_field_name("name").start_byte, "securityMatchers", patterns or (),
                                known and bool(patterns)))
             elif name in AUTHORIZE and not self._authorize_readable(node, source):
@@ -359,8 +378,8 @@ class SecurityRules:
                 else:
                     known = False
             return tuple(found), known and bool(found)
-        patterns, _, known, approximate = self._patterns(clazz, node)
-        return patterns, known and not approximate
+        patterns, methods, known, approximate = self._patterns(clazz, node)
+        return patterns, known and not approximate and methods is None
 
     @staticmethod
     def _authorize_readable(node: Node, source: bytes) -> bool:
@@ -390,6 +409,10 @@ class SecurityRules:
                 continue
             segment = []
             for call in _receiver_calls(node):
+                if _name(call, source) == "and":
+                    break
+                segment.append(call)
+            for call in _following_calls(node):
                 if _name(call, source) == "and":
                     break
                 segment.append(call)
