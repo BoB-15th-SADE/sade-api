@@ -128,6 +128,9 @@ class UsageSummary(Model):
 class Usage(UsageSummary):
     first_seen: datetime | None
     status_counts: dict[str, int]
+    # 12-01: log lines whose request carried credentials ("credential": Authorization, Proxy-Authorization or Cookie
+    # header, or an authenticated user) or did not ("none"). Only uploaded proxy logs say it; absent otherwise.
+    auth_observed: dict[str, int] | None = None
 
 
 # API detail parts

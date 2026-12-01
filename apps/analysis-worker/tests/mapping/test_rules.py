@@ -2219,3 +2219,14 @@ def test_2_a_domain_a_person_merged_for_its_spec_is_still_the_gateway_s_entry():
     assert ("svc:api", "svc:api") not in pairs
     assert not any(src.startswith("client:") and dst == "svc:api" for src, dst in pairs)
     assert set(apis(inv)) == {"api:GET:/api/items"}
+
+
+def test_auth_observations_of_logs_reach_the_api_usage_only_when_observed():
+    inv, _ = run(log_inventory=logs(
+        log_api("shop", "GET", "/api/orders/{}", calls=5, status_counts={"200": 3, "401": 2},
+                **{"sade.auth_observed": {"credential": 3, "none": 2}}),
+        log_api("shop", "GET", "/health", calls=1)))
+    found = apis(inv)
+    assert found["shop:GET:/api/orders/{}"]["sade.usage"]["auth_observed"] == {"credential": 3, "none": 2}
+    assert "auth_observed" not in found["shop:GET:/health"]["sade.usage"]
+

@@ -146,8 +146,10 @@ transforms:
       ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
       \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
       \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
-      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
-      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ null\n  } else if match(s, r'^\\d{13}\\.\\d+$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"microseconds\") ?? null\n  } else if match(s, r'^\\\
+      d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0)\
+      \ * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
       \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
       \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
       \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
@@ -545,8 +547,10 @@ transforms:
       ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
       \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
       \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
-      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
-      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ null\n  } else if match(s, r'^\\d{13}\\.\\d+$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"microseconds\") ?? null\n  } else if match(s, r'^\\\
+      d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0)\
+      \ * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
       \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
       \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
       \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\
@@ -940,8 +944,10 @@ transforms:
       ) ?? null\n  } else if match(s, r'^\\d{16}$') {\n    t = from_unix_timestamp((to_int(s)\
       \ ?? 0) * 1000, unit: \"nanoseconds\") ?? null\n  } else if match(s, r'^\\d{13}$')\
       \ {\n    t = from_unix_timestamp(to_int(s) ?? 0, unit: \"milliseconds\") ??\
-      \ null\n  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
-      \ ?? 0.0) * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
+      \ null\n  } else if match(s, r'^\\d{13}\\.\\d+$') {\n    t = from_unix_timestamp(to_int((to_float(s)\
+      \ ?? 0.0) * 1000.0), unit: \"microseconds\") ?? null\n  } else if match(s, r'^\\\
+      d{10}(\\.\\d+)?$') {\n    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0)\
+      \ * 1000.0), unit: \"milliseconds\") ?? null\n  } else {\n    t = parse_timestamp(s,\
       \ \"%+\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f%:z\") ??\n   \
       \   parse_timestamp(s, \"%Y-%m-%d %H:%M:%S%.f%:z\") ??\n      parse_timestamp(s,\
       \ \"%Y-%m-%dT%H:%M:%S%.fZ\") ??\n      parse_timestamp(s, \"%Y-%m-%dT%H:%M:%S%.f\"\

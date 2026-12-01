@@ -46,11 +46,21 @@ MAX_TEXT = 256
 UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
 
 STREAM_SOURCES = {"syslog", "kafka"}
+# Uploaded log line files (JSON lines such as Caddy's access log, nginx/Apache access log lines): read like a Kafka
+# message, with one saved mapping (ops.log_mapping source "lines") that may also give a field a fixed value.
+LINES = "lines"
 STREAM_TRANSFORMS = {
     "syslog": Path("transforms") / "syslog_mapping.yaml",
     "kafka": Path("transforms") / "kafka_mapping.yaml",
 }
-# Key names suggested for syslog/Kafka messages (compared ignoring case), common camelCase names included.
+# Key names suggested for syslog/Kafka messages and uploaded log lines (compared ignoring case), common camelCase
+# names included. JSON access logs of proxies, read flattened (request.method is {"request": {"method": ...}}):
+#   Caddy v2:      ts, request.method, request.uri, request.host, request.client_ip (2.7+, the client after
+#                  trusted_proxies), request.remote_ip (2.5+), request.remote_addr ("ip:port", before 2.5), status
+#   Traefik:       StartUTC, RequestMethod, RequestPath, RequestHost, ClientHost, DownstreamStatus
+#   Istio (Envoy): start_time, method, path, authority, downstream_remote_address, response_code
+# Forwarding headers in those logs (Caddy request.headers.X-Forwarded-For) are what the client sent: suggested only for
+# uploaded lines, whose transform checks the direct peer first (lines_default_mapping).
 DEFAULT_ALIASES = {
     "@timestamp": ["@timestamp", "timestamp", "time", "ts", "time_local", "datetime", "eventTime", "logTime"],
     "event.category": ["event.category", "category"],
@@ -75,6 +85,18 @@ DEFAULT_ALIASES = {
     "network.forwarded_ip": ["network.forwarded_ip", "x_forwarded_for", "forwarded_for", "http_x_forwarded_for", "xForwardedFor"],
     "host.name": ["host.name", "hostname", "host", "podName", "pod", "instance", "host.hostname",
                   "kubernetes.pod.name", "kubernetes.pod_name", "agent.hostname"],
+}
+
+# Keys of reverse proxy access logs (Caddy, Traefik, Istio/Envoy), suggested for uploaded lines only: a saved
+# Kafka or syslog source without a mapping keeps the keys it had (DEFAULT_ALIASES), so its service names and
+# client addresses do not change after an upgrade.
+PROXY_ALIASES = {
+    "@timestamp": ["StartUTC", "start_time"],
+    "http.request.method": ["request.method", "RequestMethod"],
+    "url.path": ["request.uri", "RequestPath"],
+    "http.response.status_code": ["DownstreamStatus", "response_code"],
+    "client.ip": ["request.client_ip", "request.remote_ip", "request.remote_addr", "ClientHost", "downstream_remote_address"],
+    "host.name": ["request.host", "RequestHost", "authority"],
 }
 
 
@@ -145,8 +167,8 @@ def parse_time(value) -> float | None:
         return int(s) / 1e9
     if re.fullmatch(r"\d{16}", s):  # microseconds
         return int(s) / 1e6
-    if re.fullmatch(r"\d{13}", s):
-        return int(s) / 1000
+    if re.fullmatch(r"\d{13}(\.\d+)?", s):  # milliseconds; Caddy time_format unix_milli_float adds a fraction
+        return float(s) / 1000
     if re.fullmatch(r"\d{10}(\.\d+)?", s):
         return float(s)
     # logback and log4j write the fraction after a comma: 2026-11-09 10:00:00,123
@@ -327,22 +349,61 @@ def transform_id(mapping_or_profiles: dict) -> str:
     return "csv_" + hashlib.sha1(vrl(mapping_or_profiles).encode()).hexdigest()[:10] + "_mapping"
 
 
-def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
-    """Write transforms/<transform_id>.yaml and remove the CSV transforms of earlier rules (csv_mapping.yaml too,
-    the name before #48). The file is replaced atomically so vector never reads half of it; the temp file sits
-    outside transforms/."""
-    name = transform_id(mapping_or_profiles) + ".yaml"
+def _write_named(directory: str, name: str, text: str, earlier: re.Pattern) -> Path:
+    """Write transforms/<name> and remove the transforms of earlier rules (file names matching `earlier`). The file
+    is replaced atomically so vector never reads half of it; the temp file sits outside transforms/."""
     path = Path(directory) / "transforms" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".csv_mapping.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix="." + name.split("_", 1)[0] + "_mapping.", suffix=".tmp")
     with os.fdopen(fd, "w", encoding="utf-8") as out:
-        out.write(transform_yaml(mapping_or_profiles))
+        out.write(text)
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
     for old in path.parent.iterdir():
-        if old.name != name and CSV_TRANSFORM.match(old.name):
+        if old.name != name and earlier.match(old.name):
             old.unlink(missing_ok=True)
     return path
+
+
+def write_transform(mapping_or_profiles: dict, directory: str) -> Path:
+    """Write transforms/<transform_id>.yaml and remove the CSV transforms of earlier rules (csv_mapping.yaml too,
+    the name before #48)."""
+    return _write_named(directory, transform_id(mapping_or_profiles) + ".yaml", transform_yaml(mapping_or_profiles),
+                        CSV_TRANSFORM)
+
+
+# Uploaded lines get the same treatment as CSV rows (#48): the transform's ID carries a hash of its rules, and backend
+# sends the lines only once vector runs it. The Data Types rules are read on each upload, as for CSV.
+LINES_TRANSFORM = re.compile(r"^lines_[0-9a-f]{10}_mapping\.yaml$")
+LINES_INPUT = "lines_upload"
+
+
+def lines_vrl(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    return stream_vrl(mapping, LINES, rules=rules)
+
+
+def lines_transform_id(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    return "lines_" + hashlib.sha1(lines_vrl(mapping, rules).encode()).hexdigest()[:10] + "_mapping"
+
+
+def lines_transform_yaml(mapping: dict, rules: log_detection.UserRules | None = None) -> str:
+    body = "\n".join("  " + line for line in lines_vrl(mapping, rules).splitlines())
+    return (
+        "# Generated by backend from ops.log_mapping (source=lines). Do not edit; save the mapping in the dashboard.\n"
+        "type: remap\n"
+        "inputs:\n"
+        f"  - {LINES_INPUT}\n"
+        "drop_on_abort: true\n"
+        "source: |\n"
+        f"{body}\n"
+    )
+
+
+def write_lines_transform(mapping: dict, directory: str, rules: log_detection.UserRules | None = None) -> str:
+    """Write the lines transform for `mapping`; returns its component ID (lines_<hash>_mapping)."""
+    component = lines_transform_id(mapping, rules)
+    _write_named(directory, component + ".yaml", lines_transform_yaml(mapping, rules), LINES_TRANSFORM)
+    return component
 
 
 # ── Streaming sources (syslog, kafka) ──
@@ -423,7 +484,8 @@ def _topic_names(value, source: str) -> dict:
 
 def validate_stream(mapping, source: str = "kafka") -> dict:
     """Alias rules (message keys tried in order). service.name may also name the service per Kafka topic
-    ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty."""
+    ({"kind": "alias", "keys": [...], "topics": {"<topic>": "<service>"}}); its keys may then be empty.
+    Uploaded lines (source "lines") may give a field one value for every line: {"kind": "fixed", "value": "shop"}."""
     if not isinstance(mapping, dict):
         raise MappingError("mapping must be an object")
     if POC_PROFILE in mapping and GATEWAY_PROFILE in mapping:
@@ -433,9 +495,15 @@ def validate_stream(mapping, source: str = "kafka") -> dict:
         if field in (POC_PROFILE, GATEWAY_PROFILE):
             clean[field] = _gateway_profile(rule, source, legacy=field == POC_PROFILE)
             continue
+        if field == LINES_GATEWAY and source == LINES:
+            clean[field] = _lines_gateway_profile(rule)
+            continue
         if field not in FIELD_NAMES:
             raise MappingError(f"unknown field {field!r}")
         if rule is None:
+            continue
+        if source == LINES and isinstance(rule, dict) and rule.get("kind") == "fixed":
+            clean[field] = {"kind": "fixed", "value": _text(rule.get("value"), f"{field} value").strip()}
             continue
         if not isinstance(rule, dict) or rule.get("kind") != "alias":
             raise MappingError(f"{field}: streaming mapping only supports alias rules")
@@ -455,16 +523,35 @@ def default_stream_mapping() -> dict:
     return {f: {"kind": "alias", "keys": list(keys)} for f, keys in DEFAULT_ALIASES.items()}
 
 
+# Uploaded lines also suggest the X-Forwarded-For header of a Caddy log: their transform uses it only when the direct
+# peer is inside the customer's network (_LINES_FORWARDED). Kafka and syslog have no such check, so they do not.
+LINES_FORWARDED_KEYS = ["request.headers.X-Forwarded-For", "request.headers.x-forwarded-for"]
+
+
+def lines_default_mapping() -> dict:
+    mapping = default_stream_mapping()
+    for field, keys in PROXY_ALIASES.items():
+        mapping[field]["keys"] += keys
+    mapping["network.forwarded_ip"]["keys"] += LINES_FORWARDED_KEYS
+    return mapping
+
+
 def _stream_aliases_block(mapping: dict) -> list[str]:
     lines = ["f = flatten(b)", "aliases = {"]
     for field in FIELD_NAMES:
         rule = mapping.get(field)
-        if not rule:
+        if not rule or rule.get("kind") == "fixed":
             continue
         keys_str = ", ".join(vrl_string(k) for k in rule["keys"])
         lines.append(f"  {vrl_string(field)}: [{keys_str}],")
     lines.append("}")
     return lines
+
+
+def _fixed_lines(mapping: dict) -> list[str]:
+    """Fields given one value for every line (uploaded lines: the service name chosen on the screen)."""
+    return [f"out.{vrl_string(field)} = {vrl_string(rule['value'])}" for field in FIELD_NAMES
+            if (rule := mapping.get(field)) and rule.get("kind") == "fixed"]
 
 
 # Access log lines of nginx and Apache. Only the start has to be the combined (or common) layout, so a log_format that
@@ -630,6 +717,101 @@ _POST_PROCESS = [
     'if out."http.request.method" == null && out."url.path" == null && out."destination.address" == null'
     ' && out."trace.id" == null && out."span.id" == null && out."sade.traceparent" == null { abort "not_http" }',
 ]
+# Uploaded lines only (a proxy's access log such as Caddy's, which logs the request headers as lists).
+# A forwarding header is what the client sent, so it is used only when the direct peer (client.ip) is an address
+# inside the customer's network (a load balancer or CDN edge in front); from a public peer it is dropped, or a client
+# could hide an outside request behind X-Forwarded-For: 10.0.0.1. With no peer address it is kept, as for other inputs.
+# Several header values are joined into the comma-separated list normalize reads.
+INTERNAL_CIDRS = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16",
+                  "fc00::/7", "fe80::/10", "::1/128"]
+_LINES_FORWARDED = [
+    'fw = get(out, ["network.forwarded_ip"]) ?? null',
+    'if is_array(fw) { fw = join(array!(fw), ", ") ?? null }',
+    'if is_string(fw) { out."network.forwarded_ip" = fw } else { out = remove!(out, ["network.forwarded_ip"]) }',
+    'peer = strip_whitespace(to_string(get(out, ["client.ip"]) ?? "") ?? "")',
+    "pm = parse_regex(peer, r'^\\[(?P<h>[^\\]]+)\\]:\\d+$') ?? parse_regex(peer, r'^(?P<h>\\d{1,3}(?:\\.\\d{1,3}){3}):\\d+$') ?? null",
+    "if is_object(pm) { peer = string!(pm.h) }",
+    "peer = replace(peer, r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")",
+    'if is_string(fw) && (is_ipv4(peer) || is_ipv6(peer)) {',
+    '  inside = false',
+    "  for_each([" + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + "]) -> |_i, cidr| {",
+    '    if ip_cidr_contains(cidr, peer) ?? false { inside = true }',
+    '  }',
+    '  if !inside { out = remove!(out, ["network.forwarded_ip"]) }',
+    '}',
+]
+# Whether the request carried credentials, never their value (sade.auth): "credential" when the logged request headers
+# have Authorization, Proxy-Authorization or Cookie (Caddy request.headers, which Caddy writes as REDACTED or []; Traefik
+# request_Authorization) or Caddy names an authenticated user (user_id); "none" when the line logs Caddy's request
+# headers and none of these; no field otherwise (nginx lines, logs without headers).
+_LINES_AUTH = [
+    "au_seen = false",
+    "au_cred = false",
+    "for_each(f) -> |k, _v| {",
+    "  lk = downcase(k)",
+    "  if match(lk, r'^request\\.headers?(\\.|$)') { au_seen = true }",
+    "  if match(lk, r'^request(\\.headers?\\.|_)(authorization|proxy-authorization|cookie)$') { au_cred = true }",
+    "}",
+    'uid = get(f, ["user_id"]) ?? null',
+    'if is_string(uid) && uid != "" { au_cred = true }',
+    'if au_cred { out."sade.auth" = "credential" } else if au_seen { out."sade.auth" = "none" }',
+]
+# Uploaded lines of a gateway (service.type gateway, the service behind it in destination.address) can also attest
+# access like the Kafka gateway profile: with an environment named on the screen, each line gets a gateway
+# sade.access_event (log_analysis/access_observations.py). The client is the verified address: the forwarded client
+# when the direct peer is internal (_LINES_FORWARDED kept the header), else the peer. Delivery to the service is
+# established only by an upstream status the line carries (Caddy log_append upstream_status
+# {http.reverse_proxy.status_code}); the status Caddy answered with is not used, as Caddy's own basic_auth,
+# forward_auth or error pages answer without the service.
+LINES_GATEWAY = "sade.lines_gateway"
+UPSTREAM_STATUS_KEYS = ["upstream_status", "upstream_status_code", "upstream.status", "http.reverse_proxy.status_code"]
+
+
+def _lines_gateway_lines(profile: dict | None) -> list[str]:
+    if not profile:
+        return []
+    cidrs = "[" + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + "]"
+    keys = "[" + ", ".join(vrl_string(k) for k in UPSTREAM_STATUS_KEYS) + "]"
+    return [
+        'lg_dest = string(get(out, ["destination.address"]) ?? null) ?? ""',
+        "lg_gateway = includes([\"gateway\", \"proxy\", \"ingress\"], downcase(string(get(out, [\"service.type\"]) ?? null) ?? \"\"))",
+        "if lg_gateway && match(lg_dest, r'^[a-z0-9][a-z0-9_.-]{0,63}$') {",
+        "  lg_up = null",
+        f"  for_each({keys}) -> |_i, k| {{ if lg_up == null {{ lg_up = get(f, [k]) ?? null }} }}",
+        "  lg_status = if is_integer(lg_up) { lg_up } else { to_int(string(lg_up) ?? \"\") ?? null }",
+        "  if is_integer(lg_status) && (int!(lg_status) < 100 || int!(lg_status) > 599) { lg_status = null }",
+        "  lg_ip = null",
+        '  lg_fw = string(get(out, ["network.forwarded_ip"]) ?? null) ?? ""',
+        '  if lg_fw != "" {',
+        "    lg_first = null",
+        "    lg_public = null",
+        '    for_each(split(lg_fw, ",")) -> |_i, lg_v| {',
+        "      lg_s = replace(strip_whitespace(lg_v), r'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$', \"$$1\")",
+        "      if is_ipv4(lg_s) || is_ipv6(lg_s) {",
+        "        if lg_first == null { lg_first = lg_s }",
+        "        lg_inside = false",
+        f"        for_each({cidrs}) -> |_j, cidr| {{ if ip_cidr_contains(cidr, lg_s) ?? false {{ lg_inside = true }} }}",
+        "        if !lg_inside { lg_public = lg_s }",
+        "      }",
+        "    }",
+        "    lg_ip = if lg_public != null { lg_public } else { lg_first }",
+        "  } else if is_ipv4(peer) || is_ipv6(peer) {",
+        "    lg_ip = peer",
+        "  }",
+        f'  out."sade.access_event" = {{"environment": {vrl_string(profile["environment"])}, "service": lg_dest, "role": "gateway",',
+        '    "target": true, "target_conflict": false, "no_upstream": false, "upstream_status": lg_status, "source_ip": lg_ip,',
+        '    "allow_path_rewrite": false}',
+        "}",
+    ]
+
+
+def _lines_gateway_profile(rule) -> dict:
+    if not isinstance(rule, dict) or set(rule) != {"environment"} or not isinstance(rule["environment"], str) \
+            or not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", rule["environment"]):
+        raise MappingError("Gateway lines: environment must be a lower-case name such as prod")
+    return {"environment": rule["environment"]}
+
+
 _MERGE = ". = merge(compact(_d), out)"
 # The original message for content_hash (normalize), as CSV rows send their whole row.
 _LINE = '."sade.line" = sha2(line, variant: "SHA-256")'
@@ -685,6 +867,9 @@ def _time_lines(topic_timezones: dict | None = None, base_zone: str | None = Non
         '    t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null',
         "  } else if match(s, r'^\\d{13}$') {",
         '    t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null',
+        # Caddy time_format unix_milli_float: milliseconds with a fraction
+        "  } else if match(s, r'^\\d{13}\\.\\d+$') {",
+        '    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "microseconds") ?? null',
         "  } else if match(s, r'^\\d{10}(\\.\\d+)?$') {",
         '    t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null',
         "  } else {",
@@ -892,6 +1077,10 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
             "}",
             '_d = {"log.source": "syslog", "@timestamp": hdr, "host.name": .hostname, "service.name": .appname}',
         ]
+    elif source == LINES:
+        # Stored as "csv", the source of every uploaded file: an upload is cancelled, counted and deleted the same way
+        # (services/log_store.py). No time of its own: a line without one gets the storage time.
+        lines.append('_d = {"log.source": "csv"}')
     else:
         lines.append('_d = {"log.source": "kafka", "@timestamp": .timestamp}')
         lines.append("_topic = .topic")
@@ -916,6 +1105,12 @@ def stream_vrl(mapping: dict, source: str, window: tuple[int | None, int | None]
         lines.extend(_read_before_lines(read_before))
     lines.append("")
     lines.extend(_POST_PROCESS)
+    if source == LINES:
+        lines.extend(_LINES_FORWARDED)
+        lines.extend(_LINES_AUTH)
+        # after the "not_http" check: a fixed gateway destination does not make Caddy's own log lines calls
+        lines.extend(_fixed_lines(mapping))
+        lines.extend(_lines_gateway_lines(mapping.get(LINES_GATEWAY)))
     lines.append("")
     lines.extend(log_detection.vrl_lines(rules))
     lines.append('out."url.scheme" = get(f, ["url.scheme"]) ?? null')

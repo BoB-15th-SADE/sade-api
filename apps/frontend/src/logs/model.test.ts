@@ -10,13 +10,17 @@ import {
   emptyLabel,
   GROUP_PURPOSE,
   groupFiles,
+  isLinesFile,
   kafkaBody,
   kafkaFormKey,
+  linesMappingOf,
   liveGroup,
   missingFields,
   periodInput,
   optionalNotFound,
   readCsvHead,
+  readLine,
+  readLinesHead,
   rulesOf,
   shareRule,
   shareTargets,
@@ -279,5 +283,67 @@ describe('Kafka security form', () => {
     expect(kafkaFormKey({ ...form, secrets: { ...form.secrets, sasl_password: 'other' } })).not.toBe(key);
     expect(kafkaFormKey({ ...form, ssl_verify_hostname: false })).not.toBe(key);
     expect(kafkaFormKey({ ...form })).toBe(key);
+  });
+});
+
+describe('log line files', () => {
+  // Made-up Caddy, nginx and Traefik lines (example.com and documentation addresses).
+  const CADDY = JSON.stringify({
+    level: 'info', ts: 1735725600.123456, logger: 'http.log.access.log0', msg: 'handled request',
+    request: { remote_ip: '10.0.0.5', client_ip: '203.0.113.45', method: 'GET', host: 'example.com', uri: '/search?q=a', headers: { 'User-Agent': ['curl/8.0'] } },
+    status: 200, size: 10, duration: 0.001, resp_headers: {},
+  });
+  const NGINX = '203.0.113.9 - - [01/Jan/2025:10:00:02 +0000] "GET /static/app.js HTTP/1.1" 200 512 "-" "curl/8.0"';
+
+  it('reads Caddy JSON flattened, Caddy console lines, and nginx lines', () => {
+    const caddy = readLine(CADDY)!;
+    expect(caddy.format).toBe('json');
+    expect(caddy.fields).toMatchObject({ 'request.method': 'GET', 'request.uri': '/search?q=a', 'request.client_ip': '203.0.113.45', 'request.host': 'example.com', status: 200 });
+    // arrays stay values; an empty object stays a key, as vector's flatten reads them
+    expect(caddy.fields['request.headers.User-Agent']).toEqual(['curl/8.0']);
+    expect(caddy.fields.resp_headers).toEqual({});
+    const console = readLine('2025/01/01 10:00:00.123\t\u001b[34mINFO\u001b[0m\thttp.log.access\thandled request\t{"request": {"method": "POST", "uri": "/a"}, "status": 201}')!;
+    expect(console.format).toBe('console');
+    expect(console.fields).toMatchObject({ ts: '2025-01-01T10:00:00.123Z', 'request.method': 'POST', status: 201 });
+    expect(readLine(NGINX)).toEqual({ format: 'access', fields: { '@timestamp': '01/Jan/2025:10:00:02 +0000', request: 'GET /static/app.js HTTP/1.1', 'http.response.status_code': '200', 'client.ip': '203.0.113.9' } });
+    expect(readLine('Caddy started, serving example.com')).toBeNull();
+    expect(readLine('[1, 2]')).toBeNull();
+  });
+
+  it('tells log line files from CSV by extension, then by the first line', () => {
+    expect(isLinesFile('access.jsonl', 'time,path')).toBe(true);
+    expect(isLinesFile('caddy.log', '')).toBe(true);
+    expect(isLinesFile('export.csv', CADDY)).toBe(false);
+    expect(isLinesFile('export.txt', `\n${CADDY}\n`)).toBe(true);
+    expect(isLinesFile('export.txt', NGINX)).toBe(true);
+    expect(isLinesFile('export.txt', 'time,service,path\n2026-11-08,order,/a')).toBe(false);
+  });
+
+  it('counts the lines it read and leaves out a line cut at the end of the head', () => {
+    const text = `${CADDY}\n\nnot a log line\n${NGINX}\n{"cut": `;
+    const big = readLinesHead({ name: 'a.jsonl', size: 10 * 1024 * 1024 } as File, text);
+    expect([big.lines, big.unread, big.samples.length]).toEqual([3, 1, 2]);
+    const whole = readLinesHead({ name: 'a.jsonl', size: text.length } as File, text);
+    expect([whole.lines, whole.unread]).toEqual([4, 2]);
+  });
+
+  it('saves the picked key first, then the suggested keys, and a typed service name', () => {
+    const defaults = { 'url.path': { kind: 'alias' as const, keys: ['url.path', 'path', 'request.uri'] }, 'client.ip': { kind: 'alias' as const, keys: ['client.ip'] } };
+    // client.ip was left empty by hand; a field with no key found keeps the suggested keys
+    expect(linesMappingOf({ 'url.path': ['request.uri'], 'client.ip': [], 'host.name': ['request.host'] }, defaults, ' shop-web ',
+                          undefined, new Set(['client.ip']))).toEqual({
+      'url.path': { kind: 'alias', keys: ['request.uri', 'url.path', 'path'] },
+      'host.name': { kind: 'alias', keys: ['request.host'] },
+      'service.name': { kind: 'fixed', value: 'shop-web' },
+    });
+    expect(linesMappingOf({ 'service.name': ['service'] }, {}, '')).toEqual({ 'service.name': { kind: 'alias', keys: ['service'] } });
+    // a gateway's lines: its name, service.type gateway, and the service behind it when typed
+    expect(linesMappingOf({}, {}, 'caddy', { on: true, upstream: ' shop-web ' })).toEqual({
+      'service.name': { kind: 'fixed', value: 'caddy' },
+      'service.type': { kind: 'fixed', value: 'gateway' },
+      'destination.address': { kind: 'fixed', value: 'shop-web' },
+    });
+    expect(linesMappingOf({ 'destination.address': ['upstream'] }, {}, 'caddy', { on: true, upstream: '' })['destination.address'])
+      .toEqual({ kind: 'alias', keys: ['upstream'] });
   });
 });

@@ -169,6 +169,8 @@ transforms:
           t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null
         } else if match(s, r'^\d{13}$') {
           t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null
+        } else if match(s, r'^\d{13}\.\d+$') {
+          t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "microseconds") ?? null
         } else if match(s, r'^\d{10}(\.\d+)?$') {
           t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null
         } else {
@@ -589,6 +591,8 @@ transforms:
           t = from_unix_timestamp((to_int(s) ?? 0) * 1000, unit: "nanoseconds") ?? null
         } else if match(s, r'^\d{13}$') {
           t = from_unix_timestamp(to_int(s) ?? 0, unit: "milliseconds") ?? null
+        } else if match(s, r'^\d{13}\.\d+$') {
+          t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "microseconds") ?? null
         } else if match(s, r'^\d{10}(\.\d+)?$') {
           t = from_unix_timestamp(to_int((to_float(s) ?? 0.0) * 1000.0), unit: "milliseconds") ?? null
         } else {
