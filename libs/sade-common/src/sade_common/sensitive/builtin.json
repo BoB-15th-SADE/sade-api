@@ -3,6 +3,14 @@
   "about": "The 19 built-in sensitive data types: the one original for code/spec scans, CSV log detection and the syslog/Kafka VRL. Read through sade_common.sensitive; docs/SENSITIVE_RULES.md explains each part. Field names come from code-worker analysis/sensitive/types.py (418e643); value rules from backend services/log_detection.py (66e1c9d).",
   "normalize": "camel-split+lower+strip-nonalnum",
   "validators": ["card_luhn", "kr_birth_date"],
+  "compound": {
+    "about": "Taint sources only (Ruleset.source_types): a field name that is no rule name exactly still counts when its words end with a rule name's words (newEmail, userPhone), carrier words allowed after them (phoneNo, emailAddress). Never for exact_only names, never with a stop word outside the matched words (emailVerified, phoneCountryCode), never for a boolean or numeric declared type.",
+    "exact_only": ["name", "ci", "di", "pan"],
+    "carriers": ["number", "no", "num", "nr", "address", "addr", "value", "val", "list", "str", "string", "text", "raw", "plain", "input"],
+    "stop": ["verified", "verification", "confirmed", "count", "enabled", "exists", "masked", "hash", "hashed", "domain", "template",
+             "id", "type", "status", "at", "sent", "code", "is", "has", "ip", "mac", "wallet", "host", "server", "remote", "contract",
+             "url", "length", "policy", "token", "otp", "must"]
+  },
   "types": [
     {"id": "name", "label": "NAME", "category": "personal", "sensitivity": "high",
      "fields": ["name", "full_name", "first_name", "last_name", "given_name", "family_name", "person_name", "customer_name", "cust_nm", "rcvr_nm"],

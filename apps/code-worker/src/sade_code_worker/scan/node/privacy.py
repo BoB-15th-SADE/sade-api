@@ -873,7 +873,8 @@ class NodePrivacy:
         self.async_throws = async_throws or {}      # package directory -> an async handler's throw reaches the error handlers
         self.sinks = sinks
         self.definitions = definitions
-        self.rules = {key: frozenset(value) for key, value in effective(saved_rules).names.items()}
+        self.ruleset = effective(saved_rules)
+        self.rules = {key: frozenset(value) for key, value in self.ruleset.names.items()}
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.flows: list[dict] = []
 
@@ -881,11 +882,12 @@ class NodePrivacy:
         owner = max((d for d in self.async_throws if d == "." or rel.startswith(d + "/")), key=len, default=None)
         return owner is None or self.async_throws[owner]
 
-    def types_of(self, name: str, owner: str | None = None) -> frozenset:
+    def types_of(self, name: str, owner: str | None = None, declared: str | None = None) -> frozenset:
+        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types)."""
         key = name_key(name)
         if key == "name" and not person_type(owner):
             return frozenset()
-        return self.rules.get(key, frozenset())
+        return self.ruleset.source_types(name, declared)
 
     def resolve(self, fn, frame):
         if fn is None or frame.ctx is None:
@@ -927,18 +929,21 @@ class NodePrivacy:
         return any(self.types_of(key) for key in keys)
 
     # ---------- request shape from the converted API row ----------
-    def _schema_fields(self, schema, prefix="", depth=0) -> list[str]:
+    def _schema_fields(self, schema, prefix="", depth=0, kinds: dict | None = None) -> list[str]:
+        """Dotted member names; kinds, when given, gets each one's declared scalar type (boolean, integer, ...)."""
         if not isinstance(schema, dict) or depth > 4:
             return []
         if "$ref" in schema:
-            return self._schema_fields(self.definitions.get(schema["$ref"].rsplit("/", 1)[-1]), prefix, depth + 1)
+            return self._schema_fields(self.definitions.get(schema["$ref"].rsplit("/", 1)[-1]), prefix, depth + 1, kinds)
         out = []
         for name, child in (schema.get("properties") or {}).items():
             dotted = f"{prefix}{name}"
             out.append(dotted)
-            out.extend(self._schema_fields(child, dotted + ".", depth + 1))
+            if kinds is not None and isinstance(child, dict) and isinstance(child.get("type"), str):
+                kinds[dotted] = child["type"]
+            out.extend(self._schema_fields(child, dotted + ".", depth + 1, kinds))
         if "items" in schema:
-            out.extend(self._schema_fields(schema["items"], prefix, depth + 1))
+            out.extend(self._schema_fields(schema["items"], prefix, depth + 1, kinds))
         return out
 
     def body_owner(self, api: dict) -> str | None:
@@ -954,11 +959,15 @@ class NodePrivacy:
             content = api["fields"]["request"]["body"].get("content") or []
             if any(not _typed(item.get("schema"), self.definitions) for item in content):
                 return None
-            fields = [field for item in content for field in self._schema_fields(item.get("schema"))]
+            kinds: dict = {}
+            fields = [field for item in content for field in self._schema_fields(item.get("schema"), kinds=kinds)]
         else:
-            fields = [item["name"] for item in api["fields"]["request"]["parameters"] if item["in"] == location]
+            params = [item for item in api["fields"]["request"]["parameters"] if item["in"] == location]
+            fields = [item["name"] for item in params]
+            kinds = {item["name"]: (item.get("schema") or {}).get("type") for item in params}
         owner = self.body_owner(api) if location == "body" else None
-        return tuple(sorted({field for field in fields if self.types_of(field.rsplit(".", 1)[-1], owner)}))
+        return tuple(sorted({field for field in fields
+                             if self.types_of(field.rsplit(".", 1)[-1], owner, kinds.get(field))}))
 
     # ---------- per API ----------
     def run(self, entry: dict | None, handler: FuncV | None, api: dict, path: tuple = ((), ())) -> dict:

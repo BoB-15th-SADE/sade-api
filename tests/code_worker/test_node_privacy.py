@@ -508,3 +508,27 @@ def test_util_format_and_lodash_get_pass_the_value_on():
     assert taints[("POST", "/f")]["status"] == "complete"
     assert _sinks(taints[("POST", "/f")]) == [("email", "log"), ("phone", "log")]
     assert taints[("POST", "/o")]["unresolved"] == ["call_target_unresolved"]
+
+
+def test_compound_field_names_are_personal_and_typed_flags_are_not():
+    taints, flow = _taint(_express(
+        "interface ChangeEmail { newEmail: string; emailVerified: boolean; ownerPhone: string; fileName: string }\n"
+        "app.post('/email', (req: { body: ChangeEmail }, res) => {\n"
+        "  console.log(req.body.newEmail, req.body.ownerPhone, req.body.fileName);\n  res.end();\n});\n"
+        "app.post('/flag', (req: { body: ChangeEmail }, res) => { res.json(req.body); });\n"
+        "app.post('/count', (req, res) => { console.log(req.query.emailCount); res.end(); });\n"))
+    assert _sinks(taints[("POST", "/email")]) == [("newEmail", "log"), ("ownerPhone", "log")]
+    # the whole body goes out: only its personal members are listed, emailVerified (boolean) is not one
+    assert _sinks(taints[("POST", "/flag")]) == [("newEmail", "response"), ("ownerPhone", "response")]
+    assert taints[("POST", "/count")]["findings"] == []
+
+
+def test_a_saved_rule_matches_compound_node_field_names():
+    files = _express("interface Visit { ownerMemberNo: string }\n"
+                     "app.post('/visit', (req: { body: Visit }, res) => { console.log(req.body.ownerMemberNo); res.end(); });\n")
+    rules = {"custom_types": [{"id": "custom_member_no", "label": "MEMBER", "category": "personal"}],
+             "custom_rules": [{"type_id": "custom_member_no", "mode": "field", "names": ["member_no"], "enabled": True}]}
+    artifacts = scan_snapshot(SourceSnapshot("acme/x", "https://github.com/acme/x", "b" * 40, None, files), "scan-2",
+                              sensitive_rules=rules)
+    taint = next(api["code"]["privacy_taint"] for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/visit")
+    assert [(f["source"]["field"], f["source"]["types"]) for f in taint["findings"]] == [("ownerMemberNo", ["custom_member_no"])]

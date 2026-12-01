@@ -50,6 +50,19 @@ def name_key(name: Any) -> str:
     return re.sub(r"[\W_]+", "", text.lower())
 
 
+def name_words(name: Any) -> tuple[str, ...]:
+    """A field name as lower-case words: camelCase, PascalCase (HTTPServer: http, server), snake_case, kebab-case and
+    digits (address2: address, 2) split. Used only for compound taint-source names (Ruleset.source_types)."""
+    text = re.sub(r"([a-z])([A-Z])|([A-Z])([A-Z][a-z])|([A-Za-z])([0-9])|([0-9])([A-Za-z])",
+                  lambda m: "_".join(g for g in m.groups() if g), str(name))
+    return tuple(w for w in re.split(r"[\W_]+", text.lower()) if w)
+
+
+# Declared types that hold no text: a compound name with one of them is a flag, a count or a numeric id.
+NON_TEXT_TYPES = frozenset({"boolean", "bool", "int", "integer", "long", "short", "byte", "float", "double", "number",
+                            "bigint", "bigdecimal", "biginteger", "atomicinteger", "atomiclong"})
+
+
 # ---- patterns ---------------------------------------------------------------------------------------------------
 
 # Escapes Python and Rust read the same way. Letters: classes, anchors, control characters and code points.
@@ -300,6 +313,10 @@ class Ruleset:
     value_rules: tuple[ValueRule, ...]
     enabled: frozenset[str]
     skipped: tuple[dict, ...] = ()
+    # compound taint-source names: ((rule name words, type id), ...), and builtin.json "compound" (carriers, stop)
+    sequences: tuple[tuple[tuple[str, ...], str], ...] = ()
+    carriers: frozenset[str] = frozenset()
+    stop: frozenset[str] = frozenset()
 
     @property
     def type_ids(self) -> list[str]:
@@ -307,6 +324,48 @@ class Ruleset:
 
     def field_types(self, name: Any) -> frozenset[str]:
         return self.names.get(name_key(name), frozenset())
+
+    def source_types(self, name: Any, declared_type: Any = None) -> frozenset[str]:
+        """Types a request field name means for a taint source: the exact name (field_types), else a compound one.
+
+        Compound: the name's words end with a rule name's words, only carrier words after them (newEmail, userPhone,
+        phone_no, mobileNo, emailAddress, ownerEmails). Not when a stop word stands outside the matched words
+        (emailVerified, phoneCountryCode, emailSentAt) or the declared type is boolean or numeric. Where two rule
+        names match, the one covering more words wins; one inside another's carriers is dropped (emailAddr: email).
+        Only taint sources use this; log detection, the VRL and spec classification keep exact names.
+        """
+        exact = self.field_types(name)
+        if exact or not self.sequences:
+            return exact
+        if declared_type is not None and re.sub(r"\W", "", str(declared_type).rsplit(".", 1)[-1].lower()) in NON_TEXT_TYPES:
+            return frozenset()
+        words = name_words(name)
+        if len(words) < 2:
+            return frozenset()
+        spans = []
+        for rule, type_id in self.sequences:
+            n = len(rule)
+            for start in range(len(words) - n + 1):
+                found = words[start:start + n]
+                if found[:-1] != rule[:-1] or found[-1] not in (rule[-1], rule[-1] + "s"):
+                    continue
+                end = start + n
+                while end < len(words) and (words[end] in self.carriers or words[end].isdigit()):
+                    end += 1
+                if end != len(words):
+                    continue
+                spans.append((start, start + n, type_id))
+        if not spans:
+            return frozenset()
+        # the widest match: emailAddress is email, not address; userEmailAddr is email (addr is its carrier)
+        first = min(start for start, _, _ in spans)
+        best = [s for s in spans if s[0] == first]
+        widest = max(end - start for start, end, _ in best)
+        best = [s for s in best if s[1] - s[0] == widest]
+        start, end = best[0][0], best[0][1]
+        if any(w in self.stop for i, w in enumerate(words) if not start <= i < end):
+            return frozenset()
+        return frozenset(type_id for _, _, type_id in best)
 
     def value_types(self, text: str, *, search: bool = True) -> set[str]:
         """Types whose value rules hit `text`. search False: only whole-value rules (a JSON float leaf)."""
@@ -421,8 +480,13 @@ def _effective(payload_text: str) -> Ruleset:
         for v in t["values"]:
             rules.append(ValueRule(t["id"], v["id"], v["match"], v["pattern"], v.get("not_before"),
                                    v.get("not_after"), v.get("validator"), v.get("contains")))
+    compound = doc.get("compound") or {}
+    exact_only = {name_key(n) for n in compound.get("exact_only", [])}
+    sequences = {(name_words(field_name), t["id"]) for t in types if t["enabled"] for field_name in t["fields"]
+                 if name_words(field_name) and not (t["origin"] == "builtin" and name_key(field_name) in exact_only)}
     return Ruleset(version, tuple(copy.deepcopy(types)), {k: frozenset(v) for k, v in names.items()},
-                   tuple(rules), frozenset(t["id"] for t in types if t["enabled"]), tuple(skipped))
+                   tuple(rules), frozenset(t["id"] for t in types if t["enabled"]), tuple(skipped),
+                   tuple(sorted(sequences)), frozenset(compound.get("carriers", [])), frozenset(compound.get("stop", [])))
 
 
 # ---- code-worker rule file (A) ------------------------------------------------------------------------------------

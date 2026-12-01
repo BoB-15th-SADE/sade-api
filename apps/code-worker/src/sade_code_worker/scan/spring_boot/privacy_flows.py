@@ -320,8 +320,9 @@ class _Review:
         self.expression_types = ExpressionTypes(flows.classes, self.resolve)
 
     # ----- sources -----
-    def types(self, name: str, owner_type: str | None = None) -> frozenset[str]:
-        found = set(self.flows.rules.get(name_key(name), set()))
+    def types(self, name: str, owner_type: str | None = None, declared: str | None = None) -> frozenset[str]:
+        """Exact rule names, else compound ones (newEmail, userPhone: sade_common.sensitive Ruleset.source_types)."""
+        found = set(self.flows.ruleset.source_types(name, declared))
         if name_key(name) == "name" and not person_type(owner_type):
             found.discard("name")
         return frozenset(found)
@@ -368,7 +369,7 @@ class _Review:
             if inherited:
                 line = method.node.start_point.row + 1
             if simple in _SCALAR_TYPES:
-                if found := self.types(wire_name or name):
+                if found := self.types(wire_name or name, None, simple):
                     seeded[name] = (_Trace(wire_name or name, found, owner.file, line),)
                 continue
             if kind not in {"RequestBody", "ModelAttribute"}:
@@ -415,7 +416,7 @@ class _Review:
                 inner = element.split("<", 1)[1].rsplit(">", 1)[0]
                 element = inner if "," not in inner and "<" not in inner else element
             if _simple(field_type) in _SCALAR_TYPES or _simple(element) in _SCALAR_TYPES:
-                if found := self.types(field, declaring.name):
+                if found := self.types(field, declaring.name, _simple(element)):
                     traces.append(_Trace(label, found, file, line, path))
                 continue
             nested = None if "<" in field_type or field_type.endswith("[]") else self.resolve(declaring, field_type)
@@ -1218,6 +1219,8 @@ class PrivacyFlows:
                  reachable: Callable[[str], Collection[str]] | None = None):
         self.classes, self.resolve, self.sinks = classes, resolve, sinks
         self.reachable = reachable or (lambda module: {module})
+        from sade_common.sensitive import effective
+        self.ruleset = effective(saved_rules)
         self.rules = sensitive_rules(saved_rules)
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.results: dict[tuple, dict] = {}
