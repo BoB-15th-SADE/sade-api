@@ -1,3 +1,5 @@
+import { FileSpreadsheet } from 'lucide-react';
+import { matchesExtension, UploadZone } from '../../components/upload-zone';
 // Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
 // Several files can be uploaded together (a company may export gateway, service and outbound-call logs apart).
 // Files with the same columns share one mapping; each mapping is saved for its header shape.
@@ -72,6 +74,8 @@ function ruleText(t: T, r: Rule | null | undefined): ReactNode {
   return <span className="font-mono">{r.column}</span>;
 }
 
+const CSV_EXTENSIONS = '.csv,.tsv,.txt';
+
 export function CsvPage() {
   const t = useT();
   const fieldsQ = useQuery({ queryKey: ['logs', 'fields'], queryFn: logsApi.fields, staleTime: Infinity });
@@ -124,8 +128,8 @@ export function CsvPage() {
     const read: CsvFile[] = [];
     const problems: string[] = [];
     for (const file of chosen) {
-      if (!/\.(csv|tsv|txt)$/i.test(file.name)) {
-        problems.push(t('{name}: choose a .csv file.', { name: file.name }));
+      if (!matchesExtension(file.name, CSV_EXTENSIONS)) {
+        problems.push(t('{name}: allowed extensions are {extensions}.', { name: file.name, extensions: CSV_EXTENSIONS.split(',').join(', ') }));
         continue;
       }
       if (file.size > CSV_MAX_BYTES) {
@@ -291,14 +295,9 @@ export function CsvPage() {
     body = (
       <Section>
         <div className="flex flex-col gap-3 px-5 py-4">
-          <label htmlFor="csv-file" className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-line px-6 py-10 text-center hover:bg-hover">
-            <Icon name="policy" className="size-6 text-muted-foreground" />
-            <strong>{t('Choose CSV files')}</strong>
-            <span className="max-w-[640px] text-[14px] text-muted-foreground">
-              {t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}
-            </span>
-            <input id="csv-file" type="file" accept=".csv,.tsv,.txt,text/csv" multiple className="sr-only" onChange={e => void pick(e.target.files)} />
-          </label>
+          <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV files')} accept={CSV_EXTENSIONS} multiple validateBatchInHandler
+            onChange={e => void pick(e.target.files)} />
+          <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
           {notice && <Help>{notice}</Help>}
           {error && <Note tone="danger">{error}</Note>}
         </div>

@@ -397,10 +397,10 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
 
   return (
     <>
-      {!query.scan_id && <ul className="m-0 grid list-none grid-cols-6 border-b border-line p-0 max-[900px]:grid-cols-3" aria-label={t('Run Priority Counts')}>
-        {tiles.map(r => <li key={r.key} className="border-r border-line last:border-r-0 max-[900px]:[&:nth-child(3n)]:border-r-0" data-tile={r.key}>
+      {!query.scan_id && <ul className="m-0 flex min-w-0 max-w-full list-none overflow-x-auto border-b border-line p-0" aria-label={t('Run Priority Counts')}>
+        {tiles.map(r => <li key={r.key} className="min-w-max flex-1 border-r border-line last:border-r-0" data-tile={r.key}>
           <button type="button" aria-pressed={r.on} onClick={() => pickTile(r)}
-            className={cn('relative flex w-full flex-col gap-0.5 px-5 py-2.5 text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+            className={cn('relative flex w-full flex-col gap-0.5 px-2.5 py-2.5 text-left whitespace-nowrap md:px-4 xl:px-5 transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
               r.on && 'bg-sel after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-brand hover:bg-sel')}>
             <span className={cn('text-[13.5px]', r.on ? 'font-medium text-foreground' : 'text-muted-foreground')}>{t(r.label)}</span>
             <span className={cn('text-[18px] leading-tight font-semibold tabular-nums', !r.count && 'text-faint', r.key === 'P1' && r.count ? 'text-danger' : '')}

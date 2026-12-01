@@ -72,7 +72,7 @@ def test_a_path_outside_the_folder_is_refused_and_nothing_is_kept(client, path):
 def test_an_upload_over_the_limit_or_not_a_zip_is_refused(client, monkeypatch):
     http, queued, folder = client
     monkeypatch.setenv("SADE_CODE_UPLOAD_MAX_BYTES", "10")
-    big = http.post("/api/v1/sources/code/uploads", data={"name": "x"}, files=[("files", ("a.java", b"x" * 50, "text/plain"))])
+    big = http.post("/api/v1/sources/code/uploads", data={"name": "x"}, files=[("files", ("src/a.java", b"x" * 50, "text/plain"))])
     assert big.status_code == 413
     monkeypatch.delenv("SADE_CODE_UPLOAD_MAX_BYTES")
     fake = http.post("/api/v1/sources/code/uploads", data={"name": "x"}, files=[("files", ("a.zip", b"not a zip", "application/zip"))])
@@ -80,3 +80,17 @@ def test_an_upload_over_the_limit_or_not_a_zip_is_refused(client, monkeypatch):
     bad_name = http.post("/api/v1/sources/code/uploads", data={"name": "../x"}, files=[("files", ("a.java", b"x", "text/plain"))])
     assert bad_name.status_code == 422
     assert not queued and not list(folder.iterdir())
+
+
+def test_loose_non_zip_is_refused_but_a_single_file_inside_a_folder_is_preserved(client):
+    http, queued, folder = client
+    for name in ("project.zip.txt", "Dockerfile"):
+        response = http.post("/api/v1/sources/code/uploads", data={"name": "app"},
+                             files={"files": (name, b"example", "application/zip")})
+        assert response.status_code == 422 and not queued
+    for path in ("app/Dockerfile", "app/inner.zip"):
+        response = http.post("/api/v1/sources/code/uploads", data={"name": "app"},
+                             files={"files": (path, b"example")})
+        assert response.status_code == 202
+        with zipfile.ZipFile(folder / f"{queued[-1][1]['upload_id']}.zip") as archive:
+            assert archive.namelist() == [path]

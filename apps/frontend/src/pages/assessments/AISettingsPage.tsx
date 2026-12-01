@@ -1,8 +1,9 @@
+import { UploadZone } from '../../components/upload-zone';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { Dialog } from 'radix-ui';
-import { Aperture, Building2, Cable, Cloud, KeyRound, LoaderCircle, Sparkles, Upload } from 'lucide-react';
+import { Aperture, FileText, Building2, Cable, Cloud, KeyRound, LoaderCircle, Sparkles } from 'lucide-react';
 import { request } from '../../api/client';
 import { useAIConfig, type AIConfig, type AIProviderId, type AIProvider, type ProviderModels } from '../../api/ai';
 import { PageHead } from '../../layout/Shell';
@@ -71,22 +72,17 @@ function ContextEditor({ data }: { data: AIConfig }) {
         <details className="border border-line px-4 py-2.5">
           <summary className="cursor-pointer text-[14px] font-medium">{t('Infrastructure document')}</summary>
           <div className="mt-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="ai-infra" className="text-[14px]">{t('Infrastructure Markdown')}</label>
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-primary">
-                <Upload className="size-3.5" />{t('Import Markdown')}
-                <input type="file" accept=".md,.markdown,text/markdown,text/plain" className="sr-only" aria-label={t('Import infrastructure Markdown')}
+            <label htmlFor="ai-infra" className="text-[14px]">{t('Infrastructure Markdown')}</label>
+            <UploadZone layout="inline" icon={FileText} selectedName={filename || undefined} label={t('Import infrastructure Markdown')} accept=".md,.markdown"
                   onChange={async e => { const f = e.target.files?.[0]; if (!f) return;
                     if (!/\.(md|markdown)$/i.test(f.name) || f.size > 96000) { setFileError(t('Use a Markdown file under 96 KB.')); return; }
                     const text = await f.text(); if (text.length > 24000) { setFileError(t('The document must be under 24,000 characters.')); return; }
                     setInfra(text); setFilename(f.name); setFileError(''); setNotice(''); e.target.value = '';
                   }} />
-              </label>
-            </div>
             <textarea id="ai-infra" className={control + ' min-h-40 resize-y font-mono text-xs'} value={infra} maxLength={24000}
               placeholder={t('Describe gateways, services, authentication and network boundaries in Markdown.')}
               onChange={e => { setInfra(e.target.value); setNotice(''); }} />
-            <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground"><span>{filename || t('No document imported')}</span><span className="tabular-nums">{infra.length.toLocaleString()} / 24,000</span></div>
+            <div className="flex justify-end text-xs text-muted-foreground"><span className="tabular-nums">{infra.length.toLocaleString()} / 24,000</span></div>
             <AIError error={fileError} />
           </div>
         </details>

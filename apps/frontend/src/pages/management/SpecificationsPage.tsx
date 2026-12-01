@@ -1,7 +1,8 @@
+import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { FileJson, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useManagement, useManagementWrite, type Json, type Specification, type Specifications } from '../../api/management';
 import { useJob, useServices } from '../../api/hooks';
 import { useRun } from '../../api/run';
@@ -239,7 +240,11 @@ function Upload({ serviceName = '', logicalSpecId, existingSpecs, onClose, onUpl
         {method === id && <Icon name="check" className="size-3.5" />}{t(label)}
       </button>)}
     </div>}
-    {method === 'file' ? <Field key="file" label={serviceName ? 'OpenAPI JSON file' : 'OpenAPI JSON files'}><span className="flex h-10 items-center rounded-md border border-input px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50"><Input type="file" className="h-auto border-0 p-0 focus-visible:border-0 focus-visible:ring-0 file:mr-3 file:cursor-pointer file:rounded-sm file:border file:border-input file:bg-sunk file:px-3 file:hover:bg-hover" accept=".json,application/json" multiple={!serviceName} disabled={uploadingFiles} onChange={e => choose(e.target.files)} required /></span></Field> :
+    {method === 'file' ? <UploadZone key="file" label={t(serviceName ? 'OpenAPI JSON file' : 'OpenAPI JSON files')}
+      accept=".json" multiple={!serviceName} disabled={uploadingFiles} icon={FileJson}
+      selectedName={file?.name ?? (fileItems.length ? t('{n} files selected', { n: fileItems.length }) : undefined)}
+      detail={file ? uploadSize(file.size) : undefined}
+      onChange={e => choose(e.target.files)} required /> :
       <Field key={method} label="Specification directory URL"><Input type="url" value={url} maxLength={2048} onChange={e => { setUrl(e.target.value); setDirectoryItems([]); }} required /></Field>}
     {method === 'directory' && <>
       <Button type="button" variant="outline" disabled={!url.trim() || preview.isPending} onClick={findDirectory}>{t('Find specifications')}</Button>
@@ -255,12 +260,13 @@ function Upload({ serviceName = '', logicalSpecId, existingSpecs, onClose, onUpl
       {selected.length > 0 && invalidNames && <Note error>{t('Choose unique, non-empty service names.')}</Note>}
       {importDirectory.error && <ErrorState error={importDirectory.error} what="Specification directory" flush />}
     </>}
-    {method === 'file' && !serviceName && fileItems.length > 0 && <div className="grid gap-2 rounded-lg border border-line p-3">
-      {fileItems.map((item, index) => <div key={`${item.file.name}-${index}`} className="grid gap-x-3 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    {method === 'file' && !serviceName && fileItems.length > 0 && <div className="@container grid max-h-[40vh] overflow-y-auto rounded-md border border-line">
+      {fileItems.map((item, index) => <div key={`${item.file.name}-${index}`} className="grid min-w-0 items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2.5 last:border-0 @min-[24rem]:grid-cols-2">
         <span className="truncate text-sm" title={item.file.name}>{item.file.name}</span>
-        <Input aria-label={t('Service name for {filename}', { filename: item.file.name })} value={item.service} maxLength={128} disabled={uploadingFiles}
-          onChange={e => setFileItems(items => items.map((row, i) => i === index ? { ...row, service: e.target.value } : row))} />
-        {existingServices.includes(item.service.trim()) && <span className="text-xs text-muted-foreground sm:col-start-2">{t('Updates registered specification')}</span>}
+        <label className="grid min-w-0 gap-1"><span className="text-xs text-muted-foreground">{t('Service name')}</span>
+          <Input aria-label={t('Service name for {filename}', { filename: item.file.name })} value={item.service} maxLength={128} disabled={uploadingFiles}
+          onChange={e => setFileItems(items => items.map((row, i) => i === index ? { ...row, service: e.target.value } : row))} /></label>
+        {existingServices.includes(item.service.trim()) && <span className="text-xs text-muted-foreground @min-[24rem]:col-start-2">{t('Updates registered specification')}</span>}
       </div>)}
       {invalidFileNames && <Note error>{t('Choose unique, non-empty service names.')}</Note>}
     </div>}
