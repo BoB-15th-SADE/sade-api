@@ -547,25 +547,33 @@ def delete_code_inventories(body: DeleteCodeInventoriesInput):
                             (identifiers,)).fetchall()
         if len(rows) != len(identifiers):
             raise HTTPException(404, "Code inventory not found")
-        job_ids = [row[1] for row in rows if row[1] is not None]
-        scan_ids = [row[2] for row in rows]
-        conn.execute("""UPDATE ops.jobs SET
-            status=CASE WHEN status IN ('queued','running') THEN 'failed' ELSE status END,
-            error=CASE WHEN status IN ('queued','running') THEN 'Code inventory deleted' ELSE error END,
-            finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END,
-            lease_token=NULL, lease_until=NULL, result_ref=NULL
-            WHERE kind='sensitive_classify' AND payload->>'target_type'='code_inventory'
-                AND payload->>'target_id'=ANY(%s)""", ([str(identifier) for identifier in identifiers],))
-        conn.execute("DELETE FROM staging.sensitive_result WHERE target_type='code_inventory' AND parent_id=ANY(%s)",
-                     (identifiers,))
-        conn.execute("DELETE FROM staging.code_flow WHERE scan_id=ANY(%s)", (scan_ids,))
-        conn.execute("DELETE FROM staging.openapi_spec WHERE source='generated' AND scan_id=ANY(%s)",
-                     (scan_ids,))
-        conn.execute("DELETE FROM staging.code_inventory WHERE id=ANY(%s)", (identifiers,))
-        if job_ids:
-            conn.execute("UPDATE ops.jobs SET result_ref=NULL WHERE id=ANY(%s)", (job_ids,))
+        _delete_inventory_rows(conn, rows)
         mapping_jobs.request(conn)
     return {"deleted": len(identifiers)}
+
+
+def _delete_inventory_rows(conn, rows) -> None:
+    """Delete code inventories (id, job_id, scan_id rows) with their flow, generated OpenAPI and sensitive results.
+    The scan jobs stay as history; their result reference is cleared."""
+    identifiers = [row[0] for row in rows]
+    job_ids = [row[1] for row in rows if row[1] is not None]
+    scan_ids = [row[2] for row in rows]
+    if not identifiers:
+        return
+    conn.execute("""UPDATE ops.jobs SET
+        status=CASE WHEN status IN ('queued','running') THEN 'failed' ELSE status END,
+        error=CASE WHEN status IN ('queued','running') THEN 'Code inventory deleted' ELSE error END,
+        finished_at=CASE WHEN status IN ('queued','running') THEN now() ELSE finished_at END,
+        lease_token=NULL, lease_until=NULL, result_ref=NULL
+        WHERE kind='sensitive_classify' AND payload->>'target_type'='code_inventory'
+            AND payload->>'target_id'=ANY(%s)""", ([str(identifier) for identifier in identifiers],))
+    conn.execute("DELETE FROM staging.sensitive_result WHERE target_type='code_inventory' AND parent_id=ANY(%s)",
+                 (identifiers,))
+    conn.execute("DELETE FROM staging.code_flow WHERE scan_id=ANY(%s)", (scan_ids,))
+    conn.execute("DELETE FROM staging.openapi_spec WHERE source='generated' AND scan_id=ANY(%s)", (scan_ids,))
+    conn.execute("DELETE FROM staging.code_inventory WHERE id=ANY(%s)", (identifiers,))
+    if job_ids:
+        conn.execute("UPDATE ops.jobs SET result_ref=NULL WHERE id=ANY(%s)", (job_ids,))
 
 
 @router.post("/specs", status_code=202)
@@ -882,6 +890,38 @@ def upload_code(name: str = Form(min_length=1, max_length=100), files: list[Uplo
     return {"job_id": job_id, "scan_id": scan_id}
 
 
+@router.delete("/sources/code/uploads/{name}", responses=problems.responses(404, 409))
+def remove_upload(name: str):
+    """Disconnect uploaded code: every upload under this name goes. Its zip files, code inventories and what they
+    produced (flow, generated OpenAPI, sensitive results) are deleted and mapping runs again without them. The scan
+    jobs stay as history, marked removed, so the upload list no longer shows them."""
+    label = name.strip()
+    if not _UPLOAD_LABEL.fullmatch(label):
+        raise HTTPException(422, "Name may use letters, digits, '.', '_' and '-'")
+    with db.connect() as conn, conn.transaction():
+        mapping_jobs.lock_inputs(conn)
+        scans = conn.execute("""SELECT id,status,payload->>'upload_id' FROM ops.jobs WHERE kind='code_scan'
+            AND payload->>'source_id'=%s AND payload->>'repo'=%s AND NOT payload ? 'removed_at' FOR UPDATE""",
+            (UPLOAD_SOURCE, f"upload/{label}")).fetchall()
+        if not scans:
+            raise HTTPException(404, "Upload not found")
+        if any(status in ("queued", "running") for _, status, _ in scans):
+            raise HTTPException(409, "A scan of this upload is still running; remove it after the scan ends")
+        job_ids = [job_id for job_id, _, _ in scans]
+        inventories = conn.execute("SELECT id,job_id,scan_id FROM staging.code_inventory WHERE job_id=ANY(%s) FOR UPDATE",
+                                   (job_ids,)).fetchall()
+        _delete_inventory_rows(conn, inventories)
+        conn.execute("""UPDATE ops.jobs SET payload=payload || jsonb_build_object('removed_at', now())
+            WHERE id=ANY(%s)""", (job_ids,))
+        if inventories:
+            mapping_jobs.request(conn)
+    directory = _upload_dir()
+    for _, _, upload_id in scans:
+        if upload_id and re.fullmatch(r"[0-9a-f-]{36}", upload_id):
+            (directory / f"{upload_id}.zip").unlink(missing_ok=True)
+    return {"removed_scans": len(scans), "removed_inventories": len(inventories)}
+
+
 @router.get("/sources/code/scans", response_model=ScansView)
 def list_scans(limit:int=Query(30,ge=1,le=100)):
     with db.connect() as conn:
@@ -890,7 +930,8 @@ def list_scans(limit:int=Query(30,ge=1,le=100)):
             j.detail,
             (SELECT jsonb_array_length(i.payload->'apis') FROM staging.code_inventory i
               WHERE i.job_id=j.id AND jsonb_typeof(i.payload->'apis')='array')
-            FROM ops.jobs j WHERE j.kind='code_scan' ORDER BY j.created_at DESC LIMIT %s""",(limit,)).fetchall()
+            FROM ops.jobs j WHERE j.kind='code_scan' AND NOT j.payload ? 'removed_at'
+            ORDER BY j.created_at DESC LIMIT %s""",(limit,)).fetchall()
     def detail(value, key):
         part = (value or {}).get(key)
         return part if isinstance(part, dict) else None

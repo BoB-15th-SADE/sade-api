@@ -195,6 +195,38 @@ describe('Management dashboard', () => {
     expect(screen.getByText('second')).toBeInTheDocument();
   });
 
+  it('shows one row per uploaded name and disconnects all its uploads after confirming', async () => {
+    const scan = (job: string, repo: string, status: string) => ({ job_id: job, scan_id: `scan-${job}`, source_id: 'upload',
+      repo, branch: null, status, stage: null, progress: 100, error: null, created_at: '2026-12-01T00:00:00Z',
+      inventory_available: status === 'done', commit: null, api_count: null });
+    let items = [scan('2', 'upload/shop', 'done'), scan('1', 'upload/shop', 'done'), scan('3', 'upload/busy', 'running')];
+    const removed: string[] = [];
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.delete('/api/v1/sources/code/uploads/:name', ({ params }) => {
+        removed.push(String(params.name));
+        items = items.filter(item => item.repo !== `upload/${params.name}`);
+        return HttpResponse.json({ removed_scans: 2, removed_inventories: 2 });
+      }),
+    );
+    renderApp('/code');
+    const list = await screen.findByRole('list', { name: 'Uploaded code scans' });
+    const rows = await within(list).findAllByRole('listitem');
+    expect(rows).toHaveLength(2);
+    const shop = rows.find(row => row.textContent?.startsWith('shop'))!;
+    expect(shop).toHaveTextContent('2 uploads');
+    const busy = rows.find(row => row.textContent?.startsWith('busy'))!;
+    expect(within(busy).getByRole('button', { name: 'Disconnect' })).toBeDisabled();
+    fireEvent.click(within(shop).getByRole('button', { name: 'Disconnect' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect uploaded code' });
+    expect(removed).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(removed).toEqual(['shop']));
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+  });
+
   it('connects to a GitHub organization without a token and scans one public repository', async () => {
     let connected = false;
     const writes: Array<{ token?: string; repo?: string; branch?: string; scan_root?: string }> = [];
