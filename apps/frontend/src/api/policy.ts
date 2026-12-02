@@ -25,7 +25,7 @@ export interface RulesApplied {
   skipped: { rule: string; engines: RuleEngine[]; reason: string }[];
 }
 export interface CustomRule { type_id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean }
-export interface SensitiveRulesPut { base_version: number; enabled_types: string[]; custom_rules: CustomRule[]; impacts: Record<string, DataImpact> }
+export interface SensitiveRulesPut { base_version: number; enabled_types: string[]; custom_rules: CustomRule[]; impacts?: Record<string, DataImpact> }
 export interface RuleTest { mode: RuleMode; names?: string[]; pattern?: string; sample: string }
 export interface RuleTestResult { matched: boolean; matches: string[] }
 

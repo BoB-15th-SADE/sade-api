@@ -67,9 +67,11 @@ class ClassifyJob(Model):
 class RulesSaved(RulesView):
     """PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each
     repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is
-    none and the impacts changed, `mapping` is queued directly."""
+    none and the impacts changed, `mapping` is queued directly (202 with empty `jobs`)."""
 
-    jobs: list[ClassifyJob]  # empty (200) when there is no code scan or uploaded spec; otherwise 202
+    # Empty when nothing was classified again. The status is 202 when any job was queued (classify, or `mapping`
+    # alone after an impact-only save), else 200.
+    jobs: list[ClassifyJob]
 
 
 class AppliedEngine(Model):
@@ -108,8 +110,10 @@ class SensitiveRulesPut(Model):
     base_version: int = Field(ge=1)
     enabled_types: list[str] = Field(max_length=100)
     custom_rules: list[CustomRuleIn] = Field(default_factory=list, max_length=MAX_CUSTOM_RULES)
-    # {type id: level} for types whose data impact differs from default_impact; the whole map is replaced
-    impacts: dict[str, Impact] = Field(default_factory=dict)
+    # {type id: level} for types whose data impact differs from default_impact. Given, the whole map is replaced
+    # ({} resets every type to its default); left out (null), the stored impacts are kept.
+    impacts: dict[str, Impact] | None = Field(
+        default=None, description="Data impact per type id. Left out keeps the stored impacts; {} resets to defaults.")
 
 
 class RuleTestIn(Model):

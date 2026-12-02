@@ -27,11 +27,9 @@ def test_rule_test_endpoint():
     assert too_long.status_code == 422
 
 
-@pytest.mark.parametrize("before, impacts, mapping", [
-    ({}, {"email": "high"}, True),
-    ({"impacts": {"email": "high"}}, {"email": "high"}, False),
-])
-def test_impact_change_without_classification_queues_mapping(monkeypatch, before, impacts, mapping):
+def _fake_save(monkeypatch, before, applied="synced"):
+    """Stub the database for PUT /rules/sensitive (code_scan classification in state `applied`); returns
+    (calls, saved payload)."""
     from contextlib import contextmanager
     calls, saved = [], {}
 
@@ -40,6 +38,7 @@ def test_impact_change_without_classification_queues_mapping(monkeypatch, before
         yield object()
 
     def save(conn, base, payload):
+        saved.clear()
         saved.update(payload)
         return base + 1, payload
 
@@ -47,14 +46,70 @@ def test_impact_change_without_classification_queues_mapping(monkeypatch, before
     monkeypatch.setattr(policy_api.recompute, "lock_inputs", lambda conn: None)
     monkeypatch.setattr(policy_api.engine, "current_rules", lambda conn: (1, {**policy_engine.DEFAULT_RULES, **before}))
     monkeypatch.setattr(policy_api.engine, "save_rules", save)
-    monkeypatch.setattr(policy_api.recompute, "request_classify", lambda conn: [])
+    monkeypatch.setattr(policy_api.recompute, "request_classify",
+                        lambda conn: calls.append("classify") or [{"job_id": "j", "target_id": "t", "target_type": "openapi_spec"}])
     monkeypatch.setattr(policy_api.recompute, "request_mapping", lambda conn: calls.append("mapping") or "job-1")
+    monkeypatch.setattr(policy_api.recompute, "code_scan_applied",
+                        lambda conn, current: {"engine": "code_scan", "state": applied, "version": None})
     monkeypatch.setattr(policy_api.logs, "apply_saved_sources", lambda: None)
-    res = TestClient(app).put("/api/v1/rules/sensitive", json={
-        "base_version": 1, "enabled_types": policy_engine.TYPE_IDS, "custom_rules": [], "impacts": impacts})
+    return calls, saved
+
+
+def _put(**extra):
+    return TestClient(app).put("/api/v1/rules/sensitive", json={
+        "base_version": 1, "enabled_types": policy_engine.TYPE_IDS, "custom_rules": [], **extra})
+
+
+@pytest.mark.parametrize("before, impacts, mapping", [
+    ({}, {"email": "high"}, True),
+    ({"impacts": {"email": "high"}}, {"email": "high"}, False),
+])
+def test_impact_only_save_queues_mapping_not_classify(monkeypatch, before, impacts, mapping):
+    calls, saved = _fake_save(monkeypatch, before)
+    res = _put(impacts=impacts)
     assert res.status_code == (202 if mapping else 200), res.text
     assert saved["impacts"] == {"email": "high"} and calls == (["mapping"] if mapping else [])
+    assert res.json()["jobs"] == []
     assert next(t for t in res.json()["types"] if t["id"] == "email")["impact"] == "high"
+
+
+def test_rules_change_still_queues_classify(monkeypatch):
+    calls, _ = _fake_save(monkeypatch, {})
+    res = _put(custom_rules=[{"type_id": "email", "mode": "field", "names": ["cust_eml"]}], impacts={"email": "high"})
+    assert res.status_code == 202, res.text
+    assert calls == ["classify"] and len(res.json()["jobs"]) == 1
+
+
+@pytest.mark.parametrize("impacts", [{"email": "high"}, None])
+def test_pending_classification_is_queued_again_without_rule_change(monkeypatch, impacts):
+    # a failed or stale classification (built-in rules changed on deploy) is re-run by any save
+    calls, _ = _fake_save(monkeypatch, {}, applied="pending")
+    res = _put(**({"impacts": impacts} if impacts else {}))
+    assert res.status_code == 202, res.text
+    assert calls == ["classify"] and len(res.json()["jobs"]) == 1
+
+
+def test_omitted_impacts_keeps_stored(monkeypatch):
+    calls, saved = _fake_save(monkeypatch, {"impacts": {"email": "high"}})
+    res = _put()
+    assert res.status_code == 200, res.text
+    assert saved["impacts"] == {"email": "high"} and calls == []
+    assert next(t for t in res.json()["types"] if t["id"] == "email")["impact"] == "high"
+
+
+def test_empty_impacts_resets_to_defaults(monkeypatch):
+    calls, saved = _fake_save(monkeypatch, {"impacts": {"email": "high"}})
+    res = _put(impacts={})
+    assert res.status_code == 202, res.text
+    assert "impacts" not in saved and calls == ["mapping"]
+    email = next(t for t in res.json()["types"] if t["id"] == "email")
+    assert email["impact"] == email["default_impact"]
+
+
+def test_invalid_impact_is_422(monkeypatch):
+    _fake_save(monkeypatch, {})
+    res = _put(impacts={"nope": "low"})
+    assert res.status_code == 422 and res.json()["errors"][0]["loc"] == ["body", "impacts", "nope"]
 
 
 def test_policy_validate_endpoint():
@@ -180,13 +235,30 @@ def test_rules_save_queues_classification(client, conn, rules_restored, uploaded
     assert first.status_code == 202, first.text
     mine = [j for j in first.json()["jobs"] if j["target_id"] == uploaded_spec]
     assert len(mine) == 1 and mine[0]["target_type"] == "openapi_spec"
-    again = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2})
+    # other rules again (the same rules would queue nothing)
+    again = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2, "custom_rules": [
+        {"type_id": "email", "mode": "field", "names": ["cust_eml", "cust_mail"]}]})
     assert [j for j in again.json()["jobs"] if j["target_id"] == uploaded_spec] == mine  # still queued: no second job
     rows = conn.execute("SELECT status, created_by, dedupe_key FROM ops.jobs WHERE kind = 'sensitive_classify'"
                         " AND payload->>'target_id' = %s", (uploaded_spec,)).fetchall()
     assert rows == [("queued", "backend", f"sensitive_classify:spec:{uploaded_spec}")]
     applied = client.get("/api/v1/rules/sensitive/applied").json()
     assert {"engine": "code_scan", "state": "pending", "version": None} in applied["engines"]
+
+
+def test_impact_only_save_requeues_failed_classification(client, conn, rules_restored, uploaded_spec):
+    body = {"base_version": 1, "enabled_types": policy_engine.TYPE_IDS,
+            "custom_rules": [{"type_id": "email", "mode": "field", "names": ["cust_eml"]}]}
+    first = client.put("/api/v1/rules/sensitive", json=body)
+    assert first.status_code == 202, first.text
+    conn.execute("UPDATE ops.jobs SET status = 'failed' WHERE kind = 'sensitive_classify'"
+                 " AND payload->>'target_id' = %s", (uploaded_spec,))
+    rated = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2, "impacts": {"email": "high"}})
+    assert rated.status_code == 202, rated.text
+    assert [j["target_id"] for j in rated.json()["jobs"] if j["target_id"] == uploaded_spec] == [uploaded_spec]
+    rows = conn.execute("SELECT status FROM ops.jobs WHERE kind = 'sensitive_classify'"
+                        " AND payload->>'target_id' = %s ORDER BY created_at", (uploaded_spec,)).fetchall()
+    assert rows == [("failed",), ("queued",)]
 
 
 def test_saved_rules_are_what_csv_detection_reads(client, rules_restored):

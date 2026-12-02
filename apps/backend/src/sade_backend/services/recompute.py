@@ -1,9 +1,11 @@
 """Jobs a saved change asks for, so results follow settings and Data Types rules.
 
 - PATCH /settings: one `mapping` job (dedupe `mapping:main`).
-- PUT /rules/sensitive: one `sensitive_classify` job per input the mapping reads: the latest successful code scan of
+- PUT /rules/sensitive: when the detection rules changed or the code_scan classification is pending, one
+  `sensitive_classify` job per input the mapping reads: the latest successful code scan of
   each repository scope (sade_common.mapping_jobs.selected_scans) and the latest uploaded spec of each service
   (the same choice as analysis-worker mapping/staging.read_main). Each finished classification asks for `mapping`.
+  Otherwise an impact-only save asks for `mapping` directly.
 
 Only queued jobs coalesce (the dedupe keys are the ones code_scan and spec upload use), so saving again before the
 workers start adds nothing, and a classification already running is followed by one more with the new rules.
