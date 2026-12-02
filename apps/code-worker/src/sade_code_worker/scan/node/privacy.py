@@ -1465,6 +1465,7 @@ class _Review:
         target = _Target(label, "loop")
         frame.targets.append(target)
         head, returned = dict(frame.vars), frozenset()
+        tested = []                                # do: the states once the condition was read (it may be false)
         try:
             for _ in range(MAX_LOOP_PASSES):
                 frame.vars, frame.dead = dict(head), False
@@ -1489,6 +1490,8 @@ class _Review:
                     if t == "do_statement" and condition is not None:
                         self.value(condition, frame)
                     ends = [frame.vars]
+                    if t == "do_statement":
+                        tested.append(dict(frame.vars))
                 joined = _join([head, *ends])
                 if joined == head:
                     break
@@ -1497,8 +1500,11 @@ class _Review:
                 self.unresolved.add("analysis_limit")          # still changing after MAX_LOOP_PASSES passes
         finally:
             frame.targets.pop()
-        if t in ("for_in_statement", "do_statement"):
-            target.breaks.append(head)            # the elements run out / the condition is false
+        if t == "for_in_statement":
+            target.breaks.append(head)            # the elements run out
+        if t == "do_statement":                   # the body runs once: the loop ends where its condition is false
+            self.land(frame, tested + target.breaks)
+            return returned
         self.land(frame, target.breaks or [head])
         return returned
 

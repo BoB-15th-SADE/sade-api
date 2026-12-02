@@ -764,3 +764,22 @@ def test_code_after_finally_continues_only_from_blocks_that_completed():
     assert _verdict(taints["/in-finally"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/caught"]) == ("complete", [("phone", "log")])
     assert _verdict(taints["/rethrown"]) == ("complete", [])
+
+
+def test_do_while_leaves_from_its_condition_not_from_before_the_loop():
+    taints = _routes({
+        "/overwritten": "  let x = req.body.email;\n  do { x = 'n'; } while (Math.random() > 0.5);\n  console.log(x);",
+        "/assigned": "  let x = '';\n  do { x = req.body.email; } while (Math.random() > 0.5);\n  console.log(x);",
+        "/later-pass": "  let prev = ''; let cur = '';\n"
+                       "  do { console.log(prev); prev = cur; cur = req.body.email; } while (Math.random() > 0.5);",
+        "/broken": "  let x = req.body.email;\n  do { if (req.body.note) break; x = 'n'; } while (Math.random() > 0.5);\n"
+                   "  console.log(x);",
+        "/continued": "  let x = req.body.email;\n  do { if (req.body.note) continue; x = 'n'; } while (Math.random() > 0.5);\n"
+                      "  console.log(x);",
+    })
+    # the body always runs once: the value before the loop is gone unless a break or continue skips the write
+    assert _verdict(taints["/overwritten"]) == ("complete", [])
+    assert _verdict(taints["/assigned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/later-pass"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/broken"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/continued"]) == ("complete", [("email", "log")])
