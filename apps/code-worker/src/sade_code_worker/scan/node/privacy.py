@@ -4,11 +4,12 @@ the shared ones (sade_common.sensitive joined with the team's saved Data Types) 
 
 source       req.body.x / req.query.x / req.params.x / req.headers.x (members, destructuring, aliases of req.body),
              Nest @Body() dto fields, @Body('x') / @Query('x') / @Param('x') / @Headers('x') values
-propagation  assignment, destructuring, spread, object and array literals, template strings and +, string
-             methods, function and method calls the evaluator resolves (arguments -> parameters, return values),
-             callbacks of map / forEach / filter / then, writes to members (o.a.b = v) and to this inside methods
-             (back to the object the method was called on), closures (they read and write their scope's variables),
-             getters of object literals (run when the object is made, and again when a local's getter is read)
+propagation  assignment, destructuring, spread, object and array literals (an element keeps its members),
+             template strings and +, string methods, function and method calls the evaluator resolves (arguments ->
+             parameters, return values), callbacks of map / forEach / filter / then, writes to members
+             (o.a.b = v) and to this inside methods (back to the object the method was called on), closures (they
+             read and write their scope's variables), getters of object literals (run when the object is made,
+             and again when a local's getter is read)
 control flow branches, switch, ternaries, try / catch / finally and loops join the states that reach a point; a
              catch starts from any state its try block went through; a loop body is read again until its values
              stop changing (MAX_LOOP_PASSES, past it partial)
@@ -368,7 +369,10 @@ class _Review:
                 self.flatten(current, node, frame.file.rel) | self.flatten(given, node, frame.file.rel)
             self.assign(left, result, frame)
             return result
-        if t in ("template_string", "array", "unary_expression", "template_substitution"):
+        if t == "array":                               # [req.body]: each element as it is (its members by name)
+            return frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
+                if node.named_children else frozenset()
+        if t in ("template_string", "unary_expression", "template_substitution"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
         if t == "object":

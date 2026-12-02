@@ -679,3 +679,19 @@ def test_getters_of_an_object_literal_give_what_they_return():
     assert _verdict(taints["/this"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/constant"]) == ("complete", [])
     assert _verdict(taints["/method"]) == ("complete", [("email", "log")])
+
+
+def test_array_literal_elements_keep_their_members():
+    taints = _routes({
+        "/destructured": "  [req.body].forEach(({ email }) => console.log(email));",
+        "/mapped": "  console.log([req.body].map(b => b.note));",
+        "/whole": "  console.log([req.body]);",
+        "/element": "  const list = [{ e: req.body.email, n: req.body.note }];\n  console.log(list[0].n);",
+        "/joined": "  console.log([req.body.email, req.body.phone].join(','));",
+    })
+    # only the member read reaches the log, not every personal member of the body
+    assert _verdict(taints["/destructured"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/mapped"]) == ("complete", [])
+    assert _verdict(taints["/element"]) == ("complete", [])
+    assert _verdict(taints["/whole"]) == ("complete", [("email", "log"), ("password", "log"), ("phone", "log")])
+    assert _verdict(taints["/joined"]) == ("complete", [("email", "log"), ("phone", "log")])
