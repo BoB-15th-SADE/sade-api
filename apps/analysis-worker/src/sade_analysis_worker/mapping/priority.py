@@ -131,7 +131,7 @@ def code_anonymous(ref):
     this API's access (access_unread)."""
     inventory = ref.inputs.code_inventory or {}
     scan = inventory.get("scan") or {}
-    if scan.get("status") in ("failed", "unsupported"):
+    if scan.get("status") not in ("completed", "complete", "done", "success", "partial"):
         return None
     open_ok = not access_unread(ref)
     code = ref.api.get("code") or {}

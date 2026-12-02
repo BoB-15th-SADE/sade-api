@@ -86,9 +86,6 @@ def _for_storage(bundle, report):
 FIELDS_KNOWN = frozenset({"COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
                           "ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
                           "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING"})
-# Scan-wide issues about the fields of every API (a global response interceptor, a shared response helper).
-FIELDS_SCAN_WIDE = frozenset({"TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "REQUEST_BODY_UNRESOLVED",
-                              "PARAMETERS_PARTIAL", "RESPONSE_HEADERS_UNRESOLVED", "EXCEPTION_RESPONSE_UNRESOLVED"})
 _SHARED = re.compile(r"\(applies to \d+ APIs: ([^)]*)\)")
 
 
@@ -97,7 +94,9 @@ def _apis_with_issues(issues, apis_total):
 
     An issue names its API by `inventory_at` (analysis) or by a pointer under /apis/N (scan and mapping). A scan
     issue one wrapper shares is reported on its first API and lists the others in its detail (all of them when the
-    list is cut short). A scan-wide issue about fields counts for every API."""
+    list is cut short). Any other scan issue counts for every API: a file the scan could not read may hold a parent
+    type whose fields the APIs inherit. Only an unresolved type under /$defs is left out, as the fields that use it
+    are unresolved declarations already."""
     every = {f"/apis/{i}" for i in range(apis_total)}
     named = set()
     for item in issues:
@@ -114,8 +113,8 @@ def _apis_with_issues(issues, apis_total):
                 if "…" in shared.group(1):
                     return every
                 named.update("/" + part.strip().lstrip("/") for part in shared.group(1).split(","))
-        elif at in ("", "/apis") and item.get("code") in FIELDS_SCAN_WIDE:
-            return every    # a type under /$defs is not here: the fields that use it are unresolved declarations
+        elif not (at.startswith("/$defs/") and item.get("code") == "TYPE_UNRESOLVED"):
+            return every
     return named
 
 

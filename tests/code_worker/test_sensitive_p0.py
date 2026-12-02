@@ -57,7 +57,7 @@ def test_an_api_whose_schema_leaves_fields_unread_is_not_listed_as_classified():
 
 @pytest.mark.parametrize('issue, classified', [
     ({'code': 'COMMIT_UNKNOWN', 'at': '/repo/commit'}, ['/apis/0']),
-    ({'code': 'JS_PARSE', 'at': '/apis'}, ['/apis/0']),                     # APIs may be missing, not these fields
+    ({'code': 'JS_PARSE', 'at': '/apis'}, []),                              # the file may hold an inherited type
     # a response helper or wrapper the scan could not read: the fields it sends are not declared at all
     ({'code': 'TYPE_UNRESOLVED', 'at': '/apis/0'}, []),
     ({'code': 'PARAMETERS_PARTIAL', 'at': '/apis/0/fields/request/parameters'}, []),
