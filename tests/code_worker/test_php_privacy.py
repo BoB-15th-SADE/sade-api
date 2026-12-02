@@ -275,6 +275,11 @@ class Metric extends Model { protected $connection = 'reporting'; protected $tab
     # a url
     ("'connections' => ['reporting' => ['url' => 'mysql://u@olap:3306/cube', 'driver' => 'mysql']]", "",
      ("mysql", "olap", 3306, "cube")),
+    # a port that is a digit but not a number (#75): no port, the scan goes on
+    ("'connections' => ['reporting' => ['driver' => 'mysql', 'host' => 'report-db', 'port' => '²', "
+     "'database' => env('REPORT_DB')]]", "REPORT_DB=stats\n", ("mysql", "report-db", None, "stats")),
+    ("'connections' => ['reporting' => ['driver' => 'pgsql', 'host' => 'warehouse', 'port' => env('REPORT_PORT')]]",
+     "REPORT_PORT=³\n", ("postgresql", "warehouse", None, None)),
 ])
 def test_named_connections_are_read_from_config_database(config, env, expected):
     artifacts = laravel("Route::post('/m', [C::class, 'run']);", """
@@ -289,6 +294,14 @@ class C { public function run() { DB::connection('reporting')->table('hits')->in
     node = flow["nodes"][edges[0]["to"]]
     assert (node["system"], node["host"], node["port"], node["name"]) == expected
     assert not [i for i in flow["scan"]["issues"] if i["code"] == "DATABASE_UNRESOLVED"]
+
+
+@pytest.mark.parametrize("port, expected", [("5433", 5433), ("²", None), ("٣", 3)])
+def test_default_connection_port_is_read_only_when_it_is_a_number(port, expected):
+    from sade_code_worker.scan.php import _database
+    site = {"file": ".env", "line": 1}
+    env = {"DB_CONNECTION": ("pgsql", site), "DB_HOST": ("db", site), "DB_PORT": (port, site)}
+    assert _database(env)["port"] == expected
 
 
 @pytest.mark.parametrize("config", [

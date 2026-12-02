@@ -120,7 +120,7 @@ def _database(env: dict) -> dict | None:
     port = env.get("DB_PORT", (None, None))[0]
     name = env.get("DB_DATABASE", (None, None))[0] or None
     sources = [env[key][1] for key in ("DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE") if key in env]
-    return _node(system, host, int(port) if port and port.isdigit() else None,
+    return _node(system, host, int(port) if port and port.isdecimal() else None,
                  name.rsplit("/", 1)[-1] if system == "sqlite" and name else name, sources)
 
 
@@ -168,7 +168,7 @@ def _named_database(index: Index, directory: str, connection: str, env: dict) ->
         return None
     database = name[0].rsplit("/", 1)[-1] if system == "sqlite" and name[0] else name[0]
     return _node(system, None if system == "sqlite" else host[0],
-                 int(port[0]) if port[0] and port[0].isdigit() else None, database, [host[1] or name[1], driver[1]])
+                 int(port[0]) if port[0] and port[0].isdecimal() else None, database, [host[1] or name[1], driver[1]])
 
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
