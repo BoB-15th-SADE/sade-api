@@ -664,3 +664,18 @@ def test_closures_read_and_write_the_variables_of_their_scope():
     # a callback may run no times or many: the outer value is kept, and a later run sees an earlier run's write
     assert _verdict(taints["/maybe-never"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/again"]) == ("complete", [("email", "log")])
+
+
+def test_getters_of_an_object_literal_give_what_they_return():
+    taints = _routes({
+        "/getter": "  const o = { get v() { return req.body.email; } };\n  console.log(o.v);",
+        "/later": "  let x = '';\n  const o = { get v() { return x; } };\n  x = req.body.phone;\n  console.log(o.v);",
+        "/this": "  const o = { e: req.body.email, get v() { return this.e; } };\n  console.log(JSON.stringify(o));",
+        "/constant": "  const o = { get v() { return 'n'; }, e: req.body.note };\n  console.log(o.v);",
+        "/method": "  const o = { m() { return req.body.email; } };\n  console.log(o.m());",
+    })
+    assert _verdict(taints["/getter"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/later"]) == ("complete", [("phone", "log")])     # read when o.v is read
+    assert _verdict(taints["/this"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/constant"]) == ("complete", [])
+    assert _verdict(taints["/method"]) == ("complete", [("email", "log")])

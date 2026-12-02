@@ -7,7 +7,8 @@ source       req.body.x / req.query.x / req.params.x / req.headers.x (members, d
 propagation  assignment, destructuring, spread, object and array literals, template strings and +, string
              methods, function and method calls the evaluator resolves (arguments -> parameters, return values),
              callbacks of map / forEach / filter / then, writes to members (o.a.b = v) and to this inside methods
-             (back to the object the method was called on), closures (they read and write their scope's variables)
+             (back to the object the method was called on), closures (they read and write their scope's variables),
+             getters of object literals (run when the object is made, and again when a local's getter is read)
 control flow branches, switch, ternaries, try / catch / finally and loops join the states that reach a point; a
              catch starts from any state its try block went through; a loop body is read again until its values
              stop changing (MAX_LOOP_PASSES, past it partial)
@@ -301,7 +302,13 @@ class _Review:
                                       owner=self.e.body_owner(frame.api) if prop == "body" else None)})
             if base is not None and text(base, src) in frame.requests and prop in URL_PROPS:
                 return self.request_part(prop, node, frame.file.rel)
-            return self.member(self.value(base, frame), prop, node, frame.file.rel)
+            held = self.value(base, frame)
+            getter = frame.getters.get(text(base, src), {}).get(prop) if base is not None and base.type == "identifier" \
+                else None
+            if getter is not None:                     # o.v of a local object with a getter v: it runs now
+                return self.member(held, prop, node, frame.file.rel) | \
+                    self.callback(getter, frozenset(), frame, values=[], this=held)
+            return self.member(held, prop, node, frame.file.rel)
         if t == "subscript_expression":
             base = self.value(node.child_by_field_name("object"), frame)
             index = node.child_by_field_name("index")
@@ -382,6 +389,10 @@ class _Review:
                         out.add(_prefixed(item, name))
                 elif pair.type == "spread_element":
                     out |= self.value(pair, frame)
+            for getter in _getters(node, src).items():   # { get v() { return email } }: v is what it returns
+                name, function = getter
+                found = self.callback(function, frozenset(), frame, values=[], this=frozenset(out))
+                out = set(_without(frozenset(out), name)) | {_prefixed(item, name) for item in found}
             return frozenset(out)
         if t == "assignment_expression":
             result = self.value(node.child_by_field_name("right"), frame)
@@ -403,6 +414,7 @@ class _Review:
         if target.type == "identifier":
             name = text(target, src)
             frame.vars[name] = values
+            frame.getters.pop(name, None)
             if REQUEST in values:
                 frame.requests.add(name)
             if RESPONSE in values:
@@ -937,7 +949,7 @@ class _Review:
         for _ in range(MAX_LOOP_PASSES):
             inner = _Frame(frame.file, dict(frame.vars), frame.requests, frame.responses, frame.api, frame.depth,
                            frame.via, frame.function, ctx, frame.kinds, frame.nexts, dict(frame.given),
-                           trys=frame.trys, caller=frame)
+                           trys=frame.trys, caller=frame, getters=dict(frame.getters))
             if this is not None:
                 inner.vars["this"] = this
             for pattern, value in zip(params, values) if values is not None else \
@@ -1068,7 +1080,7 @@ class _Review:
         if scope is not None:                          # a closure starts from the variables of its scope
             inner = _Frame(target.file, dict(scope.vars), set(scope.requests), set(scope.responses), frame.api,
                            frame.depth + 1, via, target, ctx, dict(scope.kinds), set(scope.nexts), dict(scope.given),
-                           caller=frame)
+                           caller=frame, getters=dict(scope.getters))
             if not arrow:
                 inner.vars.pop("this", None)
         else:
@@ -1205,6 +1217,13 @@ class _Review:
                     self.assign(declarator.child_by_field_name("name"), value, frame)
                     target = declarator.child_by_field_name("name")
                     kind = self.collection_kind(declarator.child_by_field_name("value"), frame)
+                    literal = declarator.child_by_field_name("value")
+                    while literal is not None and literal.type in ("parenthesized_expression", "as_expression",
+                                                                   "satisfies_expression") and literal.named_children:
+                        literal = literal.named_children[0]
+                    getters = _getters(literal, frame.file.src) if literal is not None and literal.type == "object" else {}
+                    if target is not None and target.type == "identifier" and getters:
+                        frame.getters[text(target, frame.file.src)] = getters
                     if target is not None and target.type == "identifier":
                         if kind:
                             frame.kinds[text(target, frame.file.src)] = kind
@@ -1525,6 +1544,7 @@ class _Frame:
     targets: list = field(default_factory=list) # enclosing loops, switches and labelled statements (_Target)
     trys: list = field(default_factory=list)    # states seen inside the try blocks around (what a catch can start from)
     caller: object = None                       # the frame this one was entered from (closures read their scope's)
+    getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
 
     def function_name(self) -> str:
         fv = self.function
@@ -1924,6 +1944,17 @@ def _placed(values: frozenset, path: tuple) -> frozenset:
     for name in reversed(path):
         values = frozenset(_prefixed(item, name) for item in values)
     return values
+
+
+def _getters(node, src) -> dict:
+    """{member: function} of the getters an object literal declares (get v() { ... })."""
+    out = {}
+    for member in node.named_children:
+        if member.type == "method_definition" and any(child.type == "get" for child in member.children):
+            key = member.child_by_field_name("name")
+            if key is not None:
+                out[string_value(key, src) or text(key, src)] = member
+    return out
 
 
 def _declared(function, src) -> frozenset:
