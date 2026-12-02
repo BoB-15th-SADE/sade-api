@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
+import { Link } from 'react-router';
 import { RulesAppliedSection } from '../policy/RulesApplied';
 import { usePolicyGet, usePolicyWrite, type DataImpact, type SensitiveRules, type SensitiveType } from '../../api/policy';
 import { PageHead } from '../../layout/Shell';
@@ -36,6 +37,9 @@ const ROW_PX = 48;
 const RuleEditor = lazy(() => import('../policy/DataTypeEditors').then(m => ({ default: m.RuleEditor })));
 const categories = ['all', 'personal', 'financial', 'credential'];
 
+// Rule ids can be reissued on every save, so the key leaves them out.
+const detectionKey = (s: SensitiveRules) => JSON.stringify([[...enabledTypes(s)].sort(), userRules(s).map(({ id: _, ...r }) => r)]);
+
 const has = (item: SensitiveType, mode: 'field' | 'value') => (item.rules ?? []).some(r => r.mode === mode && r.enabled);
 
 export function DataTypesPage() {
@@ -50,6 +54,12 @@ export function DataTypesPage() {
   const [firstVersion, setFirstVersion] = useState<number | null>(null);
   if (firstVersion === null && typeof snapshot?.version === 'number') setFirstVersion(snapshot.version);
   const saved = firstVersion !== null && (snapshot?.version ?? 0) > firstVersion;
+  // Code flows are built only during a code scan, so a save that changes what is detected (types on or off, user rules)
+  // reaches the Flow tab only after a rescan. Impact changes do not touch flows. Dismissing moves the baseline.
+  const ruleKey = snapshot ? detectionKey(snapshot) : null;
+  const [ruleBase, setRuleBase] = useState<string | null>(null);
+  if (ruleBase === null && ruleKey !== null) setRuleBase(ruleKey);
+  const rescan = editable && saved && ruleBase !== null && ruleKey !== null && ruleKey !== ruleBase;
   const types = snapshot?.types ?? [];
   const q = query.toLowerCase();
   const rows = types.filter(item => (category === 'all' || item.category === category) &&
@@ -78,6 +88,12 @@ export function DataTypesPage() {
       <Button disabled={!editable} title={pending} onClick={() => setEditing({})}><Icon name="plus" />{t('Add rule')}</Button>
     </>} />
     {editable && snapshot && <RulesAppliedSection rules={snapshot} saved={saved} />}
+    {rescan && <div role="status" className="flex items-center gap-2.5 rounded-lg border border-primary-softer bg-primary-soft py-2 pr-2 pl-3.5 text-[14.5px] text-primary-text">
+      <Icon name="info" />
+      <span>{t('Detection rules changed. The Flow tab shows them after a code rescan.')}</span>
+      <Button variant="outline" size="sm" className="ml-auto" asChild><Link to="/code">{t('Scan in Source Code')}</Link></Button>
+      <Button variant="ghost" size="sm" aria-label={t('Dismiss rescan notice')} onClick={() => setRuleBase(ruleKey)}>×</Button>
+    </div>}
     <Section>
       <Tabs value={category} onValueChange={setCategory} className="gap-0">
         <PageTabsList aria-label={t('Data type categories')} className="overflow-x-auto overflow-y-hidden">

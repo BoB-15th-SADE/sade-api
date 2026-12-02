@@ -103,6 +103,19 @@ describe('Data Types', () => {
     expect(JSON.stringify(put)).not.toContain('204511');
   });
 
+  it('asks for a code rescan after a detection rule change, not after an impact change, until dismissed', async () => {
+    renderApp('/datatypes');
+    await screen.findByRole('combobox', { name: 'Data impact EMAIL' });
+    await choose('Data impact EMAIL', /^High impact/);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Data impact EMAIL' })).toHaveTextContent('High impact'));
+    expect(screen.queryByText(/Detection rules changed/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Detect PHONE' }));
+    expect(await screen.findByText('Detection rules changed. The Flow tab shows them after a code rescan.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Scan in Source Code' })).toHaveAttribute('href', '/code');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss rescan notice' }));
+    expect(screen.queryByText(/Detection rules changed/)).not.toBeInTheDocument();
+  });
+
   it('keeps the rule list and reloads it when someone saved first', async () => {
     server.use(http.put('/api/v1/rules/sensitive', () => HttpResponse.json({ type: 'about:blank', title: 'Conflict', status: 409, detail: 'Version conflict' }, { status: 409, headers: { 'Content-Type': 'application/problem+json' } })));
     const requests = recordRequests();
