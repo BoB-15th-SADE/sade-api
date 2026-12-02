@@ -1,0 +1,69 @@
+name: SADE CI evidence
+description: Collect evidence from an existing build and optionally verify its CodeScan.
+inputs:
+  jar:
+    description: Spring Boot JAR from the current build
+  artifact-file:
+    description: Existing Node.js package file
+  digest:
+    description: OCI manifest digest of the existing build
+  build-id:
+    description: Existing package build ID, defaults to the Actions run and attempt
+  service:
+    description: Application name used by CodeScan
+    required: true
+  compiler-input:
+    description: Optional sade-ci-input.json generated while compiling the supplied Spring Boot JAR
+  server:
+    description: SADE HTTPS base URL
+  source-id:
+    description: GitHub connection ID in SADE
+  ca-cert:
+    description: Optional certificate authority file on the runner
+  request-scan:
+    description: Request and verify a scan after upload
+    default: 'true'
+outputs:
+  artifact-id:
+    description: GitHub Actions evidence artifact ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+  scan-id:
+    description: SADE scan ID after verification
+    value: ${{ steps.scan.outputs.scan-id }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      with:
+        version: '0.12.6'
+        enable-cache: false
+    - id: collect
+      shell: bash
+      env:
+        JAR: ${{ inputs.jar }}
+        ARTIFACT_FILE: ${{ inputs.artifact-file }}
+        DIGEST: ${{ inputs.digest }}
+        SERVICE: ${{ inputs.service }}
+        BUILD_ID: ${{ inputs.build-id }}
+        COMPILER_INPUT: ${{ inputs.compiler-input }}
+      run: |
+        uv run --frozen --no-dev --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker \
+          python "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py" collect
+    - uses: actions/upload-artifact@v4
+      id: upload
+      with:
+        name: sade-code-evidence
+        path: ${{ steps.collect.outputs.directory }}
+        if-no-files-found: error
+        overwrite: true
+    - id: scan
+      if: inputs.request-scan == 'true'
+      shell: bash
+      env:
+        SERVER: ${{ inputs.server }}
+        SOURCE_ID: ${{ inputs.source-id }}
+        CA_CERT: ${{ inputs.ca-cert }}
+        ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        EVIDENCE_DIRECTORY: ${{ steps.collect.outputs.directory }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py" scan
