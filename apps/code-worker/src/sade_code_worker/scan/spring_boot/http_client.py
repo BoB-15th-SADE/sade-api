@@ -1,6 +1,7 @@
 """Extract Java HTTP client call facts from parsed Java expressions."""
 
 import json
+import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -327,8 +328,82 @@ def _http_call(target_type: str, method_name: str, call: Node, owner: JavaClass)
                         [owner.source_ref(call.start_point.row + 1)])
 
 
+def _bean_name(owner: JavaClass, field_name: str) -> str:
+    """The bean injected into a field: its @Qualifier (on the field or on the constructor parameter that sets it),
+    else the field name, as Spring resolves a parameter among several beans of one type."""
+    for name, raw, _ in owner.field_annotations.get(field_name, []):
+        if name == "Qualifier" and (values := _literal_strings(raw)):
+            return values[0]
+    root = owner.node if owner.node is not None else _PARSER.parse(owner.source).root_node
+    for constructor in _walk(root):
+        if constructor.type != "constructor_declaration":
+            continue
+        params = constructor.child_by_field_name("parameters")
+        body = constructor.child_by_field_name("body")
+        for param in params.named_children if params else []:
+            pname = _text(param.child_by_field_name("name"), owner.source)
+            assigned = body is not None and any(
+                node.type == "assignment_expression"
+                and _text(node.child_by_field_name("left"), owner.source) in {field_name, "this." + field_name}
+                and _text(node.child_by_field_name("right"), owner.source) == pname for node in _walk(body))
+            if not assigned:
+                continue
+            for modifier in param.named_children:
+                if modifier.type != "modifiers":
+                    continue
+                for annotation in modifier.named_children:
+                    if _text(annotation.child_by_field_name("name"), owner.source) == "Qualifier":
+                        values = _literal_strings(_text(annotation, owner.source))
+                        if values:
+                            return values[0]
+            return pname
+    return field_name
+
+
+def _webclient_bean_base(owner: JavaClass, field_name: str, classes: dict[tuple[str, str], JavaClass],
+                         constants: JavaSymbols) -> tuple[str | None, str | None, dict] | None:
+    """(base URL, base URL property key, evidence) of the one @Bean WebClient method of this module that the field
+    receives: .baseUrl("http://…") or .baseUrl(param) with @Value("${key}") on the parameter."""
+    bean = _bean_name(owner, field_name)
+    found = []
+    for (module, _), clazz in classes.items():
+        if module != owner.module:
+            continue
+        for declaration in clazz.methods.get(bean, []):
+            if declaration.returns.rsplit(".", 1)[-1] != "WebClient" or not any(
+                    name == "Bean" for name, _, _ in declaration.annotations):
+                continue
+            body = declaration.node.child_by_field_name("body")
+            calls = [node for node in _walk(body) if node.type == "method_invocation"
+                     and _text(node.child_by_field_name("name"), clazz.source) == "baseUrl"] if body else []
+            if len(calls) != 1:
+                continue
+            args = calls[0].child_by_field_name("arguments")
+            first = args.named_children[0] if args and args.named_children else None
+            if first is None:
+                continue
+            value = constants.value(first, clazz.source, clazz)
+            key = None
+            if first.type == "identifier":
+                for pname, _, annotations in declaration.params:
+                    if pname != _text(first, clazz.source):
+                        continue
+                    for name, raw, _ in annotations:
+                        values = _literal_strings(raw) if name == "Value" else []
+                        match = re.fullmatch(r"\$\{([A-Za-z0-9_.-]+)(?::[^}]*)?\}", values[0]) if len(values) == 1 else None
+                        key = match.group(1) if match else key
+            try:
+                valid = bool(value and urlparse(value).scheme in {"http", "https"})
+            except ValueError:
+                valid = False
+            if valid or key:
+                found.append((value if valid else None, key, clazz.source_ref(calls[0].start_point.row + 1)))
+    return found[0] if len(found) == 1 else None
+
+
 def _webclient_call(call: Node, owner: JavaClass, method: JavaMethod,
-                    constants: JavaSymbols) -> HttpCallFact | None:
+                    constants: JavaSymbols,
+                    classes: dict[tuple[str, str], JavaClass] | None = None) -> HttpCallFact | None:
     if _text(call.child_by_field_name("name"), owner.source) != "uri":
         return None
     chain = call.child_by_field_name("object")
@@ -378,6 +453,13 @@ def _webclient_call(call: Node, owner: JavaClass, method: JavaMethod,
                 if len(bases) == 1:
                     base_url = bases[0][0]
                     evidence.append(owner.source_ref(bases[0][1]))
+                elif not bases and classes and field_name in owner.fields:
+                    # a field the constructor receives: the WebClient built by a @Bean method
+                    bean = _webclient_bean_base(owner, field_name, classes, constants)
+                    if bean is not None:
+                        evidence.append(bean[2])
+                        return HttpCallFact(verb, "WebClient", address, None, "", True, evidence,
+                                            base_url=bean[0], base_property_key=bean[1])
             return HttpCallFact(verb, "WebClient", address, None, "", address is not None,
                                 evidence, base_url=base_url)
         chain = receiver

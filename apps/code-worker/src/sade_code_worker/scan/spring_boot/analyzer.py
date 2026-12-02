@@ -1993,7 +1993,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                 "detail": f"JDK HTTP request partly unresolved at {owner.file}:{call.start_point.row + 1}"})
                         continue
                     restclient = (_restclient_call(call, owner, current, classes, constants)
-                                  or _webclient_call(call, owner, current, constants))
+                                  or _webclient_call(call, owner, current, constants, classes))
                     if restclient:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
@@ -2267,7 +2267,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
                              or _restclient_call(call, clazz, method, classes, constants)
-                             or _webclient_call(call, clazz, method, constants))
+                             or _webclient_call(call, clazz, method, constants, classes))
                     if found is None:
                         continue
                     site = (clazz.file, call.start_byte)

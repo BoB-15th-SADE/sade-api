@@ -28,6 +28,8 @@ class ComposeService:
     profiles: set[str]
     container_name: str | None = None
     hostname: str | None = None
+    # build.args: one shared Dockerfile per folder of services (context ./services, args SERVICE=order)
+    build_args: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -192,4 +194,14 @@ def _add_service(index, files, path, lines, key, spec, context, dockerfile):
         profiles=set(_as_list(spec.get("profiles"))),
         container_name=spec.get("container_name") if isinstance(spec.get("container_name"), str) else None,
         hostname=spec.get("hostname") if isinstance(spec.get("hostname"), str) else None,
+        build_args=_build_args(spec.get("build")),
     )
+
+
+def _build_args(build) -> dict[str, str]:
+    args = build.get("args") if isinstance(build, dict) else None
+    if isinstance(args, list):
+        args = dict(str(item).partition("=")[::2] for item in args)
+    if not isinstance(args, dict):
+        return {}
+    return {str(k): str(v) for k, v in args.items() if isinstance(v, (str, int)) and "$" not in str(v)}

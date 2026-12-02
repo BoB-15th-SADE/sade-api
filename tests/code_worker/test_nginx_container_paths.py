@@ -171,3 +171,22 @@ def test_a_more_specific_proxy_overrides_the_broad_forwarding_decision():
     assert parent["access_scope_evidence"][1]["disposition"] == "overridden"
     child = next(r for r in routes if r["match"]["path"] == "/api/internal")
     assert child["access_scope_evidence"][0]["disposition"] == "blocked"
+
+
+def test_an_upstream_of_several_instances_of_one_service_built_by_a_shared_dockerfile():
+    # services/Dockerfile builds each service by a build arg; two containers run the core image behind one upstream
+    files = {
+        "core/package.json": BACKEND["core/package.json"], "core/src/app.js": BACKEND["core/src/app.js"],
+        "Dockerfile": "FROM node:20\nARG SERVICE\nCOPY ${SERVICE} /app\n",
+        "compose.yaml": (
+            "services:\n"
+            "  gw:\n    image: nginx:1.27\n    ports: ['8080:80']\n"
+            "    volumes: ['./nginx.conf:/etc/nginx/nginx.conf:ro']\n"
+            "  core-1:\n    build: { context: ., args: { SERVICE: core } }\n    image: shop/core:local\n"
+            "  core-2:\n    image: shop/core:local\n"),
+        "nginx.conf": ("events {}\nhttp {\n  upstream core_pool { server core-1:7000; server core-2:7000; }\n"
+                       "  server {\n    listen 80;\n    location /api/ { proxy_pass http://core_pool; }\n  }\n}\n"),
+    }
+    artifacts = scan_snapshot(SourceSnapshot("example/shop", "https://github.com/example/shop", "b" * 40, None, files),
+                              "nginx-pool")
+    assert [(gateway, path, target) for gateway, path, target, _ in _routes(artifacts)] == [("gw", "/api/", "core-svc")]
