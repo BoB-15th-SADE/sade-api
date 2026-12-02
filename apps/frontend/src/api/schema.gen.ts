@@ -25,6 +25,23 @@ export interface paths {
     /** Fields */
     get: operations["fields_api_logs_fields_get"];
   };
+  "/api/logs/lines": {
+    /**
+     * Upload Lines
+     * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+     * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+     */
+    post: operations["upload_lines_api_logs_lines_post"];
+  };
+  "/api/logs/lines/mapping": {
+    /**
+     * Get Lines Mapping
+     * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+     */
+    get: operations["get_lines_mapping_api_logs_lines_mapping_get"];
+    /** Put Lines Mapping */
+    put: operations["put_lines_mapping_api_logs_lines_mapping_put"];
+  };
   "/api/logs/mapping": {
     /**
      * Get Mapping
@@ -847,6 +864,7 @@ export interface components {
       library: components["schemas"]["LibraryMapping"] | null;
       /** Line */
       line: number | null;
+      next_route?: components["schemas"]["NextRoute"] | null;
       /** Owner Candidates */
       owner_candidates: components["schemas"]["CodeOwnerCandidate"][];
       privacy_taint: components["schemas"]["PrivacyTaint"] | null;
@@ -2382,6 +2400,11 @@ export interface components {
     };
     /** FlowNode */
     FlowNode: {
+      /**
+       * Address Unresolved
+       * @default false
+       */
+      address_unresolved?: boolean;
       /** Bypass */
       bypass: boolean;
       client_origin?: components["schemas"]["ClientOrigin"] | null;
@@ -2964,6 +2987,26 @@ export interface components {
       secret_access_key?: string | null;
       /** Session Token */
       session_token?: string | null;
+    };
+    /** NextRoute */
+    NextRoute: {
+      /** Automatic Methods */
+      automatic_methods: ("HEAD" | "OPTIONS")[];
+      /** Catch All */
+      catch_all?: ("required" | "optional") | null;
+      /** Handler Resolved */
+      handler_resolved: boolean;
+      /**
+       * Method Resolved
+       * @default true
+       */
+      method_resolved?: boolean;
+      /**
+       * Router
+       * @default app
+       * @enum {string}
+       */
+      router?: "pages" | "app";
     };
     /**
      * OpenApiDocumentView
@@ -4952,6 +4995,10 @@ export interface components {
     };
     /** Usage */
     Usage: {
+      /** Auth Observed */
+      auth_observed?: {
+        [key: string]: number;
+      } | null;
       /** Calls */
       calls: number;
       /** First Seen */
@@ -5064,6 +5111,46 @@ export interface operations {
   };
   /** Fields */
   fields_api_logs_fields_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Upload Lines
+   * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+   * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+   */
+  upload_lines_api_logs_lines_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Get Lines Mapping
+   * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+   */
+  get_lines_mapping_api_logs_lines_mapping_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Put Lines Mapping */
+  put_lines_mapping_api_logs_lines_mapping_put: {
     responses: {
       /** @description Successful Response */
       200: {

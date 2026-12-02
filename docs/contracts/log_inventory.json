@@ -39,6 +39,10 @@
       "sade.kind": "http",
       "sade.calls": 4,
       "sade.status_counts": { "200": 3, "502": 1 },
+      // 12-01 (선택): 요청에 인증 정보가 실렸는지 관측한 로그 줄 수(sade.auth). credential은 Authorization, Proxy-Authorization,
+      // Cookie 헤더나 인증된 사용자(Caddy user_id)가 있던 줄, none은 요청 헤더를 남겼지만 그런 것이 없던 줄. 값은 저장하지 않는다.
+      // 지금은 업로드한 Caddy 같은 프록시 로그만 남긴다. 관측한 줄이 없으면 이 칸이 없다.
+      "sade.auth_observed": { "credential": 3, "none": 1 },
       "sade.first_seen": "2026-10-30T01:35:09Z",
       "sade.last_seen": "2026-10-30T04:20:43Z",
       "sade.client_ips": { "ips": ["203.0.113.10", "10.0.0.5"], "truncated": false,

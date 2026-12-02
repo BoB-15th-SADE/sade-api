@@ -11,6 +11,7 @@ from sade_common.paths import make_path_key
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
+from .flow import address_unknown_db_id, address_unknown_system
 from .hosts import REQUEST_HOST
 from .model import CountCallsByPath, Json, MappingInputs, MappingRetryableError, SpecUpload
 from .names import ServiceNames
@@ -87,6 +88,8 @@ class Entry:
     usage: Usage = field(default_factory=Usage)
     log_labels: set[str] | None = None  # None = no log row carried `sade.sensitive_labels`
     log_query_names: set[str] = field(default_factory=set)
+    # log lines whose request carried credentials or did not (log_inventory sade.auth_observed), values never kept
+    auth_observed: dict[str, int] = field(default_factory=dict)
     log_body_fields: dict[tuple, str] = field(default_factory=dict)  # (direction, status, field_path) -> type
     client_ips: set[str] | None = None  # None = no log row carried `sade.client_ips`
     log_base_urls: list[Json] = field(default_factory=list)  # `sade.base_urls` items of the attached rows
@@ -119,6 +122,7 @@ class RowExtras:
     body_fields: tuple = ()  # `sade.body_fields` items
     priority_rows: tuple = ()
     priority_ambiguous: bool = False
+    auth_observed: Any = None  # `sade.auth_observed`, None = absent
 
 
 def _client_ips(row: Mapping[str, Any]) -> set[str] | None:
@@ -139,6 +143,12 @@ def _merge_log_rows(rows: list[Json]) -> Json:
         usage.add(row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"))
     merged.update({"sade.calls": usage.calls, "sade.status_counts": dict(sorted(usage.status_counts.items())),
                    "sade.first_seen": usage.first_seen, "sade.last_seen": usage.last_seen})
+    auth: dict[str, int] = {}
+    for row in rows:
+        for name, count in (row.get("sade.auth_observed") or {}).items():
+            auth[name] = auth.get(name, 0) + int(count)
+    if auth:
+        merged["sade.auth_observed"] = dict(sorted(auth.items()))
     labels = [row["sade.sensitive_labels"] for row in rows if row.get("sade.sensitive_labels") is not None]
     if labels:
         merged["sade.sensitive_labels"] = sorted({label for item in labels for label in item})
@@ -291,11 +301,11 @@ class InventoryBuilder:
                 best, best_score = prefix, score
         return best
 
-    def _entry(self, group: str, method: str, path_key: str) -> Entry:
-        key = f"{self.names.display(group)}:{method}:{path_key}"
+    def _entry(self, group: str, method: str, path_key: str, identity_path: str | None = None) -> Entry:
+        key = f"{self.names.display(group)}:{method}:{identity_path or path_key}"
         if key in self.entries:
             return self.entries[key]
-        folded = (group, method, path_key.lower())
+        folded = (group, method, (identity_path or path_key).lower())
         if self._ignore_case(group) and folded in self._folded:
             return self._folded[folded]  # the first spelling (code, then spec, then log) names the API
         self.entries[key] = self._folded[folded] = Entry(key, group, method, path_key)
@@ -315,9 +325,16 @@ class InventoryBuilder:
         for group, apis in sorted(by_group.items()):
             prefixes = self._context_prefixes(group, self.generated.get(group))
             prefix = self._pick_prefix(group, prefixes, [(api["method"].upper(), api["path"]) for _, api in apis])
+            ordinary = {(api["method"], make_path_key(api["path"], "declared")) for _, api in apis
+                        if "next_route" in api["code"] and not api["code"]["next_route"].get("catch_all")}
             for index, api in apis:
                 full_path = join_path(prefix, api["path"])
-                entry = self._entry(group, api["method"].upper(), make_path_key(full_path, "declared"))
+                path_key = make_path_key(full_path, "declared")
+                catch_all = (api["code"].get("next_route") or {}).get("catch_all")
+                identity = None
+                if catch_all and (api["method"], make_path_key(api["path"], "declared")) in ordinary:
+                    identity = path_key.rpartition("/")[0] + ("/{...}" if catch_all == "required" else "/{...}?")
+                entry = self._entry(group, api["method"].upper(), path_key, identity)
                 entry.codes.append(CodeRef(index, api, full_path, code))
                 # Stable representative for legacy display columns only. All
                 # occurrences below contribute fields, labels and completeness.
@@ -342,18 +359,40 @@ class InventoryBuilder:
         """Declared APIs a log key belongs to. `fixed_first`: only those that match without a `{}` taking a plain
         segment (several are split by exact path). Otherwise the one closest API among those that need it."""
         fold = self._ignore_case(group)
-        matched = []
+        matched, next_matches = [], []
         for entry in self.entries.values():
             if entry.group == group and (entry.code or entry.spec):
-                taken = declared_match(observed_key, entry.path_key, fold, self._tail)
+                route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
+                catch_all = route.get("catch_all") if route else None
+                taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
+                                       next_catch_all=catch_all, next_file_route=route is not None)
+                if route is not None and taken is not None:
+                    # Next resolves the pathname before dispatching the HTTP method.
+                    segments = [0 if part != "{}" else 1 for part in entry.path_key.strip("/").split("/")]
+                    if catch_all:
+                        segments[-1] = 2 if catch_all == "required" else 3
+                    next_matches.append((segments, entry, taken, route))
+                    continue
                 if taken is not None and (not taken) == fixed_first:
-                    matched.append((entry, taken))
+                    if entry.method == "*" and route and route.get("method_resolved") is False:
+                        continue
+                    matched.append((entry, taken, bool(catch_all)))
+        if next_matches:
+            best = min(rank for rank, *_ in next_matches)
+            # A normalized numeric/UUID segment can represent an exact literal route as
+            # well as a parameter. Preserve the mapper's exact-path count split there.
+            exact_split = any(value == "{}" and pattern != "{}"
+                              for _, candidate, _, _ in next_matches
+                              for value, pattern in zip(observed_key.split("/"), candidate.path_key.split("/")))
+            for rank, entry, taken, route in next_matches:
+                if (rank == best or exact_split) and (not taken) == fixed_first and route.get("method_resolved") is not False:
+                    matched.append((entry, taken, bool(route.get("catch_all"))))
         for wanted in (method, "*"):
-            found = [(e, taken) for e, taken in matched if e.method == wanted and (wanted == method or e.code)]
+            found = [(e, taken, catch_all) for e, taken, catch_all in matched if e.method == wanted and (wanted == method or e.code)]
             if found and fixed_first:
-                return sorted((e for e, _ in found), key=lambda e: e.key)
+                return sorted((e for e, _, _ in found), key=lambda e: e.key)
             if found:
-                return [min(found, key=lambda item: (match_rank(item[1]), item[0].key))[0]]
+                return [min(found, key=lambda item: (item[2], match_rank(item[1]), item[0].key))[0]]
         return []
 
     def _find(self, log: LogApi) -> tuple[str, list[Entry], Callable[[str], str] | None]:
@@ -400,7 +439,8 @@ class InventoryBuilder:
             extras = RowExtras(row.get("sade.sensitive_labels"), _client_ips(row), base_urls,
                                query_names=tuple(row.get("sade.query_parameters") or ()),
                                body_fields=tuple(f for f in row.get("sade.body_fields") or [] if isinstance(f, Mapping)),
-                               priority_rows=tuple(row.get("_priority_rows") or (row,)))
+                               priority_rows=tuple(row.get("_priority_rows") or (row,)),
+                               auth_observed=row.get("sade.auth_observed"))
             if rewrite is not None and rewrite(log.template) != log.template:
                 extras = replace(extras, external_path=log.template)
 
@@ -471,6 +511,10 @@ class InventoryBuilder:
         if extras.labels is not None:
             entry.log_labels = (entry.log_labels or set()) | set(extras.labels)
         entry.log_query_names.update(extras.query_names)
+        if isinstance(extras.auth_observed, Mapping):
+            for name, count in extras.auth_observed.items():
+                if name in ("credential", "none"):
+                    entry.auth_observed[name] = entry.auth_observed.get(name, 0) + int(count)
         for f in extras.body_fields:
             key = (f["direction"], f.get("status_code"), tuple(f["field_path"]))
             kind = f.get("type", "unknown")
@@ -755,6 +799,7 @@ class InventoryBuilder:
             "file": code.get("file"),
             "line": code.get("line"),
             "handler": code.get("handler"),
+            **({"next_route": code["next_route"]} if "next_route" in code else {}),
             **({"request_versions": request_versions} if request_versions else {}),
             **({"registration_chains": registration_chains} if registration_chains else {}),
             **{name: code[name] for name in ("owner_candidates", "first_change", "last_change",
@@ -790,11 +835,14 @@ class InventoryBuilder:
             tables = database.get("tables")
             target = edge.get("to")
             resolved = target is not None and edge.get("resolution") != "unresolved"
+            # the database kind without an address: its result_flow node, while the resolution stays unresolved
+            unknown = address_unknown_system(edge)
             found.append(
                 {
-                    "database": self.db_node_id(target, flow) if resolved else None,
+                    "database": self.db_node_id(target, flow) if resolved else
+                    address_unknown_db_id(self.names.display(source["name"]), unknown) if unknown else None,
                     **({"conditional_call": True} if edge.get("conditional_call") else {}),
-                    "system": (nodes.get(target) or {}).get("system") if resolved else None,
+                    "system": (nodes.get(target) or {}).get("system") if resolved else unknown,
                     "operation": database.get("operation"),
                     "tables": None if tables is None else [{"name": t["name"], "schema": t.get("schema")} for t in tables],
                     **({"statements": database["statements"]} if database.get("statements") is not None else {}),
@@ -902,6 +950,7 @@ class InventoryBuilder:
                 "last_seen": entry.usage.last_seen,
                 "status_counts": dict(sorted(entry.usage.status_counts.items())),
                 "reason": reason,
+                **({"auth_observed": dict(sorted(entry.auth_observed.items()))} if entry.auth_observed else {}),
             },
             "sade.log_via": [{"service": service, "calls": calls, "matched_by": matched_by}
                              for (service, matched_by), calls in sorted(entry.log_via.items())],

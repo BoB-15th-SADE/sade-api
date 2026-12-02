@@ -92,15 +92,25 @@ class DatabaseFinder:
             return self._const(self.ev.obj_get(obj, key))
         return None
 
-    def find(self, directory: str) -> list[Database]:
+    def find(self, directory: str, others: tuple[str, ...] = ()) -> list[Database]:
+        """Connections configured in the service package `directory`; `others` are the folders of the scan's other
+        service packages, whose connections belong to those services even when nested inside this one (a repository
+        root package with sample apps below it)."""
+        nested = tuple(other for other in others if other != directory and (directory == "." or
+                                                                             other.startswith(directory + "/")))
+
+        def owned(path: str) -> bool:
+            return (directory == "." or path.startswith(directory + "/")) and \
+                not any(path.startswith(other + "/") for other in nested)
+
         found: list[Database] = []
         for path, content in sorted(self.files.items()):
-            if not (directory == "." or path.startswith(directory + "/")):
+            if not owned(path):
                 continue
             if path.endswith(".prisma"):
                 found.extend(self._prisma(path, content))
         for rel, f in sorted(self.a.ix.files.items()):
-            if not (directory == "." or rel.startswith(directory + "/")):
+            if not owned(rel):
                 continue
             if not re.search(rb"connect|forRoot|DataSource|createConnection|Sequelize|knex|Pool|Client|createPool|"
                              rb"postgres|Redis|createClient", f.src):

@@ -446,34 +446,6 @@
        }
       ]
      },
-     "auth_evidence": {
-      "mode": "required",
-      "conditions": [],
-      "declarations": [
-       {
-        "name": "requestMatchers(...).permitAll()",
-        "values": [
-         "GET",
-         "/api/v1/orders/**"
-        ],
-        "source": {
-         "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
-         "line": 13
-        }
-       },
-       {
-        "name": "@PreAuthorize",
-        "values": [
-         "isAuthenticated()"
-        ],
-        "source": {
-         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
-         "line": 39
-        }
-       }
-      ],
-      "checks": []
-     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
@@ -576,16 +548,6 @@
         "source": {
          "file": "order-service/src/main/java/com/shop/order/config/SecurityConfig.java",
          "line": 15
-        }
-       },
-       {
-        "name": "@PreAuthorize",
-        "values": [
-         "hasRole('ADMIN')"
-        ],
-        "source": {
-         "file": "order-service/src/main/java/com/shop/order/web/AdminPost.java",
-         "line": 10
         }
        }
       ],

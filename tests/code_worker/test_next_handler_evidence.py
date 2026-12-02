@@ -1,0 +1,120 @@
+import json
+
+from tests.code_worker.test_next_app_router import package, scan
+
+
+def test_next_browser_calls_are_not_service_flows_and_documents_keep_their_model():
+    result = scan({
+        "package.json": package("web"),
+        "app/page.tsx": "'use client'; export default function View(){return fetch('https://browser.example/x')}",
+        "lib/unused.ts": "export function analytics(){return fetch('https://client.example/x')}",
+        "lib/storage.ts": """import mongoose from 'mongoose';
+const Item = mongoose.models.Item || mongoose.model('Item', new mongoose.Schema({}));
+export async function clear(id){ const doc=await Item.findById(id); await doc.deleteOne(); }
+export async function create(){ await new Item({}).save(); }""",
+        "app/data/route.ts": """import {clear,create} from '../../lib/storage';
+export async function DELETE(){await clear('sample-id')}
+export async function POST(){await create()}""",
+    })
+    edges = result["code_flow.json"]["edges"]
+    assert "browser.example" not in json.dumps(result["code_flow.json"])
+    assert "client.example" not in json.dumps(result["code_flow.json"])
+    assert {(e["entry_api"]["method"], e["database"]["operation"], e["database"]["entity_type"],
+             e["evidence"][0]["file"]) for e in edges if e["kind"] == "database_access"} == {
+        ("DELETE", "read", "Item", "lib/storage.ts"), ("DELETE", "write", "Item", "lib/storage.ts"),
+        ("POST", "write", "Item", "lib/storage.ts")}
+
+
+def test_next_auth_and_request_fields_follow_source_and_preserve_uncertainty():
+    result = scan({
+        "package.json": package("web"),
+        "app/data/route.ts": """import {getServerSession as read} from 'next-auth/next';
+import {inspect, respond} from '../../lib/http';
+export async function POST(req){
+  const session = await read(); if (!session) return Response.json({}, {status:401});
+  inspect(req); const body = await req.json(); const {title: renamed} = body;
+  return respond({name:body?.name, title:renamed});
+}
+export async function GET(req){ const session = await read(); return Response.json({ok:true}); }
+export async function PUT(req){ function auth(){return null}
+  if (!auth()) return Response.json({}, {status:401}); return Response.json({ok:true}); }""",
+        "lib/http.ts": """export function inspect(input){return input.headers.get('x-context')}
+export function respond(data){return Response.json(data)}""",
+    })
+    rows = {a["method"]: a for a in result["code_inventory.json"]["apis"]}
+    assert {m: a["code"]["auth_evidence"]["mode"] for m, a in rows.items()} == {
+        "GET": "optional", "POST": "required", "PUT": "unknown"}
+    request = rows["POST"]["fields"]["request"]
+    assert set(request["body"]["content"][0]["schema"]["properties"]) == {"name", "title"}
+    assert [p["name"] for p in request["parameters"]] == ["x-context"]
+    assert all(a["code"]["privacy_taint"]["status"] == "not_analyzed" for a in rows.values())
+    assert "name" in json.dumps(rows["POST"]["fields"]["responses"])
+
+
+def test_pages_captured_method_list_requires_an_actual_guard():
+    rows = scan({"package.json": package("web"),
+                 "pages/api/a.ts": """import {wrap} from '../../wrapper';
+export default wrap(['PATCH'], (req,res)=>res.end());""",
+                 "wrapper.ts": """export function wrap(verbs,fn){return (req,res)=>{
+if(!verbs.includes(req.method)) return res.status(405).end(); return fn(req,res); }}""",
+                 "pages/api/b.ts": """export default function handler(req,res){
+if (req.method !== 'GET') return res.status(400).end(); return res.end();}""",
+                 "pages/api/c.ts": """export default function handler(req,res){
+if (req.method !== 'GET') return res.status(200).end(); return res.end();}""",
+                 "app/a/route.ts": "export function GET(){return Response.json({ok:true})}",
+                 })["code_inventory.json"]["apis"]
+    assert {(a["method"], a["path"]) for a in rows} == {
+        ("PATCH", "/api/a"), ("GET", "/api/b"), ("*", "/api/c"), ("GET", "/a")}
+
+
+def test_next_middleware_auth_requires_matching_route_and_real_denial():
+    rows = scan({"package.json": package("web"),
+                 "app/private/[id]/route.ts": "export function GET(){return Response.json({ok:true})}",
+                 "app/public/route.ts": "export function GET(){return Response.json({ok:true})}",
+                 "middleware.ts": """export const config = {matcher:'/private/:path*'};
+export function middleware(req){
+  const token = req.headers.get('authorization');
+  if(!token) return new Response(null,{status:403});
+}""",
+                 "app/maybe/route.ts": """import {getServerSession} from 'next-auth/next';
+export async function GET(req){
+ if(req.url.includes('/preview')) return Response.json({public:true});
+ const s = await getServerSession(); if(!s) return new Response(null,{status:401});
+ return Response.json({private:true});}""",
+                 "app/payload/route.ts": """import {getServerSession} from 'next-auth/next';
+export async function GET(){const s=await getServerSession();
+if(!s) return Response.json({status:401}); return Response.json({});}""",
+                 })["code_inventory.json"]["apis"]
+    modes = {row["path"]: row["code"]["auth_evidence"]["mode"] for row in rows}
+    assert modes == {"/private/{id}": "required", "/public": "unknown", "/maybe": "unknown", "/payload": "optional"}
+
+
+def test_next_schema_binding_through_wrapper_and_imported_schema():
+    rows = scan({"package.json": package("web"),
+                 "schema.ts": """import {z} from 'zod'; export const input=z.object({label:z.string()})""",
+                 "app/direct/route.ts": """import {input} from '../../schema';
+export async function POST(req){ const data=await req.json(); input.safeParse(data); return Response.json({}) }""",
+                 "app/wrapped/route.ts": """import joi from 'joi'; import {wrap} from '../../wrapper';
+export const POST=wrap(async req=>Response.json({ok:true}),{rule:joi.object({email:joi.string().required()})});""",
+                 "wrapper.ts": """async function check(req,schema){const body=await req.json(); schema.validate(body)}
+export function wrap(cb,{rule}){return async req=>{await check(req,rule);return cb(req)}}""",
+                 })["code_inventory.json"]["apis"]
+    properties = {a["path"]: a["fields"]["request"]["body"]["content"][0]["schema"].get("properties", {})
+                  for a in rows}
+    assert properties == {"/direct": {"label": {"type": "string"}}, "/wrapped": {"email": {"type": "string"}}}
+
+
+def test_next_records_explicit_access_checks_with_source():
+    [row] = scan({"package.json": package("web"), "app/doc/route.ts": """
+import {getServerSession} from 'next-auth';
+export async function PUT(req){
+  const session = await getServerSession();
+  if (!session?.user) return new Response(null,{status:401});
+  if (session.user.role !== 'admin') return new Response(null,{status:403});
+  const doc = await req.json();
+  if (doc.ownerId !== session.user.id) return new Response(null,{status:403});
+  return Response.json({ok:true});
+}"""})["code_inventory.json"]["apis"]
+    assert row["code"]["auth_evidence"]["mode"] == "required"
+    assert {(x["name"], x["source"]["file"], x["source"]["line"]) for x in row["code"]["access"]} == {
+        ("role_check", "app/doc/route.ts", 6), ("ownership_check", "app/doc/route.ts", 8)}

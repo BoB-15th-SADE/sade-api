@@ -10,16 +10,16 @@ from sade_common.sensitive import code_worker_config, name_key
 from . import rulebook
 from .types import TYPES, ALL_TYPES, FORMAT_TYPES, EMAIL
 
-PERSON = {'customer', 'customers', 'person', 'people', 'patient', 'patients', 'employee', 'employees', 'user', 'users', 'profile', 'owner', 'recipient', 'sender', 'contact', 'contacts'}
+PERSON = {'customer', 'customers', 'person', 'people', 'patient', 'patients', 'employee', 'employees', 'user', 'users', 'profile', 'owner', 'recipient', 'receiver', 'sender', 'contact', 'contacts'}
 
 NONPERSON = {'product', 'products', 'file', 'files', 'server', 'service', 'services', 'network', 'build', 'metadata', 'company', 'order'}
 
-POSTAL_LINES = {'street', 'street_address', 'road_name', 'line1', 'line2', 'address_line1', 'address_line2',
+POSTAL_LINES = {'street', 'street_address', 'road_name', 'detail_address', 'line1', 'line2', 'address_line1', 'address_line2',
                 'address_line_1', 'address_line_2'}
 POSTAL_PARTS = {'city', 'zip', 'zip_code', 'zipcode', 'postal_code', 'postcode', 'district', 'district_name',
                 'state', 'state_name', 'province', 'province_name', 'state_or_province', 'state_or_province_name',
                 'country', 'country_name', 'country_code'}
-CONTACT_QUALIFIERS = PERSON | {'billing', 'shipping', 'home', 'work', 'office', 'primary', 'secondary'}
+CONTACT_QUALIFIERS = PERSON | {'billing', 'shipping', 'home', 'work', 'office', 'primary', 'secondary', 'return'}
 PASSWORD_MODIFIERS = {'new', 'old', 'current', 'previous', 'temporary', 'initial',
                       'confirm', 'confirmation', 'repeat', 'repeated', 'retype'}
 

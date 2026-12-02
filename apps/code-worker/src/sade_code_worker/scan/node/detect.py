@@ -65,7 +65,8 @@ def node_packages(files: dict[str, str], scan_root: str | None = None) -> list[N
     manifests = {path: text for path, text in files.items()
                  if PurePosixPath(path).name == "package.json" and not node_sources._excluded(path)
                  and node_sources._within(path, scan_root)}
-    chosen, directories = node_sources.backend_dirs(manifests)
+    app_dirs = node_sources.next_router_dirs(files, manifests)
+    chosen, directories = node_sources.backend_dirs(manifests, app_dirs)
     for directory in node_sources.next_dirs(manifests) - chosen:
         prefix = "" if directory == "." else directory + "/"
         if any(path.startswith(prefix) and node_sources.NEXT_ROUTE.search(path[len(prefix):]) for path in files):
@@ -83,9 +84,13 @@ def node_packages(files: dict[str, str], scan_root: str | None = None) -> list[N
             continue
         package = NodePackage(directory, path, data)
         runtime = node_sources._deps(data, "dependencies", "peerDependencies", "optionalDependencies")
+        if directory in app_dirs:
+            runtime.add("next")
         for dependency in sorted(runtime):
             evidence = {"file": path, "line": _line_of(text, dependency)}
-            if dependency in SUPPORTED:
+            if dependency == "next" and directory in app_dirs:
+                package.frameworks["nextjs"] = evidence
+            elif dependency in SUPPORTED:
                 package.frameworks.setdefault(SUPPORTED[dependency], evidence)
             elif dependency in UNSUPPORTED:
                 package.unsupported.setdefault(UNSUPPORTED[dependency], evidence)

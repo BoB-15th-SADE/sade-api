@@ -725,6 +725,16 @@
             ],
             "title": "Line"
           },
+          "next_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NextRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "owner_candidates": {
             "items": {
               "$ref": "#/components/schemas/CodeOwnerCandidate"
@@ -5628,6 +5638,11 @@
       },
       "FlowNode": {
         "properties": {
+          "address_unresolved": {
+            "default": false,
+            "title": "Address Unresolved",
+            "type": "boolean"
+          },
           "bypass": {
             "title": "Bypass",
             "type": "boolean"
@@ -7364,6 +7379,60 @@
           }
         },
         "title": "ModelsInput",
+        "type": "object"
+      },
+      "NextRoute": {
+        "properties": {
+          "automatic_methods": {
+            "items": {
+              "enum": [
+                "HEAD",
+                "OPTIONS"
+              ],
+              "type": "string"
+            },
+            "title": "Automatic Methods",
+            "type": "array"
+          },
+          "catch_all": {
+            "anyOf": [
+              {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch All"
+          },
+          "handler_resolved": {
+            "title": "Handler Resolved",
+            "type": "boolean"
+          },
+          "method_resolved": {
+            "default": true,
+            "title": "Method Resolved",
+            "type": "boolean"
+          },
+          "router": {
+            "default": "app",
+            "enum": [
+              "pages",
+              "app"
+            ],
+            "title": "Router",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler_resolved",
+          "automatic_methods"
+        ],
+        "title": "NextRoute",
         "type": "object"
       },
       "OpenApiDocumentView": {
@@ -14209,6 +14278,20 @@
       },
       "Usage": {
         "properties": {
+          "auth_observed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Observed"
+          },
           "calls": {
             "title": "Calls",
             "type": "integer"
@@ -14458,6 +14541,54 @@
           }
         },
         "summary": "Fields"
+      }
+    },
+    "/api/logs/lines": {
+      "post": {
+        "description": "One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are\nstored as CSV uploads are: one upload to cancel, the same counts on the screen.",
+        "operationId": "upload_lines_api_logs_lines_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload Lines"
+      }
+    },
+    "/api/logs/lines/mapping": {
+      "get": {
+        "description": "`mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.",
+        "operationId": "get_lines_mapping_api_logs_lines_mapping_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Lines Mapping"
+      },
+      "put": {
+        "operationId": "put_lines_mapping_api_logs_lines_mapping_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Put Lines Mapping"
       }
     },
     "/api/logs/mapping": {

@@ -101,6 +101,18 @@ class FlowTracer:
         self.a = adapter
         self.ev = adapter.ev
         self.ix = adapter.ix
+        self._client_modules = set()
+        for rel, module in self.ix.files.items():
+            if self.ix.package_of(rel) not in adapter.config.get("next_app_roots", ()):
+                continue
+            for stmt in module.root.named_children:
+                if stmt.type in {"comment", "hash_bang_line"}:
+                    continue
+                if stmt.type != "expression_statement" or not stmt.named_children or stmt.named_children[0].type != "string":
+                    break
+                if string_value(stmt.named_children[0], module.src) == "use client":
+                    self._client_modules.add(rel)
+                    break
         # If source can supply additional request parameters, keep mount-dependent branches as candidates.
         self.custom_route_params = any(CUSTOM_ROUTE_PARAMS.search(file.src) for file in self.ix.files.values())
         self.ids: dict = {}
@@ -528,11 +540,17 @@ class FlowTracer:
 
     def _mongoose_model(self, value):
         base = value.base if isinstance(value, MemberV) else value
-        while isinstance(base, MemberV):
-            base = base.base
-        if isinstance(base, CallV) and base.args:
-            name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
-            return name
+        # Follow a document or query back to mongoose.model(name, ...). A findById
+        # argument identifies a document and must never become the table name.
+        while isinstance(base, (MemberV, CallV)):
+            if isinstance(base, CallV):
+                root = self.library_root(base.callee)
+                if root and root[0] == "mongoose" and root[1][-1:] == ("model",) and base.args:
+                    name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
+                    return name
+                base = base.callee
+            else:
+                base = base.base
         if isinstance(base, InstV) and "__type_node__" in base.fields:
             node, file = base.fields["__type_node__"], base.fields["__type_file__"]
             arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
@@ -578,7 +596,7 @@ class FlowTracer:
         return self.ids[key]
 
     def trace(self, entry: dict | None, start: FuncV, service: str, wrapper: FuncV | None = None,
-              hooks=(), absent_params=()) -> None:
+              hooks=(), absent_params=(), pages_scope=None) -> None:
         """wrapper: the route wrapper's own handler (route('name', h) registering `async (req) => { … h(…) }`); its
         branches that the endpoint's values decide (`if (e.level === 'x')`) are followed only when they hold.
         hooks: functions the route runs before its handler (Fastify onRequest / preHandler …), part of the same API."""
@@ -598,6 +616,8 @@ class FlowTracer:
         clients = ClientInitializations(self)
         while queue:
             fv, via, ctx, signature, inherited_condition = queue.pop(0)
+            if fv.file.rel in self._client_modules:
+                continue
             key = (fv.file.rel, fv.node.start_byte, signature, inherited_condition)
             if key in seen:
                 continue
@@ -611,7 +631,10 @@ class FlowTracer:
             if body is None:
                 continue
             self.ev.begin_unit()
-            if fv is wrapper:
+            if pages_scope is not None and fv.file.rel == start.file.rel and fv.node == start.node:
+                owned, skip, partitioned = pages_scope
+                calls = (call for region in (owned if partitioned else [body]) for call in _calls(region, skip=skip))
+            elif fv is wrapper:
                 calls = _decided_calls(body, lambda node: self._truth(node, ctx), lambda a, b: self._same(a, b, ctx))
             elif fv is start and absent_params and not self.custom_route_params:
                 calls = _decided_calls(body, lambda node: self._absent_param_guard(node, fv, absent_params),
@@ -760,11 +783,17 @@ class FlowTracer:
         """6-7: HTTP / database calls no API reaches (schedulers, consumers). Tooling folders the service does not run
         (scripts/, seeds, migrations, fixtures, tools/) are left out: a package.json script runs them by hand."""
         background_files = {rel for rel, _ in self.background}
+        next_roots = self.a.config.get("next_app_roots", ())
         for rel in sorted(self.ix.files):
             tooling = TOOLING.search("/" + rel)
             if tooling and rel not in background_files:
                 continue
             f = self.ix.files[rel]
+            # A Next package includes browser entry points and their shared modules. Only
+            # the handler traversal or an identified background trigger proves server use.
+            next_package = self.ix.package_of(rel) in next_roots
+            if rel in self._client_modules or (next_package and rel not in background_files):
+                continue
             stack = [f.root]
             while stack:
                 node = stack.pop()
@@ -772,7 +801,7 @@ class FlowTracer:
                 if node.type not in FUNCTION_TYPES:
                     continue
                 origin = self.background.get((rel, node.start_byte))
-                if tooling and not origin:
+                if (tooling or next_package) and not origin:
                     continue
                 fv = self._function_value(node, f)
                 if fv is None:
@@ -835,10 +864,12 @@ def _inline_callback(node):
     }
 
 
-def _calls(body, nested: bool = True):
+def _calls(body, nested: bool = True, skip=()):
     stack = [body]
     while stack:
         node = stack.pop()
+        if node.id in skip:
+            continue
         if node.type in ("call_expression", "new_expression"):
             yield node
         if node.type in FUNCTION_TYPES and (not nested or not _inline_callback(node)):

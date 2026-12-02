@@ -35,7 +35,8 @@ const SYSTEM_NAME: Record<string, string> = {
   elasticsearch: 'Elasticsearch', cassandra: 'Cassandra', dynamodb: 'DynamoDB', h2: 'H2',
 };
 export const databaseSystem = (v: ViewNode): string | null => {
-  const system = v.node.type === 'database' && !v.unresolvedDatabase ? v.node.system : null;
+  // An address-unknown database already carries its kind in its name.
+  const system = v.node.type === 'database' && !v.unresolvedDatabase && !v.node.address_unresolved ? v.node.system : null;
   return system ? SYSTEM_NAME[system.toLowerCase()] ?? system : null;
 };
 

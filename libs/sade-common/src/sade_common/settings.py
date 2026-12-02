@@ -10,6 +10,8 @@ class Settings:
     clickhouse_user: str = "sade"
     clickhouse_password: str = ""
     vector_csv_url: str = "http://vector:8080/csv"
+    # uploaded log line files (JSON lines, access logs): deploy/vector/sources/lines_upload.yaml
+    vector_lines_url: str = "http://vector:8081/lines"
     vector_api_url: str = "http://vector:8686"
     vector_mapping_dir: str = "/var/lib/sade/vector-mapping"
     # ClickHouse sade.logs keeps rows this many days (postgres_tables.md 5장: 30, can be changed)
@@ -48,6 +50,7 @@ def load() -> Settings:
         clickhouse_user=env("CLICKHOUSE_USER", Settings.clickhouse_user),
         clickhouse_password=env("CLICKHOUSE_PASSWORD", Settings.clickhouse_password),
         vector_csv_url=env("SADE_VECTOR_CSV_URL", Settings.vector_csv_url),
+        vector_lines_url=env("SADE_VECTOR_LINES_URL", Settings.vector_lines_url),
         vector_api_url=env("SADE_VECTOR_API_URL", Settings.vector_api_url),
         vector_mapping_dir=env("SADE_VECTOR_MAPPING_DIR", Settings.vector_mapping_dir),
         log_retention_days=_days(env("SADE_LOG_RETENTION_DAYS")),

@@ -144,11 +144,17 @@ def refs(value, schema=False):
         elif key not in ('example', 'examples', 'default', 'enum', 'const', '$ref'):
             yield from refs(child)
 
-def issue_locations(document, scan, *, flow_diagnostics=None):
+def issue_locations(document, scan, *, flow_diagnostics=None, spec_diagnostics=None, artifact=None):
     for index, issue in enumerate(scan['issues']):
         try:
             pointer(document, issue['at'])
         except ValueError:
+            if spec_diagnostics is not None:
+                spec_diagnostics.append({'code': 'INPUT_DIAGNOSTIC_LOCATION_INVALID',
+                    'artifact': artifact, 'at': f'/x-sade/scan/issues/{index}/at',
+                    'target_pointer': issue['at'], 'error_type': 'ValueError', 'function': 'issue_locations',
+                    'detail': 'A generated OpenAPI diagnostic points to a missing declaration; field classification continues.'})
+                continue
             # Optional DB detail is not a field-classification input. Preserve the
             # producer defect without accepting broken node/API/schema references.
             match = re.fullmatch(r'/edges/(0|[1-9][0-9]*)/database/(query|entity_type|repository_call)', issue['at'])
@@ -263,8 +269,16 @@ def analysis_unresolved(spec, code, *objects):
             seen.add(ref)
             value = reference(spec, ref)
         targets.append(value)
-    return any(issue['code'] == code and any(pointer(spec, issue['at']) is value for value in targets)
-               for issue in spec.get('x-sade', {}).get('scan', {}).get('issues', []))
+    for issue in spec.get('x-sade', {}).get('scan', {}).get('issues', []):
+        if issue['code'] != code:
+            continue
+        try:
+            if any(pointer(spec, issue['at']) is value for value in targets):
+                return True
+        except ValueError:
+            # issue_locations reports orphaned generated diagnostics in analysis mode.
+            continue
+    return False
 
 def spec_analysis_semantics(spec):
     """Keep OpenAPI defaults separate from uncertainty in generated Code declarations."""
@@ -302,7 +316,10 @@ def spec_analysis_semantics(spec):
             if any(name not in components.get('securitySchemes', {}) for name in requirement):
                 raise ValueError('Security requirements must reference a declared security scheme.')
     for issue in spec['x-sade']['scan']['issues']:
-        target = pointer(spec, issue['at'])
+        try:
+            target = pointer(spec, issue['at'])
+        except ValueError:
+            continue  # The location has already been checked by issue_locations.
         keyword = {'SECURITY_UNRESOLVED': 'security', 'SERVERS_UNRESOLVED': 'servers',
                    'RESPONSES_UNRESOLVED': 'responses'}.get(issue['code'])
         if keyword and (not isinstance(target, dict) or keyword in target):
@@ -313,7 +330,8 @@ def spec_semantics(spec, inventory, service, *, diagnostics=None):
     same_scan(inventory, spec, spec['x-sade'])
     if spec['info']['title'] != service or spec['info']['version'] != inventory['scan']['id']:
         raise ValueError('Generated OpenAPI service/version does not match its code scan.')
-    issue_locations(spec, spec['x-sade']['scan'])
+    issue_locations(spec, spec['x-sade']['scan'], spec_diagnostics=diagnostics,
+                    artifact='OpenAPI/' + service + '.json')
     for ref in refs(spec):
         reference(spec, ref)
     spec_analysis_semantics(spec)

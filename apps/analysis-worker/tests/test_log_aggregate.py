@@ -620,3 +620,20 @@ def test_gateway_answered_is_capped_but_totals_count_everything():
     doc = aggregate.gateway_answered(rows, limit=3)
     assert len(doc["apis"]) == 3 and doc["truncated"]
     assert doc["totals"] == [{"sade.service": "www.example.com", "sade.traffic_kind": "page", "sade.calls": 10}]
+
+
+def test_auth_observations_are_summed_per_api_and_absent_without_them():
+    """sade.auth of uploaded proxy logs: lines with and without credentials per API, never a value (12-01)."""
+    rows = [
+        {"service": "shop", "method": "GET", "path": "/api/orders/1", "status": "200", "calls": "3", "auth_credential": "3",
+         "auth_none": "0", "first_seen": "2026-12-01 01:00:00.000", "last_seen": "2026-12-01 01:00:00.000"},
+        {"service": "shop", "method": "GET", "path": "/api/orders/2", "status": "401", "calls": "2", "auth_credential": "0",
+         "auth_none": "2", "first_seen": "2026-12-01 01:00:00.000", "last_seen": "2026-12-01 01:00:00.000"},
+        {"service": "shop", "method": "GET", "path": "/health", "status": "200", "calls": "1", "auth_credential": "0",
+         "auth_none": "0", "first_seen": "2026-12-01 01:00:00.000", "last_seen": "2026-12-01 01:00:00.000"},
+    ]
+    found = {a["sade.path_template"]: a for a in aggregate.inventory("j", WINDOW, rows)["sade.apis"]}
+    assert found["/api/orders/{id}"]["sade.auth_observed"] == {"credential": 3, "none": 2}
+    assert found["/api/orders/{id}"]["sade.status_counts"] == {"200": 3, "401": 2}
+    assert "sade.auth_observed" not in found["/health"]
+
