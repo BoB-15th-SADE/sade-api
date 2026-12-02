@@ -102,9 +102,13 @@ describe('API details', () => {
           unresolved: ['call_target_unresolved'],
           findings: [{
             source: { field: 'emailContact', file: 'src/OrderController.java', line: 42 },
-            sink: { kind: 'log', file: 'src/OrderService.java', line: 61 },
+            sink: { kind: 'log', file: 'src/OrderService.java', line: 61, call: 'log.info' },
             via: [],
-          }],
+          }, ...[30, 12].map(line => ({
+            source: { field: 'emailContact', file: 'src/OrderController.java', line: 42 },
+            sink: { kind: 'database' as const, file: 'src/OrderCache.java', line, operation: 'write', repository: 'redis' },
+            via: [],
+          }))],
         },
       },
     } satisfies ApiDetail;
@@ -112,9 +116,16 @@ describe('API details', () => {
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
     const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
     const evidence = valueOf(info, '개인정보 흐름');
-    expect(evidence).toHaveTextContent('emailContact');
-    expect(evidence).toHaveTextContent('로그에 전달될 수 있음');
-    expect(evidence).toHaveTextContent('src/OrderService.java:61');
+    const lines = within(evidence).getAllByRole('listitem').filter(li => li.parentElement?.parentElement === evidence);
+    expect(lines).toHaveLength(2);
+    // One line per place, the repeated one counted, its first code line shown and the rest folded.
+    expect(lines[0]).toHaveTextContent('emailContact→ Redis 저장2곳');
+    expect(within(lines[0]!).getByText('src/OrderCache.java:12').tagName).toBe('SUMMARY');
+    expect(lines[0]!.querySelector('details')).not.toHaveAttribute('open');
+    expect(lines[0]).toHaveTextContent('src/OrderCache.java:30');
+    expect(lines[1]).toHaveTextContent('emailContact→ 로그 (log.info)');
+    expect(lines[1]).toHaveTextContent('src/OrderService.java:61');
+    expect(lines[1]!.querySelector('details')).toBeNull();
     expect(evidence).toHaveTextContent('일부 값의 전달 경로는 추가 확인이 필요해요.');
   });
 

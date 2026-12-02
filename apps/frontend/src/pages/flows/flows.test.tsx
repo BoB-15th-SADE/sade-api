@@ -253,6 +253,31 @@ describe('Flows page', () => {
     expect(row.getByText('users').parentElement).not.toHaveTextContent('Part of the value');
   });
 
+  it('names a traced place the same way the API details page does, and folds repeats of one place', async () => {
+    const base = { evidence: ['code'], service: 'user-service', method: 'POST', path: '/api/users', api_ref: null, field: 'email', part: 'body',
+      tables: [{ name: 'users', operations: ['insert'], calls: ['insert'] }], outside: [], node_ids: [ORDER], edge_ids: [] };
+    const sink = (extra: object) => ({ file: 'src/kv.ts', line: 1, ...extra });
+    const rows = [
+      { ...base, kind: 'collect', direction: 'request', target: null, file: null, line: null },
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 79,
+        sink: sink({ kind: 'database', line: 79, operation: 'write', repository: 'redis' }) },
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 95,
+        sink: sink({ kind: 'database', line: 95, operation: 'write', repository: 'redis' }) },
+      { ...base, kind: 'store', direction: null, target: 'users', file: 'src/users.ts', line: 23,
+        sink: sink({ kind: 'database', file: 'src/users.ts', line: 23, operation: 'write', repository: 'drizzle', table: 'users' }) },
+      { ...base, kind: 'log', direction: null, target: 'this.log?.info', file: 'src/mail.ts', line: 68,
+        sink: sink({ kind: 'log', file: 'src/mail.ts', line: 68, call: 'this.log?.info' }) },
+    ];
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'email', category: 'personal', rows }] })));
+    renderApp('/flows?data=email', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
+    const row = within((await within(await screen.findByRole('table')).findByText('/api/users')).closest('tr')!);
+    expect(row.getAllByText('Redis 저장')).toHaveLength(1);
+    expect(row.getByText('DB users 테이블 저장').parentElement).not.toHaveTextContent('insert');
+    expect(row.getByText('로그 (this.log.info)')).toBeInTheDocument();
+    expect(row.queryByText('Unknown table')).toBeNull();
+  });
+
   it('draws Clients into a called API only when a gateway route reaches it, and lists where a called API returns the value', async () => {
     const base = { evidence: ['code'], api_ref: null, field: 'email', part: 'body', target: null, tables: [], outside: [], file: null, line: null };
     const rows = [
