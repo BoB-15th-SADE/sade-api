@@ -6,6 +6,7 @@ in through a gateway with the path the gateway sees; the gateway's URL rules are
 
   every way in through a gateway that requires a login, no published port that skips them  -> required
   the same, but a port of the service is published (it can be called without the gateway)  -> unknown, with the reason
+    and whether the service checks logins itself (no check read: the published port is a way in with no login)
   every gateway lets it through, and the service has no login check of its own              -> anonymous
   any way in undecided, or the gateways disagree                                            -> unknown, with the reason
 
@@ -63,17 +64,20 @@ def apply_gateway_auth(apis: list[dict], service_modules: dict[str, str], rules,
             continue
         declarations = [item for verdict in verdicts if verdict for item in verdict[1]]
         modes = {verdict[0] if verdict else "unknown" for verdict in verdicts}
+        # the service itself lets the request in: its own rules say so, or it has no login check that could be read
+        backend_open = bool(own and own.get("mode") == "anonymous") or (
+            not own and rules.decide_url(lambda clazz: clazz.module == module, module, api["path"],
+                                         api["method"])[0] is None and not unread_auth(module))
         if modes == {"required"}:
             if bypass := [entry for entry in exposure.get("direct") or []
                           if entry.get("exposure") == "public" and entry.get("env") not in DEV]:
+                own_check = "service_has_no_login_check" if backend_open else "service_login_check_not_read"
                 api["code"]["auth_evidence"] = _evidence(
-                    "unknown", own, ["published_port_skips_gateway"], declarations + [_published(entry) for entry in bypass])
+                    "unknown", own, ["published_port_skips_gateway", own_check],
+                    declarations + [_published(entry) for entry in bypass])
             else:
                 api["code"]["auth_evidence"] = _evidence("required", own, ["through_gateway"], declarations)
         elif modes == {"anonymous"}:
-            backend_open = (own and own.get("mode") == "anonymous") or (
-                not own and rules.decide_url(lambda clazz: clazz.module == module, module, api["path"],
-                                             api["method"])[0] is None and not unread_auth(module))
             if backend_open:
                 api["code"]["auth_evidence"] = _evidence("anonymous", own, ["through_gateway"], declarations)
         elif not own:
@@ -104,5 +108,8 @@ def _evidence(mode: str, own: dict | None, conditions: list[str], declarations: 
 
 
 def _published(entry: dict) -> dict:
-    return {"name": "published port", "values": [str(port) for port in entry.get("ports") or []],
+    # compose ports are often written for running it locally: the deployment may not publish them
+    name = ("published port in a compose file (same in production not confirmed)" if entry.get("kind") == "compose"
+            else "published port")
+    return {"name": name, "values": [str(port) for port in entry.get("ports") or []],
             "source": {"file": entry["evidence"]["file"], "line": entry["evidence"].get("line") or 1}}

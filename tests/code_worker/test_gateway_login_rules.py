@@ -60,6 +60,12 @@ IGNORE_CONFIG = """package edge;
 class IgnoreUrlsConfig { private List<String> urls; public List<String> getUrls() { return urls; } }
 """
 
+TOKEN_FILTER = """package shop;
+class TokenFilter extends OncePerRequestFilter {
+  protected void doFilterInternal(HttpServletRequest q, HttpServletResponse s, FilterChain c) {}
+}
+"""
+
 
 def _scan(files: dict[str, str]) -> dict[tuple[str, str, str], dict | None]:
     artifacts = scan_snapshot(SourceSnapshot("example/mall", "https://github.com/example/mall", "a" * 40, None, files),
@@ -121,10 +127,14 @@ def test_a_published_port_that_skips_the_gateway_leaves_it_undecided():
 """
     orders = _scan(_mall(**{"docker-compose.yml": compose}))[("shop", "GET", "/orders")]
     assert orders["mode"] == "unknown"
-    assert "published_port_skips_gateway" in orders["conditions"]
+    # shop checks no login itself: the published port is a way in with no login at all
+    assert orders["conditions"] == ["published_port_skips_gateway", "service_has_no_login_check"]
     assert [(d["name"], d["values"], d["source"]["file"]) for d in orders["declarations"]] == [
         ("SaRouter.match -> StpUtil.checkLogin()", ["/shop/**"], "edge/src/main/java/edge/SaTokenConfig.java"),
-        ("published port", ["8080"], "docker-compose.yml")]
+        ("published port in a compose file (same in production not confirmed)", ["8080"], "docker-compose.yml")]
+    with_filter = _scan(_mall(**{"docker-compose.yml": compose, "shop/src/main/java/shop/TokenFilter.java": TOKEN_FILTER}))
+    assert with_filter[("shop", "GET", "/orders")]["conditions"] == [
+        "published_port_skips_gateway", "service_login_check_not_read"]
 
 
 def test_a_profile_file_that_replaces_the_exclude_list_is_not_guessed():
@@ -135,12 +145,7 @@ def test_a_profile_file_that_replaces_the_exclude_list_is_not_guessed():
 
 
 def test_a_backend_with_its_own_filter_is_not_called_open():
-    own_filter = """package shop;
-class TokenFilter extends OncePerRequestFilter {
-  protected void doFilterInternal(HttpServletRequest q, HttpServletResponse s, FilterChain c) {}
-}
-"""
-    auth = _scan(_mall(**{"shop/src/main/java/shop/TokenFilter.java": own_filter}))
+    auth = _scan(_mall(**{"shop/src/main/java/shop/TokenFilter.java": TOKEN_FILTER}))
     assert _mode(auth[("shop", "GET", "/public/info")]) is None
     assert _mode(auth[("shop", "GET", "/orders")]) == "required"
 
