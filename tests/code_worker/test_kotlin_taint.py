@@ -255,3 +255,50 @@ def test_a_property_typed_by_its_literal_initializer_is_a_request_field():
     }''', extra='class Profile {\n    var email = ""\n    var visits = 0\n}\n')
     assert ("email", "database", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
     assert "request_fields_partial" not in taint["unresolved"], taint
+
+
+@pytest.mark.parametrize("read", ['params["email"]', 'params.get("email")'])
+def test_a_request_map_read_by_a_literal_key_is_a_source(read):
+    taint, sinks = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestParam params: Map<String, String>): String {{
+        log.info({read})
+        return "ok"
+    }}''')
+    assert ("email", "log", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_request_map_handed_to_a_method_of_the_scan_is_read_there():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestParam params: Map<String, String>): String {
+        show(params)
+        return "ok"
+    }
+    fun show(p: Map<String, String>) { log.info(p["email"]) }''')
+    assert ("email", "log", "C.show") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("body", [
+    'val all = params.toMutableMap()\n        log.info(all["email"])',
+    'notes.read(params)',
+])
+def test_a_request_map_handed_to_what_the_trace_does_not_read_is_partial(body):
+    taint, _ = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestParam params: Map<String, String>): String {{
+        {body}
+        return "ok"
+    }}''')
+    assert taint["status"] == "partial", taint
+    assert "request_map_unresolved" in taint["unresolved"], taint
+
+
+def test_a_request_map_read_under_a_built_key_is_partial():
+    taint, _ = _scan('''    @PostMapping("/x")
+    fun x(@RequestParam params: Map<String, String>): String {
+        val prefix = "user"
+        log.info(params.get("${prefix}Email"))
+        return "ok"
+    }''')
+    assert taint["status"] == "partial", taint
+    assert "request_map_unresolved" in taint["unresolved"], taint

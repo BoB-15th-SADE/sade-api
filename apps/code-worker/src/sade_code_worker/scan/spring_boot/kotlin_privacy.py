@@ -10,7 +10,7 @@ from sade_code_worker.scan.spring_boot.kotlin_native import (
     receiver_type, text,
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
-    _LOG_METHODS, _LOG_TYPES, _Frame, _Member, _Review, _Trace, _member,
+    _BAG_READS, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _Frame, _Member, _Review, _Trace, _member,
 )
 
 # a value read through these is not the value: a size, a position, a boolean
@@ -92,9 +92,31 @@ class KotlinPrivacy:
 
     def named(self, name, frame):
         """A bare name: a local, or a member of the receiver."""
+        if name in frame.bags:
+            self.review.unresolved.add("request_map_unresolved")   # the request handed on: its keys are not read
         if name in frame.variables:
             return frame.variables[name]
         return _member(frame.receiver, name)
+
+    @staticmethod
+    def bag(node, frame):
+        """A request read by key: a parameter that holds one, or a view of it (req.headers(), (req as X))."""
+        while node is not None and node.type in {"parenthesized_expression", "as_expression"}:
+            node = next(iter(node.named_children), None)
+        if node is not None and node.type == "call_expression":
+            call = next(calls(node, frame.owner.source), None)
+            if call and not call.arguments and call.name in _BAG_VIEWS and call.receiver is not None:
+                return KotlinPrivacy.bag(call.receiver, frame)
+        return node is not None and node.type == "identifier" and text(node, frame.owner.source) in frame.bags
+
+    def bag_read(self, key, node, frame):
+        """The request value read under a literal key."""
+        if any(part.type != "string_content" for part in key.named_children):
+            self.review.unresolved.add("request_map_unresolved")   # req.queryParam("${prefix}email"): not known
+            return ()
+        written = text(key, frame.owner.source).strip('"')
+        labels = self.review.types(written) if written else frozenset()
+        return (_Trace(written, labels, frame.owner.file, node.start_point.row + 1),) if labels else ()
 
     def unknown(self, value):
         """A traced value went where the model does not follow it: the API cannot be complete."""
@@ -365,6 +387,8 @@ class KotlinPrivacy:
             return value if any(text(part, owner.source) == "!!" for part in node.children) else ()
         if kind == "index_expression":
             parts = node.named_children
+            if len(parts) == 2 and self.bag(parts[0], frame) and parts[1].type == "string_literal":
+                return self.bag_read(parts[1], node, frame)  # params["email"]
             base = self.expression(parts[0], frame, depth) if parts else ()
             keys = parts[1:]
             for key in keys:
@@ -416,16 +440,24 @@ class KotlinPrivacy:
             else:
                 receiver, name_node = None, callee
             name = text(name_node, owner.source)
-            received = self.expression(receiver, frame, depth)
             native_call = next(calls(call_node, owner.source), None)
             args = native_call.arguments if native_call else ()
-            values = [self.expression(arg, frame, depth) for arg in args]
+            if receiver is not None and self.bag(receiver, frame) and name in _BAG_READS | {"queryParamOrNull"} and args and \
+                    args[0].type == "string_literal":
+                return self.bag_read(args[0], node, frame)  # req.queryParam("email"), getHeader("X-Email")
+            if receiver is not None and self.bag(receiver, frame) and name in _BAG_VIEWS and not args:
+                return ()                                    # req.headers(): read by key in turn (see bag)
+            if name in _BAG_SAFE_CONSUMERS and any(self.bag(arg, frame) for arg in args):
+                return ()
+            received = self.expression(receiver, frame, depth)
+            # the request handed whole to a method of the scan: that method reads it by key in turn
+            handed = {index for index, arg in enumerate(args) if self.bag(arg, frame)}
+            values = [() if index in handed else self.expression(arg, frame, depth) for index, arg in enumerate(args)]
             flowing = self.review.merge(*values)
-            if receiver is not None and text(receiver, owner.source) in frame.bags and name in {
-                    "getParameter", "getHeader", "getAttribute", "get", "getFirst", "queryParam"} and args:
-                key = text(args[0], owner.source).strip('"') if args[0].type == "string_literal" else ""
-                labels = self.review.types(key) if key else frozenset()
-                return (_Trace(key, labels, owner.file, node.start_point.row + 1),) if labels else ()
+            # partial unless a method of the scan below takes it (then its frame reads the request by key)
+            taken_back = bool(handed) and "request_map_unresolved" not in self.review.unresolved
+            if handed:
+                self.review.unresolved.add("request_map_unresolved")
             if receiver is None and name[:1].isupper() and _resolve_class(self.flows.classes, owner, name):
                 return flowing
             if receiver is None and name in _LIST_FACTORIES:
@@ -560,7 +592,14 @@ class KotlinPrivacy:
                                 self.expression(child(members[0], "function_body"), frame.branch(), depth)
                     variables = {param: tuple(trace.step(owner, method, node) for trace in value)
                                  for param, value in (bound or {}).items()}
-                    returned.append(self.method(_Frame(target, callee, variables, received), depth + 1))
+                    bags = frozenset(param for param, argument in (argument_nodes or {}).items()
+                                     if self.bag(argument, frame))
+                    if handed and len(bags) == len(handed) and taken_back:
+                        self.review.unresolved.discard("request_map_unresolved")
+                        taken_back = False
+                    elif len(bags) < len(handed):
+                        self.review.unresolved.add("request_map_unresolved")
+                    returned.append(self.method(_Frame(target, callee, variables, received, bags), depth + 1))
                 if matches:
                     if len(matches) != 1:
                         self.review.unresolved.add("call_target_unresolved")
