@@ -126,6 +126,24 @@ def test_a_traced_call_to_a_resolved_host_that_is_no_service_of_ours_is_shared_o
     assert [(r.target, r.line, r.evidence) for r in outside] == [("api.mailgun.example", 61, ["code"])]
 
 
+def test_a_traced_mail_send_goes_outside_named_by_its_client():
+    # A mail client's send names no host, yet the message leaves: it is an outside place, named by the client.
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        {"source": source, "sink": {"kind": "http", "file": "mail.ts", "line": 12, "method": "SMTP", "call": "sendMail",
+                                    "library": "nodemailer"}, "via": []},
+        # A plain call with no host stays out: the address is unknown and may be ours.
+        {"source": source, "sink": {"kind": "http", "file": "client.ts", "line": 8, "method": "POST",
+                                    "library": "axios"}, "via": []}]})
+
+    outside = [r for r in _rows(data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis), "email", "external")
+               if r.path == "/api/users" and r.sink is not None]
+
+    assert [(r.target, r.line, r.evidence, r.sink.library) for r in outside] == [("nodemailer", 12, ["code"], "nodemailer")]
+
+
 def test_a_trace_that_carries_only_a_part_of_the_value_is_a_fragment():
     apis = _apis()
     signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
