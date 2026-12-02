@@ -40,7 +40,7 @@ MAX_STEPS = 12000            # measured: the largest API of a 151-API app needs 
 MAX_DEPTH = 20
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
-MAX_LOOP_PASSES = 6          # a loop body (or a callback that changes the variables around it) read again at most this often
+MAX_LOOP_PASSES = 6          # times a loop body (or a callback changing the variables around it) is read at most
 LOOP_STATEMENTS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 PERSON = {"customer", "person", "people", "patient", "employee", "user", "profile", "owner", "recipient", "sender",
           "contact", "member", "account", "applicant", "student", "mentor", "mentee", "guest", "buyer", "seller"}
@@ -203,6 +203,7 @@ class _Review:
         self.cut = False                       # a recursive call was cut short inside the call being read
         self.height = 0                        # deepest call depth reached inside the call being read
         self.handled = frozenset()             # what the handler returned: a Nest interceptor's next.handle()
+        self.reading: set = set()              # getters being read (a getter reading itself is not read again)
 
     # ---------- values ----------
     def tick(self):
@@ -304,11 +305,16 @@ class _Review:
             if base is not None and text(base, src) in frame.requests and prop in URL_PROPS:
                 return self.request_part(prop, node, frame.file.rel)
             held = self.value(base, frame)
-            getter = frame.getters.get(text(base, src), {}).get(prop) if base is not None and base.type == "identifier" \
-                else None
-            if getter is not None:                     # o.v of a local object with a getter v: it runs now
-                return self.member(held, prop, node, frame.file.rel) | \
-                    self.callback(getter, frozenset(), frame, values=[], this=held)
+            getter = frame.getters.get(text(base, src), {}).get(prop) \
+                if base is not None and base.type == "identifier" else None
+            if getter is not None and getter.id not in self.reading:
+                # o.v of a local object with a getter v: it runs now
+                self.reading.add(getter.id)
+                try:
+                    return self.member(held, prop, node, frame.file.rel) | \
+                        self.callback(getter, frozenset(), frame, values=[], this=held)
+                finally:
+                    self.reading.discard(getter.id)
             return self.member(held, prop, node, frame.file.rel)
         if t == "subscript_expression":
             base = self.value(node.child_by_field_name("object"), frame)
@@ -993,7 +999,8 @@ class _Review:
         while current is not None:
             own = getattr(current.function, "node", None)
             if own is not None and current.file.rel == target.file.rel and own.start_byte <= node.start_byte \
-                    and node.end_byte <= own.end_byte and (own.start_byte, own.end_byte) != (node.start_byte, node.end_byte):
+                    and node.end_byte <= own.end_byte \
+                    and (own.start_byte, own.end_byte) != (node.start_byte, node.end_byte):
                 return current
             current = current.caller
         return None
@@ -1022,7 +1029,8 @@ class _Review:
             this = None                                # an arrow function's this is the one around it
         scope = self.scope_of(target, frame)           # a closure: it reads and writes its scope's variables
         receiver = node.child_by_field_name("function") if node.type == "call_expression" else None
-        receiver = receiver.child_by_field_name("object") if receiver is not None and receiver.type == "member_expression" else None
+        receiver = receiver.child_by_field_name("object") \
+            if receiver is not None and receiver.type == "member_expression" else None
         shape = None if callbacks or scope is not None else (
             key, tuple(frozenset(_with_via(item, ()) for item in value) for value in values),
             tuple(sorted((name, repr(value.value)) for name, value in constants.items())),
@@ -1225,7 +1233,8 @@ class _Review:
                     while literal is not None and literal.type in ("parenthesized_expression", "as_expression",
                                                                    "satisfies_expression") and literal.named_children:
                         literal = literal.named_children[0]
-                    getters = _getters(literal, frame.file.src) if literal is not None and literal.type == "object" else {}
+                    getters = _getters(literal, frame.file.src) \
+                        if literal is not None and literal.type == "object" else {}
                     if target is not None and target.type == "identifier" and getters:
                         frame.getters[text(target, frame.file.src)] = getters
                     if target is not None and target.type == "identifier":
@@ -1325,7 +1334,8 @@ class _Review:
             return
         local = text(base, frame.file.src) if base.type == "identifier" else "this"
         if local in frame.vars:
-            frame.vars[local] = _without(frame.vars[local], text(condition.child_by_field_name("property"), frame.file.src))
+            member = text(condition.child_by_field_name("property"), frame.file.src)
+            frame.vars[local] = _without(frame.vars[local], member)
 
     def land(self, frame, ends: list) -> None:
         """Continue from where the paths in `ends` meet; none: no path gets past this point."""
@@ -1705,7 +1715,8 @@ def _masks(function, src) -> list:
     applies: statements of its own block up to the first one that is not a plain expression or declaration."""
     params = [pattern for _, pattern, *_ in param_patterns(function)]
     body = function.child_by_field_name("body")
-    if not params or params[0] is None or params[0].type != "identifier" or body is None or body.type != "statement_block":
+    if not params or params[0] is None or params[0].type != "identifier" or body is None or \
+            body.type != "statement_block":
         return []
     name, out = text(params[0], src), []
     for statement in body.named_children:
@@ -2065,14 +2076,15 @@ def _declared(function, src) -> frozenset:
     one of them inside it is not a write to the variable of the same name around it."""
     names = {name for _, pattern, *_ in param_patterns(function) for name, *_ in pattern_names(pattern, src)}
     body = function.child_by_field_name("body")
-    stack = [(child, True) for child in body.named_children] if body is not None and body.type == "statement_block" else []
+    stack = [(child, True) for child in body.named_children] \
+        if body is not None and body.type == "statement_block" else []
     while stack:
         node, top = stack.pop()
         if node.type in FUNCTION_TYPES or node.type in ("class", "class_declaration"):
             if top and node.child_by_field_name("name") is not None and node.type != "method_definition":
                 names.add(text(node.child_by_field_name("name"), src))
             continue
-        if node.type in ("lexical_declaration", "variable_declaration") and (top or node.type == "variable_declaration"):
+        if node.type == "variable_declaration" or node.type == "lexical_declaration" and top:
             for declarator in node.named_children:
                 if declarator.type == "variable_declarator":
                     names |= {name for name, *_ in pattern_names(declarator.child_by_field_name("name"), src)}
