@@ -356,8 +356,13 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
     from sade_code_worker.scan.node.privacy import HOOK_READS_URL, HOOK_URL_PERSONAL, NodePrivacy, async_throws, nest_paths, \
-        service_paths, sink_sites
-    privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules, async_throws(packages, files))
+        service_paths, sink_sites, database_systems
+    # database call sites without a destination: the kind their connection code names, for the privacy sinks only
+    addressless = {(edge["evidence"][0].get("file"), edge["evidence"][0].get("line")) for edge in edges
+                   if edge["kind"] == "database_access" and edge.get("to") is None and edge.get("evidence")}
+    systems = database_systems(tracer, adapter, services, files, addressless) if addressless else {}
+    privacy = NodePrivacy(tracer, sink_sites(edges, nodes, systems), definitions, sensitive_rules,
+                          async_throws(packages, files))
     everywhere = service_paths(files, adapter.service_of)
     nest_wide = nest_paths(adapter) if any(api["code"].get("framework") == "nestjs" for api in apis) else {}
     # a plugin file no route is registered through: where it is registered is not seen, so its hooks count everywhere

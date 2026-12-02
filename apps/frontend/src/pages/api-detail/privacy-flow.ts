@@ -9,13 +9,15 @@ import type { T, Vars } from '../../i18n/i18n';
 
 export interface SinkLabel { text: string; vars?: Vars; sentence: string; key: string; guessed: boolean }
 
-// Clients that belong to one database engine, so the sink itself names it. An ORM or query builder (drizzle,
-// prisma, typeorm, sequelize, knex, a JPA repository ...) can sit on any engine: it reads as "DB".
+// Clients that belong to one database engine, so the sink itself names it, and the database kinds (`system`) the
+// code worker writes. An ORM or query builder (drizzle, prisma, typeorm, sequelize, knex, a JPA repository ...) can
+// sit on any engine: it reads as "DB" unless the sink's `system` says which engine its connection is.
 const ENGINES: Record<string, string> = {
   redis: 'Redis', ioredis: 'Redis',
   mongodb: 'MongoDB', mongoose: 'MongoDB',
   pg: 'PostgreSQL', postgres: 'PostgreSQL', postgresql: 'PostgreSQL',
-  mysql: 'MySQL', mysql2: 'MySQL',
+  mysql: 'MySQL', mysql2: 'MySQL', mariadb: 'MariaDB',
+  sqlite: 'SQLite', sqlserver: 'SQL Server', oracle: 'Oracle', cockroachdb: 'CockroachDB',
 };
 // Mail clients the code worker recognises (MAIL_CALLS): a send there is mail, not a plain HTTP call.
 const MAIL_LIBRARIES = new Set(['nodemailer', '@sendgrid/mail', 'resend', 'postmark', 'mailgun.js', '@mailchimp/mailchimp_transactional']);
@@ -24,7 +26,7 @@ const KIND_ORDER = ['response', 'database', 'http', 'log'];
 
 const clean = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
-// "prisma.user" -> prisma; "ioredis" -> Redis. Null for anything that does not name one engine.
+// "prisma.user" -> prisma; "ioredis" -> Redis; "postgresql" -> PostgreSQL. Null for anything that does not name one engine.
 export function engineOf(repository: string | null | undefined): string | null {
   const name = clean(repository)?.split('.')[0]?.toLowerCase();
   return name ? ENGINES[name] ?? null : null;
@@ -37,7 +39,8 @@ const named = ({ text, vars }: { text: string; vars?: Vars }, sentence: { text: 
 export function sinkLabel(sink: PrivacySink): SinkLabel {
   const guessed = !!sink.guessed;
   if (sink.kind === 'database') {
-    const engine = engineOf(sink.repository);
+    // The connection's engine first (drizzle on PostgreSQL), else the one the client itself names.
+    const engine = engineOf(sink.system) ?? engineOf(sink.repository);
     const database = clean(sink.database);
     // The database the call is linked to, by name or host, when it says more than the engine already does.
     const db = database && database.toLowerCase() !== engine?.toLowerCase() ? `${engine ?? 'DB'} (${database})` : engine ?? 'DB';

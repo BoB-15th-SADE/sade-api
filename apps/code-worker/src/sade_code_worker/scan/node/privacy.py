@@ -2370,8 +2370,48 @@ def _query_keys(handler: FuncV | None) -> set | None:
     return keys
 
 
-def sink_sites(edges: list[dict], nodes: dict[str, dict]) -> dict:
-    """Call sites linked to a database or an outbound HTTP target, by (file, line), in the privacy sink shape."""
+def database_systems(tracer, adapter, services: dict, files: dict[str, str], sites: set) -> dict:
+    """The database kind (postgresql, redis ...) of each database call site in `sites` (file, line) whose address the
+    code does not give (DATABASE_URL from the environment), from its connection code: the client package (postgres,
+    pg, mysql2, ioredis, mongoose) and, for drizzle, the driver adapters the package imports (drizzle-orm/postgres-js,
+    /pglite ...; pg-core ... when none is). Same connections as code_flow picks for the call; read only. A connection
+    of unknown kind (typeorm, prisma, knex ...) or two kinds give no entry: the kind is not guessed."""
+    from sade_code_worker.scan.node.databases import CLIENTS, DatabaseFinder
+    by_library = {library: system for library, system in CLIENTS.values() if system}
+    by_name = {settings.name: (directory, settings) for directory, settings in services.items()}
+    finders: dict = {}
+    out: dict = {}
+    for _, sink, site, _, service in tracer.result.edges:
+        key = (site.get("file"), site.get("line"))
+        if sink.kind != "db" or key not in sites or key in out:
+            continue
+        directory, settings = by_name.get(service, (".", None))
+        if directory not in finders:
+            finder = DatabaseFinder(adapter, files, settings.env if settings is not None else {})
+            finders[directory] = (finder, finder.find(directory, tuple(services)))
+        finder, available = finders[directory]
+        family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"},
+                  "kysely": {"kysely", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
+        try:
+            direct = finder.for_creator(getattr(sink, "connection_creator", None))
+        except Exception:
+            direct = None
+        found = [direct] if direct and direct.library in family else [db for db in available if db.library in family]
+        systems = set()
+        if sink.library == "drizzle":
+            # drizzle's own connection (embedded PGlite) says its kind through the adapter it is imported from
+            found = [db for db in found if db.library != "drizzle"]
+            systems = finder.drizzle_systems(directory, tuple(services),
+                                             tuple(sorted({db.evidence.get("file") for db in found} - {None})))
+        systems = systems | {(db.node or {}).get("system") or by_library.get(db.library) for db in found}
+        if len(systems) == 1 and None not in systems:
+            out[key] = next(iter(systems))
+    return out
+
+
+def sink_sites(edges: list[dict], nodes: dict[str, dict], systems: dict | None = None) -> dict:
+    """Call sites linked to a database or an outbound HTTP target, by (file, line), in the privacy sink shape.
+    `systems`: the database kind of call sites without a known address (database_systems)."""
     out: dict = {}
     for edge in edges:
         site = edge["evidence"][0] if edge.get("evidence") else None
@@ -2384,7 +2424,9 @@ def sink_sites(edges: list[dict], nodes: dict[str, dict]) -> dict:
             out.setdefault((site["file"], site["line"]), {
                 "kind": "database", "operation": detail.get("operation"), "repository": call.get("type_name"),
                 **({"table": detail["tables"][0]["name"]} if detail.get("tables") else {}),
-                **({"database": target.get("name") or target.get("host")} if target else {})})
+                **({"database": target.get("name") or target.get("host")} if target else {}),
+                # the database kind: the linked node's, or the one the connection code names without an address
+                "system": (target or {}).get("system") or (systems or {}).get((site["file"], site["line"]))})
         elif edge["kind"] == "http_call":
             detail = edge.get("http_call") or {}
             out.setdefault((site["file"], site["line"]), {

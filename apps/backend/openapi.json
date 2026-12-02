@@ -9759,6 +9759,17 @@
             ],
             "title": "Repository"
           },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
           "table": {
             "anyOf": [
               {

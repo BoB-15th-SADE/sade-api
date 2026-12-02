@@ -16,6 +16,13 @@ describe('sinkLabel', () => {
     [{ kind: 'database', operation: 'write', repository: 'ioredis' }, 'Redis 저장', 'Write to Redis'],
     [{ kind: 'database', operation: 'write', repository: 'mongoose', table: 'users' }, 'MongoDB users 테이블 저장', 'Write to MongoDB table users'],
     [{ kind: 'database', operation: 'write', repository: 'pg', table: 'orders' }, 'PostgreSQL orders 테이블 저장', 'Write to PostgreSQL table orders'],
+    // An ORM whose connection the code worker found to be one engine (address unknown): that engine.
+    [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user', system: 'postgresql' }, 'PostgreSQL user 테이블 조회', 'Read from PostgreSQL table user'],
+    [{ kind: 'database', operation: 'write', repository: 'prisma.user', table: 'user', system: 'sqlite' }, 'SQLite user 테이블 저장', 'Write to SQLite table user'],
+    [{ kind: 'database', operation: 'write', repository: 'UserRepository', table: 'users', database: 'app-db', system: 'mysql' },
+      'MySQL (app-db) users 테이블 저장', 'Write to MySQL (app-db) table users'],
+    // A kind this screen has no name for: the client decides, as before.
+    [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user', system: 'singlestore' }, 'DB user 테이블 조회', 'Read from DB table user'],
     [{ kind: 'database', operation: 'write', repository: 'UserRepository', table: 'users', database: 'app-db' },
       'DB (app-db) users 테이블 저장', 'Write to DB (app-db) table users'],
     // The database name repeats the engine: said once.
@@ -41,6 +48,8 @@ describe('sinkLabel', () => {
       expect(engineOf(orm)).toBeNull();
     expect(engineOf('redis')).toBe('Redis');
     expect(engineOf('mysql2')).toBe('MySQL');
+    expect(engineOf('postgresql')).toBe('PostgreSQL');
+    expect(engineOf('sqlite')).toBe('SQLite');
     expect(engineOf(null)).toBeNull();
   });
 
@@ -60,6 +69,9 @@ describe('flowSentence', () => {
     [{ kind: 'database', operation: 'write', repository: 'pg', table: 'orders' },
       'email 값을 PostgreSQL orders 테이블에 저장해요', 'Writes email to PostgreSQL table orders'],
     [{ kind: 'database', operation: 'write', repository: 'ioredis' }, 'email 값을 Redis에 저장해요', 'Writes email to Redis'],
+    [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user', system: 'postgresql' },
+      'email 값으로 PostgreSQL user 테이블에서 조회해요', 'Reads PostgreSQL table user using email'],
+    [{ kind: 'database', operation: 'write', repository: 'redis', system: 'redis' }, 'email 값을 Redis에 저장해요', 'Writes email to Redis'],
     [{ kind: 'http', method: 'SMTP', call: 'sendMail', library: 'nodemailer' },
       'email 값이 메일 발송에 쓰여요 (SMTP, nodemailer)', 'email is used to send email (SMTP, nodemailer)'],
     [{ kind: 'http', method: 'SMTP' }, 'email 값이 메일 발송에 쓰여요 (SMTP)', 'email is used to send email (SMTP)'],

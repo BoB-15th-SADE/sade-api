@@ -152,14 +152,15 @@ def test_a_traced_row_keeps_the_sink_so_screens_can_name_the_store():
     source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
     signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
         {"source": source, "sink": {"kind": "database", "file": "kv.ts", "line": 79, "operation": "write",
-                                    "repository": "redis", "database": "cache", "function": "setNx"}, "via": []},
+                                    "repository": "redis", "database": "cache", "system": "redis",
+                                    "function": "setNx"}, "via": []},
         {"source": source, "sink": {"kind": "log", "file": "mail.ts", "line": 68, "call": "this.log?.info"}, "via": []}]})
 
     result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
 
     stored = [r for r in _rows(result, "email", "store") if r.path == "/api/users"]
-    assert [(r.target, r.sink.repository, r.sink.database, r.sink.operation) for r in stored] == [
-        (None, "redis", "cache", "write")]
+    assert [(r.target, r.sink.repository, r.sink.database, r.sink.system, r.sink.operation) for r in stored] == [
+        (None, "redis", "cache", "redis", "write")]
     assert [r.sink.call for r in _rows(result, "email", "log")] == ["this.log?.info"]
     # The sink's own fields survive a round trip through the stored output.
     dumped = signup.code.privacy_taint.model_dump(exclude_none=True)["findings"]

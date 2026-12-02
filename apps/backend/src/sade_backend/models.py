@@ -303,6 +303,9 @@ class PrivacySink(Model):
     repository: str | None = None
     database: str | None = None
     library: str | None = None
+    # database: the database kind (postgresql, redis ...): the linked node's, or the one the code names (client
+    # package, driver adapter) when the address is not known.
+    system: str | None = None
     # database: the call was taken for a database call by its name alone; the table is not known. The code worker writes
     # it only when true, so absent stays None and the sink reads back as written.
     guessed: bool | None = None

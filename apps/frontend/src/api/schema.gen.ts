@@ -3644,6 +3644,8 @@ export interface components {
       path?: string | null;
       /** Repository */
       repository?: string | null;
+      /** System */
+      system?: string | null;
       /** Table */
       table?: string | null;
       /** Target */
