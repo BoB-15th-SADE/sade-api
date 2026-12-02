@@ -223,7 +223,9 @@ def test_explicit_staging_keeps_real_code_judgment_refs_and_independent_versions
     assert is_latest and run_id == "explicit" and not mapping_stale(clean, run_id)
     payload = clean.execute("SELECT payload->'sade.priority' FROM result.inventory WHERE run_id='explicit'").fetchone()[0]
     jsonschema.validate(payload, SCHEMA)
-    assert payload["context"]["anonymous_allowed"] is True and payload["context"]["W"] is True
+    # @PermitAll alone does not establish that JSR-250 method security is enabled.
+    assert payload["context"]["anonymous_allowed"] is None
+    assert payload["context"]["W"] is True
     assert payload["quality"]["log_window"] == {"from": None, "to": None}
     assert any(e["input_ref"] == "staging.code_inventory:" + parent for e in payload["evidence"] if e["signal"] == "anonymous_allowed")
     assert clean.execute("SELECT rule_version,priority_rule_version FROM result.run WHERE run_id='explicit'").fetchone() == (digest({}), RULE_VERSION)
