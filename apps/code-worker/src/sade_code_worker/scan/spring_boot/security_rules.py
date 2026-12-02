@@ -294,8 +294,12 @@ def _annotation_requires_authentication(item: dict) -> bool | None:
 
 
 class SecurityRules:
-    def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols):
+    def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols, config=None,
+                 unread_auth=None):
+        """unread_auth(module) -> True when the module may check logins in a way not read here (a Spring Security
+        dependency with no chain read, a servlet filter or handler interceptor of its own)."""
         self.constants = constants
+        self.unread_auth = unread_auth or (lambda module: True)
         self.chains: list[SecurityChain] = []
         self.ignoring: list[tuple[JavaClass, PathRule]] = []
         self.method_security: list[tuple[JavaClass, set[str]]] = []
@@ -328,6 +332,8 @@ class SecurityRules:
                             rules = [PathRule(None, None, "unknown", "conditional web.ignoring()", clazz.file,
                                               method.node.start_point.row + 1, patterns_known=False)]
                         self.ignoring.extend((clazz, rule) for rule in rules)
+        from sade_code_worker.scan.spring_boot.sa_token_rules import SaTokenRules
+        self.sa_token = SaTokenRules(classes, self._strings, config).gates
 
     def _chain(self, clazz: JavaClass, method: JavaMethod, order_annotations: list[tuple[str, str, int]],
                default_order: int | None, conditional: bool) -> SecurityChain:
@@ -734,6 +740,34 @@ class SecurityRules:
             return rule if relation == MATCH and rule.mode != "unknown" else None
         return None
 
+    def decide_url(self, mine, module: str, path: str, method: str, *, boot_2: bool = False) -> tuple[str | None, list[dict]]:
+        """What the URL rules of the classes `mine` accepts decide for requests to `path`: ("required" | "anonymous" |
+        "unknown", declarations), or (None, []) when none of them is set up there. Each layer (the Spring Security
+        filter chain, every Sa-Token filter or interceptor) runs on the request: one that requires a login decides;
+        "anonymous" needs every layer to let the request through and nothing unread that could check it."""
+        layers: list[tuple[str, list[dict]]] = []
+        ignoring = [rule for clazz, rule in self.ignoring if mine(clazz)]
+        chains = [c for c in self.chains if mine(c.owner)]
+        if ignoring or chains:
+            stopped = any(rule.mode != "skip" and rule.relation(path, method, boot_2=boot_2) != NONE for rule in ignoring)
+            spring: tuple[str, list[dict]] = ("unknown", [])
+            if rule := self._first_match(ignoring, path, method, boot_2=boot_2):
+                spring = ("anonymous", [_declaration("web.ignoring()." + rule.call, rule)])
+            elif not stopped and (chain := self._chain_for(path, chains, boot_2=boot_2)):
+                if rule := self._first_match(chain.rules, path, method, boot_2=boot_2):
+                    spring = (rule.mode, [_declaration(rule.call, rule)])
+            layers.append(spring)
+        gates = [decided for gate in self.sa_token if mine(gate.owner) and (decided := gate.decide(path, method))]
+        layers.extend((gate_mode, [declaration]) for gate_mode, declaration in gates)
+        if not layers:
+            return None, []
+        if required := [found for layer_mode, found in layers if layer_mode == "required"]:
+            return "required", [item for found in required for item in found]
+        if all(layer_mode == "anonymous" for layer_mode, _ in layers) and (
+                ignoring or chains or not self.unread_auth(module)):
+            return "anonymous", [item for _, found in layers for item in found]
+        return "unknown", [item for layer_mode, found in layers if layer_mode == "unknown" for item in found]
+
     def evidence(self, application, module: str, path: str | None, method: str, access_declarations: list[dict],
                  *, servlet_path: bool = False, boot_2: bool = False) -> dict | None:
         """auth_evidence for one API. An undecided method declaration must not become a verdict downstream.
@@ -747,15 +781,10 @@ class SecurityRules:
         declarations: list[dict] = []
         mode = None
         if not servlet_path:
-            ignoring = [rule for clazz, rule in self.ignoring if mine(clazz)]
-            stopped = any(rule.mode != "skip" and rule.relation(path, method, boot_2=boot_2) != NONE for rule in ignoring)
-            if rule := self._first_match(ignoring, path, method, boot_2=boot_2):
-                mode = "anonymous"
-                declarations.append(_declaration("web.ignoring()." + rule.call, rule))
-            elif not stopped and (chain := self._chain_for(path, [c for c in self.chains if mine(c.owner)], boot_2=boot_2)):
-                if rule := self._first_match(chain.rules, path, method, boot_2=boot_2):
-                    mode = rule.mode
-                    declarations.append(_declaration(rule.call, rule))
+            decided, found = self.decide_url(mine, module, path, method, boot_2=boot_2)
+            if decided in ("required", "anonymous"):
+                mode = decided
+                declarations.extend(found)
         enabled = {kind for clazz, kinds in self.method_security if mine(clazz) for kind in kinds}
         checks: dict[str, list[dict]] = {}
         for item in access_declarations:
