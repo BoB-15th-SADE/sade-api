@@ -84,7 +84,12 @@ class ExposureJudge:
         gateways: set[str],
         open_ended_routes: bool,
         settings_routes: list[GatewayRoute],
+        *,
+        fronted: set[str] = frozenset(),
+        foreign: set[str] = frozenset(),
     ):
+        """fronted: services a gateway in the code is in front of (scanned with it, or a route's target).
+        foreign: services scanned from code with no gateway in front; no gateway route speaks for them."""
         settings = inputs.settings
         self.inputs = inputs
         self.names = names
@@ -92,6 +97,7 @@ class ExposureJudge:
         self.settings_routes = settings_routes
         self.gateways = gateways
         self.open_ended_routes = open_ended_routes
+        self.fronted, self.foreign = fronted, foreign
         self.internal = _networks(settings.get("internal_networks") or DEFAULT_INTERNAL)
         self.partner = _networks(p.get("cidr") for p in settings.get("partner_ips") or [] if p.get("cidr"))
         self.client_ips: dict[str, set[str]] = {}
@@ -99,6 +105,9 @@ class ExposureJudge:
         for client in clients:
             self.client_ips.setdefault(names.group(client["to"]), set()).update(client.get("ips") or [])
         self.has_clients = bool(clients)
+        # services the logs saw a gateway call: they are reached through it
+        self.behind_gateway = {names.group(call["to"]) for call in (inputs.log_flow or {}).get("sade.calls") or []
+                               if call.get("to_type") == "service" and names.group(call.get("from") or "") in gateways}
         self._outside: dict[tuple, bool | None] = {}       # _from_outside per (route, methods, path key, chain)
 
     # ---- observed: exposure ------------------------------------------------------------------
@@ -263,8 +272,8 @@ class ExposureJudge:
     def _code_reachable(self, group: str, method: str, path_key: str) -> tuple[bool | None, bool]:
         """(code basis, uncertain). uncertain = a route with an unknown target or an unreadable
         condition might reach this API, so no other basis may say it is unreachable."""
-        if not self.gateways or group in self.gateways:
-            return None, False  # no material (no gateway, or the gateway's own API)
+        if not self.gateways or group in self.gateways or group in self.foreign:
+            return None, False  # no material (no gateway for this service, or the gateway's own API)
         methods = None if method in ("*", None) else frozenset({str(method).upper()})
         results = [self._from_outside(route, methods, path_key, (group,)) for route in self.routes if route.target == group]
         if any(r is True for r in results):
@@ -318,10 +327,16 @@ class ExposureJudge:
         else:
             reachable = False
 
-        if not self.gateways or not self.has_clients:
+        if not self.gateways or not self.has_clients or group in self.foreign:
             bypass = None
+        elif group in self.gateways:
+            bypass = False  # the gateway itself
+        elif group in self.client_ips:
+            bypass = True  # clients called the service directly
+        elif group in self.behind_gateway or group in self.fronted:
+            bypass = False  # the logs saw the gateway call it, or a gateway in the code is in front of it
         else:
-            bypass = group not in self.gateways and group in self.client_ips
+            bypass = None  # nothing shows a gateway in front of it: unknown, not "through the gateway"
 
         return {
             "sade.exposure": exposure,

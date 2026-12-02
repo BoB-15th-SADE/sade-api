@@ -116,14 +116,25 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     rewriter = LogPathRewriter.build(inputs.settings, None, names.group)
     rewriter._groups[1] = [rule for item in rewrites for rule in item._groups[1]]
     routes, gateways, open_ended = [], set(), False
+    fronted, scanned = set(), set()   # services a gateway in the code fronts; services of every code scan
     for code in inputs.codes():
         flow_ref = code.code_flow_input_ref or "code_flow:" + str(((code.code_flow or {}).get("scan") or {}).get("id") or "unknown")
         found, sources, uncertain = gateway_routes(code.code_flow, names.group, input_ref=flow_ref)
         routes.extend(found)
         gateways.update(sources)
         open_ended |= uncertain
+        services = {names.group(api["service"]["name"]) for api in (code.code_inventory or {}).get("apis") or []}
+        services.update(names.group(node["name"]) for node in ((code.code_flow or {}).get("nodes") or {}).values()
+                        if node.get("kind") == "service")
+        scanned |= services
+        if sources:
+            fronted |= services
+    fronted.update(route.target for route in routes)
     settings_routes = settings_gateway_routes(inputs.settings, names.group)
-    exposure = ExposureJudge(inputs, names, routes, gateways, open_ended, settings_routes)
+    # A service scanned from code with no gateway, that no gateway route names, belongs to another deployment:
+    # another scan's gateway says nothing about it.
+    exposure = ExposureJudge(inputs, names, routes, gateways, open_ended, settings_routes,
+                             fronted=fronted, foreign=scanned - fronted)
     addresses = AddressBuilder(inputs, names, routes, settings_routes)
     flow = FlowBuilder(inputs, names, origin_address_sink=origin_address_sink)
     builder = InventoryBuilder(inputs, names, rewriter, count_calls_by_path, flow.db_node_id, exposure, addresses,
