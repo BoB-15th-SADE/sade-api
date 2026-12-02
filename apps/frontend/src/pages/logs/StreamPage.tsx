@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { FileKey } from 'lucide-react';
 import { UploadZone } from '../../components/upload-zone';
 // Syslog and Kafka: Connect → Receive samples → Map fields → Done (stored rows, then the analysis).
@@ -179,7 +180,7 @@ function StreamFlow({ source }: { source: StreamSource }) {
   const actions = stream?.connection ? (
     <>
       <span className={cn('rounded-sm px-2 py-0.5 text-[13.5px] font-medium', live ? 'bg-ok-bg text-ok' : 'bg-amber-bg text-amber')}>{t(live ? 'Collecting' : 'Not storing yet')}</span>
-      <Button variant="outline" onClick={() => setModal('disconnect')}>{t('Disconnect')}</Button>
+      <Button operatorOnly variant="outline" onClick={() => setModal('disconnect')}>{t('Disconnect')}</Button>
     </>
   ) : null;
   const head = <PageHead title={t(info.label)} sub={t(info.sub)} back={back} actions={actions} />;
@@ -386,8 +387,8 @@ function StreamFlow({ source }: { source: StreamSource }) {
         )}
         {err}
         <Actions>
-          <Button variant="ghost" onClick={() => goStep(1)}>{t('Change connection')}</Button>
-          <Button variant="outline" onClick={() => goStep(2)}>{t('Change mapping')}</Button>
+          <Button operatorOnly variant="ghost" onClick={() => goStep(1)}>{t('Change connection')}</Button>
+          <Button operatorOnly variant="outline" onClick={() => goStep(2)}>{t('Change mapping')}</Button>
           <Button asChild><Link to="/logs">{t('Done')}</Link></Button>
         </Actions>
       </div>
@@ -433,7 +434,7 @@ function StreamFlow({ source }: { source: StreamSource }) {
         </Field>
         <KafkaSecurity form={form} saved={savedSecrets(stream.connection?.config)} onChange={p => setForm(f => ({ ...f, ...p }))} />
         <div>
-          <Button variant={answered ? 'outline' : 'default'} disabled={busy} onClick={() => void testKafka()}>{t(c ? 'Check again' : 'Check connection')}</Button>
+          <Button operatorOnly variant={answered ? 'outline' : 'default'} disabled={busy} onClick={() => void testKafka()}>{t(c ? 'Check again' : 'Check connection')}</Button>
         </div>
         {c && (
           <ul className="flex flex-col gap-1 text-[14.5px]">
@@ -521,7 +522,7 @@ function StreamFlow({ source }: { source: StreamSource }) {
         {err}
         <Actions>
           {cancel}
-          {answered && <Button disabled={busy || !(ready || (changed && chosen.size > 0))} onClick={() => void connect()}>{t('Connect and receive samples')}</Button>}
+          {answered && <Button operatorOnly disabled={busy || !(ready || (changed && chosen.size > 0))} onClick={() => void connect()}>{t('Connect and receive samples')}</Button>}
         </Actions>
         {hint && <p className="text-right text-[14px] text-muted-foreground">{t(hint)}</p>}
       </div>
@@ -555,7 +556,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         {err}
         <Actions>
           {cancel}
-          <Button disabled={busy} onClick={() => void connect()}>{t('Start receiving samples')}</Button>
+          <Button operatorOnly disabled={busy} onClick={() => void connect()}>{t('Start receiving samples')}</Button>
         </Actions>
       </div>
     );
@@ -616,7 +617,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         )}
         {err}
         <Actions>
-          <Button variant="ghost" onClick={() => goStep(1)}>{t('Change connection')}</Button>
+          <Button operatorOnly variant="ghost" onClick={() => goStep(1)}>{t('Change connection')}</Button>
           <Button disabled={!okCount} onClick={() => goStep(3)}>{t(okCount === 1 ? 'Map fields (1 message)' : 'Map fields ({n} messages)', { n: okCount })}</Button>
         </Actions>
       </div>
@@ -685,7 +686,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         {err}
         <Actions>
           <Button variant="ghost" onClick={() => goStep(2)}>{t('More samples')}</Button>
-          <Button disabled={busy} onClick={save}>{t(live ? 'Save mapping' : 'Apply and start storing')}</Button>
+          <Button operatorOnly disabled={busy} onClick={save}>{t(live ? 'Save mapping' : 'Apply and start storing')}</Button>
         </Actions>
       </div>
     );
@@ -703,7 +704,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
           {!applied && <Button variant="ghost" onClick={() => goStep(3)}>{t('Back to mapping')}</Button>}
           {rows > 0 && !applied && <Button variant="outline" onClick={() => setModal('check')}>{t('Check stored rows')}</Button>}
           <Button variant="outline" asChild><Link to="/logs">{t('Back to Log Sources')}</Link></Button>
-          {!applied && <Button disabled={!rows || busy} onClick={() => void analyze()}>{t('Start analysis')}</Button>}
+          {!applied && <Button operatorOnly disabled={!rows || busy} onClick={() => void analyze()}>{t('Start analysis')}</Button>}
         </Actions>
       </div>
     );
@@ -717,7 +718,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         title={t(HEADS[step]!)}
         aside={stream.last_sample_at && step < 4 ? <span className="text-[14px] text-muted-foreground">{t('Last message {ago}', { ago: formatAgo(new Date(stream.last_sample_at * 1000).toISOString(), t) })}</span> : undefined}
       >
-        {body}
+        {publicDemo && step === 1 ? <fieldset disabled className="m-0 min-w-0 border-0 p-0">{body}</fieldset> : body}
       </Section>
       {modal === 'check' && (
         <CheckModal
@@ -745,7 +746,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
           actions={
             <>
               <Button variant="outline" onClick={() => setModal(null)}>{t('Cancel')}</Button>
-              <Button onClick={() => void disconnect()}>{t('Disconnect')}</Button>
+              <Button operatorOnly onClick={() => void disconnect()}>{t('Disconnect')}</Button>
             </>
           }
         >

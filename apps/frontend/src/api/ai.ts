@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { useQuery } from '@tanstack/react-query';
 import { apiGet } from './client';
 import type { components } from './schema.gen';
@@ -44,14 +45,14 @@ export function chatModels(config: AIConfig | undefined): ChatModel[] {
 
 export function useChats(runId: string | null, enabled = true) {
   return useQuery({
-    queryKey: ['ai-chats', runId], enabled: enabled && runId !== null, retry: false,
+    queryKey: ['ai-chats', runId], enabled: !publicDemo && enabled && runId !== null, retry: false,
     queryFn: ({ signal }) => apiGet<{ items: ChatSummary[] }>('/ai/chats', { run_id: runId }, signal),
   });
 }
 
 export function useChat(chatId: string | null) {
   return useQuery({
-    queryKey: ['ai-chat', chatId], enabled: chatId !== null, retry: false,
+    queryKey: ['ai-chat', chatId], enabled: !publicDemo && chatId !== null, retry: false,
     queryFn: ({ signal }) => apiGet<ChatDetail>('/ai/chats/' + chatId, {}, signal),
   });
 }

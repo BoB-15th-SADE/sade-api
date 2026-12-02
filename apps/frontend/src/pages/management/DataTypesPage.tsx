@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router';
 import { RulesAppliedSection } from '../policy/RulesApplied';
@@ -85,7 +86,7 @@ export function DataTypesPage() {
     <PageHead title={t('Data Types')} actions={<>
       <SampleBadge path="/rules/sensitive" />
       <Button variant="outline" disabled title={t('Coming Soon')}>{t('History')}</Button>
-      <Button disabled={!editable} title={pending} onClick={() => setEditing({})}><Icon name="plus" />{t('Add rule')}</Button>
+      <Button operatorOnly disabled={!editable} title={pending} onClick={() => setEditing({})}><Icon name="plus" />{t('Add rule')}</Button>
     </>} />
     {editable && snapshot && <RulesAppliedSection rules={snapshot} saved={saved} />}
     {rescan && <div role="status" className="flex items-center gap-2.5 rounded-lg border border-primary-softer bg-primary-soft py-2 pr-2 pl-3.5 text-[14.5px] text-primary-text">
@@ -119,16 +120,16 @@ export function DataTypesPage() {
                   <TableCell><Check on={has(item, 'field')} label={t('Field rules') + ' ' + item.label} /></TableCell>
                   <TableCell><Check on={has(item, 'value')} label={t('Value rules') + ' ' + item.label} /></TableCell>
                 </> : ['field', 'value'].map(key => <TableCell key={key} title={pending} className="text-muted-foreground">—</TableCell>)}
-                {item.impact ? <TableCell title={pending}><Select value={item.impact} disabled={!editable || save.isPending} onValueChange={v => changeImpact(item, v as DataImpact)}>
+                {item.impact ? <TableCell title={pending}><Select value={item.impact} disabled={publicDemo || !editable || save.isPending} onValueChange={v => changeImpact(item, v as DataImpact)}>
                   <SelectTrigger size="sm" className="w-36 text-[14px]" aria-label={t('Data impact {type}', { type: item.label })}>
                     <SelectValue>{t(priorityWords[item.impact]!)}</SelectValue></SelectTrigger>
                   <SelectContent position="popper" align="start">{IMPACTS.map(level => <SelectItem key={level} value={level} className="text-[14px]">{t(priorityWords[level]!)}
                     {level === item.default_impact && <span className="ml-auto rounded bg-sunk px-1.5 py-0.5 text-[12px] text-muted-foreground">{t('default')}</span>}</SelectItem>)}
                   </SelectContent>
                 </Select></TableCell> : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
-                {editable ? <TableCell><Switch checked={item.enabled !== false} disabled={save.isPending} label={t('Detect {type}', { type: item.label })} onChange={on => toggleType(item.id, on)} /></TableCell>
+                {editable ? <TableCell><Switch checked={item.enabled !== false} disabled={publicDemo || save.isPending} label={t('Detect {type}', { type: item.label })} onChange={on => toggleType(item.id, on)} /></TableCell>
                   : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
-                <TableCell><Button variant="ghost" size="icon" disabled={!editable} aria-label={t('Add rule') + ' ' + item.label} title={pending ?? t('Add rule')} onClick={() => setEditing({ typeId: item.id })}><Icon name="plus" /></Button></TableCell>
+                <TableCell><Button operatorOnly variant="ghost" size="icon" disabled={!editable} aria-label={t('Add rule') + ' ' + item.label} title={pending ?? t('Add rule')} onClick={() => setEditing({ typeId: item.id })}><Icon name="plus" /></Button></TableCell>
               </TableRow>)}
               <PadRows count={typePages.size - typePages.rows.length} cols={TYPE_HEADS.length} className={ROW} /></>}</TableBody>
             </Table>}
@@ -145,10 +146,10 @@ export function DataTypesPage() {
             <TableCell className="font-mono text-[14px] font-medium">{label(rule.type_id)}</TableCell>
             <TableCell className="text-[14px]">{t(rule.mode === 'field' ? 'Field name' : 'Value')}</TableCell>
             <TableCell className="max-w-[420px] truncate font-mono text-[14px]" title={rule.mode === 'field' ? rule.names.join(', ') : rule.pattern ?? ''}>{rule.mode === 'field' ? rule.names.join(', ') : rule.pattern}</TableCell>
-            <TableCell><Switch checked={rule.enabled} disabled={save.isPending} label={t('Use rule for {type}', { type: label(rule.type_id) })} onChange={() => changeRule(rule.id, 'toggle')} /></TableCell>
+            <TableCell><Switch checked={rule.enabled} disabled={publicDemo || save.isPending} label={t('Use rule for {type}', { type: label(rule.type_id) })} onChange={() => changeRule(rule.id, 'toggle')} /></TableCell>
             <TableCell><div className="flex gap-1">
-              <Button variant="ghost" size="sm" onClick={() => setEditing({ ruleId: rule.id })}>{t('Edit')}</Button>
-              <Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => changeRule(rule.id, 'delete')}>{t('Delete')}</Button>
+              <Button operatorOnly variant="ghost" size="sm" onClick={() => setEditing({ ruleId: rule.id })}>{t('Edit')}</Button>
+              <Button operatorOnly variant="ghost" size="sm" disabled={publicDemo || save.isPending} onClick={() => changeRule(rule.id, 'delete')}>{t('Delete')}</Button>
             </div></TableCell>
           </TableRow>)}
           <PadRows count={pageRows(rulePages) - rulePages.rows.length} cols={RULE_HEADS.length} className={ROW} /></TableBody>

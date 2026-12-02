@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
@@ -74,7 +75,7 @@ function SameServiceSuggestion({ service }: { service: string }) {
             alias: service, n: sg.shared_apis, total: sg.spec_apis ?? 0, service: sg.display })}</p>
           {sg.examples.length > 0 && <p className="font-mono text-[13px] text-muted-foreground">{sg.examples.join(', ')}</p>}
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={save.isPending}
+        <Button operatorOnly type="button" variant="outline" size="sm" disabled={save.isPending}
           onClick={() => save.mutate({ base_version: base, service_aliases: [...rules, { alias: service, service: sg.service }] },
             { onSuccess: () => setDone(sg.display) })}>
           {t('Merge into {service}', { service: sg.display })}
@@ -111,7 +112,7 @@ function SpecificationBody({ item, onClose, onRenamed }: { item: Specification; 
               <Button type="button" size="sm" variant="outline" onClick={() => { setService(item.service); setEditing(false); }}>{t('Cancel')}</Button></div>
             {rename.error && <div className="w-full"><ErrorState error={rename.error} what="Service name" flush /></div>}
           </form> : <div className="flex flex-wrap items-center gap-2"><span>{item.service}</span>{item.source === 'upload' &&
-            <Button type="button" size="icon-sm" variant="ghost" aria-label={t('Edit service name')} title={t('Edit service name')} onClick={() => setEditing(true)}><Pencil className="size-4" /></Button>}</div>}</dd>
+            <Button operatorOnly type="button" size="icon-sm" variant="ghost" aria-label={t('Edit service name')} title={t('Edit service name')} onClick={() => setEditing(true)}><Pencil className="size-4" /></Button>}</div>}</dd>
         <dt className="text-muted-foreground">{t('Version')}</dt><dd>{item.info.version} <span className="text-xs text-muted-foreground">OpenAPI {item.openapi}</span></dd>
         <dt className="text-muted-foreground">{t('Source')}</dt><dd><Origin item={item} /></dd>
         <dt className="text-muted-foreground">{t('Status')}</dt><dd><Status item={item} /></dd>
@@ -319,7 +320,7 @@ export function SpecificationsPage() {
   const matches = (text: string) => text.toLowerCase().includes(query.trim().toLowerCase());
   const rows = all.filter(item => item.source === source && matches([item.service, item.info.title, item.base_url ?? '', item.repo?.name ?? ''].join(' ')));
   const pairs = specPairs(all), shownPairs = pairs.filter(p => matches(p.service));
-  return <MotionConfig reducedMotion="user"><PageHead title={t('Specifications')} actions={<Button onClick={() => setUploadTarget({ service: '' })}><Icon name="plus" />{t('Add specification')}</Button>} />
+  return <MotionConfig reducedMotion="user"><PageHead title={t('Specifications')} actions={!publicDemo && <Button onClick={() => setUploadTarget({ service: '' })}><Icon name="plus" />{t('Add specification')}</Button>} />
     <AnimatePresence initial={false}>{jobId && <ConversionJob key={jobId} jobId={jobId} onDismiss={() => setJobId(null)} />}</AnimatePresence>
     <Section>
       <Tabs value={source} onValueChange={setSource} className="gap-0">
@@ -342,7 +343,7 @@ export function SpecificationsPage() {
               <TableCell className="text-center tabular-nums">{s.operation_count}</TableCell>
               <TableCell className="text-center"><Status item={s} /></TableCell>
               <TableCell className="text-center"><Time value={s.created_at} why="Not available" /></TableCell>
-              <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="icon-sm" aria-label={t('Update Spec for {service}', { service: s.service })} title={t('Update Spec')} onClick={e => { e.stopPropagation(); setUploadTarget({ service: s.service, logicalSpecId: s.logical_spec_id ?? undefined }); }}><RefreshCw className="size-4" /></Button><Button variant="ghost" size="icon-sm" aria-label={t('Delete specification {service}', { service: s.service })} title={t('Delete specification')} onClick={e => { e.stopPropagation(); removeSpec.reset(); setDeleteTarget(s); }}><Trash2 className="size-4" /></Button></div></TableCell>
+              <TableCell className="text-right"><div className="flex items-center justify-end gap-1"><Button operatorOnly variant="ghost" size="icon-sm" aria-label={t('Update Spec for {service}', { service: s.service })} title={t('Update Spec')} onClick={e => { e.stopPropagation(); setUploadTarget({ service: s.service, logicalSpecId: s.logical_spec_id ?? undefined }); }}><RefreshCw className="size-4" /></Button><Button operatorOnly variant="ghost" size="icon-sm" aria-label={t('Delete specification {service}', { service: s.service })} title={t('Delete specification')} onClick={e => { e.stopPropagation(); removeSpec.reset(); setDeleteTarget(s); }}><Trash2 className="size-4" /></Button></div></TableCell>
             </> : <>
               <TableCell><span className="block truncate text-[14px]" title={s.repo?.name}>{s.repo?.name ?? '—'}</span></TableCell>
               <TableCell><Commit item={s} /></TableCell>
@@ -354,6 +355,6 @@ export function SpecificationsPage() {
       </Tabs>
     </Section>
     {uploadTarget && <Upload serviceName={uploadTarget.service} logicalSpecId={uploadTarget.logicalSpecId} existingSpecs={all.filter(item => item.source === 'upload')} generatedServices={all.filter(item => item.source === 'generated').map(item => item.service)} onClose={() => setUploadTarget(null)} onUploaded={setJobId} />}{selected && <SpecificationBody item={selected} onClose={() => setSelected(null)} onRenamed={service => setSelected({ ...selected, service })} />}
-    {deleteTarget && <Editor title="Delete specification?" onClose={() => setDeleteTarget(null)}><div className="grid gap-4"><Note>{t('Delete the registered specification for {service} and all its uploaded versions? Related analysis results will also be removed.', { service: deleteTarget.service })}</Note>{removeSpec.error && <ErrorState error={removeSpec.error} what="specification" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setDeleteTarget(null)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeSpec.isPending} onClick={() => removeSpec.mutate(undefined, { onSuccess: () => setDeleteTarget(null) })}>{t('Delete specification')}</Button></div></div></Editor>}
+    {deleteTarget && <Editor title="Delete specification?" onClose={() => setDeleteTarget(null)}><div className="grid gap-4"><Note>{t('Delete the registered specification for {service} and all its uploaded versions? Related analysis results will also be removed.', { service: deleteTarget.service })}</Note>{removeSpec.error && <ErrorState error={removeSpec.error} what="specification" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setDeleteTarget(null)}>{t('Cancel')}</Button><Button operatorOnly variant="destructive" disabled={removeSpec.isPending} onClick={() => removeSpec.mutate(undefined, { onSuccess: () => setDeleteTarget(null) })}>{t('Delete specification')}</Button></div></div></Editor>}
   </MotionConfig>;
 }

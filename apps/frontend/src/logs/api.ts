@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 // Calls of the Log Sources screens. Collection lives under /api/logs (not /api/v1), and its errors are {"error": "..."}.
 import { apiGet } from '../api/client';
 import { kafkaBody, type KafkaForm, type LinesMapping, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
@@ -8,6 +9,7 @@ export class LogsError extends Error {}
 
 // fetch rejects with "Failed to fetch" when the server cannot be reached; nginx answers some errors with HTML.
 export async function logsFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (publicDemo && init.method && !['GET', 'HEAD'].includes(init.method)) throw new LogsError('Read-only demo');
   let res: Response;
   try {
     res = await fetch(LOGS_BASE + path, init);

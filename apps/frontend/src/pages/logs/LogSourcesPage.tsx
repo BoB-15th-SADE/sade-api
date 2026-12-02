@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 // Log Sources: the connected sources, and the ways to add one, as two tabs that grow with the list.
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
@@ -120,10 +121,10 @@ export function LogSourcesPage() {
                       <div className="flex flex-wrap items-start justify-end gap-1.5">
                         {r.actions.map(([label, to]) => (
                           <Button key={label} variant="outline" size="xs" asChild>
-                            <Link to={to}>{t(label)}</Link>
+                            <Link to={to}>{t(publicDemo ? 'Open' : label)}</Link>
                           </Button>
                         ))}
-                        <DeleteStored source={r.key} rows={r.count} live={!!r.live} />
+                        {!publicDemo && <DeleteStored source={r.key} rows={r.count} live={!!r.live} />}
                       </div>
                     </td>
                   </tr>
@@ -140,7 +141,7 @@ export function LogSourcesPage() {
                     <td className="px-3 py-3 text-muted-foreground">{t(x.description)}</td>
                     <td className="px-5 py-3 text-right">
                       <Button variant="outline" size="sm" asChild>
-                        <Link to={`/${x.key}`}>{t(x.key === 'csv' ? (rows.some(r => r.key === 'csv') ? 'Upload again' : 'Upload CSV') : streams[x.key] ? 'Open' : 'Connect now')}</Link>
+                        <Link to={`/${x.key}`}>{t(publicDemo ? 'Open' : x.key === 'csv' ? (rows.some(r => r.key === 'csv') ? 'Upload again' : 'Upload CSV') : streams[x.key] ? 'Open' : 'Connect now')}</Link>
                       </Button>
                     </td>
                   </tr>

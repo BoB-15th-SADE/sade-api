@@ -9,7 +9,8 @@ RUN npm ci --no-audit --no-fund
 COPY apps/frontend/ ./
 # true bakes the fake API into the image (demo without backend v1). Default: off.
 ARG SADE_UI_MOCKS=false
-RUN SADE_UI_MOCKS=$SADE_UI_MOCKS npm run build \
+ARG VITE_PUBLIC_BANK_DEMO=false
+RUN SADE_UI_MOCKS=$SADE_UI_MOCKS VITE_PUBLIC_BANK_DEMO=$VITE_PUBLIC_BANK_DEMO npm run build \
  && if [ "$SADE_UI_MOCKS" != "true" ]; then npm run check:offline; fi
 
 FROM nginx:1.27-alpine

@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { FileText } from 'lucide-react';
 import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -51,7 +52,7 @@ async function evidenceRequest<T>(token: string, method: string, path = '', body
 
 export function AssessmentEvidenceProvider({ children }: { children: ReactNode }) {
   const availability = useQuery({ queryKey: ['assessment-evidence-availability'],
-    queryFn: ({ signal }) => apiGet<Schema['Availability']>(ROOT + '/availability', {}, signal), retry: false });
+    enabled: !publicDemo, queryFn: ({ signal }) => apiGet<Schema['Availability']>(ROOT + '/availability', {}, signal), retry: false });
   const [visible, setVisible] = useState(false);
   const [selected, choose] = useState<CheckId>('3.1.4-1');
   const [session, setSession] = useState<Session | null>(null);

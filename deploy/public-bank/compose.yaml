@@ -1,0 +1,83 @@
+name: sade-public-bank
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sade
+      POSTGRES_USER: demo_owner
+      POSTGRES_PASSWORD: isolated-seed
+    networks: [bank]
+    volumes: [bank-postgres-rollout:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, demo_owner, -d, sade]
+      interval: 5s
+      timeout: 4s
+      retries: 40
+    restart: unless-stopped
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: sade
+      CLICKHOUSE_USER: demo_owner
+      CLICKHOUSE_PASSWORD: isolated-seed
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    networks: [bank]
+    volumes:
+      - bank-clickhouse:/var/lib/clickhouse
+      - ${SADE_DEMO_CLICKHOUSE_INIT:-../../db/clickhouse/migrations}:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: [CMD, clickhouse-client, --user, demo_owner, --password, isolated-seed, --query, SELECT 1]
+      interval: 5s
+      timeout: 4s
+      retries: 60
+    restart: unless-stopped
+  seed:
+    image: ${SADE_DEMO_SEED_IMAGE:-sade-public-bank-seed:bank-v2}
+    build:
+      context: ../..
+      dockerfile: deploy/public-bank/Dockerfile
+      target: seed
+    networks: [bank]
+    depends_on:
+      postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
+    environment:
+      SADE_DEMO_SEED: "1"
+      SADE_DATABASE_URL: postgresql://demo_owner:isolated-seed@postgres/sade
+      CLICKHOUSE_USER: demo_owner
+      CLICKHOUSE_PASSWORD: isolated-seed
+    restart: "no"
+  dashboard:
+    image: ${SADE_DEMO_IMAGE:-sade-public-bank:bank-v2}
+    build:
+      context: ../..
+      dockerfile: deploy/public-bank/Dockerfile
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    networks: [bank, default]
+    ports: ["127.0.0.1:${SADE_DEMO_PORT:-18765}:8080"]
+    environment:
+      SADE_DATABASE_URL: postgresql://demo_reader:public-read@postgres/sade
+      CLICKHOUSE_USER: demo_reader
+      CLICKHOUSE_PASSWORD: public-read
+      SADE_DEMO_AI_PROVIDER: ${SADE_DEMO_AI_PROVIDER:-gemini}
+      SADE_DEMO_AI_MODEL: ${SADE_DEMO_AI_MODEL:-}
+      SADE_DEMO_AI_TOKEN: ${SADE_DEMO_AI_TOKEN:-}
+      SADE_AI_FREE_ONLY: ${SADE_AI_FREE_ONLY:-1}
+      SADE_DEMO_QUESTIONS_PER_MINUTE: ${SADE_DEMO_QUESTIONS_PER_MINUTE:-5}
+      SADE_DEMO_QUESTIONS_PER_DAY: ${SADE_DEMO_QUESTIONS_PER_DAY:-200}
+      SADE_DEMO_ANSWER_TIMEOUT_SECONDS: ${SADE_DEMO_ANSWER_TIMEOUT_SECONDS:-25}
+      SADE_DEMO_QUESTION_CHARS: ${SADE_DEMO_QUESTION_CHARS:-800}
+      SADE_DEMO_PARALLEL_ANSWERS: ${SADE_DEMO_PARALLEL_ANSWERS:-3}
+    volumes: [quota:/quota]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+networks:
+  bank: {internal: true}
+volumes:
+  bank-postgres-rollout:
+  bank-clickhouse:
+  quota:

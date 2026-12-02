@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { FileSpreadsheet } from 'lucide-react';
 import { matchesExtension, UploadZone } from '../../components/upload-zone';
 // Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
@@ -392,8 +393,8 @@ export function CsvPage() {
     body = (
       <Section>
         <div className="flex flex-col gap-3 px-5 py-4">
-          <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV or log files')} accept={EXTENSIONS} multiple validateBatchInHandler
-            onChange={e => void pick(e.target.files)} />
+          {!publicDemo && <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV or log files')} accept={EXTENSIONS} multiple validateBatchInHandler
+            onChange={e => void pick(e.target.files)} />}
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Log files: one JSON object per line (Caddy, Traefik) or nginx and Apache access log lines.')}</p>
           {notice && <Help>{notice}</Help>}

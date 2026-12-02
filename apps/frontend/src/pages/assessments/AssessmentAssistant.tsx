@@ -1,3 +1,4 @@
+import { publicDemo } from '@/lib/public-demo';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useSearchParams } from 'react-router';
@@ -52,7 +53,7 @@ function useScreenApi(): string | null {
   if (detail) {
     try { return decodeURIComponent(detail[1]!); } catch { return null; }
   }
-  return pathname === '/inventory' || pathname === '/flows' ? params.get('api') : null;
+  return pathname === '/inventory' || pathname === '/flows' || (publicDemo && pathname === '/assessments') ? params.get('api') : null;
 }
 
 // What the panel showed, kept in this browser so a page reload brings it back as it was.
@@ -70,6 +71,8 @@ export function AssessmentAssistant() {
   const [params] = useSearchParams();
   const [open, setOpenState] = useState(() => remembered().open === true);
   const setOpen = (next: boolean) => { setOpenState(next); remember({ open: next }); };
+  const openFromLink = publicDemo && params.get('ask') === '1';
+  useEffect(() => { if (openFromLink) setOpenState(true); }, [openFromLink]);
   const runId = params.get('run_id') ?? (run.kind === 'ready' ? run.runId : null);
   // An API picked on screen with Ask (askSadeAi) stands in for the API in the address until the page changes.
   const { pathname } = useLocation();
@@ -148,7 +151,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   // The conversation of this run open before a reload, read before anything is written back.
   const [chatId, setChatId] = useState<string | null>(() => {
     const last = remembered();
-    return runId && last.runId === runId ? last.chatId ?? null : null;
+    return !publicDemo && runId && last.runId === runId ? last.chatId ?? null : null;
   });
   const [checkId, setCheckId] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -193,8 +196,21 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   const [left, setLeft] = useState<string | null>(null);
   const focusApi = runId && screenApi && screenApi !== left ? screenApi : null;
   const chat = useMutation({
-    mutationFn: async ({ body, controller }: ChatRequest) =>
-      (await request<ChatReply>('POST', '/ai/chat', { body, signal: controller.signal })).data,
+    mutationFn: async ({ body, controller }: ChatRequest) => {
+      if (publicDemo) {
+        const history = turns.slice(-3).flatMap(turn => [
+          { role: 'user', content: turn.question.slice(0, 1600) },
+          { role: 'assistant', content: turn.answer.slice(0, 1600) },
+        ]);
+        const { data } = await request<{ answer: string }>('POST', '/demo/chat', {
+          signal: controller.signal,
+          body: { question: body.question, run_id: body.run_id, language: body.language,
+            api_ref: body.api_refs?.[0], check_id: body.check_id, history },
+        });
+        return { answer: data.answer, chat_id: null, api_links: [], model: body.model ?? '' };
+      }
+      return (await request<ChatReply>('POST', '/ai/chat', { body, signal: controller.signal })).data;
+    },
     retry: false,
     gcTime: 0,
     onSuccess: (result, { body, controller }) => {
@@ -246,13 +262,13 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   useEffect(() => onAskAI(detail => {
     onOpenChange(true);
     setCollapsed(false);
-    if (detail.chatId) opening.mutate(detail.chatId);
+    if (detail.chatId && !publicDemo) opening.mutate(detail.chatId);
     else startNew(detail.question ?? '', detail.checkId ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => { remember({ collapsed }); }, [collapsed]);
-  useEffect(() => { if (runId) remember({ chatId, runId }); }, [chatId, runId]);
+  useEffect(() => { if (!publicDemo && runId) remember({ chatId, runId }); }, [chatId, runId]);
   useEffect(() => {
     if (chatId) opening.mutate(chatId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -306,7 +322,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: shortNumber(checkId) })}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
+            <Button operatorOnly type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
               aria-label={t('Previous conversations')} title={t('Previous conversations')} onClick={() => setView(view === 'history' ? 'chat' : 'history')}>
               <History />
             </Button>
@@ -365,14 +381,14 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
         </div>}
         <form className="shrink-0 border-t border-line px-4 py-3" onSubmit={submit}>
           {focusApi && runId && <ScreenApi runId={runId} apiRef={focusApi} onRemove={() => setLeft(focusApi)} />}
-          {runId && provider && <div className="mb-2 flex">
+          {!publicDemo && runId && provider && <div className="mb-2 flex">
             <button type="button" onClick={() => setFieldRun(n => n + 1)}
               className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line px-2.5 text-xs text-muted-foreground hover:bg-sunk hover:text-foreground">
               <img src="/logo-white.svg" alt="" className="size-3.5 object-contain invert dark:invert-0" />{t('Find missed personal data fields')}
             </button>
           </div>}
           <div className="flex items-end gap-2">
-            <textarea ref={composer} value={input} onChange={event => setInput(event.target.value)} maxLength={1000} rows={2} disabled={!runId || !provider}
+            <textarea ref={composer} value={input} onChange={event => setInput(event.target.value)} maxLength={publicDemo ? 800 : 1000} rows={2} disabled={!runId || !provider}
               placeholder={t('Ask about this analysis')} aria-label={t('Ask about this analysis')}
               className="min-w-0 flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onKeyDown={event => {
@@ -384,7 +400,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             <Button type="submit" size="icon" className="size-10" disabled={!runId || !provider || !input.trim() || chat.isPending} aria-label={t('Ask')}><ArrowUp /></Button>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-            {models.length ? <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {publicDemo ? <span className="text-xs text-muted-foreground">{provider ? choice?.model : t('AI chat is currently unavailable.')}</span> : models.length ? <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               {t('Model')}
               <select value={choice?.key ?? ''} onChange={event => setPicked(event.target.value)}
                 className="max-w-52 truncate rounded-md border border-input bg-background px-1.5 py-1 text-xs text-foreground">

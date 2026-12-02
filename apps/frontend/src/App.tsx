@@ -1,7 +1,8 @@
+import { publicDemo } from '@/lib/public-demo';
 import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
-import { isClientError } from './api/client';
+import { apiGet, isClientError } from './api/client';
 import { RunProvider } from './api/run';
 import { ErrorState, Loading } from './components/states';
 import { LangProvider, useT, type Lang } from './i18n/i18n';
@@ -79,13 +80,40 @@ function LegacyPolicyNotice({ children }: { children: ReactNode }) {
   </p>{children}</>;
 }
 
+// Previously shared public links used a snapshot ID. Resolve it once, then use the product route.
+function SharedDemoLink({ id, flow, search }: { id: string; flow: boolean; search: string }) {
+  const params = new URLSearchParams(search);
+  const runId = params.get('run_id');
+  const link = useQuery({ queryKey: ['shared-demo-api', id, runId], queryFn: ({ signal }) =>
+    apiGet<{ api_ref: string }>('/demo/apis/' + id, { run_id: runId }, signal) });
+  if (link.isPending) return <Loading />;
+  if (link.isError) return <ErrorState what="API details" error={link.error} />;
+  const tab = params.get('tab');
+  params.delete('api_id');
+  params.delete('tab');
+  if (flow || tab === 'flow') {
+    params.set('mode', 'api');
+    params.set('api', link.data.api_ref);
+    return <Navigate replace to={'/flows?' + params} />;
+  }
+  if (tab === 'assessment') {
+    params.set('api', link.data.api_ref);
+    return <Navigate replace to={'/assessments?' + params} />;
+  }
+  if (tab === 'priority') params.set('tab', 'manage');
+  if (tab === 'ai') params.set('ask', '1');
+  return <Navigate replace to={'/apis/' + link.data.api_ref + (params.size ? '?' + params : '')} />;
+}
+
 export function AppRoutes() {
   const location = useLocation();
+  const oldRef = publicDemo && (/^\/apis\/([a-f0-9]{20})$/.exec(location.pathname)?.[1]
+    || (location.pathname === '/flows' && new URLSearchParams(location.search).get('api_id')));
   return (
     <Shell>
       <DocumentTitle />
       <ErrorBoundary key={location.pathname}>
-        <Routes>
+        {oldRef && /^[a-f0-9]{20}$/.test(oldRef) ? <SharedDemoLink id={oldRef} flow={location.pathname === '/flows'} search={location.search} /> : <Routes>
           <Route path="/" element={<Navigate to="/overview" replace />} />
           <Route path="/overview" element={<OverviewPage />} />
           <Route path="/start" element={<Navigate to="/overview" replace />} />
@@ -93,6 +121,7 @@ export function AppRoutes() {
           {/* Call History and Sensitive Data were removed; their old links open Inventory. */}
           <Route path="/calls" element={<Navigate to="/inventory" replace />} />
           <Route path="/sensitive" element={<Navigate to="/inventory?sensitive=true" replace />} />
+          {publicDemo && <Route path="/deployments" element={<Navigate replace to="/code?tab=inventories" />} />}
           <Route path="/code" element={<Suspense fallback={<Loading />}><SourceCodePage /></Suspense>} />
           <Route path="/specs" element={<Suspense fallback={<Loading />}><SpecificationsPage /></Suspense>} />
           <Route path="/datatypes" element={<Suspense fallback={<Loading />}><DataTypesPage /></Suspense>} />
@@ -121,7 +150,7 @@ export function AppRoutes() {
           />
           <Route path="/:page" element={<ComingSoonPage />} />
           <Route path="*" element={<ComingSoonPage />} />
-        </Routes>
+        </Routes>}
       </ErrorBoundary>
     </Shell>
   );

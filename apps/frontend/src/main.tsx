@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App, createQueryClient } from './App';
 import './styles/index.css';
 import { applyTheme, initialTheme } from './lib/theme';
 
@@ -33,11 +32,13 @@ async function start() {
   window.addEventListener('hashchange', () => {
     if (normalizeHash()) window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
   });
+  const root = createRoot(document.getElementById('root')!);
   if (__SADE_MOCKS__) {
     const { startMocks } = await import('./mocks/browser');
     await startMocks();
   }
-  createRoot(document.getElementById('root')!).render(
+  const { App, createQueryClient } = await import('./App');
+  root.render(
     <StrictMode>
       <App queryClient={createQueryClient()} />
     </StrictMode>,

@@ -10,6 +10,8 @@
 *.toml text eol=lf
 *.conf text eol=lf
 *.json text eol=lf
+deploy/public-bank/dataset/SHA256SUMS text eol=lf
+deploy/public-bank/dataset/*.gz binary
 
 # Windows command scripts need CRLF to run in cmd.exe.
 *.cmd text eol=crlf

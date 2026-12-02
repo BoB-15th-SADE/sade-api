@@ -163,7 +163,7 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
       {(assignment.owners.length > 0 || assignment.source === 'manual') && <span className="text-[13px] text-muted-foreground">
         {t(assignment.source === 'manual' ? 'Manually changed' : assignment.source === 'last_editor'
           ? 'Automatically assigned from last editor' : 'Automatically assigned from CODEOWNERS')}</span>}
-      <Button variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
+      <Button operatorOnly variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
         title={historical ? t('Open the latest analysis to change the owner.') : undefined}
         onClick={() => { setDraft(assignment.owners.join(', ')); setEditing(true); save.reset(); }}>{t('Change Owner')}</Button>
     </div>
