@@ -11,7 +11,8 @@ source       Laravel $request->input/get/post/json/string/integer/…('k'), $req
 propagation  assignment (also .=, array and object properties), string concatenation and interpolation, array
              literals and keys, ?? and ?:, PHP's own string / array / encoding functions (STRING_KEEP, a part of the
              value: FRAGMENT), calls into application methods (arguments -> parameters, return values), closures of
-             array_map / array_filter / array_walk
+             array_map / array_filter / array_walk; statements run in program order, so a sink sees the values at
+             its own point (branches, loop heads and catch blocks join what every path left)
 sinks        Log facade, logger() / info() helpers, PSR-3 / Monolog loggers, error_log / syslog; the handler's return
              value and response()/view()/JsonResponse/->json()/->render()/->getBody()->write()/echo; the database and
              HTTP calls of code_flow (same call sites)
@@ -35,7 +36,7 @@ from sade_code_worker.scan.spring_boot.privacy_flows import person_type
 MAX_DEPTH = 6
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
-PASSES = 3
+LOOP_PASSES = 4
 STRING_KEEP = {"strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "ucfirst", "lcfirst", "ucwords", "trim",
                "ltrim", "rtrim", "sprintf", "vsprintf", "implode", "join", "json_encode", "json_decode", "serialize",
                "unserialize", "var_export", "print_r", "htmlspecialchars", "htmlentities", "strip_tags", "addslashes",
@@ -116,6 +117,20 @@ class Value:
 NONE = Value()
 
 
+def join(states: list[dict]) -> dict:
+    """Variables after paths meet (branches, loop heads, catch blocks): each may hold what any path left in it."""
+    result = dict(states[0]) if states else {}
+    for state in states[1:]:
+        for name, value in state.items():
+            result[name] = result[name].merge(value) if name in result else value
+    return result
+
+
+def signature(state: dict) -> dict:
+    return {name: (frozenset(value.all()), value.request, value.known, tuple(sorted(value.keys)))
+            for name, value in state.items()}
+
+
 class Trace:
     """One API: the handler and the application methods it calls."""
 
@@ -154,8 +169,9 @@ class Trace:
     # ------------------------------------------------------------ analysis
 
     def function(self, owner: PhpClass | None, file: PhpFile, function: Node, env: dict[str, Value],
-                 via: list[dict], handler: bool) -> Value:
-        """Run a function body with `env` bound to its parameters; returns what it returns."""
+                 via: list[dict], handler: bool, out: dict | None = None) -> Value:
+        """Run a function body with `env` bound to its parameters; returns what it returns. `out` receives the
+        variables as the function leaves them (closures' by-reference captures, an object's own $this)."""
         key = (file.path, function.start_byte)
         if key in self.stack or len(self.stack) > MAX_DEPTH:
             if len(self.stack) > MAX_DEPTH:
@@ -166,6 +182,8 @@ class Trace:
         frame = Frame(self, owner, file, function, env, types, via, handler)
         result = frame.run()
         self.stack.pop()
+        if out is not None:
+            out.update(frame.exit_env)
         return result
 
     def finding(self, sources: set, sink: dict, via: list[dict]) -> None:
@@ -197,6 +215,9 @@ class Frame:
         self.env: dict[str, Value] = dict(env)
         self.types, self.via, self.handler = types, via, handler
         self.returns = NONE
+        self.exits: list[dict] = []           # variables where the function returns or throws
+        self.exit_env: dict[str, Value] = {}
+        self.jumps: list[dict] = []           # break / continue states of the loops and switches around
         name = file.text(function.child_by_field_name("name")) if function.type == "method_declaration" else None
         self.name = f"{owner.name}.{name}" if owner is not None and name else name or "(anonymous)"
 
@@ -208,67 +229,231 @@ class Frame:
             self.returns = self.eval(body)
             if self.handler:
                 self.respond(self.returns, body)
+            self.exit_env = dict(self.env)
             return self.returns
-        for _ in range(PASSES):                               # flow-insensitive: assignments until nothing changes
-            before = {k: (len(v.all()), v.request, tuple(v.keys)) for k, v in self.env.items()}
-            for node in self.nodes(body):
-                if node.type in {"assignment_expression", "augmented_assignment_expression"}:
-                    self.assign(node)
-                elif node.type == "foreach_statement" and len(node.named_children) >= 2:
-                    items = Value(self.eval(node.named_children[0]).all())
-                    for child in walk(node.named_children[1]):
-                        if child.type == "variable_name":
-                            self.env[self.file.text(child)] = self.env.get(self.file.text(child), NONE).merge(items)
-            if before == {k: (len(v.all()), v.request, tuple(v.keys)) for k, v in self.env.items()}:
-                break
-        for node in self.nodes(body):
-            if node.type in CALLS | {"function_call_expression", "object_creation_expression"} and self.outermost(node):
-                self.eval(node)
-            elif node.type == "return_statement" and node.named_children:
+        if self.exec(body):
+            self.exits.append(self.env)
+        self.exit_env = join(self.exits)
+        return self.returns
+
+    # ------------------------------------------------------------ statements, in program order
+
+    def exec(self, node: Node | None) -> bool:
+        """Run one statement on self.env (each sink sees the values at its own point; branches join their states).
+        False when control does not go on to the next statement (return, throw, break, continue, exit)."""
+        if node is None:
+            return True
+        kind = node.type
+        if kind in {"compound_statement", "colon_block"}:
+            for child in node.named_children:
+                if not self.exec(child):
+                    return False
+            return True
+        if kind == "expression_statement":
+            child = node.named_children[0] if node.named_children else None
+            self.eval(child)
+            if child is not None and child.type == "throw_expression":
+                self.exits.append(dict(self.env))
+                return False
+            return True
+        if kind == "return_statement":
+            if node.named_children:
                 value = self.eval(node.named_children[0])
                 self.returns = self.returns.merge(value)
                 if self.handler:
                     self.respond(value, node)
-            elif node.type in {"echo_statement", "print_intrinsic"}:
-                for child in node.named_children:
-                    self.respond(self.eval(child), node)
-            elif node.type == "throw_expression" and node.named_children:
-                if self.trace.expand(self.eval(node.named_children[0]), self.file, node):
-                    self.trace.unresolved.add("thrown_value_unresolved")
-        return self.returns
-
-    @staticmethod
-    def nodes(body: Node):
-        """Nodes of a function body, not of the functions declared in it (closures are run where they are passed)."""
-        stack = list(reversed(body.children))
-        while stack:
-            node = stack.pop()
-            yield node
-            if node.type not in FUNCTIONS | {"function_definition", "class_declaration"}:
-                stack.extend(reversed(node.children))
-
-    @staticmethod
-    def outermost(node: Node) -> bool:
-        parent = node.parent
-        while parent is not None and parent.type in {"parenthesized_expression"}:
-            parent = parent.parent
-        if parent is None:
-            return True
-        if parent.type in CALLS and parent.child_by_field_name("object") is not None:
+            self.exits.append(dict(self.env))
             return False
-        # a call that is part of a larger expression is evaluated with it (assignment, argument, return …)
-        return parent.type in {"expression_statement", "compound_statement", "if_statement", "else_clause",
-                               "foreach_statement", "while_statement", "for_statement", "switch_block", "case_statement"}
+        if kind == "echo_statement":
+            for child in node.named_children:
+                self.respond(self.eval(child), node)
+            return True
+        if kind == "exit_statement":
+            self.respond(self._union(node.named_children), node)
+            self.exits.append(dict(self.env))
+            return False
+        if kind == "if_statement":
+            return self.branch(node)
+        if kind in {"while_statement", "do_statement", "for_statement", "foreach_statement"}:
+            return self.loop(node)
+        if kind == "switch_statement":
+            return self.switch(node)
+        if kind == "try_statement":
+            return self.attempt(node)
+        if kind in {"break_statement", "continue_statement"}:
+            if self.jumps:
+                self.jumps[-1]["break" if kind == "break_statement" else "continue"].append(dict(self.env))
+            return False
+        if kind == "unset_statement":
+            for child in node.named_children:
+                if child.type == "variable_name":
+                    self.env.pop(self.file.text(child), None)
+            return True
+        if kind == "function_static_declaration":
+            for declaration in node.named_children:
+                name = declaration.child_by_field_name("name")
+                if name is not None:
+                    value = self.eval(declaration.child_by_field_name("value"))
+                    self.env[self.file.text(name)] = self.env.get(self.file.text(name), NONE).merge(value)
+            return True
+        if kind in FUNCTIONS | {"function_definition", "class_declaration", "interface_declaration",
+                                "trait_declaration", "enum_declaration", "comment", "empty_statement",
+                                "global_declaration", "namespace_use_declaration", "const_declaration"}:
+            return True                     # declarations: closures run where they are called or passed
+        for child in node.named_children:   # any other statement: its parts in order
+            if child.type.endswith("_statement") or child.type in {"compound_statement", "colon_block"}:
+                if not self.exec(child):
+                    return False
+            else:
+                self.eval(child)
+        return True
+
+    def branch(self, node: Node) -> bool:
+        self.eval(node.child_by_field_name("condition"))
+        before = self.env
+        outs: list[dict] = []
+        self.env = dict(before)
+        if self.exec(node.child_by_field_name("body")):
+            outs.append(self.env)
+        otherwise = False
+        for alternative in node.children_by_field_name("alternative"):
+            self.env = dict(before)
+            if alternative.type == "else_if_clause":
+                self.eval(alternative.child_by_field_name("condition"))
+            else:
+                otherwise = True
+            if self.exec(alternative.child_by_field_name("body")):
+                outs.append(self.env)
+        if not otherwise:
+            outs.append(before)
+        self.env = join(outs) if outs else before
+        return bool(outs)
+
+    def loop(self, node: Node) -> bool:
+        """A loop body runs until the values at its head stop changing (LOOP_PASSES at most)."""
+        kind = node.type
+        for child in node.children_by_field_name("initialize"):
+            self.eval(child)
+        collection = self.eval(node.named_children[0]) if kind == "foreach_statement" and node.named_children \
+            else None
+        before = self.env
+        head = dict(before)
+        body = node.child_by_field_name("body")
+        jumps: dict[str, list] = {"break": [], "continue": []}
+        for _ in range(LOOP_PASSES):
+            self.env = dict(head)
+            if kind in {"while_statement", "for_statement"}:
+                for child in node.children_by_field_name("condition"):
+                    self.eval(child)
+            if kind == "foreach_statement" and collection is not None:
+                self.bind_foreach(node, collection)
+            jumps = {"break": [], "continue": []}
+            self.jumps.append(jumps)
+            through = self.exec(body)
+            self.jumps.pop()
+            ends = ([self.env] if through else []) + jumps["continue"]
+            following = dict(head)
+            if ends:
+                self.env = join(ends)
+                for child in node.children_by_field_name("update"):
+                    self.eval(child)
+                if kind == "do_statement":
+                    self.eval(node.child_by_field_name("condition"))
+                following = join([head, self.env])
+            done = signature(following) == signature(head)
+            head = following
+            if done:
+                break
+        else:
+            self.trace.unresolved.add("analysis_limit")
+        self.env = join([head] + jumps["break"])
+        return True
+
+    def bind_foreach(self, node: Node, collection: Value) -> None:
+        targets = [c for c in node.named_children[1:] if c.type not in {"compound_statement", "colon_block"}
+                   and node.child_by_field_name("body") != c]
+        if not targets:
+            return
+        target = targets[0]
+        item = self.element(collection, node)
+        if target.type == "pair" and len(target.named_children) >= 2:
+            self.store(target.named_children[0], NONE)          # an array key is not one of its values
+            target = target.named_children[-1]
+        if target.type == "by_ref" and target.named_children:
+            target = target.named_children[0]
+        self.store(target, item)
+
+    def element(self, collection: Value, node: Node) -> Value:
+        """One element of an array, a collection or a request map."""
+        result = Value(set(collection.sources))
+        for value in collection.keys.values():
+            result = result.merge(value)
+        return result
+
+    def switch(self, node: Node) -> bool:
+        self.eval(node.child_by_field_name("condition"))
+        before = self.env
+        block = node.child_by_field_name("body")
+        jumps: dict[str, list] = {"break": [], "continue": []}
+        self.jumps.append(jumps)
+        falling: dict | None = None
+        default = False
+        for case in block.named_children if block is not None else []:
+            if case.type not in {"case_statement", "default_statement"}:
+                continue
+            default = default or case.type == "default_statement"
+            self.env = join([before] + ([falling] if falling is not None else []))
+            statements = case.named_children
+            if case.type == "case_statement" and statements:
+                self.eval(statements[0])
+                statements = statements[1:]
+            through = True
+            for statement in statements:
+                if not self.exec(statement):
+                    through = False
+                    break
+            falling = self.env if through else None
+        self.jumps.pop()
+        ends = jumps["break"] + jumps["continue"] + ([falling] if falling is not None else []) + \
+            ([] if default else [before])
+        self.env = join(ends) if ends else before
+        return bool(ends)
+
+    def attempt(self, node: Node) -> bool:
+        before = self.env
+        self.env = dict(before)
+        outs = [self.env] if self.exec(node.child_by_field_name("body")) else []
+        entry = join([before, self.env])                    # a catch block may start anywhere in the try block
+        for clause in node.named_children:
+            if clause.type != "catch_clause":
+                continue
+            self.env = dict(entry)
+            name = clause.child_by_field_name("name")
+            if name is not None:
+                self.env[self.file.text(name)] = NONE
+            if self.exec(clause.child_by_field_name("body")):
+                outs.append(self.env)
+        final = next((c for c in node.named_children if c.type == "finally_clause"), None)
+        self.env = join(outs) if outs else entry
+        if final is not None and not self.exec(final.child_by_field_name("body")):
+            return False
+        return bool(outs)
 
     # ------------------------------------------------------------ expressions
 
-    def assign(self, node: Node) -> None:
+    def assign(self, node: Node) -> Value:
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         if left is None or right is None:
-            return
+            return NONE
         value = self.eval(right)
         if node.type == "augmented_assignment_expression":
             value = value.merge(self.eval(left))
+        self.store(left, value)
+        return value
+
+    def store(self, left: Node, value: Value) -> None:
+        """Write a value to a variable, an array element or an object property (the last write wins for the
+        place it names; paths that meet later join their values)."""
         target = left
         path: list[str | None] = []
         while target.type in {"subscript_expression", "member_access_expression"}:
@@ -279,14 +464,14 @@ class Frame:
             else:
                 path.insert(0, self.file.text(target.child_by_field_name("name")))
                 target = target.child_by_field_name("object")
-        name = self.file.text(target)
-        if target.type == "list_literal" or left.type in {"list_literal", "array_creation_expression"}:
-            for child in walk(left):
+        if target.type in {"list_literal", "array_creation_expression"}:
+            for child in walk(target):
                 if child.type == "variable_name":
                     self.env[self.file.text(child)] = self.env.get(self.file.text(child), NONE).merge(value)
             return
+        name = self.file.text(target)
         if not path:
-            self.env[name] = value if node.type != "augmented_assignment_expression" else value
+            self.env[name] = value
             return
         current = self.env.get(name, Value())
         holder = current = Value(set(current.sources), dict(current.keys), current.request, current.owner, current.known)
@@ -296,7 +481,7 @@ class Frame:
                 current.sources |= value.all()
                 return
             if position == len(path) - 1:
-                current.keys[key] = current.keys.get(key, NONE).merge(value)
+                current.keys[key] = value
             else:
                 child = current.keys.get(key, Value())
                 child = Value(set(child.sources), dict(child.keys))
@@ -324,10 +509,12 @@ class Frame:
                                                                                  "string_value", "heredoc_body"}])
         if kind == "binary_expression":
             operator = file.text(node.child_by_field_name("operator"))
-            if operator in {".", "??", "+", "?:"}:
-                return self._union([node.child_by_field_name("left"), node.child_by_field_name("right")])
-            return NONE                                   # comparisons and arithmetic give no personal value
+            both = self._union([node.child_by_field_name("left"), node.child_by_field_name("right")])
+            # comparisons and arithmetic give no personal value (their operands still run: calls, assignments)
+            return both if operator in {".", "??", "+", "?:"} else NONE
         if kind == "conditional_expression":
+            if node.child_by_field_name("condition") is not None:
+                self.eval(node.child_by_field_name("condition"))
             return self._union([node.child_by_field_name("body"), node.child_by_field_name("alternative")] if
                                node.child_by_field_name("body") else node.named_children[1:])
         if kind == "match_expression":
@@ -355,8 +542,13 @@ class Frame:
             return result
         if kind in {"subscript_expression", "member_access_expression", "nullsafe_member_access_expression"}:
             return self.member(node)
-        if kind == "assignment_expression":
-            return self.eval(node.child_by_field_name("right"))
+        if kind in {"assignment_expression", "augmented_assignment_expression", "reference_assignment_expression"}:
+            return self.assign(node)
+        if kind == "print_intrinsic":
+            self.respond(self._union(node.named_children), node)
+            return NONE
+        if kind == "update_expression":
+            return NONE
         if kind in CALLS:
             return self.call(node)
         if kind == "function_call_expression":
@@ -366,6 +558,8 @@ class Frame:
         if kind in FUNCTIONS:
             return NONE
         if kind == "throw_expression":
+            if node.named_children and self.trace.expand(self.eval(node.named_children[0]), file, node):
+                self.trace.unresolved.add("thrown_value_unresolved")
             return NONE
         return self._union(node.named_children)
 
@@ -545,7 +739,7 @@ class Frame:
         target = privacy.calls.resolve(self.owner, file, node, self.types)
         if isinstance(target, tuple):
             owner, method = target
-            env = self.bind(method, owner.file, all_args[:len(self.args(calls[0][1]))])
+            env = self.bind(method, owner.file, all_args[:len(arguments(file, calls[0][1]))])
             if kind == "object" and not base.empty():
                 env["$this"] = base                       # a DTO's own method reads its properties
             returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False)

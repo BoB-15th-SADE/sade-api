@@ -339,3 +339,39 @@ class C { public function __construct(private Known $known) {}
     php = report["languages"]["php"]
     assert (php["followed"], php["sink"], php["type_unknown"]) == (1, 1, 1)
     assert report["apis"] == 1
+
+
+def handler_taint(body: str, classes: str = "", **extra) -> dict:
+    artifacts = laravel("Route::post('/t', [C::class, 'run']);",
+                        f"{classes}\nclass C {{ public function run(Request $request) {{ {body} }} }}", **extra)
+    return taint(artifacts, "POST", "/api/t")
+
+
+@pytest.mark.parametrize("body, found", [
+    # a later write does not take back what an earlier sink saw
+    ("$x = $request->input('email'); Log::info($x); $x = 'n';", {("email", "log", False)}),
+    ("$x = $request->input('email'); Log::info($x); $x = strlen($x);", {("email", "log", False)}),
+    # a value carried around a loop reaches the sink on a later pass
+    ("$prev = ''; $cur = ''; foreach ([1, 2] as $i) { Log::info($prev); $prev = $cur; "
+     "$cur = $request->input('email'); }", {("email", "log", False)}),
+    ("$x = ''; $i = 0; while ($i < 2) { Log::info($x); $x = $request->input('phone'); $i++; }",
+     {("phone", "log", False)}),
+    # both arms of a branch reach the join
+    ("if ($request->has('a')) { $x = $request->input('email'); } else { $x = $request->input('phone'); } "
+     "Log::info($x);", {("email", "log", False), ("phone", "log", False)}),
+    ("$x = $request->input('email'); if ($request->has('a')) { $x = 'n'; } Log::info($x);", {("email", "log", False)}),
+    ("$x = ''; switch ($request->input('kind')) { case 'a': $x = $request->input('email'); break; default: break; } "
+     "Log::info($x);", {("email", "log", False)}),
+    ("$x = ''; try { $x = $request->input('email'); json_decode('a'); } catch (\\Exception $e) { Log::info($x); }",
+     {("email", "log", False)}),
+    # a value overwritten before the sink is not reported; a return ends its path
+    ("$x = $request->input('email'); $x = 'n'; Log::info($x);", set()),
+    ("$x = 'n'; if ($request->has('a')) { $x = $request->input('email'); return ['ok' => 1]; } Log::info($x);",
+     set()),
+    # the key of an array is not one of its values
+    ("foreach (['email' => $request->input('email')] as $k => $v) { Log::info($k); }", set()),
+], ids=["overwrite-after-sink", "overwrite-with-test", "loop-carried", "while-carried", "branch-arms",
+        "branch-keeps-old", "switch", "catch", "overwritten-before-sink", "return-ends-path", "foreach-key"])
+def test_sinks_see_the_values_at_their_own_point(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
