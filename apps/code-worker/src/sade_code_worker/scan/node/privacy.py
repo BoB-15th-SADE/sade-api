@@ -473,6 +473,8 @@ class _Review:
                 old = _without(old, path[0])            # obj.password = hash: the earlier value is gone from obj
             if values or old is not frame.vars.get(key):
                 frame.vars[key] = old | _placed(values, path)
+            if key in frame.watched and path:
+                frame.watched[key] |= _placed(values, path)
 
     def lvalue(self, node, frame):
         """(local, member path) a write to `node` lands in: o.inner.e -> ("o", ("inner", "e")), this.e -> ("this",
@@ -515,6 +517,8 @@ class _Review:
             return
         key, path = found
         frame.vars[key] = frame.vars.get(key, frozenset()) | _placed(values, path)
+        if key in frame.watched:
+            frame.watched[key] |= _placed(values, path)
 
     # ---------- calls ----------
     def call(self, node, frame) -> frozenset:
@@ -590,7 +594,7 @@ class _Review:
                 return receiver if method in ("filter", "find", "some", "every") else self.flatten(receiver, node, frame.file.rel)
             given = self.e.resolve(args[0], frame)
             if isinstance(given, FuncV) and given.node is not None and given.node.type in FUNCTION_TYPES:
-                result = self.enter(given, [receiver], frame, node)
+                result = self.enter(given, [receiver], frame, node, direct=False)
                 return result | (receiver if method in ("filter", "find") else frozenset())
         if method in STRING_METHODS and receiver:
             flat = self.flatten(receiver, node, frame.file.rel)
@@ -910,7 +914,7 @@ class _Review:
         given = [payload] if kind == "event" else \
             [frozenset(_prefixed(item, "data") for item in self.flatten(payload, node, frame.file.rel))]
         for handler in handlers:
-            self.enter(handler, given, frame, node)
+            self.enter(handler, given, frame, node, direct=False)
         return frozenset()
 
     def quiet_super(self, frame) -> bool:
@@ -966,7 +970,7 @@ class _Review:
         for _ in range(MAX_LOOP_PASSES):
             inner = _Frame(frame.file, dict(frame.vars), frame.requests, frame.responses, frame.api, frame.depth,
                            frame.via, frame.function, ctx, frame.kinds, frame.nexts, dict(frame.given),
-                           trys=frame.trys, caller=frame, getters=dict(frame.getters))
+                           trys=frame.trys, caller=frame, getters=dict(frame.getters), watched=frame.watched)
             if this is not None:
                 inner.vars["this"] = this
             for pattern, value in zip(params, values) if values is not None else \
@@ -977,7 +981,10 @@ class _Review:
             result |= self.body(body, inner) if body is not None and body.type == "statement_block" \
                 else self.value(body, inner)
             changed = False
-            for key, value in _join([*inner.exits, *([] if inner.dead else [inner.vars])]).items():
+            final = _join([*inner.exits, *([] if inner.dead else [inner.vars])])
+            if self.param_written(function, params, values, receiver, final, frame):
+                self.unresolved.add("object_mutation_unresolved")   # items.forEach(t => { t.e = v }): not followed
+            for key, value in final.items():
                 if key in own or key not in frame.vars and key != "this" or key == "this" and this is not None:
                     continue
                 old = frame.vars.get(key, frozenset())
@@ -988,6 +995,27 @@ class _Review:
         else:
             self.unresolved.add("analysis_limit")
         return result
+
+    def param_written(self, function, params: list, values: list | None, receiver: frozenset, final: dict,
+                      frame) -> bool:
+        """Whether a function literal run as a callback added a personal value to the object one of its parameters
+        holds (an element of the collection, an argument of whoever calls it): that object is not a local here."""
+        src = frame.file.src
+        given = values if values is not None else [receiver]
+        rebound = None
+        for index, pattern in enumerate(params):
+            if pattern is None or pattern.type != "identifier":
+                continue
+            name = text(pattern, src)
+            rebound = _rebound(function, src) if rebound is None else rebound
+            if name in rebound:
+                if _member_written(function, name, src):
+                    return True                        # not known which object the writes went to
+                continue
+            bound = given[index] if index < len(given) else frozenset()
+            if any(isinstance(item, (Trace, Bag)) for item in _grown(final.get(name, frozenset()), bound)):
+                return True
+        return False
 
     def closure(self, node, frame):
         """(function node, frame it is written in) for a name standing for a function written in a running function
@@ -1012,9 +1040,12 @@ class _Review:
             current = current.caller
         return None
 
-    def enter(self, target: FuncV, values: list, frame, node, this: frozenset | None = None) -> frozenset:
+    def enter(self, target: FuncV, values: list, frame, node, this: frozenset | None = None,
+              direct: bool = True) -> frozenset:
         """Read a call of `target` with these argument values. `this`: the values of the object a method is called
-        on (obj.method()); what the method adds to its object goes back to obj."""
+        on (obj.method()); what the method adds to its object goes back to obj, and what it adds to the object a
+        parameter holds (t.e = v in fill(o, v)) goes back to that argument. `direct`: the values are those of the
+        call's own arguments (not a call that runs the function later, items.map(fill))."""
         key = (target.file.rel, target.node.start_byte)
         if key in self.stack:
             self.cut = True
@@ -1045,29 +1076,54 @@ class _Review:
         summary = self.summaries.get(shape) if shape is not None else None
         if summary is not None and frame.depth + summary[5] <= MAX_DEPTH:
             self.tick()
-            returned, unresolved, thrown, sourced, touched, height, first, added = summary
+            returned, unresolved, thrown, sourced, touched, height, first, added, written = summary
             self.height = max(self.height, frame.depth + height)
             self.unresolved |= unresolved
             self.thrown |= frozenset(_rebased(item, first, via) for item in thrown)
             self.sourced, self.touched = self.sourced or sourced, self.touched or touched
             if added:
                 self.store(receiver, frozenset(_rebased(item, first, via) for item in added), frame)
+            for index, (grown, rebound) in written.items():
+                self.written_back(index, frozenset(_rebased(item, first, via) for item in grown), rebound, node,
+                                  values, frame, direct)
             return frozenset(_rebased(item, first, via) for item in returned)
         before = (set(self.unresolved), self.thrown, self.sourced, self.touched, self.cut, self.height)
         self.cut, self.height = False, frame.depth + 1
         try:
-            returned, added = self._enter(target, values, frame, node, key, via, constants, this, scope)
+            returned, added, written = self._enter(target, values, frame, node, key, via, constants, this, scope)
         except _Stop:
             self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
             raise
         if shape is not None and not self.cut:
             self.summaries[shape] = (returned, frozenset(self.unresolved - before[0]), self.thrown - before[1],
                                      self.sourced and not before[2], self.touched and not before[3],
-                                     self.height - frame.depth, via, added)
+                                     self.height - frame.depth, via, added, written)
         self.cut, self.height = before[4] or self.cut, max(before[5], self.height)
         if added:
             self.store(receiver, added, frame)
+        for index, (grown, rebound) in written.items():
+            self.written_back(index, grown, rebound, node, values, frame, direct)
         return returned
+
+    def written_back(self, index: int, grown: frozenset, rebound: bool, node, values: list, frame, direct: bool):
+        """What a callee added to the object its parameter `index` holds goes to the caller's argument: a local or a
+        member of one (o, o.inner, this.x) holds it now; a literal written in the call is gone after it. Anything
+        else (a call's result, a parameter the callee also assigns, a function run later by another call) is not
+        followed: partial when a personal value was written."""
+        if not any(isinstance(item, (Trace, Bag)) for item in grown):
+            return
+        arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
+        args = [child for child in arguments.named_children if child.type != "comment"] if arguments is not None else []
+        if rebound or not direct or len(args) != len(values) or index >= len(args):
+            self.unresolved.add("object_mutation_unresolved")
+            return
+        arg = args[index]
+        while arg.type in ("parenthesized_expression", "as_expression", "satisfies_expression", "non_null_expression") \
+                and arg.named_children:
+            arg = arg.named_children[0]
+        if arg.type in ("object", "array"):
+            return
+        self.store(arg, grown, frame)
 
     def constant_arguments(self, target: FuncV, node, frame, values: list | None = None) -> dict:
         """{parameter: Const} for arguments the evaluator knows as literals (handleMessage(LogLevel.Warn, ...)), so a
@@ -1129,6 +1185,11 @@ class _Review:
                         inner.given[text(pattern, target.file.src)] = frame.given[text(args[index], frame.file.src)]
                     elif args[index].type == "identifier" and self.closure(args[index], frame) is not None:
                         inner.given[text(pattern, target.file.src)] = self.closure(args[index], frame)
+        rebound = _rebound(target.node, target.file.src)
+        for pattern in params:                         # f(t) { t.e = v; t = other }: the writes before t changes
+            if pattern is not None and pattern.type == "identifier" and text(pattern, target.file.src) in rebound \
+                    and _member_written(target.node, text(pattern, target.file.src), target.file.src):
+                inner.watched[text(pattern, target.file.src)] = frozenset()
         self.stack.add(key)
         try:
             body = target.node.child_by_field_name("body")
@@ -1148,7 +1209,23 @@ class _Review:
                     continue
                 scope.vars[name] = scope.vars.get(name, frozenset()) | value
         added = out.get("this", frozenset()) - this if this is not None else frozenset()
-        return returned, added
+        # what was added to the object a parameter holds (t.e = v): it is the caller's argument object
+        written = {}
+        for index, pattern in enumerate(params):
+            if pattern is None or pattern.type != "identifier":
+                continue
+            name = text(pattern, target.file.src)
+            if name in inner.watched:                  # assigned as well: not followed (written_back)
+                if inner.watched[name]:
+                    written[index] = (inner.watched[name], True)
+                continue
+            if name in rebound or name not in out:
+                continue
+            bound = frozenset(_with_via(item, via) for item in (values[index] if index < len(values) else ()))
+            grown = _grown(out[name], bound)
+            if grown:
+                written[index] = (grown, False)
+        return returned, added, written
 
     def is_log(self, fn, node, frame) -> bool:
         if fn is None:
@@ -1587,6 +1664,7 @@ class _Frame:
     trys: list = field(default_factory=list)    # states seen inside the try blocks around (what a catch can start from)
     caller: object = None                       # the frame this one was entered from (closures read their scope's)
     getters: dict = field(default_factory=dict) # local -> {member: getter function} of an object literal it holds
+    watched: dict = field(default_factory=dict) # parameter the function also assigns -> what was written to its members
 
     def function_name(self) -> str:
         fv = self.function
@@ -1836,6 +1914,47 @@ def _root_name(node, src) -> str | None:
     return None
 
 
+def _rebound(function, src) -> frozenset:
+    """Names `function` assigns as a whole anywhere in it (k = ..., k += ..., k++, [k] = ..., for (k of ...))."""
+    out = set()
+    body = function.child_by_field_name("body")
+    for current in _walk(body, {"assignment_expression", "augmented_assignment_expression", "update_expression",
+                                "for_in_statement"}) if body is not None else []:
+        target = current.child_by_field_name("left") if current.type != "update_expression" \
+            else current.child_by_field_name("argument")
+        if target is not None and target.type == "identifier":
+            out.add(text(target, src))
+        elif target is not None and target.type in ("object_pattern", "array_pattern", "parenthesized_expression"):
+            out |= {text(item, src) for item in _walk(target, {"identifier", "shorthand_property_identifier_pattern"})}
+    return frozenset(out)
+
+
+def _member_written(function, name: str, src) -> bool:
+    """Whether `function` writes a member of the local `name` (name.e = v, name[k] = v)."""
+    body = function.child_by_field_name("body")
+    for current in _walk(body, {"assignment_expression", "augmented_assignment_expression"}) if body is not None else []:
+        left = current.child_by_field_name("left")
+        if left is not None and left.type in ("member_expression", "subscript_expression") and \
+                _root_name(left, src) == name:
+            return True
+    return False
+
+
+def _grown(values: frozenset, bound: frozenset) -> frozenset:
+    """What a parameter holds at the end of a call besides what it was given. Not new: a request container that only
+    lost members (dto.password = hash), a value it already held at that member (r.email = mask(r.email) leaves a
+    part of what was there)."""
+    bags = {replace(item, removed=()) for item in bound if isinstance(item, Bag)}
+    held = {(item.field, item.path) for item in bound if isinstance(item, Trace)}
+    for item in bound:                             # a request container holds its known fields at their paths
+        if isinstance(item, Bag) and not item.outer and item.fields:
+            held |= {(name, tuple(name.split("."))[len(item.prefix):]) for name in item.fields
+                     if tuple(name.split("."))[:len(item.prefix)] == item.prefix}
+    return frozenset(item for item in values if item not in bound and not (
+        isinstance(item, Bag) and replace(item, removed=()) in bags) and not (
+        isinstance(item, Trace) and (item.field, item.path) in held))
+
+
 def _keyed_params(function, src) -> frozenset:
     """Parameters of `function` whose literal argument is worth knowing: any when it has a switch, else those used as
     a computed key (obj[k]) or handed to a call (read(k)). A parameter the function assigns anywhere (k = ...,
@@ -1846,23 +1965,14 @@ def _keyed_params(function, src) -> frozenset:
     if not names or body is None:
         return frozenset()
     used = set(names) if b"switch" in body.text else set()
-    for current in _walk(body, {"subscript_expression", "arguments", "assignment_expression",
-                                "augmented_assignment_expression", "update_expression", "for_in_statement"}):
+    for current in _walk(body, {"subscript_expression", "arguments"}):
         if current.type == "subscript_expression":
             index = current.child_by_field_name("index")
             if index is not None and index.type == "identifier":
                 used.add(text(index, src))
-        elif current.type == "arguments":
-            used |= {text(arg, src) for arg in current.named_children if arg.type == "identifier"}
         else:
-            target = current.child_by_field_name("left") if current.type != "update_expression" \
-                else current.child_by_field_name("argument")
-            if target is not None and target.type == "identifier":
-                names.discard(text(target, src))
-            elif target is not None and target.type in ("object_pattern", "array_pattern", "parenthesized_expression"):
-                names -= {text(item, src) for item in _walk(target, {"identifier",
-                                                                     "shorthand_property_identifier_pattern"})}
-    return frozenset(used & names)
+            used |= {text(arg, src) for arg in current.named_children if arg.type == "identifier"}
+    return frozenset(used & names - _rebound(function, src))
 
 
 def _walk(node, types: set):

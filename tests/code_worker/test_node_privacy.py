@@ -783,3 +783,34 @@ def test_do_while_leaves_from_its_condition_not_from_before_the_loop():
     assert _verdict(taints["/later-pass"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/broken"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/continued"]) == ("complete", [("email", "log")])
+
+
+def test_writes_to_a_parameter_object_reach_the_callers_argument():
+    taints = _routes({
+        "/local": "  const o = { e: '' };\n  fill(o, req.body.email);\n  console.log(o.e);",
+        "/member": "  const o = { inner: { e: '' } };\n  fill(o.inner, req.body.email);\n  console.log(o.inner.e);",
+        "/relayed": "  const o = { e: '' };\n  relay(o, req.body.email);\n  console.log(o.e);",
+        "/method": "  const o = { e: '' };\n  store.fill(o, req.body.phone);\n  console.log(o);",
+        "/other": "  const a = { e: '' }; const b = { e: '' };\n  fill(a, req.body.email);\n  console.log(b.e);",
+        "/literal": "  fill({ e: '' }, req.body.email);\n  console.log('x');",
+        "/masked": "  const rows = [{ email: req.body.email }];\n  rows.forEach(r => { r.email = r.email.slice(0, 2); });\n"
+                   "  console.log(rows);",
+        "/result": "  fill(make(), req.body.email);\n  console.log('x');",
+        "/rebound": "  const o = { e: '' };\n  swap(o, req.body.email);\n  console.log(o.e);",
+        "/element": "  const rows = [{ e: '' }];\n  rows.forEach(r => { r.e = req.body.email; });\n  console.log(rows);",
+    }, head="function fill(t: any, v: string) { t.e = v; }\n"
+            "function relay(t: any, v: string) { fill(t, v); }\n"
+            "function make() { return {}; }\n"
+            "function swap(t: any, v: string) { t.e = v; t = {}; }\n"
+            "const store = { fill(t: any, v: string) { t.e = v; } };\n")
+    # the argument object is the parameter's: what the callee writes to it is the caller's object's
+    assert _verdict(taints["/local"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/member"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/relayed"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/method"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/other"]) == ("complete", [])
+    assert _verdict(taints["/literal"]) == ("complete", [])
+    assert _verdict(taints["/masked"]) == ("complete", [("email", "log")])
+    # an object that is not a local, a parameter also assigned, an element written by a callback: not followed
+    for path in ("/result", "/rebound", "/element"):
+        assert taints[path]["status"] == "partial" and taints[path]["unresolved"] == ["object_mutation_unresolved"], path
