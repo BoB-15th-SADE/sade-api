@@ -17,6 +17,7 @@ def test_multiscan_service_collision_includes_nodes_without_apis():
     scoped = {item['service'] for item in warning['scopes']}
     assert len(scoped) == 2
     assert scoped == {service['sade.service'] for service in inv['sade.services']}
+    assert all(service['sade.service_name_collisions'] == [warning] for service in inv['sade.services'])
     assert {f'svc:{name}' for name in scoped} <= {node['id'] for node in flow['nodes']}
     assert flow['sade.service_name_collisions'] == inv['sade.service_name_collisions']
 
@@ -110,6 +111,11 @@ def test_colliding_code_apis_keep_repository_provenance_and_unscoped_logs_separa
     assert all(api["sade.sensitive_labels"] == ["email"] for api in code_apis)
     assert all(api["sade.usage"]["calls"] == 0 for api in code_apis)
     assert apis(result)["shop-api:GET:/health"]["sade.usage"]["calls"] == 4
+    for warning in result['sade.service_name_collisions']:
+        affected = {warning['name'], *(scope['service'] for scope in warning['scopes'])}
+        assert {service['sade.service'] for service in result['sade.services']
+                if warning in service.get('sade.service_name_collisions', [])} == (
+                    affected & {service['sade.service'] for service in result['sade.services']})
     assert len([edge for edge in graph["edges"] if edge["kind"] == "route"]) == 2
     assert len({node["id"] for node in graph["nodes"] if node["type"] == "service"}) == 5
     assert first.code_inventory["apis"][0]["service"]["name"] == "shop-api"  # source documents are untouched

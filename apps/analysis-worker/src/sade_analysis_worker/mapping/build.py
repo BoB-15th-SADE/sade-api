@@ -132,6 +132,11 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     inventory = builder.build()
     if collisions:
         inventory["sade.service_name_collisions"] = collisions
+        for warning in collisions:
+            affected = {warning["name"], *(scope["service"] for scope in warning["scopes"])}
+            for service in inventory["sade.services"]:
+                if service["sade.service"] in affected:
+                    service.setdefault("sade.service_name_collisions", []).append(warning)
     merged: dict[str, list[Json]] = {}
     for item in declared:
         if names.written(item["alias"], "spec") or names.written(item["alias"], "log"):

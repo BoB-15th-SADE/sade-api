@@ -1280,12 +1280,25 @@ class FlowLayers(Model):
     log: LayerIds
 
 
+class ServiceNameCollisionScope(Model):
+    service: str
+    repository: str
+    scan_root: str | None = None
+
+
+class ServiceNameCollision(Model):
+    name: str
+    scopes: list[ServiceNameCollisionScope]
+    log_matching: str
+
+
 class FlowResponse(Model):
     nodes: list[FlowNode]
     edges: list[FlowEdge]
     unresolved: list[Unresolved]
     layers: FlowLayers
     truncated: bool
+    service_name_collisions: list[ServiceNameCollision] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class ExploreGraph(Model):
