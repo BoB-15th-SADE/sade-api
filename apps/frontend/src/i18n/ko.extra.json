@@ -1114,6 +1114,7 @@
   "Import {filename}": "{filename} 가져오기",
   "Service name for {filename}": "{filename} 서비스명",
   "Updates registered specification": "기존 등록 명세를 갱신합니다",
+  "Adds a new version of the registered specification.": "기존 등록 명세의 새 버전으로 추가됩니다.",
   "Choose unique, non-empty service names.": "중복되지 않는 서비스명을 입력하세요.",
   "Use an approved directory URL that shows links to JSON files.": "JSON 파일 목록이 보이는 허용된 디렉터리 주소를 입력하세요.",
   "Directory import results": "디렉터리 가져오기 결과",
