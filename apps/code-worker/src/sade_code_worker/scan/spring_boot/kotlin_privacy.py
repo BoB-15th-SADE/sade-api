@@ -328,15 +328,19 @@ class KotlinPrivacy:
             self.review.unresolved.add("kotlin_delegated_property_untranslated")
             return ()
         if kind == "for_statement":
-            parts = node.named_children
-            variable = child(node, "variable_declaration")
-            iterable = next((part for part in parts if part is not variable and part.type not in
-                             {"block", "control_structure_body"}), None)
+            parts = [part for part in node.named_children if part.type not in {"label", "annotation"}]
+            variable = child(node, "variable_declaration", "multi_variable_declaration")
+            rest = [part for part in parts if part is not variable]
+            iterable, body = (rest[0], rest[1] if len(rest) > 1 else None) if rest else (None, None)
             values = self.expression(iterable, frame, depth)
-            name = text(child(variable, "identifier"), owner.source)
-            if name:
+            if variable is not None and variable.type == "multi_variable_declaration":
+                if values:
+                    self.review.unresolved.add("kotlin_destructuring_untranslated")    # for ((k, v) in map)
+                for part in variable.named_children:
+                    frame.variables[text(child(part, "identifier"), owner.source)] = ()
+            elif name := text(child(variable, "identifier"), owner.source):
                 frame.variables[name] = values
-            return self.expression(child(node, "block", "control_structure_body"), frame, depth)
+            return self.expression(body, frame, depth)
         if kind in {"while_statement", "do_while_statement"}:
             for part in node.named_children:
                 self.expression(part, frame, depth)          # the condition is a check, the body may run

@@ -162,6 +162,7 @@ NATIVE = {
                      ("email", "log", "C.x")),
     "catch_block": ('try { audit() } catch (e: Exception) { log.info(r.email) }', ("email", "log", "C.x")),
     "while": ('while (r.note.isEmpty()) { log.info(r.email); break }', ("email", "log", "C.x")),
+    "for_without_braces": ('for (e in r.userEmails) log.info(e)', ("userEmails", "log", "C.x")),
     "member_assignment": ('val m = Member()\n        m.email = r.email\n        repository.save(m)', ("email", "database", "C.x")),
 }
 
@@ -235,6 +236,7 @@ def test_a_check_or_size_of_the_value_is_not_the_value(body):
     ('log.info(r.email concat "x")', "expression_unresolved"),
     ('log.info(r.email.foo)', "expression_unresolved"),
     ('val f = r::email\n        log.info(f.get())', "expression_unresolved"),
+    ('for ((k, v) in mapOf("e" to r.email)) log.info(v)', "kotlin_destructuring_untranslated"),
     ('val o = Member()\n        o.email = r.email\n        notes.keep(o)', "call_target_unresolved"),
 ])
 def test_an_unread_kotlin_expression_keeps_the_api_partial(body, reason):
