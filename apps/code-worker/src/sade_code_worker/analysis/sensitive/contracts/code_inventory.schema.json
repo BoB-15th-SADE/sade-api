@@ -1106,6 +1106,7 @@
                 "express",
                 "nestjs",
                 "fastify",
+                "nextjs",
                 "node-http",
                 "laravel",
                 "symfony",
@@ -1126,6 +1127,18 @@
                 }
               ]
             },
+              "next_route": {
+                "type": "object",
+                "required": ["automatic_methods", "handler_resolved"],
+                "additionalProperties": false,
+                "properties": {
+                  "automatic_methods": {"type": "array", "uniqueItems": true, "items": {"enum": ["HEAD", "OPTIONS"]}},
+                  "handler_resolved": {"type": "boolean"},
+                  "catch_all": {"enum": ["optional", "required"]},
+                  "router": {"enum": ["pages", "app"]},
+                  "method_resolved": {"type": "boolean"}
+                }
+              },
               "registration_chain": {
                 "type": "array",
                 "minItems": 1,

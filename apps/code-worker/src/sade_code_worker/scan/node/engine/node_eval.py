@@ -315,6 +315,7 @@ class Evaluator:
         self.budget_hit = False
         self.exceeded = {}            # code-worker: 'steps' | 'deadline' -> times a BudgetExceeded was raised
         self.call_sites = []          # files of the active call sites (innermost last)
+        self.filled_exports = set()   # modules whose exported object was filled by its keyed assignments
         self.listings = []            # fs.readdirSync folders listed statically (route auto-loading)
         # code-worker: {package dir: {NAME: (value, source)}} for process.env.NAME; empty = environment unknown
         self.env_values = {}
@@ -949,6 +950,7 @@ class Evaluator:
         if name in f.cjs_props:
             return self.ev(f.cjs_props[name], self.top_ctx(f))
         if f.cjs_whole is not None:
+            self.fill_exported_object(f)
             return self.member(self.ev(f.cjs_whole, self.top_ctx(f)), name)
         for spec in f.star_exports:
             target = self.ix.resolve_module(rel, spec)
@@ -982,6 +984,7 @@ class Evaluator:
     def module_value(self, f):
         """What `require(file)` returns when used as a value: module.exports, else the ES default export."""
         if f.cjs_whole is not None:
+            self.fill_exported_object(f)
             return self.ev(f.cjs_whole, self.top_ctx(f))
         if f.cjs_props:
             obj = ObjV(None, f, self.top_ctx(f))
@@ -990,6 +993,23 @@ class Evaluator:
         if 'default' in f.es_exports:
             return self.export_value(f.rel, 'default')
         return ModuleV(f)
+
+    def fill_exported_object(self, f):
+        """module.exports = db where top-level statements fill db by key (db[model.name] = model, a model auto-loader):
+        run those statements once so the keys they set are members of the export."""
+        node = f.cjs_whole
+        if node.type != 'identifier' or f.rel in self.filled_exports or self.budget_hit:
+            return
+        self.filled_exports.add(f.rel)
+        fill = re.compile(r'\b' + re.escape(text(node, f.src)) + r'\s*\[[^\]]+\]\s*=(?!=)')
+        for stmt in f.root.named_children:
+            if stmt.type == 'expression_statement' and fill.search(text(stmt, f.src)):
+                try:
+                    self.run_stmt(stmt, self.top_ctx(f), [])
+                except BudgetExceeded:
+                    raise
+                except Exception:
+                    continue
 
     def deref(self, v):
         if isinstance(v, ModuleV):
@@ -1151,6 +1171,10 @@ class Evaluator:
             if op == '!':
                 truth = self.truthy(self.ev(node.child_by_field_name('argument'), ctx))
                 if truth is not None: return Const(not truth)
+            if op == '-':
+                value = self.deref(self.ev(node.child_by_field_name('argument'), ctx))
+                if isinstance(value, Const) and isinstance(value.value, (int, float)) and not isinstance(value.value, bool):
+                    return Const(-value.value)
             return Unknown('unary')
         return Unknown(t, node)
 
@@ -1205,6 +1229,16 @@ class Evaluator:
             if isinstance(left, Const) and left.value not in (None, '', False, 0): return left
             if isinstance(left, Const) and op == '??' and left.value is not None: return left
             right = self.ev(node.child_by_field_name('right'), ctx)
+            # Mongoose caches compiled models across hot reloads. Both branches
+            # must name the same registry, connection and literal model.
+            if (isinstance(left, ExtV) and left.module == 'mongoose'
+                    and len(left.path) >= 2 and left.path[-2] == 'models'
+                    and isinstance(right, CallV) and isinstance(right.callee, ExtV)
+                    and right.callee.module == left.module
+                    and right.callee.path == left.path[:-2] + ('model',) and right.args):
+                model_name = self.ev(right.args[0], right.ctx or ctx)
+                if isinstance(model_name, Const) and model_name.value == left.path[-1]:
+                    return right
             ltext = text(node.child_by_field_name('left'), ctx.file.src)
             if is_unknown(left) and isinstance(right, Const) and isinstance(right.value, (str, int, float)) and \
                     re.search(r'process\.env|\benv\b|config|Config|options|opts', ltext):
@@ -1540,6 +1574,7 @@ class Evaluator:
                 return fv
             val = m.child_by_field_name('value')
             if val is not None: return self.ev(val, Ctx(cls.file, cls.env, cls))
+        if prop == 'name' and cls.name: return Const(cls.name)     # a class's own name (no static `name` declared)
         sup = self.superclass(cls)
         if isinstance(sup, ClassV): return self.class_static(sup, prop, node)
         return MemberV(cls, prop, node)
@@ -1653,8 +1688,13 @@ class Evaluator:
             if isinstance(base, Const) and isinstance(base.value, str):
                 v = self.string_method(base.value, callee.prop, self.arg_values(args, ctx))
                 if v is not None: return v
-            if isinstance(base, ArrV) and callee.prop in ('forEach', 'map', 'flatMap', 'filter'):
+            if isinstance(base, ArrV) and callee.prop in ('forEach', 'map', 'flatMap', 'filter', 'some', 'every'):
                 return self.array_iter(base, callee.prop, args, ctx)
+            if isinstance(base, ArrV) and callee.prop == 'includes' and args and base.complete:
+                probe = self.deref(self.ev(args[0], ctx))
+                items = [self.deref(item) for item in base.items]
+                if isinstance(probe, Const) and all(isinstance(item, Const) for item in items):
+                    return Const(any(item.value == probe.value for item in items))
             if isinstance(base, ArrV) and callee.prop == 'concat':
                 items = list(base.items)
                 for a in args:
@@ -1701,6 +1741,8 @@ class Evaluator:
         if prop in ('endsWith', 'startsWith', 'includes') and len(a) == 1 and strs:
             return Const(getattr(s, {'endsWith': 'endswith', 'startsWith': 'startswith'}.get(prop, '__contains__'))(a[0]))
         if prop == 'replace' and len(a) == 2 and strs: return Const(s.replace(a[0], a[1], 1))
+        if prop in ('indexOf', 'lastIndexOf') and len(a) == 1 and strs:
+            return Const(s.find(a[0]) if prop == 'indexOf' else s.rfind(a[0]))
         if prop in ('toLowerCase', 'toUpperCase', 'trim') and not a:
             return Const({'toLowerCase': s.lower, 'toUpperCase': s.upper, 'trim': s.strip}[prop]())
         if prop in ('slice', 'substring') and 1 <= len(a) <= 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in a):
@@ -1790,6 +1832,12 @@ class Evaluator:
             out = ArrV(results, args[0], arr.complete)
             if getattr(arr, 'listing', None) and all(isinstance(r, Const) for r in results): out.listing = arr.listing
             return out
+        if op in ('some', 'every'):
+            # code-worker: a list of literals tested with a callback that gives literals (redaction key lists)
+            if arr.complete and all(isinstance(r, Const) for r in results):
+                hits = [r.value not in (None, False, 0, '') for r in results]
+                return Const(any(hits) if op == 'some' else all(hits))
+            return Unknown(op + ' over values not known statically')
         if op == 'filter':
             if all(isinstance(r, Const) for r in results):
                 out = ArrV([x for x, r in zip(arr.items, results) if r.value not in (None, False, 0, '')], args[0], arr.complete)
@@ -1972,6 +2020,13 @@ class Evaluator:
                 base = self.ev(obj, ctx)
                 if isinstance(base, InstV): base.fields[prop] = v
                 elif isinstance(base, ObjV): base.cache[prop] = v
+        elif left.type == 'subscript_expression':
+            # db[model.name] = model: a key the evaluator knows is a plain member assignment; any other key is not kept
+            key = self.deref(self.ev(left.child_by_field_name('index'), ctx))
+            if isinstance(key, Const) and isinstance(key.value, str):
+                base = self.ev(left.child_by_field_name('object'), ctx)
+                if isinstance(base, InstV): base.fields[key.value] = v
+                elif isinstance(base, ObjV): base.cache[key.value] = v
         elif left.type == 'identifier':
             b = self.ix.lookup(f, left, text(left, f.src))
             if b is not None and b.kind == 'var' and not b.path:

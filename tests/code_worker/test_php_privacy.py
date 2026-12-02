@@ -256,6 +256,56 @@ class C { public function run() { DB::connection('analytics')->table('hits')->in
     assert len(details) == 2 and all("analytics" in d for d in details)
 
 
+NAMED = """<?php
+namespace App\\Models;
+use Illuminate\\Database\\Eloquent\\Model;
+class Metric extends Model { protected $connection = 'reporting'; protected $table = 'metrics'; }
+"""
+
+
+@pytest.mark.parametrize("config, env, expected", [
+    # literal settings
+    ("'connections' => ['pgsql' => ['driver' => 'pgsql'], 'reporting' => ['driver' => 'mysql', "
+     "'host' => 'report-db', 'port' => 3307, 'database' => 'stats']]", "",
+     ("mysql", "report-db", 3307, "stats")),
+    # env() keys the deployment sets (the default argument is not used)
+    ("'connections' => array('reporting' => array('driver' => env('REPORT_DRIVER', 'mysql'), "
+     "'host' => env('REPORT_HOST', '127.0.0.1'), 'database' => env('REPORT_DB')))",
+     "REPORT_DRIVER=pgsql\nREPORT_HOST=warehouse\nREPORT_DB=bi\n", ("postgresql", "warehouse", None, "bi")),
+    # a url
+    ("'connections' => ['reporting' => ['url' => 'mysql://u@olap:3306/cube', 'driver' => 'mysql']]", "",
+     ("mysql", "olap", 3306, "cube")),
+])
+def test_named_connections_are_read_from_config_database(config, env, expected):
+    artifacts = laravel("Route::post('/m', [C::class, 'run']);", """
+use App\\Models\\Metric;
+class C { public function run() { DB::connection('reporting')->table('hits')->insert([]); Metric::create([]); } }""",
+                        **{"app/Models/Metric.php": NAMED, "config/database.php": f"<?php\nreturn [{config}];\n",
+                           ".env": LARAVEL[".env"] + env})
+    flow = artifacts["code_flow.json"]
+    edges = [e for e in flow["edges"] if e["kind"] == "database_access"]
+    assert {e["database"]["tables"][0]["name"] for e in edges} == {"hits", "metrics"}
+    assert all(e["resolution"] == "resolved" for e in edges) and len({e["to"] for e in edges}) == 1
+    node = flow["nodes"][edges[0]["to"]]
+    assert (node["system"], node["host"], node["port"], node["name"]) == expected
+    assert not [i for i in flow["scan"]["issues"] if i["code"] == "DATABASE_UNRESOLVED"]
+
+
+@pytest.mark.parametrize("config", [
+    "'connections' => ['reporting' => ['driver' => 'mysql', 'host' => env('REPORT_HOST', 'report-db')]]",  # not set
+    "'connections' => ['other' => ['driver' => 'mysql', 'host' => 'other-db']]",          # no such connection
+    "'connections' => ['reporting' => ['driver' => $driver, 'host' => 'report-db']]",    # not static
+])
+def test_named_connections_not_statically_known_stay_unresolved(config):
+    artifacts = laravel("Route::post('/m', [C::class, 'run']);", """
+class C { public function run() { DB::connection('reporting')->table('hits')->insert([]); } }""",
+                        **{"config/database.php": f"<?php\nreturn [{config}];\n"})
+    flow = artifacts["code_flow.json"]
+    edges = [e for e in flow["edges"] if e["kind"] == "database_access"]
+    assert [(e["to"], e["resolution"]) for e in edges] == [(None, "unresolved")]
+    assert any("reporting" in i["detail"] for i in flow["scan"]["issues"] if i["code"] == "DATABASE_UNRESOLVED")
+
+
 def test_php_without_composer_json_is_read():
     read = []
     issues = php_sources.plan(["index.php", "lib/db.php", "README.md"], None, lambda path: read.append(path) or "x")

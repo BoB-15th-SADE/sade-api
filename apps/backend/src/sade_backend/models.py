@@ -358,6 +358,14 @@ class DeploymentRegistration(Model):
     implementation_sha256: str | None = None
 
 
+class NextRoute(Model):
+    router: Literal["pages", "app"] = "app"
+    method_resolved: bool = True
+    handler_resolved: bool
+    automatic_methods: list[Literal["HEAD", "OPTIONS"]]
+    catch_all: Literal["required", "optional"] | None = None
+
+
 class ApiCode(ResponseWithDefaults):
     scan_id: str
     repo: str
@@ -374,6 +382,7 @@ class ApiCode(ResponseWithDefaults):
     request_versions: list[RequestVersion] = Field(default_factory=list)
     registration_chains: list[RegistrationChain] = Field(default_factory=list)
     deployment_registrations: list[DeploymentRegistration] | None = Field(default=None, exclude_if=lambda v: v is None)
+    next_route: NextRoute | None = Field(default=None, exclude_if=lambda v: v is None)
     library: LibraryMapping | None = None
     # a library API: confirmed or unconfirmed by the build's mapping snapshots, and its state per captured environment
     build_status: Literal["confirmed", "unconfirmed"] | None = None

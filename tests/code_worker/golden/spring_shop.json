@@ -310,11 +310,33 @@
      },
      "privacy_taint": {
       "status": "partial",
-      "findings": [],
+      "findings": [
+       {
+        "source": {
+         "field": "contactEmail",
+         "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+         "line": 32,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "response",
+         "file": "order-service/src/main/java/com/shop/order/web/GlobalErrors.java",
+         "line": 13,
+         "function": "GlobalErrors.invalid"
+        },
+        "via": [
+         {
+          "file": "order-service/src/main/java/com/shop/order/web/GlobalErrors.java",
+          "line": 11,
+          "handler": "GlobalErrors.invalid"
+         }
+        ]
+       }
+      ],
       "unresolved": [
-       "call_target_unresolved",
-       "exception_handler_not_traced",
-       "request_fields_partial"
+       "call_target_unresolved"
       ]
      },
      "owner_candidates": [],
@@ -1019,7 +1041,36 @@
    "status": "ran",
    "rules": "sade_common.sensitive",
    "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
-   "flows": [],
+   "flows": [
+    {
+     "entry_api": {
+      "service": "order-api",
+      "method": "POST",
+      "path": "/api/v1/orders"
+     },
+     "source": {
+      "field": "contactEmail",
+      "file": "order-service/src/main/java/com/shop/order/web/OrderController.java",
+      "line": 32,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "response",
+      "file": "order-service/src/main/java/com/shop/order/web/GlobalErrors.java",
+      "line": 13,
+      "function": "GlobalErrors.invalid"
+     },
+     "via": [
+      {
+       "file": "order-service/src/main/java/com/shop/order/web/GlobalErrors.java",
+       "line": 11,
+       "handler": "GlobalErrors.invalid"
+      }
+     ]
+    }
+   ],
    "truncated": false
   }
  },

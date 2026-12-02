@@ -26,7 +26,7 @@ NEST_QUIET = {
                         'NoFilesInterceptor', 'ClassSerializerInterceptor'},
     'UseGuards': {'AuthGuard', 'ThrottlerGuard'},
     'UsePipes': {'ValidationPipe', 'ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe', 'ParseArrayPipe', 'ParseUUIDPipe',
-                 'ParseEnumPipe', 'DefaultValuePipe', 'ParseFilePipe', 'ParseDatePipe'},
+                 'ParseEnumPipe', 'DefaultValuePipe', 'ParseFilePipe', 'ParseDatePipe', 'StandardSchemaValidationPipe'},
     'UseFilters': set(),
 }
 NEST_NOT_TRACED = {'UseInterceptors': 'interceptor_not_traced', 'UseGuards': 'guard_not_traced',
@@ -735,17 +735,17 @@ class NestBuilder:
         # decorator: @Body(new TrimPipe())) run code the privacy trace does not follow
         def first_name(node, src):
             return re.match(r'\s*(?:new\s+)?([\w$]*)', text(node, src)).group(1)
-        for key, reason in NEST_NOT_TRACED.items():
+        # the privacy trace reads those in source (code-worker privacy.request_path); the rest keep it partial
+        components = self.a.nest_components.setdefault(op['id'], [])
+        for key in NEST_NOT_TRACED:
             used = [(a, mf) for a in (mdict.get(key) or [[]])[0] or []] + [(a, f) for a in (class_decs.get(key) or [[]])[0] or []]
-            if any(first_name(a, af.src) not in NEST_QUIET[key] for a, af in used):
-                self.a.unseen_paths.setdefault(op['id'], set()).add(reason)
+            components.extend((key, a, af) for a, af in used if first_name(a, af.src) not in NEST_QUIET[key])
         for _, _, _, _, pdecs in param_patterns(m):
             for d in pdecs or []:
                 dname, dargs = decorator_parts(d, mf.src)
-                if dname in ('Body', 'Query', 'Param', 'Headers') and any(
-                        a.type not in ('string', 'template_string') and first_name(a, mf.src) not in NEST_QUIET['UsePipes']
-                        for a in dargs):
-                    self.a.unseen_paths.setdefault(op['id'], set()).add('pipe_not_traced')
+                if dname in ('Body', 'Query', 'Param', 'Headers'):
+                    components.extend(('UsePipes', a, mf) for a in dargs if a.type not in ('string', 'template_string')
+                                      and first_name(a, mf.src) not in NEST_QUIET['UsePipes'])
         if cfg.get('validation_pipe') or mdict.get('UsePipes') or class_decs.get('UsePipes'):
             if op['request_bodies'] or any(p['in'] in ('query', 'path') for p in op['parameters']):
                 op['responses'].setdefault('400', []).append({'media_type': 'application/json', 'schema': copy.deepcopy(NEST_EXCEPTION_BODY),

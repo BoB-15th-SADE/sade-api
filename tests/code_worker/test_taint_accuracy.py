@@ -7,6 +7,8 @@ Expected non-flows: patterns that should NOT appear (false positive guards).
 Run with:  pytest tests/code_worker/test_taint_accuracy.py -v
 """
 import textwrap
+
+import pytest
 from dataclasses import dataclass
 
 from sade_code_worker.github_source_reader import SourceSnapshot
@@ -707,3 +709,464 @@ def test_switch_cases_and_for_each_variables_are_followed():
             @PostMapping("/x") void x(@RequestBody Req req) { for (String e : req.getEmail()) { log.info(e); } }
         }'''}
     assert ("email", ("email",), "log", "C.x") in _flows(_scan(files))
+
+
+# The first five scenarios written as idiomatic Kotlin: the same flows, found through kotlin_bridge.
+KOTLIN_SCENARIOS = [
+    Scenario(
+        name="kotlin_direct_param_to_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/SearchController.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            @RestController
+            class SearchController {
+                private val log = LoggerFactory.getLogger(SearchController::class.java)
+                @GetMapping("/search")
+                fun search(@RequestParam email: String, @RequestParam query: String): String {
+                    log.info("searching for {}", email)
+                    return query
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SearchController.search")},
+        expected_absent={("query", ("email",), "log", "SearchController.search")},
+    ),
+    Scenario(
+        name="kotlin_multihop_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Reg.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.springframework.data.jpa.repository.JpaRepository
+            data class RegRequest(val email: String, val plan: String)
+            @RestController
+            class RegController(private val service: RegService) {
+                @PostMapping("/register")
+                fun register(@RequestBody req: RegRequest): String {
+                    val mail = req.email
+                    service.save(mail)
+                    return "ok"
+                }
+            }
+            class RegService(private val repo: UserRepo) {
+                fun save(email: String) = repo.save(User(email = email))
+            }
+            interface UserRepo : JpaRepository<User, Long>
+            @jakarta.persistence.Entity
+            class User(var email: String? = null)
+        """},
+        expected_flows={("email", ("email",), "database", "RegService.save")},
+        expected_absent={("plan", ("email",), "database", "RegService.save")},
+    ),
+    Scenario(
+        name="kotlin_response_sink",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Profile.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            data class ProfileDto(val phoneNumber: String?, val nickname: String?)
+            @RestController
+            class ProfileController {
+                @PostMapping("/profile")
+                fun update(@RequestBody dto: ProfileDto): ProfileDto = dto
+            }
+        """},
+        expected_flows={("phoneNumber", ("phone",), "response", "ProfileController.update")},
+        expected_absent={("nickname", ("phone",), "response", "ProfileController.update")},
+    ),
+    Scenario(
+        name="kotlin_request_bag_source",
+        files={"pom.xml": POM, "src/main/kotlin/truth/LegacyController.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            import javax.servlet.http.HttpServletRequest
+            @RestController
+            class LegacyController {
+                private val log = LoggerFactory.getLogger(LegacyController::class.java)
+                @PostMapping("/legacy")
+                fun legacy(request: HttpServletRequest): String {
+                    request.getParameter("email")?.let { log.info("email {}", it) }
+                    log.info("action ${request.getParameter("action")}")
+                    return ""
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "LegacyController.legacy")},
+        expected_absent={("action", ("email",), "log", "LegacyController.legacy")},
+    ),
+    Scenario(
+        name="kotlin_non_person_precision",
+        files={"pom.xml": POM, "src/main/kotlin/truth/Item.kt": """
+            package truth
+            import org.springframework.web.bind.annotation.*
+            import org.slf4j.LoggerFactory
+            data class ItemRequest(val name: String, val email: String, val sku: String)
+            @RestController
+            class ItemController {
+                private val log = LoggerFactory.getLogger(ItemController::class.java)
+                @PostMapping("/items")
+                fun create(@RequestBody req: ItemRequest): String {
+                    with(req) { log.info("item {} by {}", name, email) }
+                    log.info("sku {}", req.sku)
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "ItemController.create")},
+        expected_absent={
+            ("name", ("name",), "log", "ItemController.create"),
+            ("sku", ("email",), "log", "ItemController.create"),
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", KOTLIN_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_kotlin_scenarios_find_the_same_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
+
+
+# Harder Kotlin: coroutines, destructuring, launch, an object-expression callback and a data class constructor.
+_K_HEAD = """
+    package truth
+    import org.springframework.web.bind.annotation.*
+    import org.slf4j.LoggerFactory
+    import org.springframework.data.jpa.repository.JpaRepository
+    import kotlinx.coroutines.*
+    data class SignUp(val email: String, val plan: String)
+    @jakarta.persistence.Entity
+    data class Account(var email: String? = null, var plan: String? = null)
+    interface AccountRepo : JpaRepository<Account, Long>
+"""
+KOTLIN_HARD_SCENARIOS = [
+    Scenario(
+        name="kotlin_suspend_service_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            class Audit {
+                private val log = LoggerFactory.getLogger(Audit::class.java)
+                suspend fun note(email: String, plan: String) = withContext(Dispatchers.IO) { log.info("signup {}", email) }
+            }
+            @RestController
+            class SignUpController(private val audit: Audit) {
+                @PostMapping("/signup")
+                suspend fun signUp(@RequestBody req: SignUp): String {
+                    audit.note(req.email, req.plan)
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "Audit.note")},
+        expected_absent={("plan", ("email",), "log", "Audit.note")},
+    ),
+    Scenario(
+        name="kotlin_destructuring_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val repo: AccountRepo) {
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    val (email, _) = req
+                    repo.save(Account(email = email))
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "database", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_launch_log",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val scope: CoroutineScope) {
+                private val log = LoggerFactory.getLogger(SignUpController::class.java)
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    scope.launch { log.info("welcome {}", req.email) }
+                    return req.plan
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "log", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_object_expression_callback",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            interface Done { fun done() }
+            class Mailer { fun later(done: Done) = done.done() }
+            @RestController
+            class SignUpController(private val mailer: Mailer) {
+                private val log = LoggerFactory.getLogger(SignUpController::class.java)
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): String {
+                    mailer.later(object : Done { override fun done() { log.info("sent {}", req.email) } })
+                    return "ok"
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "log", "SignUpController.signUp")},
+    ),
+    Scenario(
+        name="kotlin_data_class_constructor_to_database",
+        files={"pom.xml": POM, "src/main/kotlin/truth/A.kt": _K_HEAD + """
+            @RestController
+            class SignUpController(private val repo: AccountRepo) {
+                @PostMapping("/signup")
+                fun signUp(@RequestBody req: SignUp): Account = repo.save(Account(email = req.email, plan = req.plan))
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "SignUpController.signUp")},
+        expected_absent={("plan", ("email",), "database", "SignUpController.signUp")},
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", KOTLIN_HARD_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_harder_kotlin_scenarios_find_the_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
+
+
+# Harder Java: Optional chains, streams over request lists, application events, WebClient and Lombok builders.
+_J_HEAD = """
+    package truth;
+    import java.util.*;
+    import org.slf4j.*;
+    import org.springframework.web.bind.annotation.*;
+    import org.springframework.data.jpa.repository.JpaRepository;
+"""
+_J_ACCOUNT = {
+    "src/main/java/truth/Account.java": """
+        package truth;
+        @jakarta.persistence.Entity
+        @lombok.Builder
+        public class Account {
+            @jakarta.persistence.Id Long id;
+            String email;
+            String plan;
+            public void setEmail(String email) { this.email = email; }
+        }
+    """,
+    "src/main/java/truth/AccountRepo.java": """
+        package truth;
+        public interface AccountRepo extends org.springframework.data.jpa.repository.JpaRepository<Account, Long> {}
+    """,
+    "src/main/java/truth/SignUp.java": """
+        package truth;
+        public record SignUp(String email, String plan, java.util.List<Contact> contacts) {}
+    """,
+    "src/main/java/truth/Contact.java": """
+        package truth;
+        public record Contact(String email, String label) {}
+    """,
+}
+JAVA_HARD_SCENARIOS = [
+    Scenario(
+        name="java_optional_then_repository_save",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private final AccountRepo repo;
+                C(AccountRepo repo) { this.repo = repo; }
+                @PutMapping("/accounts/{id}")
+                public String update(@PathVariable Long id, @RequestBody SignUp req) {
+                    repo.findById(id).ifPresent(account -> {
+                        account.setEmail(Optional.ofNullable(req.email()).map(String::trim).orElse(""));
+                        repo.save(account);
+                    });
+                    return req.plan();
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "C.update")},
+        expected_absent={("plan", ("email",), "database", "C.update")},
+    ),
+    Scenario(
+        name="java_request_list_stream_to_log",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private static final Logger log = LoggerFactory.getLogger(C.class);
+                @PostMapping("/invite")
+                public int invite(@RequestBody SignUp req) {
+                    req.contacts().stream().map(Contact::email).filter(e -> !e.isBlank()).forEach(log::info);
+                    return req.contacts().size();
+                }
+            }
+        """},
+        expected_flows={("contacts.email", ("email",), "log", "C.invite")},
+        expected_absent={("plan", ("email",), "log", "C.invite")},
+    ),
+    Scenario(
+        name="java_event_to_listener_log",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            record SignedUp(String email) {}
+            @org.springframework.stereotype.Component
+            class Welcome {
+                private static final Logger log = LoggerFactory.getLogger(Welcome.class);
+                @org.springframework.context.event.EventListener
+                public void on(SignedUp event) { log.info("welcome {}", event.email()); }
+            }
+            @RestController
+            public class C {
+                private final org.springframework.context.ApplicationEventPublisher events;
+                C(org.springframework.context.ApplicationEventPublisher events) { this.events = events; }
+                @PostMapping("/signup")
+                public String signUp(@RequestBody SignUp req) {
+                    events.publishEvent(new SignedUp(req.email()));
+                    return "ok";
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "log", "Welcome.on")},
+        expected_absent={("plan", ("email",), "log", "Welcome.on")},
+    ),
+    Scenario(
+        name="java_webclient_post",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            import org.springframework.web.reactive.function.client.WebClient;
+            @RestController
+            public class C {
+                private final WebClient client = WebClient.create("http://crm.internal");
+                @PostMapping("/signup")
+                public String signUp(@RequestBody SignUp req) {
+                    client.post().uri("/leads").bodyValue(Map.of("email", req.email())).retrieve()
+                          .bodyToMono(String.class).block();
+                    return "ok";
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "http", "C.signUp")},
+        expected_absent={("plan", ("email",), "http", "C.signUp")},
+    ),
+    Scenario(
+        name="java_lombok_builder_to_save",
+        files={"pom.xml": POM, **_J_ACCOUNT, "src/main/java/truth/C.java": _J_HEAD + """
+            @RestController
+            public class C {
+                private final AccountRepo repo;
+                C(AccountRepo repo) { this.repo = repo; }
+                @PostMapping("/signup")
+                public Long signUp(@RequestBody SignUp req) {
+                    Account account = Account.builder().email(req.email().toLowerCase()).plan(req.plan()).build();
+                    return repo.save(account).id;
+                }
+            }
+        """},
+        expected_flows={("email", ("email",), "database", "C.signUp")},
+        expected_absent={("plan", ("email",), "database", "C.signUp")},
+    ),
+]
+
+
+@pytest.mark.parametrize("scenario", JAVA_HARD_SCENARIOS, ids=lambda scenario: scenario.name)
+def test_harder_java_scenarios_find_the_flows(scenario):
+    m = measure_scenario(scenario)
+    assert m.false_negatives == 0, m.details
+    assert m.false_positives == 0, m.details
+
+
+# Harder Java, code around the handler: filters, exception handlers and an encoder overwrite.
+_X_HEAD = _J_HEAD + """
+    import jakarta.servlet.*;
+    import jakarta.servlet.http.*;
+"""
+_X_REPO = {
+    "src/main/java/truth/Member.java": """
+        package truth;
+        @jakarta.persistence.Entity
+        public class Member {
+            @jakarta.persistence.Id Long id;
+            private String email;
+            private String password;
+            public Member(String email, String password) { this.email = email; this.password = password; }
+            public void setPassword(String password) { this.password = password; }
+        }
+    """,
+    "src/main/java/truth/MemberRepo.java": """
+        package truth;
+        public interface MemberRepo extends org.springframework.data.jpa.repository.JpaRepository<Member, Long> {}
+    """,
+    "src/main/java/truth/Join.java": "package truth;\npublic record Join(String email, String password) {}\n",
+}
+_X_CONTROLLER = """
+    @RestController
+    public class C {
+        private final MemberRepo repo;
+        private final org.springframework.security.crypto.password.PasswordEncoder encoder;
+        C(MemberRepo repo, org.springframework.security.crypto.password.PasswordEncoder encoder) {
+            this.repo = repo; this.encoder = encoder; }
+        @PostMapping("/join")
+        public String join(@RequestBody Join req) { BODY }
+    }
+"""
+_X_ADVICE = """
+    @RestControllerAdvice
+    class Errors {
+        private static final Logger log = LoggerFactory.getLogger(Errors.class);
+        @ExceptionHandler(RuntimeException.class)
+        public String failed(RuntimeException e) { log.warn("failed: {}", e.getMessage()); return "error"; }
+    }
+"""
+
+
+def _x(body: str, extra: str = "") -> dict:
+    return {"pom.xml": POM, **_X_REPO, "src/main/java/truth/C.java": _X_HEAD + extra + _X_CONTROLLER.replace("BODY", body)}
+
+
+JAVA_AROUND_CASES = {
+    # a JWT filter reads only the Authorization header: no reason, the API is complete
+    "jwt_filter_needs_no_reason": (_x("return req.email().isBlank() ? \"no\" : \"ok\";", """
+        class JwtFilter extends org.springframework.web.filter.OncePerRequestFilter {
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                    throws ServletException, java.io.IOException {
+                String header = request.getHeader("Authorization");
+                if (header != null && header.startsWith("Bearer ") && !request.getRequestURI().startsWith("/public")) {
+                    var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        header.substring(7), null, java.util.List.of());
+                    auth.setDetails(new org.springframework.security.web.authentication.WebAuthenticationDetailsSource()
+                        .buildDetails(request));
+                    org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+                }
+                chain.doFilter(request, response);
+            }
+        }
+    """), "complete", set(), set()),
+    # a logging filter logs the whole body: each API's personal body fields reach the log
+    "logging_filter_logs_the_body": (_x("return \"ok\";", """
+        class BodyLog extends org.springframework.web.filter.OncePerRequestFilter {
+            private static final Logger log = LoggerFactory.getLogger(BodyLog.class);
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+                    throws ServletException, java.io.IOException {
+                var wrapped = new org.springframework.web.util.ContentCachingRequestWrapper(request);
+                chain.doFilter(wrapped, response);
+                log.info("body {}", new String(wrapped.getContentAsByteArray(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+    """), "complete", {("email", ("email",), "log", "BodyLog.doFilterInternal")}, set()),
+    # an advice that logs the message, and a database write of the email on the path: a finding through the advice
+    "advice_logs_message_after_email_write": (_x("repo.save(new Member(req.email(), \"-\")); return \"ok\";", _X_ADVICE),
+                                              "complete", {("email", ("email",), "log", "Errors.failed")}, set()),
+    # the same advice, nothing personal on the path can raise: complete, no finding
+    "advice_without_personal_path": (_x("return req.email().length() > 3 ? \"ok\" : \"short\";", _X_ADVICE),
+                                     "complete", set(), {("email", ("email",), "log", "Errors.failed")}),
+    # the raw password is overwritten by its hash before the save: no password finding
+    "encoder_overwrite": (_x("Member m = new Member(req.email(), req.password()); "
+                             "m.setPassword(encoder.encode(req.password())); repo.save(m); return \"ok\";"),
+                          "complete", {("email", ("email",), "database", "C.join")},
+                          {("password", ("password",), "database", "C.join")}),
+}
+
+
+@pytest.mark.parametrize("name", JAVA_AROUND_CASES)
+def test_harder_java_code_around_the_handler(name):
+    files, status, present, absent = JAVA_AROUND_CASES[name]
+    artifacts = _scan(files)
+    flows, taint = _flows(artifacts), _taint(artifacts, "/join")
+    assert present <= flows and not absent & flows, flows
+    assert taint["status"] == status, taint

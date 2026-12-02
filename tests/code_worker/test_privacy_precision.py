@@ -91,3 +91,24 @@ def test_review_status_and_local_redaction_depend_on_evidence():
     assert _sinks(reports["forwarded"]) == {"response"}
     assert reports["unknown"] == {"status": "partial", "findings": [], "unresolved": ["call_target_unresolved"]}
     assert reports["noContact"] == {"status": "not_analyzed", "findings": [], "unresolved": []}
+
+
+def test_compound_request_field_names_are_sources_and_flags_are_not():
+    reports = _analyze("""
+        record ChangeEmail(String newEmail, String ownerPhone, Boolean emailVerified, String phoneCountryCode,
+                           String fileName, long userPhoneCount) {}
+        record Owner(String ownerContact) {}
+        @PostMapping void change(@RequestBody ChangeEmail body) {
+            log.info("{} {} {} {} {} {}", body.newEmail(), body.ownerPhone(), body.emailVerified(), body.phoneCountryCode(),
+                     body.fileName(), body.userPhoneCount());
+        }
+        @PostMapping void param(@RequestParam String mobileNo, @RequestParam boolean emailEnabled) {
+            log.info("{} {}", mobileNo, emailEnabled);
+        }
+        @PostMapping void saved(@RequestBody Owner owner) { log.info("{}", owner.ownerContact()); }
+    """)
+    assert sorted((f["source"]["field"], tuple(f["source"]["types"])) for f in reports["change"]["findings"]) == [
+        ("newEmail", ("email",)), ("ownerPhone", ("phone",))]
+    assert [(f["source"]["field"], f["source"]["types"]) for f in reports["param"]["findings"]] == [("mobileNo", ["phone"])]
+    # the saved rule names `contact` (email): ownerContact counts through the same word match
+    assert [(f["source"]["field"], f["source"]["types"]) for f in reports["saved"]["findings"]] == [("ownerContact", ["email"])]

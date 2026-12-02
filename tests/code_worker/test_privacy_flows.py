@@ -204,12 +204,12 @@ def test_code_around_every_handler_keeps_the_result_partial():
         "filter_not_traced": """
             package demo;
             import org.springframework.web.filter.OncePerRequestFilter;
-            public class AuditFilter extends OncePerRequestFilter { }
+            public class AuditFilter extends OncePerRequestFilter { protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c) { lib.Audit.send(q.getParameter("email")); } }
             """,
         "interceptor_not_traced": """
             package demo;
             import org.springframework.web.servlet.*;
-            public class AuditInterceptor implements HandlerInterceptor { }
+            public class AuditInterceptor implements HandlerInterceptor { public boolean preHandle(HttpServletRequest q, HttpServletResponse r, Object h) { lib.Audit.send(q.getParameter("email")); return true; } }
             """,
         "aspect_not_traced": """
             package demo;
@@ -225,7 +225,7 @@ def test_code_around_every_handler_keeps_the_result_partial():
             @org.springframework.web.bind.annotation.RestControllerAdvice
             public class Errors {
                 @org.springframework.web.bind.annotation.ExceptionHandler(RuntimeException.class)
-                String failed(RuntimeException e) { return "x"; }
+                String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
             }
             """,
         "request_logger_not_traced": """
@@ -273,7 +273,7 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         import org.springframework.web.bind.annotation.*;
         @RestControllerAdvice(assignableTypes = demo.admin.AdminController.class)
         public class Errors {
-            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
         }
         """})
     assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"]
@@ -283,17 +283,100 @@ def test_aspects_and_controller_advice_apply_only_to_the_controllers_they_select
         package demo;
         @org.aspectj.lang.annotation.Aspect
         public class Timing {
-            @org.aspectj.lang.annotation.Around("bean(*Controller)") Object time(Object p) { return null; }
+            @org.aspectj.lang.annotation.Around("cflow(execution(* *(..)))") Object time(Object p) { return null; }
         }
         """, "src/main/java/demo/Errors.java": """
         package demo;
         import org.springframework.web.bind.annotation.*;
         @RestControllerAdvice(basePackages = Packages.WEB)
         public class Errors {
-            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e) { return "x"; }
+            @ExceptionHandler(RuntimeException.class) String failed(RuntimeException e, HttpServletRequest q) { return lib.Text.of(q); }
         }
         """})
     assert {"aspect_not_traced", "exception_handler_not_traced"} <= got["/admin/find"] & got["/signup"]
+
+
+def _aspect(pointcut):
+    return {"src/main/java/demo/Extra.java": f"""
+        package demo;
+        @org.aspectj.lang.annotation.Aspect
+        public class Audit {{
+            @org.aspectj.lang.annotation.Before("{pointcut}") void audit() {{ }}
+        }}
+        """}
+
+
+def test_pointcut_annotation_bean_and_negation_select_the_controllers():
+    marked = {"src/main/java/demo/admin/AdminController.java": """
+        package demo.admin;
+        import org.springframework.web.bind.annotation.*;
+        @RestController
+        public class AdminController {
+            @demo.Audited @GetMapping("/admin/find")
+            public String find(@RequestParam String email) { return ""; }
+        }
+        """}
+    for pointcut in ("@annotation(demo.Audited)", "bean(adminController)", "@within(org.springframework.web.bind."
+                     "annotation.RestController) && !within(demo.UserController)"):
+        got = _scoped_reasons({**_aspect(pointcut), **(marked if "Audited" in pointcut else {})})
+        assert "aspect_not_traced" in got["/admin/find"] and "aspect_not_traced" not in got["/signup"], pointcut
+
+
+_FILTER = """
+    package demo;
+    ANNOTATION
+    public class AuditFilter extends org.springframework.web.filter.OncePerRequestFilter { protected void doFilterInternal(HttpServletRequest q, HttpServletResponse r, FilterChain c) { lib.Audit.send(q.getParameter("email")); } }
+    """
+
+
+def test_servlet_filter_url_patterns_select_the_apis():
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace(
+        "ANNOTATION", '@javax.servlet.annotation.WebFilter(urlPatterns = {"/admin/*"})')})
+    assert "filter_not_traced" in got["/admin/find"] and "filter_not_traced" not in got["/signup"]
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace("ANNOTATION", ""),
+                           "src/main/java/demo/Filters.java": """
+        package demo;
+        import org.springframework.boot.web.servlet.FilterRegistrationBean;
+        public class Filters {
+            @org.springframework.context.annotation.Bean
+            FilterRegistrationBean<AuditFilter> audit() {
+                FilterRegistrationBean<AuditFilter> bean = new FilterRegistrationBean<>(new AuditFilter());
+                bean.addUrlPatterns("/signup");
+                return bean;
+            }
+        }
+        """})
+    assert "filter_not_traced" not in got["/admin/find"] and "filter_not_traced" in got["/signup"]
+    # a @Component filter without patterns runs for every path
+    got = _scoped_reasons({"src/main/java/demo/AuditFilter.java": _FILTER.replace(
+        "ANNOTATION", "@org.springframework.stereotype.Component")})
+    assert "filter_not_traced" in got["/admin/find"] & got["/signup"]
+
+
+def _interceptor(chain):
+    return {"src/main/java/demo/AuditInterceptor.java": """
+        package demo;
+        public class AuditInterceptor implements org.springframework.web.servlet.HandlerInterceptor { public boolean preHandle(HttpServletRequest q, HttpServletResponse r, Object h) { lib.Audit.send(q.getParameter("email")); return true; } }
+        """, "src/main/java/demo/WebConfig.java": f"""
+        package demo;
+        import org.springframework.web.servlet.config.annotation.*;
+        public class WebConfig implements WebMvcConfigurer {{
+            static final String[] PATHS = {{"/admin/**"}};
+            public void addInterceptors(InterceptorRegistry registry) {{
+                registry.addInterceptor(new AuditInterceptor()){chain};
+            }}
+        }}
+        """}
+
+
+def test_interceptor_path_patterns_select_the_apis():
+    got = _scoped_reasons(_interceptor('.addPathPatterns("/admin/**")'))
+    assert "interceptor_not_traced" in got["/admin/find"] and "interceptor_not_traced" not in got["/signup"]
+    got = _scoped_reasons(_interceptor('.addPathPatterns("/**").excludePathPatterns("/admin/{name}")'))
+    assert "interceptor_not_traced" in got["/signup"] and "interceptor_not_traced" not in got["/admin/find"]
+    # patterns that are not literals: the scope is not known, every API keeps the reason
+    got = _scoped_reasons(_interceptor(".addPathPatterns(PATHS)"))
+    assert "interceptor_not_traced" in got["/admin/find"] & got["/signup"]
 
 
 def test_jdk_digest_is_judged_one_way_and_get_bytes_keeps_the_value():
@@ -425,3 +508,36 @@ def test_a_value_handed_to_a_sink_on_the_same_line_is_a_finding():
     taint = next(api for api in found["code_inventory.json"]["apis"] if api["path"] == "/signup")["code"]["privacy_taint"]
     kinds = {(f["source"]["field"], f["sink"]["kind"]) for f in taint["findings"]}
     assert ("email", "database") in kinds and ("phoneNumber", "database") in kinds
+
+
+def test_jackson_serialisation_passes_every_member_on():
+    found = scan({
+        "pom.xml": "<project><artifactId>demo</artifactId></project>",
+        "src/main/java/demo/JsonController.java": """
+            package demo;
+            import com.fasterxml.jackson.databind.ObjectMapper;
+            import org.springframework.web.bind.annotation.*;
+            @lombok.extern.slf4j.Slf4j
+            @RestController
+            public class JsonController {
+                private final ObjectMapper mapper = new ObjectMapper();
+                private final Mapper own = new Mapper();
+                @PostMapping("/json")
+                public String json(@RequestBody SignupRequest body) throws Exception {
+                    log.info("body {}", mapper.writeValueAsString(body));
+                    return "";
+                }
+                @PostMapping("/own")
+                public String own(@RequestBody SignupRequest body) {
+                    log.info("body {}", own.writeValueAsString(body));
+                    return "";
+                }
+            }
+            class Mapper { native String writeValueAsString(Object o); }
+            class SignupRequest { public String email; public String nickname; }
+            """})
+    by_path = {api["path"]: api["code"]["privacy_taint"] for api in found["code_inventory.json"]["apis"]}
+    assert (by_path["/json"]["status"], [(f["source"]["field"], f["sink"]["kind"]) for f in by_path["/json"]["findings"]]) \
+        == ("complete", [("email", "log")])
+    # a class of the scan with the same method name is not Jackson: not judged by the name
+    assert by_path["/own"]["status"] == "partial"
