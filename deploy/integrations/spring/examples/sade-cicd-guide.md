@@ -6,6 +6,8 @@ SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를
 
 공용 워크플로는 푸시한 SHA를 체크아웃합니다. Spring Boot Maven은 POM에서 모듈과 JDK를 확인하고, 필요한 경우 러너에서 `sade-ci` 프로필을 준비합니다. npm은 `package-lock.json`으로 설치한 뒤 프로젝트의 빌드 스크립트와 패키징을 실행합니다. 대상이 모호하면 같은 YAML의 `with`에 `module: cart`나 `build-tool: maven`을 지정합니다. JDK와 Node.js 버전은 각각 `java-version`과 `node-version`으로 바꿀 수 있습니다.
 
+기존 `sade-ci` 프로필에서 컴파일러 보고서를 만들지 못하면 SADE는 활성화된 Maven 설정을 읽습니다. 빠진 플러그인이나 컴파일러 인자가 있으면 Actions 로그에 대상 모듈과 함께 표시합니다.
+
 워크플로는 모듈별 보고서를 `sade-code-evidence` 하나로 올립니다. 기본 Maven 전체 모듈 수집은 최대 17개와 압축 해제 기준 20 MiB 이내입니다. 생성된 Maven YAML에서 빌드와 배포를 한 번에 연결하려면 아래 배포 설정을 추가합니다.
 
 ## 같은 YAML에서 Maven 빌드와 배포 이어서 실행하기
@@ -26,12 +28,13 @@ SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를
 
 ## 기존 빌드에 Action 추가하기
 
-빌드 Job의 `steps:` 아래에서, 산출물이 만들어진 직후에 호출합니다. 산출물 위치와 SADE에서 사용하는 서비스 이름을 바꿉니다.
+빌드 Job의 `steps:` 아래에서 산출물이 만들어진 직후 호출합니다. 아래 예제는 같은 컴파일에서 만든 실행 JAR과 `sade-ci-input.json`을 넘깁니다. 빌드에서 컴파일러 기록을 생성하지 않는 경우에는 `compiler-input` 줄을 빼면 JAR 근거를 수집합니다.
 
 ```yaml
-- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1eaf946e2437bbaeaf4ccd93851fc2afb053620f
+- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
   with:
     jar: target/app.jar
+    compiler-input: target/sade-ci-input.json
     service: orders
     server: ${{ vars.SADE_URL }}
     source-id: ${{ vars.SADE_SOURCE_ID }}
@@ -40,9 +43,43 @@ SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를
     SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
 ```
 
-npm 패키지는 `jar` 대신 `artifact-file`을 사용합니다. 이미지 근거에는 게시한 OCI 매니페스트의 `digest`를 넘길 수 있습니다. 정확히 그 JAR을 컴파일하면서 수집한 `sade-ci-input.json`이 있으면 `compiler-input`으로 함께 넘깁니다.
+npm 패키지는 `jar` 대신 `artifact-file`을 사용합니다. 이미지 근거에는 게시한 OCI 매니페스트의 `digest`를 넘길 수 있습니다.
 
-기존 빌드 Job과 SADE Job을 분리하는 경우 빌드에서 산출물을 올리고, 재사용 워크플로의 `build-artifact`에 아티팩트 이름, `jar` 또는 `artifact-file`에 아티팩트 안의 상대 경로, `service`에 서비스 이름을 지정합니다. 호출 Job에 `needs: build`를 넣으면 빌드 성공 뒤에 실행됩니다.
+기존 빌드 Job과 SADE Job을 분리한다면 `build` Job의 끝에서 두 파일을 같은 아티팩트로 업로드합니다.
+
+```yaml
+- uses: actions/upload-artifact@v4
+  with:
+    name: app-build
+    path: |
+      target/app.jar
+      target/sade-ci-input.json
+    if-no-files-found: error
+```
+
+같은 YAML의 `jobs:` 아래에 SADE Job을 추가하고, 아티팩트 안에서 두 파일의 상대 경로를 지정합니다.
+
+```yaml
+sade:
+  needs: build
+  uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@dda26eba4ea4fde9408500fa17faa39a081fc843
+  permissions:
+    contents: read
+    packages: read
+  with:
+    build-artifact: app-build
+    jar: app.jar
+    compiler-input: sade-ci-input.json
+    service: orders
+    server: ${{ vars.SADE_URL }}
+    source-id: ${{ vars.SADE_SOURCE_ID }}
+    scan-runner: ${{ vars.SADE_SCAN_RUNNER || 'ubuntu-latest' }}
+    ca-cert: ${{ vars.SADE_CA_CERT }}
+  secrets:
+    SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+```
+
+Action은 컴파일러 기록의 저장소, 브랜치, 커밋, JAR SHA-256을 대조합니다. 같은 빌드에서 만든 두 파일을 그대로 전달하세요.
 
 ## 권한과 접속 설정
 

@@ -179,6 +179,68 @@ def test_maven_profile_is_added_for_the_build_and_restored_on_failure(tmp_path, 
     assert pom.read_bytes() == original
 
 
+@pytest.mark.parametrize(("processor_path", "compiler_arg", "package_fails", "expected"), [
+    (False, "complete", True, "missing sade-javac-plugin in annotationProcessorPaths"),
+    (True, "missing", False, "missing -Xplugin:SadeCiSymbols in compilerArgs"),
+    (True, "short", True, "missing the report output path in -Xplugin:SadeCiSymbols"),
+    (True, "complete", False, "did not write the compiler report"),
+    (True, "complete", True, None),
+])
+def test_maven_diagnoses_the_active_compiler_profile_when_capture_fails(
+    tmp_path, action_env, monkeypatch, processor_path, compiler_arg, package_fails, expected,
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "deploy/integrations/spring"))
+    import maven_evidence
+
+    root_pom = tmp_path / "pom.xml"
+    root_pom.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0"><artifactId>app</artifactId>'
+                        '<profiles><profile><id>sade-ci</id></profile></profiles></project>')
+    module = tmp_path / "orders"
+    module.mkdir()
+    pom = module / "pom.xml"
+    pom.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0">'
+                   '<parent><artifactId>app</artifactId></parent><artifactId>orders</artifactId></project>')
+    original = pom.read_bytes()
+    calls = []
+
+    def run(*args, stdout=None):
+        calls.append(args)
+        if "package" in args and package_fails:
+            raise subprocess.CalledProcessError(1, ["mvn", "package"])
+        if "-Psade-ci" not in args or not any(arg.endswith(":effective-pom") for arg in args):
+            return
+        assert pom.read_bytes() == original
+        properties = dict(arg[2:].split("=", 1) for arg in args if arg.startswith("-D") and "=" in arg)
+        paths = [properties[key] for key in ("sade.source.root", "sade.approved.tsv", "sade.report.out")]
+        processor = ('<annotationProcessorPaths><path><groupId>io.github.bob15thsade</groupId>'
+                     '<artifactId>sade-javac-plugin</artifactId></path></annotationProcessorPaths>'
+                     if processor_path else "")
+        values = " ".join(paths if compiler_arg == "complete" else paths[:2])
+        arg = f"<compilerArgs><arg>-Xplugin:SadeCiSymbols {values}</arg></compilerArgs>" if compiler_arg != "missing" else ""
+        Path(properties["output"]).write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><build><plugins>'
+            '<plugin><artifactId>maven-compiler-plugin</artifactId><executions><execution>'
+            '<id>default-compile</id><goals><goal>compile</goal></goals>'
+            f'<configuration>{processor}{arg}</configuration></execution></executions></plugin></plugins></build></project>'
+        )
+
+    monkeypatch.setattr(maven_evidence, "maven_runner", lambda *_: run)
+    monkeypatch.setattr(maven_evidence, "prepare", lambda *_: (module / "target/orders.jar", "orders"))
+    monkeypatch.setattr(maven_evidence, "load_inputs", lambda *_: ({}, {}))
+    monkeypatch.setattr(maven_evidence, "policy", lambda *_: "")
+
+    with pytest.raises(ValueError if expected else subprocess.CalledProcessError, match=expected) as error:
+        maven_evidence.collect_maven(tmp_path.resolve(), "orders", "", action_env["GITHUB_SHA"], "sade-ci", False,
+                                     tmp_path / "evidence.json", install_profile=True)
+    if expected:
+        assert "orders" in str(error.value) and "sade-ci" in str(error.value)
+    else:
+        assert error.value.cmd == ["mvn", "package"]
+    active = [args for args in calls if "-Psade-ci" in args]
+    assert len(active) == 2 and "package" in active[0] and any(arg.endswith(":effective-pom") for arg in active[1])
+    assert pom.read_bytes() == original
+
+
 @pytest.mark.parametrize(("error", "recover_on", "attempts", "succeeds"), [
     ("Could not transfer artifact org.example:app:jar:1, status code: 429", 2, 2, True),
     ("Failed to transfer artifact org.example:app:jar:1, HTTP 503", 4, 3, False),

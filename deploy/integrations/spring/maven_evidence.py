@@ -218,6 +218,65 @@ def capture_profile(repository, module, profile, install_missing):
         path.write_bytes(original)
 
 
+def compiler_profile_problems(project, paths):
+    compiler = next((plugin for plugin in project.findall("m:build/m:plugins/m:plugin", NS)
+                     if pom_value(plugin, "artifactId") == "maven-compiler-plugin"), None)
+    if compiler is None:
+        return ["missing maven-compiler-plugin for main compilation"]
+
+    defaults = compiler.find("m:configuration", NS)
+    executions = [execution.find("m:configuration", NS)
+                  for execution in compiler.findall("m:executions/m:execution", NS)
+                  if pom_value(execution, "id") == "default-compile"
+                  or any(goal.text == "compile" for goal in execution.findall("m:goals/m:goal", NS))]
+    problems = []
+    flag = "-Xplugin:SadeCiSymbols"
+    for configuration in executions or [None]:
+        def setting(name):
+            override = configuration.find(f"m:{name}", NS) if configuration is not None else None
+            if override is None and defaults is not None:
+                return defaults.find(f"m:{name}", NS)
+            return override
+
+        missing = []
+        processor_paths = setting("annotationProcessorPaths")
+        candidates = (list(processor_paths) if processor_paths is not None
+                      else [dep for dep in project.findall("m:dependencies/m:dependency", NS)
+                            if pom_value(dep, "scope") in (None, "compile", "provided", "system")])
+        if not any(pom_value(dep, "artifactId") == "sade-javac-plugin"
+                   and pom_value(dep, "groupId") == "io.github.bob15thsade" for dep in candidates):
+            missing.append("missing sade-javac-plugin in annotationProcessorPaths")
+
+        compiler_args = setting("compilerArgs")
+        compiler_arg = setting("compilerArgument")
+        arguments = [item.text.split() for item in compiler_args if item.text] if compiler_args is not None else []
+        if compiler_arg is not None and compiler_arg.text:
+            arguments.append(compiler_arg.text.split())
+        capture = next((tokens[1:] for tokens in arguments if tokens and tokens[0] == flag), None)
+        if capture is None:
+            missing.append(f"missing {flag} in compilerArgs")
+        else:
+            names = ("source root", "approved TSV path", "report output path")
+            for index, (label, (key, value)) in enumerate(zip(names, paths.items(), strict=True)):
+                if index >= len(capture) or capture[index] not in (str(value), " + key + "):
+                    missing.append(f"missing the {label} in {flag} (expected {key})")
+        problems.append(missing)
+    return min(problems, key=len)
+
+
+def diagnose_compiler_profile(run, selection, profile, capture_args, paths, work):
+    effective = work / "capture-effective-pom.xml"
+    try:
+        run(*capture_args, "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom",
+            f"-Doutput={effective}")
+        projects = reactor_projects(effective)
+    except (OSError, ET.ParseError, subprocess.CalledProcessError):
+        return None
+    if len(projects) == 1 and (problems := compiler_profile_problems(projects[0], paths)):
+        return f"Maven module '{selection}' profile '{profile}': {', '.join(problems)}."
+    return None
+
+
 def collect_maven(repository, name, service, revision, profile, flatten, output, *, install_profile=False):
     module = (repository / name).resolve()
     if not module.is_relative_to(repository) or not (module / "pom.xml").is_file():
@@ -249,11 +308,22 @@ def collect_maven(repository, name, service, revision, profile, flatten, output,
         report = work / "compiler-symbols.tsv"
         allowlist = work / "approved.tsv"
         allowlist.write_text(policy(approval, report))
+        paths = {"sade.source.root": module, "sade.approved.tsv": allowlist, "sade.report.out": report}
+        capture_args = ("-pl", selection, "-P" + profile, "-Dmaven.test.skip=true",
+                        *(f"-D{key}={value}" for key, value in paths.items()))
         with capture_profile(repository, module, profile, install_profile):
-            run("-pl", selection, "-P" + profile, "clean", "package", "-Dmaven.test.skip=true",
-                f"-Dsade.source.root={module}", f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
-        if not report.is_file():
-            raise ValueError("Maven did not produce a compiler report. Enable the SADE javac plugin in the Maven profile.")
+            try:
+                run(*capture_args, "clean", "package")
+            except subprocess.CalledProcessError as exc:
+                if not exc.stderr and not report.is_file():
+                    detail = diagnose_compiler_profile(run, selection, profile, capture_args, paths, work)
+                    if detail:
+                        raise ValueError(detail) from exc
+                raise
+            if not report.is_file():
+                detail = diagnose_compiler_profile(run, selection, profile, capture_args, paths, work)
+                raise ValueError(detail or f"Maven module '{selection}' profile '{profile}' did not write the compiler report. "
+                                           "Check that main compilation ran with SadeCiSymbols and sade.report.out.")
 
         collected = work / "sade-build-evidence.json"
         collect_jar(["--jar", str(jar), "--service", service, "--revision", revision, "--out", str(collected)])
