@@ -861,6 +861,7 @@ class InventoryBuilder:
             qualities = [dict(context.code_analysis or {"status": "unknown"}) for context in contexts]
             priority = ("failed", "running", "pending", "partial", "unknown", "not_analyzed", "completed")
             code = next(q for state in priority for q in qualities if q.get("status") == state).copy()
+            code.pop("classified_apis", None)   # read per API by priority; not repeated on every API
             if len(entry.codes) > 1:
                 code["declaration_variants"] = True
                 if code.get("status") == "completed":

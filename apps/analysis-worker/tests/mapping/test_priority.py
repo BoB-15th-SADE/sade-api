@@ -143,10 +143,61 @@ def test_fastify_auth_and_response_evidence_reach_inventory_and_priority(mode, a
                for item in result_priority["evidence"])
 
 
+HARMLESS = [{"code": "TYPE_UNRESOLVED", "at": "/$defs/Other/properties/x"}, {"code": "COMMIT_UNKNOWN", "at": "/repo/commit"},
+            {"code": "SERVICE_NAME_FALLBACK", "at": "/apis"}]
+
+
+@pytest.mark.parametrize(("issues", "anonymous"), [
+    (HARMLESS, True),
+    ([{"code": "TYPE_UNRESOLVED", "at": "/apis/0/fields/responses"}], True),            # this API's types only
+    # a file, plugin or wrapper the scan could not read may install a guard for every API
+    ([{"code": "JS_PARSE", "at": "/apis"}], None),
+    ([{"code": "API_MAPPING_UNRESOLVED", "at": "/apis", "detail": "External Fastify plugin registration"}], None),
+    ([{"code": "ACCESS_DECLARATION_UNRESOLVED", "at": "/apis/1/code/access"}], None),   # may be a shared wrapper
+    ([{"code": "ACCESS_DECLARATION_UNRESOLVED", "at": "/apis/0/code/access"}], None),
+])
+def test_anyone_may_call_needs_nothing_unread_that_may_hold_a_guard(issues, anonymous):
+    open_api = code_api("shop", "GET", "/items")
+    source = {"file": "routes.ts", "line": 2}
+    open_api["code"]["auth_evidence"] = {"mode": "anonymous", "conditions": ["credential_branch_skipped"],
+        "declarations": [{"name": "tier", "values": ["guest"], "source": source}], "checks": []}
+    other = code_api("shop", "GET", "/other")
+    result, _ = build_results(MappingInputs("r", code_inventory=inventory(open_api, other, status="partial", issues=issues)))
+    value = next(a for a in result["sade.apis"] if a["sade.path_template"] == "/items")["sade.priority"]
+    jsonschema.validate(value, SCHEMA)
+    assert value["context"]["anonymous_allowed"] is anonymous
+    assert ("code_authentication" in value["missing_inputs"]) is (anonymous is None)
+
+
+@pytest.mark.parametrize(("declarations", "issues", "anonymous"), [
+    ([declaration("RolesAllowed", ["'ADMIN'"])], [{"code": "ACCESS_ARGUMENTS_UNRESOLVED", "at": "/apis/0/code/x"}], False),
+    ([declaration()], HARMLESS, True),
+    ([declaration()], [{"code": "JS_PARSE", "at": "/apis"}], None),
+    ([declaration()], [{"code": "ACCESS_ARGUMENTS_UNRESOLVED", "at": "/apis/0/code/x"}], None),
+])
+def test_declarations_of_a_partial_scan_are_used(declarations, issues, anonymous):
+    result, _ = build_results(MappingInputs("r", code_inventory=inventory(
+        declared_api(declarations=declarations), status="partial", issues=issues)))
+    assert result["sade.apis"][0]["sade.priority"]["context"]["anonymous_allowed"] is anonymous
+
+
+@pytest.mark.parametrize(("classified_apis", "covered"), [(["/apis/0"], True), (["/apis/1"], False), (None, False)])
+def test_an_apis_fields_count_as_classified_per_api_even_when_the_scan_missed_other_files(classified_apis, covered):
+    analysis = {"status": "partial", **({"classified_apis": classified_apis} if classified_apis is not None else {})}
+    result, _ = build_results(MappingInputs("r", code_inventory=inventory(
+        code_api("shop", "GET", "/items"), code_api("shop", "GET", "/other"), status="partial",
+        issues=[{"code": "JS_PARSE", "at": "/apis"}]), code_sensitive=[], code_analysis=analysis))
+    api = next(a for a in result["sade.apis"] if a["sade.path_template"] == "/items")
+    assert ("sensitive_field_coverage" not in api["sade.priority"]["missing_inputs"]) is covered
+    assert "classified_apis" not in api["sade.sensitive_analysis"]["code"]
+
+
 @pytest.mark.parametrize(("conditions", "issues", "anonymous"), [
     (["request_ends_without_credential"], [{"code": "COMMIT_UNKNOWN"}, {"code": "PLAIN_PHP_MAPPING"}], False),
     ([], [{"code": "COMMIT_UNKNOWN"}], None),                         # a check that does not end the request
-    (["request_ends_without_credential"], [{"code": "API_MAPPING_UNRESOLVED"}], None),  # untrusted scan
+    # a login check found in the handler holds whatever else the scan could not read
+    (["request_ends_without_credential"], [{"code": "API_MAPPING_UNRESOLVED", "at": "/apis"}], False),
+    (["request_ends_without_credential"], [{"code": "API_MAPPING_UNRESOLVED", "at": "/apis/0"}], False),
 ])
 def test_a_session_check_that_ends_the_request_requires_login(conditions, issues, anonymous):
     code = code_api("web", "GET", "/admin/users.php")

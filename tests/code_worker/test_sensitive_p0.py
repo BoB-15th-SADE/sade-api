@@ -37,9 +37,68 @@ def test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input
     assert report['status'] == 'partial'
     assert report['coverage']['apis_processed'] == 1
     assert report['coverage']['apis_unprocessed'] == 0
+    # the scan's flow gaps make the whole result partial, but this API's own fields were all classified
+    assert report['coverage']['classified_apis'] == ['/apis/0']
     assert any(p['labels'] for p in payload)
     assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' for i in report['issues'])
     assert bundle == original
+
+
+def test_an_api_whose_schema_leaves_fields_unread_is_not_listed_as_classified():
+    # dynamic property names are never enumerated, so "no sensitive field" cannot be said for this API
+    bundle = database_bundle()
+    bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema'] = {
+        'type': 'object', 'properties': {'id': {'type': 'string'}}, 'additionalProperties': True}
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['unresolved_declarations'] == 0
+    assert report['coverage']['classified_apis'] == []
+
+
+@pytest.mark.parametrize('issue, classified', [
+    ({'code': 'COMMIT_UNKNOWN', 'at': '/repo/commit'}, ['/apis/0']),
+    ({'code': 'JS_PARSE', 'at': '/apis'}, []),                              # the file may hold an inherited type
+    # a response helper or wrapper the scan could not read: the fields it sends are not declared at all
+    ({'code': 'TYPE_UNRESOLVED', 'at': '/apis/0'}, []),
+    ({'code': 'PARAMETERS_PARTIAL', 'at': '/apis/0/fields/request/parameters'}, []),
+    ({'code': 'TYPE_UNRESOLVED', 'at': '/apis'}, []),                       # a global response interceptor
+    ({'code': 'TYPE_UNRESOLVED', 'at': '/$defs/Other/properties/x'}, ['/apis/0']),   # a type this API does not use
+])
+def test_a_scan_issue_on_an_api_keeps_it_out_of_the_classified_list(issue, classified):
+    bundle = database_bundle()
+    bundle['inventory'].setdefault('$defs', {})['Other'] = {'type': 'object', 'properties': {'x': {'type': 'string'}}}
+    bundle['inventory']['scan']['issues'] = [{**issue, 'detail': 'probe'}]
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['classified_apis'] == classified
+
+
+def test_an_api_without_a_concrete_method_is_not_listed_as_classified():
+    # app.all / Route::any: its labels cannot be stored for one method, so "nothing sensitive" is never said
+    bundle = database_bundle()
+    bundle['inventory']['apis'][0]['method'] = '*'
+    bundle['openapi'] = {service: {**doc, 'paths': {}} for service, doc in bundle['openapi'].items()}
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['classified_apis'] == []
+
+
+def test_a_wrapper_issue_shared_by_several_apis_counts_for_each_of_them():
+    from sade_code_worker.analysis.sensitive.pipeline import _apis_with_issues
+    shared = {'code': 'TYPE_UNRESOLVED', 'at': '/apis/2/fields/responses',
+              'detail': 'routes.ts:3: wrapper (applies to 3 APIs: /apis/2, /apis/5, /apis/7)'}
+    assert _apis_with_issues([shared], 10) == {'/apis/2', '/apis/5', '/apis/7'}
+    cut = {**shared, 'detail': 'routes.ts:3: wrapper (applies to 30 APIs: /apis/2, /apis/5, …)'}
+    assert _apis_with_issues([cut], 10) == {f'/apis/{i}' for i in range(10)}
+
+
+def test_an_api_with_a_field_of_unknown_type_is_not_listed_as_classified():
+    bundle = database_bundle()
+    bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema']['properties']['email'] = {'state': 'unresolved'}
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['unresolved_declarations'] >= 1
+    assert report['coverage']['classified_apis'] == []
 
 
 def test_orphaned_generated_spec_issue_keeps_other_api_fields():

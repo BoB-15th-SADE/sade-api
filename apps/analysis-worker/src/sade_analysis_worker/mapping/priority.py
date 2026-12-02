@@ -106,22 +106,36 @@ def _location_ok(value):
         and type(value.get("line")) is int and value["line"] >= 1)
 
 
+# Scan issues that say nothing about who may call an API: types, fields and responses, the commit and its history,
+# the service name. Any other issue, wherever it points, may hide a guard (an unread plugin, middleware, security file or
+# route wrapper; a wrapper issue shared by many APIs is reported on the first of them only).
+NOT_ACCESS_ISSUES = frozenset({
+    "TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED", "RESPONSE_STATUS_UNRESOLVED",
+    "RESPONSE_HEADERS_UNRESOLVED", "EXCEPTION_RESPONSE_UNRESOLVED", "REQUEST_BODY_UNRESOLVED", "PARAMETERS_PARTIAL",
+    "PATH_PARAMETER_UNMATCHED", "COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
+    "PLAIN_PHP_MAPPING"})
+
+
+def access_unread(ref) -> bool:
+    """Whether the scan left something unread that may decide who calls its APIs: any issue outside NOT_ACCESS_ISSUES.
+
+    Only "anyone may call it" waits on this. Protection found on the API itself is used whatever else is unread."""
+    issues = ((ref.inputs.code_inventory or {}).get("scan") or {}).get("issues") or []
+    return any(issue.get("code") not in NOT_ACCESS_ISSUES for issue in issues)
+
+
 def code_anonymous(ref):
-    """Interpret supported local declaration families; other scopes never cancel protection."""
+    """Interpret supported local declaration families; other scopes never cancel protection.
+
+    Found protection is used whatever else the scan missed. "Anyone may call it" also needs nothing unread about
+    this API's access (access_unread)."""
     inventory = ref.inputs.code_inventory or {}
     scan = inventory.get("scan") or {}
-    complete = scan.get("status") in ("completed", "complete", "done", "success")
+    if scan.get("status") not in ("completed", "complete", "done", "success", "partial"):
+        return None
+    open_ok = not access_unread(ref)
     code = ref.api.get("code") or {}
     if evidence := code.get("auth_evidence"):
-        issues = scan.get("issues") or []
-        # Issues that say nothing about who may call an API (types, responses, an upload's missing commit history,
-        # PHP mapped from file paths) leave the evidence usable.
-        if not complete and not (scan.get("status") == "partial" and issues and all(
-            issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
-                                  "RESPONSE_STATUS_UNRESOLVED", "COMMIT_UNKNOWN", "PLAIN_PHP_MAPPING")
-            for issue in issues
-        )):
-            return None
         mode = evidence.get("mode")
         checks = [check for check in evidence.get("checks") or [] if _location_ok(check)]
         declarations = [item for item in evidence.get("declarations") or [] if _location_ok(item.get("source"))]
@@ -131,13 +145,11 @@ def code_anonymous(ref):
         if mode == "required" and "request_ends_without_credential" in (evidence.get("conditions") or []) and \
                 declarations and any(check.get("kind") == "credential_check" for check in checks):
             return False
-        if declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
+        if open_ok and declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
             if mode == "anonymous" and not checks:
                 return True
             if mode == "optional" and any(check.get("kind") == "credential_read" for check in checks):
                 return True
-        return None
-    if not complete:
         return None
     data = code.get("access_declarations") or {}
     if data.get("schema_version") != "code-access-declarations-v1" or not data.get("items"):
@@ -175,6 +187,8 @@ def code_anonymous(ref):
         return None
     # A callee PermitAll cannot grant anonymous access to its caller.
     if decisions[0] and not any(v == {True} and scope.startswith(("handler", "route")) for (_, scope), v in families.items()):
+        return None
+    if decisions[0] and not open_ok:
         return None
     return decisions[0]
 
@@ -318,8 +332,13 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     # Negative classification must cover every relevant declared source of this API.
     classification_complete = []
     for ref in entry.codes:
-        classification_complete.append(ref.inputs.code_sensitive is not None and (ref.inputs.code_analysis or {}).get("status") == "completed"
-            and sources["code"] == "complete" and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
+        # Per API: its own fields were all read (comparable) and classified. Gaps elsewhere in the scan do not count.
+        analysis = ref.inputs.code_analysis or {}
+        classified = analysis.get("status") == "completed" or (
+            analysis.get("status") == "partial" and f"/apis/{ref.index}" in (analysis.get("classified_apis") or ()))
+        classification_complete.append(ref.inputs.code_sensitive is not None and classified
+            and ((ref.inputs.code_inventory or {}).get("scan") or {}).get("status") not in ("failed", "unsupported")
+            and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
     if entry.spec:
         classification_complete.append(entry.spec.upload.sensitive is not None and (entry.spec.upload.analysis or {}).get("status") == "completed"
             and flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method).comparable)

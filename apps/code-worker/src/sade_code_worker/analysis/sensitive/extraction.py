@@ -139,12 +139,15 @@ def _extract(bundle, *, quantum=256, on_progress=None, uploaded=False):
         if isinstance(node, dict):
             unsupported = set(node) & {"patternProperties", "prefixItems", "if", "then", "else",
                 "dependentSchemas", "$dynamicRef", "unevaluatedProperties"}
+            # these leave fields of this API unread: the issue names the API, so its coverage is not complete
             if unsupported:
                 issue(out, "SCHEMA_TRAVERSAL_UNSUPPORTED", artifact, at,
                       "Additional schema behavior is preserved, not inferred: " + ", ".join(sorted(unsupported)))
+                out.issues[-1]["inventory_at"] = context.get("inventory_at")
             if node.get("additionalProperties") is True:
                 issue(out, "DYNAMIC_PROPERTIES", artifact, at + "/additionalProperties",
                       "Dynamic property names and value structure are not statically enumerated.")
+                out.issues[-1]["inventory_at"] = context.get("inventory_at")
 
     def missing(artifact, at, context, detail):
         issue(out, "DECLARATION_UNRESOLVED", artifact, at, detail)
