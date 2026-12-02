@@ -268,6 +268,9 @@ class _Frame:
     nulls: frozenset[str] = frozenset()      # parameters given a null literal by this call
     constructing: bool = False                            # a constructor body: `this.f = v` builds the new object
     cleared: set[str] = field(default_factory=set)        # members of `this` set to a value with nothing personal
+    # enclosing try blocks of this method: each collects the state before every statement its body runs (what a
+    # catch or finally block may start from when that statement throws); copies of the frame share the lists
+    watch: tuple[list, ...] = ()
 
     def branch(self) -> "_Frame":
         return replace(self, variables=self.variables.copy(), types=self.types.copy())
@@ -1887,6 +1890,68 @@ class _Review:
             return result, continues
         return self.repeat(frame, run)
 
+    def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value]]) -> _Frame:
+        """A copy of the frame holding what any of these states held (only the frame's own locals)."""
+        out = frame.branch()
+        out.variables = {name: self.merge(*(variables.get(name, ()) for variables, _ in states)) for name in frame.variables}
+        out.receiver = self.merge(*(receiver for _, receiver in states))
+        return out
+
+    def try_statement(self, statement: Node, frame: _Frame, depth: int, response) -> tuple[_Value, bool]:
+        """try / catch / finally. A catch block starts from what the frame held before the try or before any statement
+        of its body (the one that threw); finally runs once on what the blocks that complete leave (what follows
+        the try goes on from there) and once more on any state an exception or a return leaves it with (its sinks
+        count, its state does not go on)."""
+        source = frame.owner.source
+        state = (dict(frame.variables), frame.receiver)
+        thrown: list = [state]
+        body = frame.branch()
+        body.watch = (*frame.watch, thrown)
+        resources = statement.child_by_field_name("resources")
+        for resource in (resources.named_children if resources is not None else ()):
+            name, value = resource.child_by_field_name("name"), resource.child_by_field_name("value")
+            if name is not None and value is not None:      # try (var in = open(..)): a local of the body
+                body.variables[_text(name, source)] = tuple(
+                    trace.step(frame.owner, frame.method, resource) for trace in self.expression(value, body, depth))
+            else:                                            # try (in): a resource declared before
+                self.expression(_first_expression(resource) if resource.type == "resource" else resource, body, depth)
+        returned, continues = self.statements(statement.child_by_field_name("body"), body, depth, response=response)
+        body.watch = frame.watch
+        outcomes, forks = [body] if continues else [], [body]
+        left = [*thrown, *((fork.variables, fork.receiver) for fork in outcomes)]
+        catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
+        entry = self.joined(frame, thrown)
+        for catch in catches:
+            fork = entry.branch()
+            fork.watch = (*frame.watch, left)
+            result, completes = self.statements(catch, fork, depth, response=response)
+            fork.watch = frame.watch
+            forks.append(fork)
+            returned = self.merge(returned, result)
+            if completes:
+                outcomes.append(fork)
+                left.append((fork.variables, fork.receiver))
+        final = next((child for child in statement.named_children if child.type == "finally_clause"), None)
+        block = next((child for child in final.named_children if child.type == "block"), None) if final else None
+        normal = None
+        if outcomes:
+            after = self.joined(frame, [(fork.variables, fork.receiver) for fork in outcomes])
+            normal = self.settled(after)
+            if block is not None:
+                result, completes = self.statements(block, after, depth, response=response)
+                returned = self.merge(returned, result)
+                outcomes = outcomes if completes else []
+                forks.append(after)
+            frame.variables, frame.receiver = after.variables, after.receiver
+        abrupt = self.joined(frame, left) if block is not None else None
+        if abrupt is not None and self.settled(abrupt) != normal:
+            result, _ = self.statements(block, abrupt, depth, response=response)
+            returned = self.merge(returned, result)
+            forks.append(abrupt)
+        for fork in forks:
+            frame.objects_invalidated |= fork.objects_invalidated
+        return returned, bool(outcomes)
+
     @staticmethod
     def switch_arms(node: Node) -> list[Node]:
         body = node.child_by_field_name("body")
@@ -1914,6 +1979,10 @@ class _Review:
                 self.unresolved.add("analysis_limit")
                 break
             kind = statement.type
+            if frame.watch and kind not in {"line_comment", "block_comment", "empty_statement"}:
+                state = (dict(frame.variables), frame.receiver)
+                for states in frame.watch:
+                    states.append(state)              # this statement may throw before it changes anything
             if kind == "local_variable_declaration":
                 for child in statement.named_children:
                     if child.type == "variable_declarator":
@@ -1972,17 +2041,9 @@ class _Review:
             elif kind in {"for_statement", "enhanced_for_statement", "while_statement", "do_statement"}:
                 returned = self.merge(returned, self.loop_statement(statement, frame, depth, response))
             elif kind in {"try_statement", "try_with_resources_statement"}:
-                body = statement.child_by_field_name("body")
-                catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
-                result, continues = self.branches(frame, depth, [body], response, may_skip=False)
+                result, continues = self.try_statement(statement, frame, depth, response)
                 returned = self.merge(returned, result)
-                if catches:
-                    result, _ = self.branches(frame, depth, catches, response, may_skip=True)
-                    returned = self.merge(returned, result)
-                final = next((child for child in statement.named_children if child.type == "finally_clause"), None)
-                if final is not None:
-                    self.branches(frame, depth, [_first_expression(final)], response, may_skip=False)
-                if not continues and not catches:
+                if not continues:
                     return returned, False
             elif kind == "throw_statement":
                 self.expression(_first_expression(statement), frame, depth)

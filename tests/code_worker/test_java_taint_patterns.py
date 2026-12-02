@@ -420,6 +420,32 @@ def test_a_loop_that_does_not_settle_within_the_bound_is_partial():
     assert taint["status"] == "partial" and "analysis_limit" in _reasons(taint), taint
 
 
+# ----- try / catch / finally -----
+def test_a_catch_block_sees_what_the_try_had_not_yet_replaced():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { Integer.parseInt(d.nick); x = "safe"; } catch (Exception e) { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_catch_block_sees_what_the_try_assigned_before_it_threw():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = ""; '
+                        'try { if (d.nick != null) { x = d.email; Integer.parseInt(d.nick); x = ""; } } '
+                        'catch (Exception e) { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_finally_block_sees_the_state_an_exception_leaves():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { Integer.parseInt(d.nick); x = "safe"; } finally { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_code_after_a_finally_runs_only_when_the_try_completed():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { x = "safe"; Integer.parseInt(d.nick); } finally { log.info("done"); } log.info(x); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+
+
 # ----- Jackson: an ignored field bound through an annotated setter -----
 _JACKSON = "import com.fasterxml.jackson.annotation.*;\n"
 
