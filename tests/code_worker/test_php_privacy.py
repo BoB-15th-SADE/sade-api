@@ -393,3 +393,17 @@ def test_sinks_see_the_values_at_their_own_point(body, found):
 def test_nested_request_keys_and_compound_names(body, found):
     result = handler_taint(body)
     assert (result["status"], sinks(result)) == ("complete" if found else "not_analyzed", found)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("foreach ($request->all() as $k => $v) { Log::info($v); }", "partial", set(), ["request_map_unresolved"]),
+    ("foreach ($request->all() as $k => $v) { Log::info($k); }", "not_analyzed", set(), []),
+    ("foreach ($request->validate(['email' => 'email', 'page' => 'int']) as $v) { Log::info($v); }", "complete",
+     {("email", "log", False)}, []),
+    ("foreach ($request->all() as $row) { Log::info($row['email']); }", "complete", {("email", "log", False)}, []),
+    ("Log::info(json_encode($request->all()));", "partial", set(), ["request_map_unresolved"]),
+    ("Log::info(['data' => $request->all()]);", "partial", set(), ["request_map_unresolved"]),
+], ids=["values", "keys", "known-keys", "by-name", "string-function", "in-array"])
+def test_request_maps_in_loops_and_arrays(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)

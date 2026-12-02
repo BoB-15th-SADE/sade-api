@@ -168,9 +168,11 @@ class Trace:
         return Value({Source(field_name, file.path, file.line(node), tuple(sorted(types)))})
 
     def expand(self, value: Value, file: PhpFile, node: Node) -> set:
-        """Every source a value carries, a request map's known personal keys too; a map with unknown keys makes the
-        result partial."""
-        found = value.all()
+        """Every source a value carries, a request map's known personal keys too (also one held in an array); a
+        map with unknown keys makes the result partial."""
+        found = set(value.sources)
+        for child in value.keys.values():
+            found |= self.expand(child, file, node)
         if value.request in MAP_KINDS:
             if value.known is not None:
                 for key in value.known:
@@ -401,6 +403,10 @@ class Frame:
         """One element of an array, a collection or a request map."""
         if collection.request == "nested":
             return Value(request="nested")
+        if collection.request in MAP_KINDS:          # a request map: its known personal keys, else read by name
+            if collection.known is not None:
+                return Value(self.trace.expand(collection, self.file, node))
+            return Value(request="map", owner=collection.owner)
         result = Value(set(collection.sources))
         for value in collection.keys.values():
             result = result.merge(value)
@@ -494,7 +500,7 @@ class Frame:
         self.env[name] = holder
         for position, key in enumerate(path):
             if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it
-                current.sources |= value.all()
+                current.sources |= self.trace.expand(value, self.file, left)
                 return
             if position == len(path) - 1:
                 current.keys[key] = value
@@ -813,12 +819,12 @@ class Frame:
         if lname in VALUE_TESTS or lname in ONE_WAY:
             return NONE
         if lname in FRAGMENT:
-            return self._union_values(values).fragment()
+            return Value(self.carried(values, node)).fragment()
         if lname in STRING_KEEP:
             merged = self._union_values(values)
             if lname == "json_decode" and merged.request:
                 return Value(request="map", known=merged.known, owner=merged.owner)
-            return Value(merged.all(), dict(merged.keys))
+            return Value(self.trace.expand(merged, file, node), dict(merged.keys))
         if lname in {"array_map", "array_walk", "array_filter", "usort", "array_reduce"}:
             return self.callback(args, values, node)
         if lname in {"app", "resolve", "now", "config", "env", "route", "url", "asset", "abort", "abort_if",
