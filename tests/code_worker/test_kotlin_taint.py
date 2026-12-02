@@ -163,6 +163,7 @@ NATIVE = {
     "catch_block": ('try { audit() } catch (e: Exception) { log.info(r.email) }', ("email", "log", "C.x")),
     "while": ('while (r.note.isEmpty()) { log.info(r.email); break }', ("email", "log", "C.x")),
     "for_without_braces": ('for (e in r.userEmails) log.info(e)', ("userEmails", "log", "C.x")),
+    "for_destructured_map": ('for ((k, v) in mapOf("e" to r.email)) log.info(v)', ("email", "log", "C.x")),
     "member_assignment": ('val m = Member()\n        m.email = r.email\n        repository.save(m)', ("email", "database", "C.x")),
 }
 
@@ -236,7 +237,7 @@ def test_a_check_or_size_of_the_value_is_not_the_value(body):
     ('log.info(r.email concat "x")', "expression_unresolved"),
     ('log.info(r.email.foo)', "expression_unresolved"),
     ('val f = r::email\n        log.info(f.get())', "expression_unresolved"),
-    ('for ((k, v) in mapOf("e" to r.email)) log.info(v)', "kotlin_destructuring_untranslated"),
+    ('for ((a, b) in listOf(r)) log.info(b)', "kotlin_destructuring_untranslated"),
     ('val o = Member()\n        o.email = r.email\n        notes.keep(o)', "call_target_unresolved"),
 ])
 def test_an_unread_kotlin_expression_keeps_the_api_partial(body, reason):
@@ -410,6 +411,157 @@ def _handler(body, params="@RequestBody r: Req", extra=""):
     }}''', extra)
 
 
+# a value the trace follows to its sink, with the API complete: each case was dropped (or misplaced) before
+FOLLOWED = {
+    # return@label gives the lambda's value
+    "return_at_let_value": ('val v = r.email.let { if (it.contains("@")) return@let it\n            "none" }\n'
+                            '        log.info(v)', ("email", "log", "C.x")),
+    "return_at_explicit_label": ('val v = r.email.let lbl@{ if (it.isEmpty()) return@lbl "x"\n            it }\n'
+                                 '        log.info(v)', ("email", "log", "C.x")),
+    # what a lambda assigns outside it
+    "let_assigns": ('var h = ""\n        r.email.let { h = it }\n        log.info(h)', ("email", "log", "C.x")),
+    "for_each_accumulates": ('var all = ""\n        r.userEmails.forEach { all += it }\n        log.info(all)',
+                             ("userEmails", "log", "C.x")),
+    "apply_two_members": ('val m = Member().apply {\n            email = r.email\n            note = "n"\n        }\n'
+                          '        repository.save(m)', ("email", "database", "C.x")),
+    "also_two_members": ('val m = Member().also { it.email = r.email; it.note = "n" }\n        repository.save(m)',
+                         ("email", "database", "C.x")),
+    "with_local": ('val m = Member()\n        with(m) { email = r.email; note = "n" }\n        repository.save(m)',
+                   ("email", "database", "C.x")),
+    "run_local": ('val m = Member()\n        m.run { email = r.email; note = "x" }\n        repository.save(m)',
+                  ("email", "database", "C.x")),
+    "apply_sees_outer_it": ('r.userEmails.forEach { repository.save(Member().apply { email = it }) }',
+                            ("userEmails", "database", "C.x")),
+    "elvis_run": ('var s = ""\n        val v = r.note.takeIf { it.isNotEmpty() } ?: run { s = r.email; "" }\n'
+                  '        log.info(s)', ("email", "log", "C.x")),
+    # a request view or a map body held in a local
+    "view_in_local": ('val m = params\n        log.info(m["email"])', ("email", "log", "C.x")),
+    # try / catch, loops
+    "catch_sees_try": ('var e = ""\n        try { e = r.email; audit() } catch (ex: Exception) { log.info(e) }',
+                       ("email", "log", "C.x")),
+    "for_carries": ('var prev = ""\n        for (e in r.userEmails) { log.info(prev); prev = e }',
+                    ("userEmails", "log", "C.x")),
+    "while_carries": ('var prev = ""\n        var i = 0\n        while (i < 2) { log.info(prev); prev = r.email; i++ }',
+                      ("email", "log", "C.x")),
+    "do_while_carries": ('var prev = ""\n        var i = 0\n        do { log.info(prev); prev = r.email; i++ } '
+                         'while (i < 2)', ("email", "log", "C.x")),
+    "for_each_carries": ('var prev = ""\n        r.userEmails.forEach { log.info(prev); prev = it }',
+                         ("userEmails", "log", "C.x")),
+    # local functions and lambdas called
+    "local_lambda": ('val f = { r.email }\n        log.info(f())', ("email", "log", "C.x")),
+    "local_lambda_parameter": ('val f = { e: String -> e }\n        log.info(f.invoke(r.email))', ("email", "log", "C.x")),
+    "local_function_closure": ('fun helper() = r.email\n        log.info(helper())', ("email", "log", "C.x")),
+    "local_function_parameter": ('fun helper(e: String) { log.info(e) }\n        helper(r.email)',
+                                 ("email", "log", "C.x")),
+    "anonymous_function_call": ('val f = fun(e: String): String { return e }\n        log.info(f(r.email))',
+                                ("email", "log", "C.x")),
+    # lambda parameters: two, destructured, indexed
+    "map_for_each_destructured": ('val m = mapOf("e" to r.email)\n        m.forEach { (k, v) -> log.info(v) }',
+                                  ("email", "log", "C.x")),
+    "map_for_each_two": ('val m = mapOf("e" to r.email)\n        m.forEach { k, v -> log.info(v) }',
+                         ("email", "log", "C.x")),
+    "pairs_destructured": ('listOf(r.note to r.email).forEach { (a, b) -> log.info(b) }', ("email", "log", "C.x")),
+    "for_each_indexed": ('r.userEmails.forEachIndexed { i, e -> log.info(e) }', ("userEmails", "log", "C.x")),
+    # object expressions: properties, init blocks, methods called
+    "object_property": ('val o = object { val e = r.email }\n        log.info(o.e)', ("email", "log", "C.x")),
+    "object_init": ('val o = object { init { log.info(r.email) } }', ("email", "log", "C.x")),
+    "object_method": ('val o = object { fun get(): String { return r.email } }\n        log.info(o.get())',
+                      ("email", "log", "C.x")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FOLLOWED))
+def test_a_value_through_a_kotlin_scope_is_followed_and_complete(name):
+    body, expected = FOLLOWED[name]
+    params = "@RequestParam params: Map<String, String>" if name == "view_in_local" else "@RequestBody r: Req"
+    taint, sinks = _handler(body, params)
+    assert expected in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("extra", [
+    'class P(val email: String) {\n    val label: String get() = email\n}\n',
+    'class P(val email: String) {\n    val label: String\n        get() { return "to:" + email }\n}\n',
+    'class P(val email: String) {\n    val label: String = email.uppercase()\n}\n',
+    'class P(val email: String)\nval P.label: String get() = email\n',
+])
+def test_a_property_computed_from_a_request_field_carries_it(extra):
+    taint, sinks = _handler('log.info(p.label)', "@RequestBody p: P", extra)
+    assert ("email", "log", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_class_init_block_runs_with_the_constructor_arguments():
+    taint, sinks = _handler('Audit(r.email)', extra='class Audit(val v: String) {\n'
+                            '    private val log = org.slf4j.LoggerFactory.getLogger(Audit::class.java)\n'
+                            '    init { log.info(v) }\n}\n')
+    assert ("email", "log", "Audit.<init>") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("member", [
+    'fun pick(e: String): String = e.let { if (it.contains("@")) return it\n        "none" }',
+    'fun pick(e: String): String = e.run { if (isNotEmpty()) return this\n        "none" }',
+])
+def test_a_return_in_a_lambda_leaves_its_own_function_not_the_caller(member):
+    # before: the callee's return went to the handler: a false response flow, and its value lost
+    taint, sinks = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {{
+        log.info(pick(r.email))
+        return "ok"
+    }}
+    {member}''')
+    assert {s[:3] for s in sinks} == {("email", "log", "C.x")}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_return_in_a_lambda_of_an_expression_body_handler_is_its_response():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String = r.note.let { if (it.isEmpty()) return r.email
+        "x" }''')
+    assert ("email", "response", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("body", [
+    'fun helper(): String { return r.email }',
+    'val f = fun(): String { return r.email }',
+    'val cb = object : java.util.concurrent.Callable<String> { override fun call(): String { return r.email } }',
+    'val v = r.note.let { if (it.isEmpty()) return@let r.email\n            "x" }',
+])
+def test_a_return_of_a_nested_function_or_lambda_is_not_the_handler_response(body):
+    taint, sinks = _handler(body)
+    assert not sinks, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("member, body", [
+    ('    var last = ""\n', 'last = r.email\n        log.info(last)'),
+    ('    var last = ""\n', 'this.last = r.email\n        log.info(last)'),
+])
+def test_a_write_to_a_class_property_is_kept_and_partial(member, body):
+    taint, sinks = _scan(member + f'''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {{
+        {body}
+        return "ok"
+    }}''')
+    assert ("email", "log", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "partial", taint
+    assert "object_mutation_unresolved" in taint["unresolved"], taint
+
+
+@pytest.mark.parametrize("body, reason", [
+    ('val ms = listOf(Member())\n        ms.forEach { it.email = r.email }\n        repository.saveAll(ms)',
+     "object_mutation_unresolved"),
+    ('listOf(r).forEach { (a, b) -> log.info(b) }', "kotlin_destructuring_untranslated"),
+    ('val v = r.email.let { if (it.isEmpty()) return@nowhere it\n            it }', "expression_unresolved"),
+])
+def test_a_lambda_effect_the_trace_does_not_follow_is_partial(body, reason):
+    taint, _ = _handler(body)
+    assert taint["status"] == "partial", taint
+    assert reason in taint["unresolved"], taint
+
+
 @pytest.mark.parametrize("body", [
     'val log = Audit()\n        log.info(r.email)',
     'val log = mutableListOf<String>()\n        log.add("x")',
@@ -418,3 +570,38 @@ def test_a_local_named_log_is_a_logger_only_by_its_type(body):
     taint, sinks = _handler(body, extra='class Audit { fun info(v: String) {} }\n')
     assert not any(s[1] == "log" for s in sinks), (taint, sinks)
     assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("params, body, field", [
+    ('req: org.springframework.web.reactive.function.server.ServerRequest',
+     'val qp = req.queryParams()\n        log.info(qp.getFirst("email"))', "email"),
+    ('req: org.springframework.web.reactive.function.server.ServerRequest',
+     'val h = req.headers()\n        log.info(h.firstHeader("x-user-email"))', "x-user-email"),
+    ('request: jakarta.servlet.http.HttpServletRequest',
+     'val pm = request.parameterMap\n        log.info(pm["email"])', "email"),
+    ('request: jakarta.servlet.http.HttpServletRequest', 'log.info(request.parameterMap["email"])', "email"),
+    ('@RequestBody body: Map<String, Any>', 'val b = body as Map<String, String>\n        log.info(b["email"])', "email"),
+    ('@RequestBody body: Map<String, Any>',
+     'val u = body["user"] as Map<String, String>\n        log.info(u["email"])', "email"),
+    ('@RequestHeader headers: org.springframework.http.HttpHeaders',
+     'log.info(headers.getFirst("X-User-Email"))', "X-User-Email"),
+])
+def test_a_request_view_held_in_a_local_is_read_by_key(params, body, field):
+    taint, sinks = _handler(body, params)
+    assert (field, "log", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_request_view_used_whole_is_partial():
+    taint, _ = _handler('val q = req.queryParams()\n        log.info(q)',
+                        'req: org.springframework.web.reactive.function.server.ServerRequest')
+    assert taint["status"] == "partial", taint
+    assert "request_map_unresolved" in taint["unresolved"], taint
+
+
+def test_a_member_of_a_class_the_grammar_did_not_read_whole_is_partial():
+    # the one-line getter is a tree-sitter-kotlin parse error: label is not known, so it is not dropped as complete
+    taint, _ = _handler('log.info(p.label)', "@RequestBody p: P",
+                        'class P(val email: String) { val label: String get() = email }\n')
+    assert taint["status"] == "partial", taint
+    assert "expression_unresolved" in taint["unresolved"], taint
