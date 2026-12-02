@@ -151,7 +151,7 @@ function ToolbarControls({ params, update, explore, external, isolated, dataType
         </div>
       )}
       {/* The whole map lists the types on its left; around one service they stay here. */}
-      {explore && <DataPicker types={dataTypes} value={params.data} disabled={apiMode} onChange={label => update({ data: label, trace: null })} />}
+      {explore && params.sensitiveOpen && <DataPicker types={dataTypes} value={params.data} disabled={apiMode} onChange={label => update({ sensitive: '1', data: label, trace: null })} />}
       <Segmented<SourceName>
         label="Layers"
         isOn={s => layersOn.has(s)}
@@ -262,6 +262,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   // Overview counts describe the pinned run; Explore prioritizes its focus and request list.
   const status = useStatus(runId);
   const [summaryRow, setSummaryRow] = useState<SummaryRow | null>(null);
+  if (!params.sensitiveOpen && summaryRow === 'sensitive') setSummaryRow(null);
   const overview = useAssetOverview(runId, !explore && !apiMode);
   const lazyRow = !explore && !apiMode && (summaryRow === 'external' || summaryRow === 'partner');
   const filtered = useAllApis(runId, { access_scope: summaryRow === 'external' ? ['public', 'partner'] : ['partner'] }, lazyRow);
@@ -281,7 +282,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
 
   const traces = useMemo(() => explore?.traces.filter(hasTracePath) ?? [], [explore?.traces]);
   const trace = params.trace ? traces.find(x => traceKey(x) === params.trace) : undefined;
-  const dataFlows = useDataFlows(runId, !apiMode);
+  const dataFlows = useDataFlows(runId, !apiMode && params.sensitiveOpen);
   const dataType = !apiMode && params.data ? dataFlows.data?.types.find(x => x.label === params.data) ?? null : null;
   // A chosen data type opens as its API flow; Service flow lights it on the service map; Table lists it.
   const [dataView, setDataView] = useState<'api' | 'service' | 'table'>('api');
@@ -307,7 +308,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const pickSummary = (row: SummaryRow | null) => {
     setSummaryRow(row);
     if (row) setSelection(null);
-    if (row && params.data) update({ data: null });
+    if (row && params.data) update({ sensitive: '1', data: null });
   };
   const select = useCallback((next: Selection) => {
     setSelection(next);
@@ -348,7 +349,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
     focusLabel={explore.focus ? nodeLabel(explore.focus, t) : explore.focusId}
     traces={traces}
     selected={trace ? traceKey(trace) : null}
-    onSelect={key => update({ trace: key, data: null })}
+    onSelect={key => update({ trace: key, data: null, sensitive: params.sensitiveOpen ? '1' : null })}
     labelOf={labelOf}
     hasMore={explore.hasMore}
     loadingMore={explore.loadingMore}
@@ -434,7 +435,6 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   else if (apiMode) panel = apiPanel;
 
   // Beside the whole map, the sensitive data types are listed on the left; picking one opens its views.
-  const rail = !explore && !apiMode;
   const body = (
     <>
       {dataType && !trace && !apiMode && !explore && (
@@ -472,7 +472,8 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
               lines={lines}
               focus={explore && view.nodes.some(n => n.id === explore.focusId) ? explore.focusId : null}
               highlight={highlight}
-              tone={dataPaths && !trace && !picked ? 'attack' : 'trace'}
+              tone={dataPaths && !trace && !picked ? 'data' : 'trace'}
+              showSensitive={params.sensitiveOpen && !apiMode}
               selected={selection?.id ?? null}
               selectionNodes={selectionNodes}
               revealRequest={revealRequest}
@@ -507,7 +508,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
         setSelection(null);
         update({ isolated: params.isolatedExpanded ? null : 'expanded' });
       } } : undefined} />}
-      {summary && <SummaryBar items={summary} picked={picked?.row ?? null} onPick={pickSummary} />}
+      {summary && <SummaryBar items={summary.filter(item => params.sensitiveOpen || item.row !== 'sensitive')} picked={picked?.row ?? null} onPick={pickSummary} />}
       {lazyRow && filtered.isError && <ErrorState error={filtered.error} what="matching API services" onRetry={() => void filtered.refetch()} />}
       {truncated && <Band tone="amber"><Hint hint={t('There are too many nodes or connections, so only part of the graph is shown.')}><span>{t('Graph truncated')}</span></Hint></Band>}
       {params.data && !apiMode && dataFlows.isSuccess && !dataType && (
@@ -518,9 +519,9 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
           {t('Part of this request path is outside the graph: {nodes}', { nodes: highlight.missing.map(labelOf).join(', ') })}
         </Band>
       )}
-      {rail ? (
+      {!explore && !apiMode ? (
         <div className="flex min-h-0 flex-1">
-          <DataRail types={dataFlows.data?.types} failed={dataFlows.isError} value={params.data} onChange={label => update({ data: label, trace: null })} />
+          {params.sensitiveOpen && <DataRail types={dataFlows.data?.types} failed={dataFlows.isError} value={params.data} onChange={label => update({ sensitive: '1', data: label, trace: null })} />}
           <div className="flex min-w-0 flex-1 flex-col">{body}</div>
         </div>
       ) : body}
@@ -660,14 +661,22 @@ function FlowContent({ runId, params, update }: { runId: string; params: FlowPar
   const apiKey = params.api === null ? null : decodeApiRef(params.api);
   const invalidApi = params.api !== null && (!apiKey || params.api.length > 4000 || encodeApiRef(apiKey) !== params.api);
   return <ToolbarSlot.Provider value={slot}>
-    <ModeTabs mode="map" onMode={mode => pinnedUpdate(mode === 'api' ? { mode: 'api', focus: null, trace: null, data: null } : {})} />
+    <ModeTabs mode="map" onMode={mode => pinnedUpdate(mode === 'api' ? { mode: 'api', focus: null, trace: null, data: null, sensitive: null } : {})} />
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-5 py-2 text-[14px]">
       <FlowFinder runId={runId}
         onService={id => pinnedUpdate({ api: null, focus: id, dir: null, depth: null, trace: null, data: null })}
         onApi={ref => pinnedUpdate({ api: ref, focus: null, trace: null, data: null })} />
       {/* Back to the first screen: the whole map with nothing chosen. */}
-      <Button variant="outline" aria-pressed={params.api === null && !params.focus && !params.data && !params.trace}
-        onClick={() => pinnedUpdate({ api: null, focus: null, trace: null, data: null, impact: null })}>{t('Whole map')}</Button>
+      <Button variant="outline" aria-pressed={params.api === null && !params.focus && !params.sensitiveOpen && !params.trace}
+        onClick={() => pinnedUpdate({ api: null, focus: null, trace: null, data: null, sensitive: null, impact: null })}>{t('Whole map')}</Button>
+      {params.api === null && <Button variant="outline" aria-pressed={params.sensitiveOpen}
+        className={cn('gap-2', params.sensitiveOpen && 'border-primary bg-sel')}
+        onClick={() => pinnedUpdate({ sensitive: params.sensitiveOpen ? null : '1', data: null })}>
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-red-700">
+          <img src="/logo-white.svg" alt="" className="h-4 w-3.5 object-contain" />
+        </span>
+        {t('Sensitive data')}
+      </Button>}
       {(params.api !== null || params.focus) && <strong>{t(params.api !== null ? (params.impact ? 'Impact' : 'API direct relations') : 'Neighborhood')}</strong>}
       <div ref={setSlot} className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden" />
     </div>
