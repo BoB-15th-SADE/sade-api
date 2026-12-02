@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/setup';
-import { recordRequests, renderApp } from '../../test/render';
+import { choose, recordRequests, renderApp } from '../../test/render';
 
 const bodies = () => {
   const sent: { method: string; path: string; body: unknown }[] = [];
@@ -71,11 +71,10 @@ describe('Data Types', () => {
   it('saves a changed data impact with the other rules', async () => {
     const sent = bodies();
     renderApp('/datatypes');
-    const email = await screen.findByRole('combobox', { name: 'Data impact EMAIL' });
-    expect(email).toHaveValue('medium');
-    expect(screen.getByRole('combobox', { name: 'Data impact PASSPORT' })).toHaveValue('high');
-    fireEvent.change(email, { target: { value: 'high' } });
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Data impact EMAIL' })).toHaveValue('high'));
+    expect(await screen.findByRole('combobox', { name: 'Data impact EMAIL' })).toHaveTextContent('Medium impact');
+    expect(screen.getByRole('combobox', { name: 'Data impact PASSPORT' })).toHaveTextContent('High impact');
+    await choose('Data impact EMAIL', /^High impact/);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Data impact EMAIL' })).toHaveTextContent('High impact'));
     const put = sent.find(s => s.method === 'PUT')!.body as { impacts: Record<string, string>; enabled_types: string[]; custom_rules: unknown[] };
     expect(put.impacts).toEqual({ email: 'high' });
     expect(put.enabled_types).toHaveLength(19);
