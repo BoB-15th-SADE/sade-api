@@ -21,7 +21,7 @@ from sade_code_worker.scan.compose_config import ComposeIndex
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
 from sade_code_worker.scan.php import handlers, routes
-from sade_code_worker.scan.php.source import Index
+from sade_code_worker.scan.php.source import Index, array_items, arguments, string_value, walk
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 SUPPORTED = {"laravel/framework": "laravel", "symfony/framework-bundle": "symfony", "slim/slim": "slim"}
@@ -132,6 +132,45 @@ def _node(system, host, port, name, sources) -> dict | None:
             "port": port if isinstance(port, int) and 1 <= port <= 65535 else None, "evidence": sources[:1]}
 
 
+def _named_database(index: Index, directory: str, connection: str, env: dict) -> dict | None:
+    """A named connection (DB::connection('x'), a model's $connection) from `connections.x` of the project's
+    config/database.php: literal values, or env('KEY') when the deployment sets KEY. env()'s default is not used:
+    the deployment may set KEY where the scan does not see it."""
+    file = index.files.get(posixpath.normpath(posixpath.join(directory, "config", "database.php")))
+    if file is None:
+        return None
+    settings = None
+    for node in walk(file.root):
+        for key, value in array_items(node) or []:
+            if key is not None and string_value(file, key) == "connections":
+                settings = next((setting for name, setting in array_items(value) or []
+                                 if name is not None and string_value(file, name) == connection), settings)
+    items = {string_value(file, key): value for key, value in array_items(settings) or [] if key is not None}
+
+    def read(key):
+        node = items.get(key)
+        if node is None:
+            return None, None
+        if node.type == "integer":
+            return file.text(node), file.site(node)
+        if node.type == "function_call_expression" and file.text(node.child_by_field_name("function")) == "env":
+            name = string_value(file, next((value for _, value in arguments(file, node)), None))
+            return env[name] if name in env and env[name][0] else (None, None)
+        text = string_value(file, node)
+        return (text, file.site(node)) if text else (None, None)
+
+    url = read("url")
+    if url[0]:
+        return _database({"DB_URL": url})
+    driver, host, port, name = (read(key) for key in ("driver", "host", "port", "database"))
+    system = DB_SYSTEMS.get((driver[0] or "").lower())
+    if system is None:
+        return None
+    database = name[0].rsplit("/", 1)[-1] if system == "sqlite" and name[0] else name[0]
+    return _node(system, None if system == "sqlite" else host[0],
+                 int(port[0]) if port[0] and port[0].isdigit() else None, database, [host[1] or name[1], driver[1]])
+
+
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
                 requested_profiles: dict[str, list[str]] | None = None,
                 sensitive_rules: dict | None = None) -> Analysis:
@@ -145,15 +184,13 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
                                                f"({evidence['file']}:{evidence['line']}); its APIs are not listed"})
     supported = [project for project in projects if project.frameworks]
     if not supported:
-        if projects and not any(project.unsupported for project in projects):
-            inventory_issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
-                                     "detail": "No Composer project of the scan requires Laravel, Symfony or Slim; "
-                                               "no PHP APIs are listed"})
-        if projects:
+        if any(project.unsupported for project in projects):
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)
-        # No Composer project at all: PHP served file by file (scan/php/plain.py).
+        # PHP served file by file (scan/php/plain.py): no Composer project, or Composer projects without a framework
+        # (an app that only takes libraries from Composer). Those are read only under a web root the scan finds;
+        # without one they are tooling (a phpstan composer.json), not an application, and no PHP APIs are listed.
         from sade_code_worker.scan.php.plain import plain_routes
-        services, found, issues = plain_routes(files, compose, scan_root)
+        services, found, issues = plain_routes(files, compose, scan_root, require_root=bool(projects))
         inventory_issues.extend(issues)
         if not found:
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)
@@ -366,14 +403,16 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
                           "repository_call": {"type_name": sink.type_name or "DB", "method_name": sink.method_name or "call"}}
                 if sink.query:
                     detail["query"] = {"language": "sql", "statement": sink.query[:4000]}
-                if sink.connection is not None:          # a named connection: its own settings are not read
+                named = _named_database(calls.index, directory, sink.connection, settings.env) \
+                    if sink.connection is not None else None
+                if sink.connection is not None and named is None:   # a named connection whose settings are not known
                     edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
                                   "database": detail})
                     issues.append({"code": "DATABASE_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",
                                    "detail": f"Database connection {sink.connection} of {settings.name} is not the "
-                                             f"default one and its settings are not read "
-                                             f"({sink.site['file']}:{sink.site['line']})"})
-                elif database is None:
+                                             f"default one and its address is not statically known from "
+                                             f"config/database.php ({sink.site['file']}:{sink.site['line']})"})
+                elif (named or database) is None:
                     edges.append({**base, "to": None, "kind": "database_access", "resolution": "unresolved",
                                   "database": detail})
                     if directory not in unresolved:
@@ -384,11 +423,12 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
                         unresolved[directory] = [issue, 0]
                     unresolved[directory][1] += 1
                 else:
-                    target = "database_" + _slug(f"{directory}_{database['system']}_{database['host'] or ''}_"
-                                                 f"{database['name'] or ''}")
-                    nodes.setdefault(target, database)
+                    used = named or database
+                    target = "database_" + _slug(f"{directory}_{used['system']}_{used['host'] or ''}_"
+                                                 f"{used['name'] or ''}")
+                    nodes.setdefault(target, used)
                     edges.append({**base, "to": target, "kind": "database_access", "resolution": "resolved",
-                                  "basis": "configured_address", "evidence": [sink.site, database["evidence"][0]],
+                                  "basis": "configured_address", "evidence": [sink.site, used["evidence"][0]],
                                   "database": detail})
             if "entry_api" not in edges[-1]:
                 issues.append({"code": "ENTRY_API_UNRESOLVED", "at": f"/edges/{len(edges) - 1}",

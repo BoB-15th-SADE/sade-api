@@ -1,8 +1,8 @@
 // Fake log collection API (/api/logs, /api/v1/inputs/log) for the Log Sources screens, shaped like the backend.
 import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
-import type { CsvSent, CsvUpload, KafkaCheck, LogStatus, StreamState } from '../logs/api';
-import { KAFKA_SECRETS, type LogField, type Mapping, type SavedProfile, type StreamMapping, type StreamSample } from '../logs/model';
+import type { CsvSent, CsvUpload, KafkaCheck, LinesSent, LogStatus, StreamState } from '../logs/api';
+import { KAFKA_SECRETS, type LinesMapping, type LogField, type Mapping, type SavedProfile, type StreamMapping, type StreamSample } from '../logs/model';
 import FIELDS from './log-fields.json';
 
 const LATENCY_MS = 60;
@@ -19,6 +19,16 @@ const DEFAULT_STREAM_MAPPING: StreamMapping = {
   'client.ip': { kind: 'alias', keys: ['client.ip', 'client_ip'] },
 };
 
+// Suggested keys of uploaded log lines: the stream ones and Caddy's JSON access log keys (backend DEFAULT_ALIASES).
+const DEFAULT_LINES_MAPPING: StreamMapping = {
+  ...DEFAULT_STREAM_MAPPING,
+  'http.request.method': { kind: 'alias', keys: ['http.request.method', 'method', 'request.method'] },
+  'url.path': { kind: 'alias', keys: ['url.path', 'path', 'uri', 'request.uri'] },
+  'client.ip': { kind: 'alias', keys: ['client.ip', 'client_ip', 'request.client_ip', 'request.remote_ip'] },
+  'host.name': { kind: 'alias', keys: ['host.name', 'hostname', 'request.host'] },
+  'network.forwarded_ip': { kind: 'alias', keys: ['network.forwarded_ip', 'x_forwarded_for', 'request.headers.X-Forwarded-For'] },
+};
+
 const SAMPLES: StreamSample[] = [
   { received_at: Date.now() / 1000, format: 'json', envelope: { topic: 'app-logs', partition: 0, offset: 1 }, fields: { '@timestamp': '2026-11-08T01:00:00Z', service: 'order', method: 'GET', path: '/orders/1', status: 200, request_id: 'r1' } },
   { received_at: Date.now() / 1000, format: 'json', envelope: { topic: 'app-logs', partition: 0, offset: 0 }, fields: { '@timestamp': '2026-11-08T01:00:01Z', service: 'cart', method: 'POST', path: '/cart/items', status: 201 } },
@@ -32,9 +42,10 @@ interface LogMockState {
   rows: number;
   analysis: { job_id: string; created_at: string } | null;
   streams: Record<string, { state: 'preview' | 'live'; config: Record<string, unknown>; updated_at: string; mapping: StreamMapping | null }>;
+  lines: LinesMapping | null;
 }
 
-const createState = (): LogMockState => ({ profiles: [], sent: new Map(), rows: 0, analysis: null, streams: {} });
+const createState = (): LogMockState => ({ profiles: [], sent: new Map(), rows: 0, analysis: null, streams: {}, lines: null });
 let state = createState();
 // CSV uploads that can be cancelled (backend services/log_store.py).
 let uploads: CsvUpload[] = [];
@@ -121,6 +132,38 @@ export const logHandlers = [
     };
     const name = new URL(request.url).searchParams.get('name') ?? '';
     uploads.unshift({ id: uploads.length + 1, file_name: name, rows_in_file: rows.length, rows_stored: sent, time_mapped: true,
+                      created_at: now(), deleted_at: null, deleted_rows: null });
+    return HttpResponse.json(body);
+  }),
+
+  http.get('/api/logs/lines/mapping', () =>
+    HttpResponse.json({ mapping: state.lines, updated_at: state.lines ? now() : null, default_mapping: DEFAULT_LINES_MAPPING }),
+  ),
+  http.put('/api/logs/lines/mapping', async ({ request }) => {
+    state.lines = ((await request.json()) as { mapping: LinesMapping }).mapping;
+    return HttpResponse.json({ mapping: state.lines, updated_at: now() });
+  }),
+  // Log lines: a JSON line is stored once (a repeated line counts as already sent); any other line is not read.
+  http.post('/api/logs/lines', async ({ request }) => {
+    await delay(LATENCY_MS);
+    const lines = (await request.text()).split(/\r?\n/).filter(l => l.trim());
+    const json = lines.filter(l => l.trim().startsWith('{'));
+    let sent = 0;
+    for (const l of json) {
+      if (!state.sent.has(l)) {
+        state.sent.set(l, 1);
+        sent++;
+      }
+    }
+    state.rows += sent;
+    const unparsed = lines.length - json.length;
+    const body: LinesSent = {
+      rows_in_file: lines.length, rows_stored: sent, rows_already_sent: json.length - sent, rows_empty: unparsed, rows_unparsed: unparsed,
+      rows_not_request: 0, rows_sent: json.length, since: chNow(), profile: 'lines', older_than_retention: 0, retention_days: 30,
+      encoding: 'utf-8', console_lines: 0, time_mapped: !!state.lines?.['@timestamp'], upload_id: uploads.length + 1,
+    };
+    const name = new URL(request.url).searchParams.get('name') ?? '';
+    uploads.unshift({ id: uploads.length + 1, file_name: name, rows_in_file: lines.length, rows_stored: sent, time_mapped: true,
                       created_at: now(), deleted_at: null, deleted_rows: null });
     return HttpResponse.json(body);
   }),

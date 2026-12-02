@@ -38,6 +38,10 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     except (OSError, RuntimeError) as exc:
         log.error("could not write the vector mapping transform: %s", exc)
     try:
+        logs.apply_saved_lines()
+    except (OSError, RuntimeError) as exc:
+        log.error("could not write the vector transform of uploaded lines: %s", exc)
+    try:
         days = logs.apply_retention()
         log.info("sade.logs retention: %s days", days)
     except (OSError, RuntimeError, KeyError) as exc:

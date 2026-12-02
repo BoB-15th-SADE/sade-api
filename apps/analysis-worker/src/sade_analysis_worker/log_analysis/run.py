@@ -220,6 +220,10 @@ ACCESS_COLUMN_READY = """
 SELECT count() = 1 AS ready FROM system.columns
 WHERE database = currentDatabase() AND table = 'logs' AND name = 'sade.access_event'
 """
+AUTH_COLUMN_READY = """
+SELECT count() = 1 AS ready FROM system.columns
+WHERE database = currentDatabase() AND table = 'logs' AND name = 'sade.auth'
+"""
 ACCESS_EVENTS = f"""
 SELECT `sade.access_event` AS metadata, `http.request.id` AS rid,
        `http.request.method` AS method, `url.path` AS path,
@@ -248,21 +252,25 @@ OWN_ROUTE = "if(observer = 1 AND route != '' AND status NOT IN ('404', '405'), r
 BASE_ROUTES = _base_sql("l.`http.route` AS route, l.`url.path` AS raw_path,")
 
 
-def inventory_sql(scope: str = "true", include_priority: bool = False, routes: bool = False, access: bool = False) -> str:
+def inventory_sql(scope: str = "true", include_priority: bool = False, routes: bool = False, access: bool = False,
+                  auth: bool = False) -> str:
     """One row per API path, status, kind of log and mode; aggregate.choose_rows settles the "guess" rows.
     `scope` narrows the rows returned (path_counts asks for one service, method, path pattern and window); which
     rows are the same request is still decided over all stored rows, so the narrowed counts match the Inventory.
-    `routes`: sade.logs has http.route (ROUTE_COLUMNS_READY), so a service's own rows use it as their path."""
+    `routes`: sade.logs has http.route (ROUTE_COLUMNS_READY), so a service's own rows use it as their path.
+    `auth`: sade.logs has sade.auth (AUTH_COLUMN_READY): rows whose request carried credentials or did not, counted
+    per row (uploaded proxy logs say it; other inputs leave it empty and count neither)."""
     base = BASE_ROUTES if routes else BASE
     evidence = ""
     if include_priority:
         fields = "l.`http.route` AS route, l.`url.path` AS raw_path," if routes else ""
         deployment = "l.`deployment.environment.name`" if routes else "''"
         access_event = "l.`sade.access_event`" if access else "''"
+        auth_seen = "l.`sade.auth`" if auth else "''"
         # Both labels and priority metadata come from this physical log row. A gateway or caller's
         # environment must not be inherited by the target API. Conflicting labels stay unknown.
         base = _base_sql(fields + f"""
-            {deployment} AS deployment_label, {access_event} AS access_context,
+            {deployment} AS deployment_label, {access_event} AS access_context, {auth_seen} AS auth_seen,
             JSONExtractString(access_context, 'environment') AS access_label,
             JSONExtractString(access_context, 'service') AS access_service,
             if(observer = 1 AND NOT answered AND l.`service.name` != '' AND svc = api_service AND (
@@ -270,7 +278,8 @@ def inventory_sql(scope: str = "true", include_priority: bool = False, routes: b
                 AND (access_service = api_service OR access_service = l.`service.name`) AND access_label != ''
                 AND (deployment_label = '' OR deployment_label = access_label))),
                 if(access_context = '', deployment_label, access_label), '') AS priority_environment,""")
-        evidence = ", groupArray((priority_metadata, event_id, log_source, toString(ts), ip, priority_environment)) AS priority_events"
+        evidence = (", groupArray((priority_metadata, event_id, log_source, toString(ts), ip, priority_environment)) AS priority_events"
+                    ", countIf(auth_seen = 'credential') AS auth_credential, countIf(auth_seen = 'none') AS auth_none")
     rows = (f"SELECT * REPLACE ({OWN_ROUTE} AS path) FROM (SELECT * FROM ({base}) WHERE {COMPLETE})"
             if routes else f"SELECT *, path AS raw_path FROM ({base}) WHERE {COMPLETE}")
     return f"""
@@ -455,7 +464,9 @@ def run(conn) -> str | None:
     refresh(conn)
     routes = routes_ready()
     access = bool(has_logs and int(query(ACCESS_COLUMN_READY)[0]["ready"]))
-    raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(include_priority=True, routes=routes, access=access)))
+    auth = bool(has_logs and int(query(AUTH_COLUMN_READY)[0]["ready"]))
+    raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(include_priority=True, routes=routes, access=access,
+                                                                              auth=auth)))
     route_observations = query(ROUTE_OBSERVATIONS) if routes else []
     access_events = query(ACCESS_EVENTS) if access else []
     prefixes = aggregate.gateway_prefixes(query(PAIRS))

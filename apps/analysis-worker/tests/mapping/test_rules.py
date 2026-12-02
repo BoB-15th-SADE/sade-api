@@ -284,6 +284,56 @@ def test_3_single_match_needs_no_count_call():
     assert apis(inv)["s:GET:/r/{}"]["sade.usage"]["calls"] == 1
 
 
+def test_next_catch_all_matches_zero_or_many_segments_only_for_the_declared_route():
+    optional = code_api("web", "GET", "/files/{path}")
+    required = code_api("web", "GET", "/docs/{path}")
+    for row, mode in ((optional, "optional"), (required, "required")):
+        row["code"]["next_route"] = {"catch_all": mode}
+    mapped, _ = run(code_inventory=inventory(optional, required, code_api("web", "GET", "/files/help")),
+                    log_inventory=logs(log_api("web", "GET", "/files", 2), log_api("web", "GET", "/files/a/b", 3),
+                                       log_api("web", "GET", "/files/help", 1), log_api("web", "GET", "/docs", 4),
+                                       log_api("web", "GET", "/docs/v1/intro", 5)))
+    found = apis(mapped)
+    assert found["web:GET:/files/{}"]["sade.usage"]["calls"] == 5
+    assert found["web:GET:/files/{}"]["sade.usage"]["last_seen"] == "2026-11-01T02:00:00Z"
+    assert found["web:GET:/files/help"]["sade.usage"]["calls"] == 1
+    assert not found["web:GET:/docs"]["sade.sources"]["code"]
+    assert found["web:GET:/docs/{}"]["sade.usage"]["calls"] == 5
+
+
+@pytest.mark.parametrize("path", ["/api/books/chapters", "/api/{}/chapters"])
+def test_next_nested_dynamic_route_beats_general_catch_all(path):
+    broad = code_api("web", "GET", "/api/{rest}")
+    nested = code_api("web", "GET", "/api/{category}/{rest}")
+    for row in (broad, nested):
+        row["code"]["next_route"] = {"catch_all": "required"}
+    mapped, _ = run(code_inventory=inventory(broad, nested),
+                      log_inventory=logs(log_api("web", "GET", path, 3)))
+    found = apis(mapped)
+    assert found["web:GET:/api/{}/{}"]["sade.usage"]["calls"] == 3
+    assert found["web:GET:/api/{}/{}"]["sade.usage"]["last_seen"] == "2026-11-01T02:00:00Z"
+
+
+def test_next_selects_path_before_method_and_leaves_automatic_methods_separate():
+    def route(method, path, **meta):
+        api = code_api("web", method, path)
+        api["code"]["next_route"] = {"router": "pages", **meta}
+        return api
+
+    mapped, _ = run(code_inventory=inventory(route("GET", "/api/{rest}", catch_all="required"),
+                        route("GET", "/api/{name}"), route("GET", "/api/help"), route("HEAD", "/api/help"),
+                        route("OPTIONS", "/api/help"), route("POST", "/api/post"), route("*", "/api/sdk", method_resolved=False)),
+                    log_inventory=logs(*(log_api("web", method, path, 1) for method, path in [
+                        ("GET", "/api/foo"), ("GET", "/api/foo/bar"), ("GET", "/api/help"), ("HEAD", "/api/help"),
+                        ("OPTIONS", "/api/help"), ("HEAD", "/api/foo"), ("GET", "/api/post"), ("GET", "/api/sdk")])))
+    found = apis(mapped)
+    for key in ("GET:/api/{}", "GET:/api/{...}", "GET:/api/help", "HEAD:/api/help", "OPTIONS:/api/help"):
+        assert found["web:" + key]["sade.usage"]["calls"] == 1
+    for key in ("HEAD:/api/foo", "GET:/api/post", "GET:/api/sdk"):
+        assert not found["web:" + key]["sade.sources"]["code"]
+    assert found["web:*:/api/sdk"]["sade.usage"]["calls"] == 0
+
+
 def test_3_plain_log_value_joins_the_declared_param():
     inv, _ = run(
         code_inventory=inventory(code_api("s", "GET", "/products/{slug}")),
@@ -1173,6 +1223,33 @@ def test_9_database_edge_tables_and_estimated_labels():
     ]
     # read takes response labels, write takes request labels
     assert edge["labels"] == ["email", "phone"] and edge["labels_estimated"] is True and edge["apis"] == []
+
+
+def test_9_database_kind_without_an_address_gets_its_own_node_and_tables():
+    # mongoose.connect(process.env.MONGODB_URI): the code knows the kind (mongodb) and the collection, not the address
+    mongo = {"from": "b", "to": None, "kind": "database_access", "resolution": "unresolved",
+             "entry_api": {"method": "POST", "path": "/items"}, "evidence": [{"file": "app.js", "line": 9}],
+             "database": {"technology": "mongodb", "operation": "write", "tables": [{"name": "Member"}]}}
+    unknown_kind = {"from": "b", "to": None, "kind": "database_access", "resolution": "unresolved",
+                    "entry_api": {"method": "GET", "path": "/items/{id}"}, "evidence": [{"file": "app.js", "line": 12}],
+                    "database": {"technology": "jpa", "operation": "read", "tables": [{"name": "items"}]}}
+    result, flow = run(**link_inputs([mongo, mongo, unknown_kind]))
+    node = next(n for n in flow["nodes"] if n["id"] == "db:unresolved/b/mongodb")
+    assert (node["type"], node["label"], node["system"], node["address_unresolved"]) == ("database", "MongoDB", "mongodb", True)
+    assert node["hosts"] == [] and node["sources"] == {"code": True, "spec": False, "log": False}
+    edge = edge_by_id(flow, "svc:b->db:unresolved/b/mongodb#database")
+    assert edge["code"] == "candidate" and edge["observed"] is False
+    assert edge["tables"] == [{"name": "Member", "schema": None, "operation": "write", "by_api": ["b:POST:/items"]}]
+    assert edge["labels"] == ["email"]
+    # an access whose kind is unknown stays with the unresolved rows; the mongodb one is no longer counted there
+    group, = flow["unresolved"]
+    assert (group["from"], group["count"], [r["tables"] for r in group["evidence"]]) == ("svc:b", 1, [["items"]])
+    assert all("address_unresolved" not in n for n in flow["nodes"] if n["id"] != node["id"])
+    assert {(access["database"], access["system"], access["resolution"])
+            for access in apis(result)["b:POST:/items"]["sade.code"]["db_access"]} == {
+        ("db:unresolved/b/mongodb", "mongodb", "unresolved")}
+    access, = apis(result)["b:GET:/items/{}"]["sade.code"]["db_access"]
+    assert (access["database"], access["system"], access["resolution"]) == (None, None, "unresolved")
 
 
 # ---- chapter 11: external exposure -------------------------------------------------------------
@@ -2192,3 +2269,14 @@ def test_2_a_domain_a_person_merged_for_its_spec_is_still_the_gateway_s_entry():
     assert ("svc:api", "svc:api") not in pairs
     assert not any(src.startswith("client:") and dst == "svc:api" for src, dst in pairs)
     assert set(apis(inv)) == {"api:GET:/api/items"}
+
+
+def test_auth_observations_of_logs_reach_the_api_usage_only_when_observed():
+    inv, _ = run(log_inventory=logs(
+        log_api("shop", "GET", "/api/orders/{}", calls=5, status_counts={"200": 3, "401": 2},
+                **{"sade.auth_observed": {"credential": 3, "none": 2}}),
+        log_api("shop", "GET", "/health", calls=1)))
+    found = apis(inv)
+    assert found["shop:GET:/api/orders/{}"]["sade.usage"]["auth_observed"] == {"credential": 3, "none": 2}
+    assert "auth_observed" not in found["shop:GET:/health"]["sade.usage"]
+

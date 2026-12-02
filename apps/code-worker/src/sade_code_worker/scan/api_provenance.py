@@ -144,19 +144,23 @@ def _change(commit: dict) -> dict | None:
     return {"author_login": author.get("login"), "commit": sha, "at": date}
 
 
-def _history(snapshot: SourceSnapshot, path: str, line: int, handler: str,
-             reader: HistoryReader, commits_cache: dict, source_cache: dict) -> tuple[dict | None, dict | None]:
+def _last_change(snapshot: SourceSnapshot, path: str, line: int, handler: str,
+                 reader: HistoryReader, caches: dict) -> dict | None:
+    """The newest commit that changed this API while it had its current routes.
+
+    Commits are read newest first and the walk stops at the first such change, so a file's history is fetched only
+    as deep as its most recently changed API needs. A merge commit or a rename met before that change leaves the
+    answer unknown, as the change behind it cannot be attributed to one parent."""
     identify = _identity_for(path)
     current = identify(snapshot.files[path], line=line, handler=handler)
     if current is None:
-        return None, None
+        return None
     key = current[0]
     current_routes = current[2]
+    commits_cache, source_cache, status_cache = caches["commits"], caches["sources"], caches["statuses"]
     if path not in commits_cache:
         commits_cache[path] = reader.list_file_commits(snapshot.repo, snapshot.commit, path)
-    commits, complete = commits_cache[path]
-    if not commits:
-        return None, None
+    commits, _complete = commits_cache[path]
     source_cache[(path, snapshot.commit)] = snapshot.files[path]
 
     def source_at(sha: str) -> str | None:
@@ -170,37 +174,38 @@ def _history(snapshot: SourceSnapshot, path: str, line: int, handler: str,
         found = identify(source, identity=key) if source is not None else None
         return (found[1], found[2]) if found else None
 
-    first = last = None
-    for commit in reversed(commits):
+    def status_at(sha: str) -> str | None:
+        if (path, sha) not in status_cache:
+            status_cache[(path, sha)] = reader.file_status_at_commit(snapshot.repo, path, sha)
+        return status_cache[(path, sha)]
+
+    for commit in commits:
         parents = commit.get("parents") or []
         if len(parents) > 1:
-            complete = False
-            last = None
-            continue
+            return None
         sha = commit["sha"]
         parent_sha = parents[0].get("sha") if parents else None
-        before = fingerprint(parent_sha) if parent_sha else None
         after = fingerprint(sha)
-        if after is not None and after != before:
-            if parent_sha and source_at(parent_sha) is None:
-                status = reader.file_status_at_commit(snapshot.repo, path, sha)
-                if status != "added":
-                    complete = False
-                    last = None
-                    continue
-            event = _change(commit)
-            if event is not None:
-                if after[1] == current_routes and (before is None or before[1] != current_routes) and first is None and complete:
-                    first = event
-                if after[1] == current_routes:
-                    last = event
-    return first if complete else None, last
+        if after is None:
+            continue
+        before = fingerprint(parent_sha) if parent_sha else None
+        if after == before:
+            continue
+        if parent_sha and source_at(parent_sha) is None and status_at(sha) != "added":
+            return None
+        if after[1] != current_routes:
+            continue
+        event = _change(commit)
+        if event is not None:
+            return event
+    return None
 
 
 def enrich_api_provenance(snapshot: SourceSnapshot, analysis, reader: HistoryReader | None) -> None:
-    histories: dict[tuple[str, int, str], tuple[dict | None, dict | None]] = {}
-    commits_cache: dict[str, tuple[list[dict], bool]] = {}
-    source_cache: dict[tuple[str, str], str | None] = {}
+    """Fill owner_candidates and last_change. first_change stays null: finding it needs a file's whole history,
+    which made this the slowest step of a scan, and nothing reads it."""
+    histories: dict[tuple[str, int, str], dict | None] = {}
+    caches: dict[str, dict] = {"commits": {}, "sources": {}, "statuses": {}}
     for index, api in enumerate(analysis.apis):
         code = api["code"]
         path, line = code.get("file"), code.get("line")
@@ -212,14 +217,13 @@ def enrich_api_provenance(snapshot: SourceSnapshot, analysis, reader: HistoryRea
         key = (path, line, code["handler"])
         if key not in histories:
             try:
-                histories[key] = _history(snapshot, path, line, code["handler"], reader,
-                                          commits_cache, source_cache)
+                histories[key] = _last_change(snapshot, path, line, code["handler"], reader, caches)
             except (httpx.HTTPError, ValueError) as exc:
                 # history is optional: a rate limit or a server error must not fail the scan
                 analysis.inventory_issues.append({
                     "code": "API_HISTORY_UNAVAILABLE", "at": "/apis",
                     "detail": f"Commit history could not be read ({type(exc).__name__}); "
-                              "first_change and last_change stay empty for the remaining APIs."})
+                              "last_change stays empty for the remaining APIs."})
                 reader = None
                 continue
-        code["first_change"], code["last_change"] = histories[key]
+        code["last_change"] = histories[key]

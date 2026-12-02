@@ -17,6 +17,8 @@ TYPES = {"string", "integer", "number", "boolean", "object", "array", "null"}
 
 # engine diagnostic -> code-worker issue code (existing codes reused; None = informational, left out)
 ISSUE_CODES = {
+    "NEXT_HANDLER_OPAQUE": "API_MAPPING_UNRESOLVED", "NEXT_PAGE_EXTENSIONS_DYNAMIC": "API_MAPPING_UNRESOLVED",
+    "NEXT_BASE_PATH_DYNAMIC": "PATH_PREFIX_UNRESOLVED",
     "DYNAMIC_ROUTE": "API_MAPPING_UNRESOLVED", "DYNAMIC_ROUTE_LOADING": "API_MAPPING_UNRESOLVED",
     "DYNAMIC_MODULE_LOADING": "API_MAPPING_UNRESOLVED", "COMPUTED_ROUTE_METHOD": "API_MAPPING_UNRESOLVED",
     "ROUTER_MOUNT_NOT_FOUND": "API_MAPPING_UNRESOLVED", "HANDLER_UNRESOLVED": "API_MAPPING_UNRESOLVED",
@@ -296,6 +298,15 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
                     "access": confirmed,
                     "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
                     "language": language, "framework": op.get("framework") or "express"}}
+    if "next_route" in op:
+        api["code"]["next_route"] = op["next_route"]
+        if not op["next_route"]["handler_resolved"]:
+            api["code"]["access"] = None
+            api["fields"]["request"]["body"] = {"state": "unresolved"}
+            issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": "/code/access",
+                           "detail": "Access checks in the exported handler could not be read"})
+            issues.append({"code": "REQUEST_BODY_UNRESOLVED", "at": "/fields/request/body",
+                           "detail": "Request body could not be read from the exported handler"})
     if op.get("request_versions"):
         api["code"]["request_versions"] = op["request_versions"]
         if any(v["state"] == "unresolved" for v in op["request_versions"]):

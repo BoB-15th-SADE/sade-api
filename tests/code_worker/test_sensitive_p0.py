@@ -5,7 +5,9 @@ import pytest
 
 from .test_sensitive_boundaries import sample_bundle
 from sade_code_worker.analysis.sensitive.pipeline import analyze, _for_storage
-from sade_code_worker.analysis.sensitive.validation import validate_bundle
+from sade_code_worker.analysis.sensitive.validation import pointer, validate_bundle
+from sade_code_worker.analysis.sensitive.worker import failure_detail
+from .test_sensitive_context import decision, labels
 
 
 def database_bundle():
@@ -38,6 +40,46 @@ def test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input
     assert any(p['labels'] for p in payload)
     assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' for i in report['issues'])
     assert bundle == original
+
+
+def test_orphaned_generated_spec_issue_keeps_other_api_fields():
+    bundle = database_bundle()
+    # Keep the existing optional flow diagnostic, then add the issue shape that
+    # occurred when a generated operation was omitted from Immich's OpenAPI.
+    spec = next(iter(bundle['openapi'].values()))
+    missing = '/paths/~1api~1admin~1database-backups~1upload/post/requestBody'
+    spec['x-sade']['scan']['issues'].append({
+        'code': 'REQUIRED_UNRESOLVED', 'at': missing, 'detail': 'The request body is unresolved.'})
+    original = copy.deepcopy(bundle)
+    with pytest.raises(ValueError, match='JSON Pointer'):
+        validate_bundle(bundle)
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert report['status'] == 'partial'
+    assert report['coverage']['apis_processed'] == 1
+    assert any(row['labels'] for row in payload)
+    assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID'
+               and i['artifact'].startswith('OpenAPI/') and i['target_pointer'] == missing
+               and i['function'] == 'issue_locations' for i in report['issues'])
+    assert bundle == original
+
+
+@pytest.mark.parametrize('field,expected', [
+    ('receiverPhone', {'phone'}), ('returnPhone', {'phone'}),
+    ('receiverName', {'name'}), ('receiverDetailAddress', {'address'}),
+    ('detailAddress', {'address'}), ('username', set()),
+])
+def test_reviewed_field_names(field, expected):
+    assert labels(decision((field,))) == expected
+
+
+def test_failure_detail_keeps_function_without_exception_value():
+    try:
+        pointer({}, '/private-source-value')
+    except ValueError as error:
+        detail = failure_detail(error)
+    assert detail == 'ValueError: classification failed in pointer'
+    assert 'private-source-value' not in detail
 
 
 @pytest.mark.parametrize('at', ['/edges/99/database/query', '/nodes/missing',

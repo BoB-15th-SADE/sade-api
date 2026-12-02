@@ -21,7 +21,7 @@ from sade_code_worker.scan.node.settings import ServiceSettings, resolve_service
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 ENGINE_TIMEOUT_SECONDS = 600
-SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|tsx|json|ya?ml)$|(?:^|/)\.env(?:\..+)?$")
+SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml|prisma)$|(?:^|/)\.env(?:\..+)?$")
 
 
 @dataclass
@@ -54,7 +54,7 @@ def _materialize(files: dict[str, str], root: Path, entry_files: set[str]) -> No
 
 
 @contextmanager
-def _engine(files: dict[str, str], services: dict[str, ServiceSettings], dependency_data=None):
+def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_apps: set[str], dependency_data=None):
     """The static engine over a folder holding the snapshot's files; the folder lives while the caller reads."""
     from sade_code_worker.scan.node.engine.node_adapter import NodeAdapter
     from sade_code_worker.scan.node.express_version import package_versions, versions as express_versions
@@ -64,7 +64,7 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], depende
         entry_files = extensionless_entries(files)
         _materialize(files, root, entry_files)
         config = {"service_roots": {directory: settings.name for directory, settings in services.items()},
-                  "nextjs": False, "source_startup": True, "entry_files": entry_files,
+                  "nextjs": bool(next_apps), "next_app_roots": next_apps, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
         adapter.ev.routing_controller_versions = package_versions(
@@ -112,7 +112,8 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
     supported = [package for package in packages if package.frameworks]
     if not supported:
         return NodeScan(Analysis([], {}, {}, [], inventory_issues, flow_issues), packages, services)
-    with _engine(files, services, dependency_data) as (adapter, report, applications, controllers):
+    next_apps = {p.directory for p in supported if "nextjs" in p.frameworks}
+    with _engine(files, services, next_apps, dependency_data) as (adapter, report, applications, controllers):
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
                         inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 
@@ -241,7 +242,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                 continue
             conditions = op.get("application_conditions", verdict)
         api, meta, issues = convert.convert_operation(op, op["service"], language_of.get(op["source"]["file"], "javascript"))
-        if op.get("framework") in ("express", "nestjs"):
+        if op.get("framework") in ("express", "nestjs", "nextjs"):
             sites = [*op.get("registration_sites", ())]
             sites.extend({**evidence, "rule": "mount"} for evidence in reversed(op.get("mounted_by", ())))
             sites.append({**op["source"], "rule": "declaration"})
@@ -351,18 +352,33 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                 apis[index]["code"]["framework"])
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
-    from sade_code_worker.scan.node.privacy import NodePrivacy, async_throws, service_paths, sink_sites
+    from sade_code_worker.scan.node.privacy import HOOK_READS_URL, HOOK_URL_PERSONAL, NodePrivacy, async_throws, nest_paths, \
+        service_paths, sink_sites
     privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules, async_throws(packages, files))
     everywhere = service_paths(files, adapter.service_of)
+    nest_wide = nest_paths(adapter) if any(api["code"].get("framework") == "nestjs" for api in apis) else {}
     # a plugin file no route is registered through: where it is registered is not seen, so its hooks count everywhere
     registered = set().union(*(paths[3] for paths in request_paths.values() if paths[3]))
     for entry, func, _, index in starts:
         (functions, reasons), framework, service, through = request_paths.get(index, (([], set()), None, None, None))
         reasons = reasons | everywhere.get((service, framework), set())
-        for key, scoped in everywhere.items():          # hooks of encapsulated plugins: routes through that file
+        if framework == "nestjs":
+            for key, (wide, why) in nest_wide.items():
+                route = apis[index]["path"] or ""
+                if key == service or isinstance(key, tuple) and key[0] == service and (
+                        route == key[1] or route.startswith(key[1] + "/")):
+                    functions, reasons = wide + list(functions), reasons | why
+        instance = ((apis[index]["code"].get("registration") or {}).get("instance") or {})
+        for key, scoped in everywhere.items():
+            # what one Fastify instance's options turn on: its routes (all when the API's instance is not known)
+            if len(key) == 5 and key[:2] == (service, framework) and (
+                    not instance or (instance.get("file"), instance.get("line")) == key[3:]):
+                reasons = reasons | scoped
             if len(key) == 3 and key[:2] == (service, framework) and (
                     through is None or key[2] in through or key[2] not in registered):
                 reasons = reasons | scoped
+        if HOOK_READS_URL in reasons:   # a hook that reads only the URL: partial when the URL carries a personal value
+            reasons = reasons - {HOOK_READS_URL} | ({HOOK_URL_PERSONAL} if privacy.url_personal(apis[index], func) else set())
         apis[index]["code"]["privacy_taint"] = privacy.run(entry, func, apis[index], (functions, reasons))
     analysis = Analysis(apis, definitions, nodes, edges, inventory_issues, flow_issues,
                         openapi_meta=metas, openapi_constraints=constraints, definition_sources=sources,

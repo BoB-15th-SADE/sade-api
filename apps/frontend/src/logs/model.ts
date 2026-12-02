@@ -468,6 +468,116 @@ export function streamMappingOf(choice: StreamChoice, topicNames: Record<string,
   return out;
 }
 
+// ---------- uploaded log lines (JSON lines such as Caddy's access log, nginx or Apache access logs) ----------
+
+// A file of these extensions is read as log lines; a .txt file is when its first line is one.
+export const LINE_EXTENSIONS = '.json,.jsonl,.ndjson,.log';
+export const LINE_SAMPLES = 200;
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*m/g;
+// Caddy `format console` (backend line_upload.CONSOLE): time, level, logger and message separated by tabs, then the
+// other fields as one JSON object. The time is Caddy's wall clock, UTC unless time_local is set.
+const CONSOLE = /^(\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?)\t(?:[^\t{]*\t){1,3}(\{.*\})$/;
+// The start of an nginx or Apache combined (or common) line (backend log_mapping.ACCESS_LOG).
+const ACCESS = /^(\S+) \S+ \S+ \[([^\]]+)\] "((?:[^"\\]|\\.)*)" (\d{3}) \S+/;
+
+export type LinesRule = { kind: 'alias'; keys: string[] } | { kind: 'fixed'; value: string };
+// sade.lines_gateway: the environment a gateway's lines attest access in (backend log_mapping.LINES_GATEWAY).
+export const LINES_GATEWAY = 'sade.lines_gateway';
+export type LinesMapping = Record<string, LinesRule | { environment: string }>;
+export const isRule = (r: LinesMapping[string] | undefined): r is LinesRule => !!r && 'kind' in r;
+
+// Nested objects become dotted keys (request.method), as vector's flatten reads them; arrays stay values.
+export function flattenJson(value: Record<string, unknown>, prefix = '', out: Record<string, unknown> = {}): Record<string, unknown> {
+  for (const [k, v] of Object.entries(value)) {
+    const name = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length) flattenJson(v as Record<string, unknown>, name, out);
+    else out[name] = v;
+  }
+  return out;
+}
+
+const object = (text: string): Record<string, unknown> | null => {
+  try {
+    const v: unknown = JSON.parse(text);
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
+// One line as backend and vector read it, or null when it is neither JSON nor an access log line.
+export function readLine(raw: string): { format: 'json' | 'console' | 'access'; fields: Record<string, unknown> } | null {
+  const line = raw.replace(ANSI, '').trim();
+  const json = line.startsWith('{') ? object(line) : null;
+  if (json) return { format: 'json', fields: flattenJson(json) };
+  const c = CONSOLE.exec(line);
+  const rest = c ? object(c[2]!) : null;
+  if (c && rest) return { format: 'console', fields: flattenJson({ ts: c[1]!.replace(/\//g, '-').replace(' ', 'T') + 'Z', ...rest }) };
+  const a = ACCESS.exec(line);
+  if (a) return { format: 'access', fields: { '@timestamp': a[2], request: a[3], 'http.response.status_code': a[4], 'client.ip': a[1] } };
+  return null;
+}
+
+export function isLinesFile(name: string, head: string): boolean {
+  if (matchesAny(name, LINE_EXTENSIONS)) return true;
+  if (matchesAny(name, '.csv,.tsv')) return false;
+  const first = head.replace(/^﻿/, '').split(/\r?\n/).find(l => l.trim()) ?? '';
+  return readLine(first) !== null;
+}
+const matchesAny = (name: string, list: string) => list.split(',').some(e => name.toLowerCase().endsWith(e));
+
+export interface LinesFile {
+  file: File;
+  name: string;
+  size: number;
+  // lines read from the start of the file, and how many of them neither parser reads
+  lines: number;
+  unread: number;
+  samples: StreamSample[];
+}
+
+export function readLinesHead(file: File, text: string): LinesFile {
+  const all = text.split(/\r?\n/);
+  if (file.size > CSV_HEAD_BYTES) all.pop(); // cut in the middle of a line
+  const samples: StreamSample[] = [];
+  let lines = 0;
+  let unread = 0;
+  for (const raw of all) {
+    if (!raw.trim()) continue;
+    lines++;
+    const r = readLine(raw);
+    if (!r) unread++;
+    else if (samples.length < LINE_SAMPLES) samples.push({ received_at: 0, format: r.format, fields: r.fields });
+  }
+  return { file, name: file.name, size: file.size, lines, unread, samples };
+}
+
+// What is saved: the key picked for a field first, then the suggested keys, so other formats in the same file
+// (an nginx line, a Traefik line) are read too. service: a name typed on the screen wins over a key.
+// gateway: the lines are a gateway's; every line is service.type gateway and, when typed, goes to `upstream`
+// (destination.address), so log analysis gives the APIs to the service behind it.
+// A field no key was found for keeps the suggested keys (lines further in the file may have them, an X-Forwarded-For
+// header for one); a field someone left empty (`cleared`) gets none.
+export function linesMappingOf(choice: StreamChoice, defaults: StreamMapping, service: string,
+                               gateway: { on: boolean; upstream: string; environment?: string } = { on: false, upstream: '' },
+                               cleared: ReadonlySet<string> = new Set()): LinesMapping {
+  const out: LinesMapping = {};
+  for (const name of new Set([...Object.keys(defaults), ...Object.keys(choice)])) {
+    if (cleared.has(name)) continue;
+    const keys = [...new Set([...(choice[name] ?? []), ...(defaults[name]?.keys ?? [])])];
+    if (keys.length) out[name] = { kind: 'alias', keys };
+  }
+  if (service.trim()) out['service.name'] = { kind: 'fixed', value: service.trim() };
+  if (gateway.on) {
+    out['service.type'] = { kind: 'fixed', value: 'gateway' };
+    if (gateway.upstream.trim()) out['destination.address'] = { kind: 'fixed', value: gateway.upstream.trim() };
+    const environment = (gateway.environment ?? '').trim();
+    if (environment) out[LINES_GATEWAY] = { environment };
+  }
+  return out;
+}
+
 // ---------- Kafka connection form ----------
 
 export type KafkaProtocol = 'PLAINTEXT' | 'SSL' | 'SASL_PLAINTEXT' | 'SASL_SSL';

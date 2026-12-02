@@ -9,7 +9,7 @@ from base64 import b64decode
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Literal
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -68,6 +68,12 @@ class ScanConfigInput(BaseModel):
     path: str | None = Field(default=None, max_length=512)               # the configuration path inside it
 
 
+class WorkflowArtifacts(BaseModel):
+    ci_id: int = Field(gt=0)
+    deploy_id: int | None = Field(default=None, gt=0)
+    release_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class ScanInput(BaseModel):
     repo: str
     branch: str = Field(min_length=1)
@@ -82,6 +88,7 @@ class ScanInput(BaseModel):
     commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     # the application's external configuration repository; environment = the profiles above
     config: ScanConfigInput | None = None
+    workflow_artifacts: WorkflowArtifacts | None = None
 
 
 class ProfilePreviewInput(BaseModel):
@@ -473,6 +480,18 @@ def create_scan(source_id: UUID, body: ScanInput):
             payload["routing_declaration"] = body.routing
         if body.commit:
             payload["commit"] = body.commit
+        if body.workflow_artifacts:
+            if not body.commit or body.config or body.build or body.profiles or body.routing or body.scan_root:
+                raise HTTPException(422, "Workflow evidence requires a commit-pinned repository scan")
+            artifacts = body.workflow_artifacts
+            scan_id = str(uuid5(NAMESPACE_URL, json.dumps([str(source_id), body.repo.lower(), body.branch, body.commit,
+                artifacts.ci_id, artifacts.deploy_id, artifacts.release_key])))
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (scan_id,))
+            existing = conn.execute("SELECT id FROM ops.jobs WHERE dedupe_key=%s AND kind='code_scan' LIMIT 1",
+                                    (f"code_scan:{scan_id}",)).fetchone()
+            if existing:
+                return {"job_id": str(existing[0]), "scan_id": scan_id}
+            payload.update(scan_id=scan_id, workflow_artifacts=artifacts.model_dump(exclude_none=True))
         if body.config is not None:
             _check_repository(body.config.repo, body.config.ref)
             path = (body.config.path or "").strip("/")

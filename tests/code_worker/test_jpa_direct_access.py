@@ -1,5 +1,7 @@
 """Direct JPA and Hibernate execution sites in Spring code flows."""
 
+import pytest
+
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
@@ -315,3 +317,36 @@ def test_jpql_association_join_does_not_claim_complete_table_list():
     assert detail["statements"][0]["tables_complete"] is False
     assert detail["statements"][0]["tables"] == [{"name": "app_users", "access": "read"}]
     assert detail["statements"][0]["tables_incomplete_reason"] == "unresolved_mapping"
+
+
+ENTITIES = '''package x;
+    import jakarta.persistence.*;
+    @Entity @Table(name="users") class User {
+      @Id Long id; String name; @ManyToOne Team team; @Embedded Address address; @OneToMany java.util.List<Order> orders;
+    }
+    @Entity @Table(name="teams") class Team { @Id Long id; String name; @ManyToOne Org org; }
+    @Entity @Table(name="orgs") class Org { @Id Long id; String name; }
+    @Entity @Table(name="orders") class Order { @Id Long id; }
+    @Embeddable class Address { String city; }
+    @RestController class Users {
+      private EntityManager em;
+      @GetMapping("/users") Object all() { return em.createQuery("%s").getResultList(); }
+    }'''
+
+
+@pytest.mark.parametrize(("jpql", "tables", "complete"), [
+    # a path through a to-one association joins its table without a JOIN clause
+    ("SELECT u FROM User u WHERE u.team.name = :n", ["users", "teams"], True),
+    ("SELECT u FROM User u WHERE u.team.org.name = :n", ["users", "teams", "orgs"], True),
+    ("SELECT u.team FROM User u", ["users", "teams"], True),
+    # the foreign key, an embedded value and a plain field stay in the entity's own table
+    ("SELECT u FROM User u WHERE u.team.id = :id", ["users"], True),
+    ("SELECT u FROM User u WHERE u.address.city = :c", ["users"], True),
+    ("SELECT u.name FROM User u WHERE u.team = :t", ["users"], True),
+    # a path the reader cannot follow is not claimed complete
+    ("SELECT u FROM User u WHERE u.missing.name = :n", ["users"], False),
+])
+def test_jpql_path_expressions_join_associated_tables(jpql, tables, complete):
+    statement = _edges(ENTITIES % jpql)[0]["database"]["statements"][0]
+    assert [table["name"] for table in statement["tables"]] == tables
+    assert statement["tables_complete"] is complete

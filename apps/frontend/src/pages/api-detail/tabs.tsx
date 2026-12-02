@@ -185,11 +185,23 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         <KeyValue label={t('Service')} className={mono}>{api.service}</KeyValue>
         {api.hosts.length > 0 && <KeyValue label={t('Server')} className={mono}>{api.hosts.join(', ')}</KeyValue>}
         <KeyValue label={t('Source')}><SourceBadges sources={api.sources} /></KeyValue>
+        {code?.next_route && <KeyValue label="Next.js">
+          {code.next_route.router === 'pages' ? 'Pages Router' : 'App Router'}
+        </KeyValue>}
+        {code?.next_route?.method_resolved === false && <KeyValue label={t('Method')}>{t('Unknown')}</KeyValue>}
         <KeyValue label={t('Spec Status')}><LookText look={STATUS[api.status]} /></KeyValue>
         <KeyValue label={t('Owners')}><Owners api={api} runId={runId} /></KeyValue>
         {code && <KeyValue label={t('File')} className={mono}>{location && fileUrl
           ? <a className="underline decoration-input underline-offset-[3px] hover:decoration-foreground" href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
           : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
+        {!!code?.deployment_registrations?.length && <KeyValue label={t('Deployment registration')}>
+          {code.deployment_registrations.map(r => <div key={r.artifact}>
+            {r.environment}, {r.deployment_version}, {r.build_id}
+            {r.build_path && <code>, {r.build_path}</code>}
+            {r.package && <span>, {r.package}@{r.version} ({r.mode} {r.entry}{r.symbol && `#${r.symbol}`})</span>}
+            <div className="text-muted-foreground">{r.observed_at}, sha256:{r.sha256}</div>
+          </div>)}
+        </KeyValue>}
         {!!code?.registration_chains?.length && <KeyValue label={t('Route registration')}>
           {code.registration_chains.map(chain => <details key={JSON.stringify(chain)}>
             <summary className="cursor-pointer">{chain.repo}{chain.commit && `@${chain.commit.slice(0, 8)}`}

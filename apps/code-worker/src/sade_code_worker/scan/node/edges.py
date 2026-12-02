@@ -9,6 +9,9 @@ from sade_code_worker.scan.node.flows import FlowTracer, http_target
 
 GRAPH_SCOPE = ("Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / "
                "TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.")
+# Libraries that only talk to MongoDB: the database kind is known even when the address is not (code_flow
+# `database.technology`). Other libraries (prisma, typeorm, knex) leave it out: the contract has no value for them.
+MONGODB_LIBRARIES = {"mongoose", "mongodb"}
 
 
 def _slug(value: str) -> str:
@@ -65,7 +68,8 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
             absent = ()
             if framework == "express" and re.fullmatch(r"/[\w./-]*", entry["path"]):
                 absent = params_by_handler[(service, func.file.rel, func.node.id)]
-            tracer.trace(entry, func, service, wrapper, hooks, absent)
+            scope = adapter.pages_flow_scopes.get((func.file.rel, func.node.id, entry["method"])) if framework == "nextjs" else None
+            tracer.trace(entry, func, service, wrapper, hooks, absent, scope)
     tracer.orphan_sites(files, service_of)
     # Function diagnostics refer to source locations shared by all API callers.
     seen_issues = set()
@@ -109,9 +113,10 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
             if directory not in databases:
                 env = settings.env if settings is not None else {}
                 finder = DatabaseFinder(adapter, files, env)
-                databases[directory] = (finder, finder.find(directory))
+                databases[directory] = (finder, finder.find(directory, tuple(services)))
             finder, available = databases[directory]
-            family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
+            family = {"drizzle": {"drizzle", "postgres", "pg", "mysql2"},
+                      "kysely": {"kysely", "postgres", "pg", "mysql2"}}.get(sink.library, {sink.library})
             direct = finder.for_creator(getattr(sink, "connection_creator", None))
             found = [direct] if direct and direct.library in family else [db for db in available if db.library in family]
             if len(found) == 1:
@@ -121,7 +126,8 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                 if not any(db.connection_id == database.connection_id and db != database for db in available):
                     found = [_deployed_database(database, settings, deployment_databases or {})]
             targets = [database for database in found if database.node is not None]
-            detail = {"operation": sink.operation,
+            detail = {**({"technology": "mongodb"} if sink.library in MONGODB_LIBRARIES else {}),
+                      "operation": sink.operation,
                       "tables": [{"name": sink.table}] if sink.table else None,
                       "repository_call": {"type_name": sink.receiver or sink.library, "method_name": sink.call or "call"}}
             if sink.entity:

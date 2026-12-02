@@ -25,6 +25,23 @@ export interface paths {
     /** Fields */
     get: operations["fields_api_logs_fields_get"];
   };
+  "/api/logs/lines": {
+    /**
+     * Upload Lines
+     * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+     * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+     */
+    post: operations["upload_lines_api_logs_lines_post"];
+  };
+  "/api/logs/lines/mapping": {
+    /**
+     * Get Lines Mapping
+     * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+     */
+    get: operations["get_lines_mapping_api_logs_lines_mapping_get"];
+    /** Put Lines Mapping */
+    put: operations["put_lines_mapping_api_logs_lines_mapping_put"];
+  };
   "/api/logs/mapping": {
     /**
      * Get Mapping
@@ -834,6 +851,8 @@ export interface components {
       commit: string | null;
       /** Db Access */
       db_access: components["schemas"]["DbAccess"][];
+      /** Deployment Registrations */
+      deployment_registrations?: components["schemas"]["DeploymentRegistration"][] | null;
       /** Environments */
       environments: ({
         [key: string]: "registered" | "not_registered" | "unconfirmed";
@@ -847,6 +866,7 @@ export interface components {
       library: components["schemas"]["LibraryMapping"] | null;
       /** Line */
       line: number | null;
+      next_route?: components["schemas"]["NextRoute"] | null;
       /** Owner Candidates */
       owner_candidates: components["schemas"]["CodeOwnerCandidate"][];
       privacy_taint: components["schemas"]["PrivacyTaint"] | null;
@@ -2087,6 +2107,35 @@ export interface components {
       /** Ids */
       ids: string[];
     };
+    /** DeploymentRegistration */
+    DeploymentRegistration: {
+      /** Artifact */
+      artifact: string;
+      /** Build Id */
+      build_id: string;
+      /** Build Path */
+      build_path?: string | null;
+      /** Deployment Version */
+      deployment_version: string;
+      /** Entry */
+      entry?: string | null;
+      /** Environment */
+      environment: string;
+      /** Implementation Sha256 */
+      implementation_sha256?: string | null;
+      /** Mode */
+      mode?: ("import" | "require") | null;
+      /** Observed At */
+      observed_at: string;
+      /** Package */
+      package?: string | null;
+      /** Sha256 */
+      sha256: string;
+      /** Symbol */
+      symbol?: string | null;
+      /** Version */
+      version?: string | null;
+    };
     /** DeploymentRepositoryInput */
     DeploymentRepositoryInput: {
       /** Deployment Repo */
@@ -2156,6 +2205,8 @@ export interface components {
       estimated: boolean;
       /** From Api */
       from_api: string | null;
+      /** Package Sites */
+      package_sites?: components["schemas"]["SourceLocation"][] | null;
       /** Request Labels */
       request_labels: string[];
       /** Response Labels */
@@ -2382,6 +2433,11 @@ export interface components {
     };
     /** FlowNode */
     FlowNode: {
+      /**
+       * Address Unresolved
+       * @default false
+       */
+      address_unresolved?: boolean;
       /** Bypass */
       bypass: boolean;
       client_origin?: components["schemas"]["ClientOrigin"] | null;
@@ -2964,6 +3020,26 @@ export interface components {
       secret_access_key?: string | null;
       /** Session Token */
       session_token?: string | null;
+    };
+    /** NextRoute */
+    NextRoute: {
+      /** Automatic Methods */
+      automatic_methods: ("HEAD" | "OPTIONS")[];
+      /** Catch All */
+      catch_all?: ("required" | "optional") | null;
+      /** Handler Resolved */
+      handler_resolved: boolean;
+      /**
+       * Method Resolved
+       * @default true
+       */
+      method_resolved?: boolean;
+      /**
+       * Router
+       * @default app
+       * @enum {string}
+       */
+      router?: "pages" | "app";
     };
     /**
      * OpenApiDocumentView
@@ -4144,6 +4220,7 @@ export interface components {
       routing?: string | null;
       /** Scan Root */
       scan_root?: string | null;
+      workflow_artifacts?: components["schemas"]["WorkflowArtifacts"] | null;
     };
     /** ScanIssueView */
     ScanIssueView: {
@@ -4952,6 +5029,10 @@ export interface components {
     };
     /** Usage */
     Usage: {
+      /** Auth Observed */
+      auth_observed?: {
+        [key: string]: number;
+      } | null;
       /** Calls */
       calls: number;
       /** First Seen */
@@ -4992,6 +5073,15 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /** WorkflowArtifacts */
+    WorkflowArtifacts: {
+      /** Ci Id */
+      ci_id: number;
+      /** Deploy Id */
+      deploy_id?: number | null;
+      /** Release Key */
+      release_key: string;
     };
   };
   responses: never;
@@ -5064,6 +5154,46 @@ export interface operations {
   };
   /** Fields */
   fields_api_logs_fields_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Upload Lines
+   * @description One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are
+   * stored as CSV uploads are: one upload to cancel, the same counts on the screen.
+   */
+  upload_lines_api_logs_lines_post: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /**
+   * Get Lines Mapping
+   * @description `mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.
+   */
+  get_lines_mapping_api_logs_lines_mapping_get: {
+    responses: {
+      /** @description Successful Response */
+      200: {
+        content: {
+          "application/json": unknown;
+        };
+      };
+    };
+  };
+  /** Put Lines Mapping */
+  put_lines_mapping_api_logs_lines_mapping_put: {
     responses: {
       /** @description Successful Response */
       200: {

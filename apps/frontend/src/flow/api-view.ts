@@ -14,12 +14,12 @@ const methodPath = (key: string) => { const [, method, path] = key.split(/:(.*?)
 // names an API becomes an API node (METHOD /path); a step without one (clients, a gateway route, an outside
 // target) keeps its flow node; each table on the path becomes its own node. Lines carry the step's evidence.
 export function apiFlowGraph(graph: { nodes: FlowNode[] }, impact: ApiImpact,
-  focus: Pick<ApiDetail, 'api_key' | 'method' | 'path_template' | 'sensitive_labels' | 'access_scope'>) {
+  focus: Pick<ApiDetail, 'api_key' | 'method' | 'path_template' | 'sensitive_labels' | 'access_scope' | 'sources'>) {
   const original = new Map(graph.nodes.map(n => [n.id, n]));
   const nodes = new Map<string, KickedNode>();
   const apiNode = (key: string, sensitive: boolean): KickedNode => ({
     id: apiNodeId(key), type: 'service', label: key === focus.api_key ? `${focus.method} ${focus.path_template}` : methodPath(key),
-    sources: { code: true, spec: false, log: true }, hosts: [], ips: [], system: null, sensitive,
+    sources: key === focus.api_key ? focus.sources : { code: true, spec: false, log: true }, hosts: [], ips: [], system: null, sensitive,
     exposed: key === focus.api_key && focus.access_scope === 'public', bypass: false,
     kicker: { kind: 'api', service: serviceOf(key) } });
   const add = (key: string, sensitive: boolean) => {

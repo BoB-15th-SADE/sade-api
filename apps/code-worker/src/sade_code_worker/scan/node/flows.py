@@ -39,7 +39,10 @@ HTTP_LIBRARIES = {"global": "fetch", "node-fetch": "node-fetch", "undici": "undi
 DB_LIBRARIES = {"@prisma/client": "prisma", "typeorm": "typeorm", "mongoose": "mongoose", "@nestjs/mongoose": "mongoose",
                 "sequelize": "sequelize", "sequelize-typescript": "sequelize", "knex": "knex", "pg": "pg", "mongodb": "mongodb",
                 "mysql2": "mysql2", "mysql2/promise": "mysql2", "mysql": "mysql2", "postgres": "postgres",
-                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle"}
+                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle", "kysely": "kysely"}
+# Kysely query builders: the verb that starts a chain, and whether it writes
+KYSELY_VERBS = {"selectFrom": "read", "insertInto": "write", "replaceInto": "write", "updateTable": "write",
+                "deleteFrom": "write", "mergeInto": "write"}
 REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "sismember", "lrange", "zrange",
               "zrangebyscore", "zscore", "keys", "scan", "ttl", "pttl", "llen", "scard", "zcard", "getex", "strlen"}
 REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
@@ -98,6 +101,18 @@ class FlowTracer:
         self.a = adapter
         self.ev = adapter.ev
         self.ix = adapter.ix
+        self._client_modules = set()
+        for rel, module in self.ix.files.items():
+            if self.ix.package_of(rel) not in adapter.config.get("next_app_roots", ()):
+                continue
+            for stmt in module.root.named_children:
+                if stmt.type in {"comment", "hash_bang_line"}:
+                    continue
+                if stmt.type != "expression_statement" or not stmt.named_children or stmt.named_children[0].type != "string":
+                    break
+                if string_value(stmt.named_children[0], module.src) == "use client":
+                    self._client_modules.add(rel)
+                    break
         # If source can supply additional request parameters, keep mount-dependent branches as candidates.
         self.custom_route_params = any(CUSTOM_ROUTE_PARAMS.search(file.src) for file in self.ix.files.values())
         self.ids: dict = {}
@@ -169,7 +184,7 @@ class FlowTracer:
     def library_root(self, value, depth: int = 0):
         """(module, path, creating call value) of a value coming from a package, or None. The path keeps the
         member names and marks calls "()" and instances "#": axios.create(cfg).post -> ("axios", (create, (), post))."""
-        if value is None or depth > 12:
+        if value is None or depth > 40:              # a query-builder chain is one level per member and call
             return None
         value = self.ev.deref(value) if not isinstance(value, (MemberV, CallV)) else value
         if isinstance(value, ExtV):
@@ -289,6 +304,8 @@ class FlowTracer:
                 family = "prisma"
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
+        if family == "kysely":
+            return self._kysely_sink(call, names, ctx)
         if family == "redis":
             if last in REDIS_IGNORED or not last:
                 return None
@@ -337,6 +354,30 @@ class FlowTracer:
                     sink.table = table
                     break
             node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
+        return sink
+
+    def _kysely_sink(self, call, names, ctx) -> Sink | None:
+        """db.selectFrom('user').where(...).execute() / db.insertInto('t').values(v): one edge for the whole chain (its
+        outermost call), operation from the verb that starts it, table from the verb's first argument."""
+        parent = call.parent
+        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
+                and parent.parent.type == "call_expression":
+            return None
+        verb = next((name for name in names if name in KYSELY_VERBS), None)
+        if verb is None:
+            return None
+        sink = Sink("db", "kysely", call=verb, receiver="kysely", operation=KYSELY_VERBS[verb])
+        node = call
+        while node is not None and node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            if fn is None or fn.type != "member_expression":
+                break
+            if text(fn.child_by_field_name("property"), ctx.file.src) == verb and self.ev.args_of(node):
+                table, _ = self._string(self.ev.args_of(node)[0], ctx)
+                if table:
+                    sink.table = sink.entity = table.split(" as ")[0].strip()
+                break
+            node = fn.child_by_field_name("object")
         return sink
 
     def _drizzle_table(self, node, ctx) -> str | None:
@@ -394,6 +435,8 @@ class FlowTracer:
         return sink
 
     def _db_sink(self, system, path, names, last, args, ctx, value, call) -> Sink | None:
+        if system == "sequelize" and "()" in path and last in BUILTIN_METHODS:
+            return None                         # rows.map(...) / list.filter(...) on what a query gave back: no I/O
         if system in {"mongoose", "typeorm"}:
             # Local entity construction, query filters and result transformations do not perform I/O.
             if call.type == "new_expression" or last in {"toString", "toJSON", "toObject", "map", "filter",
@@ -497,11 +540,17 @@ class FlowTracer:
 
     def _mongoose_model(self, value):
         base = value.base if isinstance(value, MemberV) else value
-        while isinstance(base, MemberV):
-            base = base.base
-        if isinstance(base, CallV) and base.args:
-            name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
-            return name
+        # Follow a document or query back to mongoose.model(name, ...). A findById
+        # argument identifies a document and must never become the table name.
+        while isinstance(base, (MemberV, CallV)):
+            if isinstance(base, CallV):
+                root = self.library_root(base.callee)
+                if root and root[0] == "mongoose" and root[1][-1:] == ("model",) and base.args:
+                    name, _ = self._string(base.args[0], base.ctx or Ctx(base.file, {}))
+                    return name
+                base = base.callee
+            else:
+                base = base.base
         if isinstance(base, InstV) and "__type_node__" in base.fields:
             node, file = base.fields["__type_node__"], base.fields["__type_file__"]
             arguments = next((child for child in node.named_children if child.type == "type_arguments"), None)
@@ -547,7 +596,7 @@ class FlowTracer:
         return self.ids[key]
 
     def trace(self, entry: dict | None, start: FuncV, service: str, wrapper: FuncV | None = None,
-              hooks=(), absent_params=()) -> None:
+              hooks=(), absent_params=(), pages_scope=None) -> None:
         """wrapper: the route wrapper's own handler (route('name', h) registering `async (req) => { … h(…) }`); its
         branches that the endpoint's values decide (`if (e.level === 'x')`) are followed only when they hold.
         hooks: functions the route runs before its handler (Fastify onRequest / preHandler …), part of the same API."""
@@ -563,9 +612,12 @@ class FlowTracer:
         seen: set = set()
         functions = set()
         emitted = set()
+        entry_nodes = {item[0].node for item in queue}    # handler, wrapper and hooks: the framework calls them
         clients = ClientInitializations(self)
         while queue:
             fv, via, ctx, signature, inherited_condition = queue.pop(0)
+            if fv.file.rel in self._client_modules:
+                continue
             key = (fv.file.rel, fv.node.start_byte, signature, inherited_condition)
             if key in seen:
                 continue
@@ -579,7 +631,10 @@ class FlowTracer:
             if body is None:
                 continue
             self.ev.begin_unit()
-            if fv is wrapper:
+            if pages_scope is not None and fv.file.rel == start.file.rel and fv.node == start.node:
+                owned, skip, partitioned = pages_scope
+                calls = (call for region in (owned if partitioned else [body]) for call in _calls(region, skip=skip))
+            elif fv is wrapper:
                 calls = _decided_calls(body, lambda node: self._truth(node, ctx), lambda a, b: self._same(a, b, ctx))
             elif fv is start and absent_params and not self.custom_route_params:
                 calls = _decided_calls(body, lambda node: self._absent_param_guard(node, fv, absent_params),
@@ -659,6 +714,8 @@ class FlowTracer:
                     self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                                "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
                                                          f"({text(fn, fv.file.src)[:80]})"})
+                elif fv.node in entry_nodes and _framework_param(value, fv):
+                    call_probe.note("node", "library", *where, said)   # res.json() / next(): the framework's objects
                 else:
                     call_probe.note("node", "type_unknown", *where, said)   # a built-in or a value the evaluator does not know
 
@@ -726,11 +783,17 @@ class FlowTracer:
         """6-7: HTTP / database calls no API reaches (schedulers, consumers). Tooling folders the service does not run
         (scripts/, seeds, migrations, fixtures, tools/) are left out: a package.json script runs them by hand."""
         background_files = {rel for rel, _ in self.background}
+        next_roots = self.a.config.get("next_app_roots", ())
         for rel in sorted(self.ix.files):
             tooling = TOOLING.search("/" + rel)
             if tooling and rel not in background_files:
                 continue
             f = self.ix.files[rel]
+            # A Next package includes browser entry points and their shared modules. Only
+            # the handler traversal or an identified background trigger proves server use.
+            next_package = self.ix.package_of(rel) in next_roots
+            if rel in self._client_modules or (next_package and rel not in background_files):
+                continue
             stack = [f.root]
             while stack:
                 node = stack.pop()
@@ -738,7 +801,7 @@ class FlowTracer:
                 if node.type not in FUNCTION_TYPES:
                     continue
                 origin = self.background.get((rel, node.start_byte))
-                if tooling and not origin:
+                if (tooling or next_package) and not origin:
                     continue
                 fv = self._function_value(node, f)
                 if fv is None:
@@ -801,10 +864,12 @@ def _inline_callback(node):
     }
 
 
-def _calls(body, nested: bool = True):
+def _calls(body, nested: bool = True, skip=()):
     stack = [body]
     while stack:
         node = stack.pop()
+        if node.id in skip:
+            continue
         if node.type in ("call_expression", "new_expression"):
             yield node
         if node.type in FUNCTION_TYPES and (not nested or not _inline_callback(node)):
@@ -901,3 +966,15 @@ def http_target(url: str | None):
     if url.startswith("/"):
         return None, None, None, url.split("?", 1)[0]
     return None, None, None, None
+
+
+def _framework_param(value, fv: FuncV) -> bool:
+    """A member or call of the response / next parameter (2nd and later) of a function the framework calls with its own
+    objects (route handler, middleware, hook): res.json(), reply.send(), next(). Only for counting call outcomes."""
+    while isinstance(value, (MemberV, CallV)):
+        value = value.base if isinstance(value, MemberV) else value.callee
+    if not isinstance(value, Unknown) or not str(value.reason).startswith("param "):
+        return False
+    names = [text(pattern, fv.file.src) if pattern is not None and pattern.type == "identifier" else None
+             for _, pattern, *_ in param_patterns(fv.node)]
+    return str(value.reason)[6:] in names[1:]

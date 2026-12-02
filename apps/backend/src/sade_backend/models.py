@@ -128,6 +128,9 @@ class UsageSummary(Model):
 class Usage(UsageSummary):
     first_seen: datetime | None
     status_counts: dict[str, int]
+    # 12-01: log lines whose request carried credentials ("credential": Authorization, Proxy-Authorization or Cookie
+    # header, or an authenticated user) or did not ("none"). Only uploaded proxy logs say it; absent otherwise.
+    auth_observed: dict[str, int] | None = None
 
 
 # API detail parts
@@ -339,6 +342,30 @@ class RegistrationChain(Model):
     sites: list[RegistrationSite]
 
 
+class DeploymentRegistration(Model):
+    environment: str
+    deployment_version: str
+    build_id: str
+    sha256: str
+    observed_at: str
+    artifact: str
+    package: str | None = None
+    version: str | None = None
+    entry: str | None = None
+    build_path: str | None = None
+    symbol: str | None = None
+    mode: Literal["import", "require"] | None = None
+    implementation_sha256: str | None = None
+
+
+class NextRoute(Model):
+    router: Literal["pages", "app"] = "app"
+    method_resolved: bool = True
+    handler_resolved: bool
+    automatic_methods: list[Literal["HEAD", "OPTIONS"]]
+    catch_all: Literal["required", "optional"] | None = None
+
+
 class ApiCode(ResponseWithDefaults):
     scan_id: str
     repo: str
@@ -354,6 +381,8 @@ class ApiCode(ResponseWithDefaults):
     db_access: list[DbAccess]
     request_versions: list[RequestVersion] = Field(default_factory=list)
     registration_chains: list[RegistrationChain] = Field(default_factory=list)
+    deployment_registrations: list[DeploymentRegistration] | None = Field(default=None, exclude_if=lambda v: v is None)
+    next_route: NextRoute | None = Field(default=None, exclude_if=lambda v: v is None)
     library: LibraryMapping | None = None
     # a library API: confirmed or unconfirmed by the build's mapping snapshots, and its state per captured environment
     build_status: Literal["confirmed", "unconfirmed"] | None = None
@@ -1159,6 +1188,8 @@ class FlowNode(Model):
     sensitive: bool
     exposed: bool  # one of its APIs has external = public, or Clients call it (mapping_rules.md 9장 끝)
     bypass: bool  # services only: one of its APIs skips the gateway. Other nodes false
+    # databases only: code names the kind (`system`) but not the address, e.g. a URI read from the environment
+    address_unresolved: bool = Field(default=False, exclude_if=lambda v: not v)
     client_origin: ClientOrigin | None = None
 
 
@@ -1170,6 +1201,7 @@ class EdgeApi(Model):
     request_labels: list[str]  # sensitive data sent (stays with the callee)
     response_labels: list[str]  # sensitive data that comes back (goes out to the caller)
     estimated: bool  # true for an external target: labels are the caller's request labels
+    package_sites: list[SourceLocation] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EdgeTable(Model):

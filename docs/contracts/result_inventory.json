@@ -126,7 +126,7 @@
         "owner_candidates": [                    // 선택. code_inventory의 해당 API code.file에 적용된 CODEOWNERS. 없으면 []
           { "handle": "<string>", "source_file": "<string>", "pattern": "<string>", "line": "<int>" }
         ],
-        "first_change": {                        // 선택. API 자체의 최초 생성 커밋. 확인할 수 없으면 null
+        "first_change": {                        // 선택. API 자체의 최초 생성 커밋. 확인할 수 없으면 null. 12-02부터 스캔이 계산하지 않아 늘 null (파일의 전체 기록이 필요해 스캔에서 가장 느린 단계였고, 읽는 곳이 없음)
           "author_login": "<string | null>", "commit": "<40자리 SHA>", "at": "<datetime>"
         },
         "last_change": {                         // 선택. API 자체의 마지막 수정 커밋. 확인할 수 없으면 null
@@ -137,7 +137,7 @@
         ],
         "db_access": [                            // 11-05: code_flow.json의 database_access 선 중 entry_api가 이 API인 것
           {
-            "database": "<string | null>",        // result_flow DB 노드 id (mapping_rules.md 9장). 11-06: 목적지를 모르면 null
+            "database": "<string | null>",        // result_flow DB 노드 id (mapping_rules.md 9장). 11-06: 목적지를 모르면 null. 12-02: 주소를 모르는 MongoDB 접근은 db:unresolved/{서비스}/mongodb
             "system": "<string | null>",
             "operation": "<'read' | 'write' | 'read_write' | null>",
             "tables": [ { "name": "<string>", "schema": "<string | null>" } ],   // null = 미해석
@@ -157,6 +157,7 @@
         "first_seen": "<datetime | null>",
         "last_seen": "<datetime | null>",
         "status_counts": { "<상태 코드>": "<int>" },   // 11-05 추가. log_inventory.json sade.status_counts
+        "auth_observed": { "credential": "<int>", "none": "<int>" },   // 12-01 선택. log_inventory.json sade.auth_observed, 관측한 줄이 없으면 이 칸이 없다
         "reason": "<'ok' | 'no_logs_for_service' | 'not_called'>"   // [화면: 'No logs for service']
       },
       // 11-27 선택: 게이트웨이가 직접 답했고 코드·명세에 없는 API 모양 요청(POST /api/graphql). true일 때만 있다 (mapping_rules.md 4장)

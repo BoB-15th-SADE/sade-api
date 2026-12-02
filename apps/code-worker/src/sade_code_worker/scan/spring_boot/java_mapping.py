@@ -753,7 +753,15 @@ def _receiver_binding(owner: JavaClass, method: JavaMethod, receiver: Node, sour
                     if resource.start_byte < receiver.start_byte and _text(resource.child_by_field_name("name"), source) == name:
                         return _text(resource.child_by_field_name("type"), source) or None, None
         elif scope.type in {"method_declaration", "class_body"}:
-            return None, None
+            anonymous = (scope if scope.type == "class_body" else scope.parent)
+            if anonymous is None or anonymous.type != "class_body" or anonymous.parent is None \
+                    or anonymous.parent.type != "object_creation_expression":
+                return None, None
+            # a method of an anonymous class: its own parameters, then the enclosing method and class
+            if scope.type == "method_declaration":
+                for param in _children(scope.child_by_field_name("parameters"), "formal_parameter"):
+                    if _text(param.child_by_field_name("name"), source) == name:
+                        return _text(param.child_by_field_name("type"), source) or None, None
         for declaration in reversed(declarations):
             for variable in _children(declaration, "variable_declarator"):
                 variable_name = variable.child_by_field_name("name")

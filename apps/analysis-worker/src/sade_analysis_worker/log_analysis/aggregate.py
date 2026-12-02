@@ -267,6 +267,11 @@ def inventory(job_id: str, window: dict, rows: list[dict], labels: list[dict] = 
                     found[key] = kind if found.get(key, kind) == kind else "unknown"
         if r["status"] not in ("", "0"):
             api["sade.status_counts"][r["status"]] = api["sade.status_counts"].get(r["status"], 0) + calls
+        # Log lines whose request carried credentials or did not (sade.auth, uploaded proxy logs); the values never.
+        for name, column in (("credential", "auth_credential"), ("none", "auth_none")):
+            if int(r.get(column) or 0):
+                seen = api.setdefault("sade.auth_observed", {})
+                seen[name] = seen.get(name, 0) + int(r[column])
         api["sade.first_seen"] = min(api["sade.first_seen"], r["first_seen"])
         api["sade.last_seen"] = max(api["sade.last_seen"], r["last_seen"])
     for r in labels:

@@ -104,7 +104,7 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
     <div
       className={cn(
         'relative flex items-center rounded-lg border bg-card transition-opacity',
-        (role === 'external' || v.unresolvedDatabase) && 'border-dashed',
+        (role === 'external' || v.unresolvedDatabase || v.node.address_unresolved) && 'border-dashed',
         data.dim && 'opacity-25',
         strong && 'ring-4 ring-primary-soft',
         data.sameServer && 'outline-2 outline-offset-[3px] outline-primary outline-dashed',

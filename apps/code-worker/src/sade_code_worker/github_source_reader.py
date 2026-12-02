@@ -85,6 +85,7 @@ class SourceSnapshot:
     # the Spring and Node.js paths, so their input stays what it was
     php_paths: frozenset[str] = frozenset()
     php_issues: list[dict[str, str]] = field(default_factory=list)
+    workflow_evidence_files: frozenset[str] = frozenset()
 
 
 class GitHubSourceReader:

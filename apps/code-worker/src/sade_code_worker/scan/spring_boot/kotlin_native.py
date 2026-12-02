@@ -467,7 +467,8 @@ def _detached_annotations(node: Node, source: bytes) -> list[tuple[str, str, int
 
 def _modifiers(node: Node, source: bytes) -> set[str]:
     modifiers = child(node, "modifiers")
-    return {text(part, source) for part in modifiers.children if not part.is_named} if modifiers else set()
+    return {text(part, source) for part in modifiers.children
+            if not part.is_named or part.type.endswith("_modifier")} if modifiers else set()
 
 
 def _default(node: Node) -> bool:
@@ -598,6 +599,14 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                 if var:
                     pname = text(child(var, "identifier"), source)
                     ptype = type_name(child(var, "user_type", "nullable_type"), source)[0]
+                    if ptype == "Object":
+                        initializer = child(member, "call_expression")
+                        factory = text(next(iter(initializer.named_children), None), source) if initializer else ""
+                        ptype = {
+                            "LoggerFactory.getLogger": "org.slf4j.Logger",
+                            "org.slf4j.LoggerFactory.getLogger": "org.slf4j.Logger",
+                            "LogManager.getLogger": "org.apache.logging.log4j.Logger",
+                        }.get(factory, ptype)
                     if pname:
                         clazz.fields[pname] = ptype
                         clazz.field_annotations[pname] = annotations(member, source)

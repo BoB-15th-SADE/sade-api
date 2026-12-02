@@ -134,7 +134,7 @@ def validate_inventory(value: dict) -> None:
         _line(code["line"], base + "/code/line")
         _string(code.get("handler"), base + "/code/handler", True)
         _require(code.get("language", "java") in {"java", "kotlin", "javascript", "typescript", "php"}, base + "/code/language")
-        _require(code.get("framework", "spring") in {"spring", "express", "nestjs", "node-http", "fastify",
+        _require(code.get("framework", "spring") in {"spring", "express", "nestjs", "node-http", "fastify", "nextjs",
                                                        "laravel", "symfony", "slim", "php"},
                  base + "/code/framework")
         access = _list(code.get("access"), base + "/code/access", True)

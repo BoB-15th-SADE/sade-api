@@ -47,6 +47,77 @@ app.listen(3000);
     }
 
 
+def test_mongodb_access_with_an_environment_address_keeps_its_database_kind():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "members", "scripts": {"start": "node app.js"},
+                                    "dependencies": {"express": "4", "mongoose": "8", "pg": "8"}}),
+        "app.js": """
+const app = require('express')();
+const mongoose = require('mongoose');
+const { Pool } = require('pg');
+mongoose.connect(process.env.MONGODB_URI);
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const Member = mongoose.model('Member', new mongoose.Schema({email: String}));
+app.post('/members', async (req, res) => res.json(await Member.create(req.body)));
+app.get('/audit', async (req, res) => res.json(await pool.query('SELECT * FROM audit')));
+app.listen(3000);
+""",
+    })
+    flow = artifacts["code_flow.json"]
+    edges = {e["entry_api"]["path"]: e for e in flow["edges"] if e["kind"] == "database_access"}
+    member, audit = edges["/members"], edges["/audit"]
+    assert (member["to"], member["resolution"]) == (None, "unresolved")
+    assert member["database"]["technology"] == "mongodb"
+    assert member["database"]["tables"] == [{"name": "Member"}]
+    assert "technology" not in audit["database"]
+    assert "DATABASE_UNRESOLVED" in [issue["code"] for issue in flow["scan"]["issues"]]
+
+
+def _app(name, uri=None, deps=None):
+    """A small Express + Mongoose app; `uri` is its own connection (None: it configures none)."""
+    return {"package.json": json.dumps({"name": name, "scripts": {"start": "node app.js"},
+                                        "dependencies": deps or {"express": "4", "mongoose": "8"}}),
+            "app.js": ("const mongoose = require('mongoose');\n"
+                       + (f"mongoose.connect('{uri}');\n" if uri else "")
+                       + "const Item = mongoose.model('Item', new mongoose.Schema({n: String}));\n"
+                       "const app = require('express')();\n"
+                       "app.get('/items', async (req, res) => res.json(await Item.find()));\napp.listen(3000);\n")}
+
+
+def _nested(root, **apps):
+    files = dict(root)
+    for folder, app in apps.items():
+        files.update({f"{folder}/{path}": text for path, text in app.items()})
+    return files
+
+
+def _database_edges(artifacts):
+    flow = artifacts["code_flow.json"]
+    return {(flow["nodes"][e["from"]]["name"], flow["nodes"][e["to"]]["host"] if e["to"] else None, e["resolution"])
+            for e in flow["edges"] if e["kind"] == "database_access"}
+
+
+def test_a_root_package_does_not_take_the_databases_of_the_service_packages_below_it():
+    # #52: a repository root app with sample apps below it, each its own service with its own connection
+    without_own = _scan(_nested(_app("root"), **{"samples/orders": _app("orders", "mongodb://orders-db/o"),
+                                                 "examples/cats": _app("cats", "mongodb://cats-db/c")}))
+    assert _database_edges(without_own) == {("root", None, "unresolved"), ("orders", "orders-db", "resolved"),
+                                            ("cats", "cats-db", "resolved")}
+    with_own = _scan(_nested(_app("root", "mongodb://main-db/m"),
+                             **{"apps/billing": _app("billing", "mongodb://billing-db/b")}))
+    assert _database_edges(with_own) == {("root", "main-db", "resolved"), ("billing", "billing-db", "resolved")}
+    issues = with_own["code_flow.json"]["scan"]["issues"]
+    assert not [issue for issue in issues if issue["code"] == "DATABASE_CANDIDATE"]
+
+
+def test_a_library_package_below_the_service_still_gives_its_connection():
+    # a folder with its own package.json that is not a service (no server dependency) stays part of the service
+    files = _nested(_app("root"), **{"lib/db": {"package.json": json.dumps({"name": "db", "main": "index.js",
+                                                                          "dependencies": {"mongoose": "8"}}),
+                                                "index.js": "require('mongoose').connect('mongodb://shared-db/s');\n"}})
+    assert _database_edges(_scan(files)) == {("root", "shared-db", "resolved")}
+
+
 def _codes(artifacts):
     return [issue["code"] for issue in artifacts["code_inventory.json"]["scan"]["issues"]]
 
@@ -674,13 +745,13 @@ def test_library_documentation_apis_need_a_runtime_dependency():
     assert ("catalog", "GET", "/docs") not in _apis(_scan(dev_only))
 
 
-def test_next_js_api_routes_are_reported_as_not_supported():
+def test_pages_api_without_method_dispatch_is_one_unresolved_method():
     files = {"web/package.json": json.dumps({"name": "web", "dependencies": {"next": "14", "react": "18"}}),
              "web/pages/api/users.ts": "export default function handler(req, res) { res.json([]); }\n",
              "web/pages/index.tsx": "export default function Home() { return null; }\n"}
     artifacts = _scan(files)
-    assert artifacts["code_inventory.json"]["apis"] == []
-    assert "FRAMEWORK_UNSUPPORTED" in _codes(artifacts)
+    rows = artifacts["code_inventory.json"]["apis"]
+    assert [(r["path"], r["method"], r["code"]["next_route"]["method_resolved"]) for r in rows] == [("/api/users", "*", False)]
     assert not node_sources.next_dirs({"web/package.json": json.dumps({"dependencies": {"react": "18"}})})
 
 

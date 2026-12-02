@@ -643,6 +643,20 @@
             "title": "Db Access",
             "type": "array"
           },
+          "deployment_registrations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeploymentRegistration"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Registrations"
+          },
           "environments": {
             "anyOf": [
               {
@@ -724,6 +738,16 @@
               }
             ],
             "title": "Line"
+          },
+          "next_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NextRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "owner_candidates": {
             "items": {
@@ -4749,6 +4773,125 @@
         "title": "DeleteCodeInventoriesInput",
         "type": "object"
       },
+      "DeploymentRegistration": {
+        "properties": {
+          "artifact": {
+            "title": "Artifact",
+            "type": "string"
+          },
+          "build_id": {
+            "title": "Build Id",
+            "type": "string"
+          },
+          "build_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Path"
+          },
+          "deployment_version": {
+            "title": "Deployment Version",
+            "type": "string"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "implementation_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation Sha256"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "import",
+                  "require"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "environment",
+          "deployment_version",
+          "build_id",
+          "sha256",
+          "observed_at",
+          "artifact"
+        ],
+        "title": "DeploymentRegistration",
+        "type": "object"
+      },
       "DeploymentRepositoryInput": {
         "properties": {
           "deployment_repo": {
@@ -4894,6 +5037,20 @@
               }
             ],
             "title": "From Api"
+          },
+          "package_sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sites"
           },
           "request_labels": {
             "items": {
@@ -5628,6 +5785,11 @@
       },
       "FlowNode": {
         "properties": {
+          "address_unresolved": {
+            "default": false,
+            "title": "Address Unresolved",
+            "type": "boolean"
+          },
           "bypass": {
             "title": "Bypass",
             "type": "boolean"
@@ -7364,6 +7526,60 @@
           }
         },
         "title": "ModelsInput",
+        "type": "object"
+      },
+      "NextRoute": {
+        "properties": {
+          "automatic_methods": {
+            "items": {
+              "enum": [
+                "HEAD",
+                "OPTIONS"
+              ],
+              "type": "string"
+            },
+            "title": "Automatic Methods",
+            "type": "array"
+          },
+          "catch_all": {
+            "anyOf": [
+              {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch All"
+          },
+          "handler_resolved": {
+            "title": "Handler Resolved",
+            "type": "boolean"
+          },
+          "method_resolved": {
+            "default": true,
+            "title": "Method Resolved",
+            "type": "boolean"
+          },
+          "router": {
+            "default": "app",
+            "enum": [
+              "pages",
+              "app"
+            ],
+            "title": "Router",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler_resolved",
+          "automatic_methods"
+        ],
+        "title": "NextRoute",
         "type": "object"
       },
       "OpenApiDocumentView": {
@@ -11529,6 +11745,16 @@
               }
             ],
             "title": "Scan Root"
+          },
+          "workflow_artifacts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowArtifacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14209,6 +14435,20 @@
       },
       "Usage": {
         "properties": {
+          "auth_observed": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Observed"
+          },
           "calls": {
             "title": "Calls",
             "type": "integer"
@@ -14339,6 +14579,38 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WorkflowArtifacts": {
+        "properties": {
+          "ci_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ci Id",
+            "type": "integer"
+          },
+          "deploy_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploy Id"
+          },
+          "release_key": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Release Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ci_id",
+          "release_key"
+        ],
+        "title": "WorkflowArtifacts",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -14458,6 +14730,54 @@
           }
         },
         "summary": "Fields"
+      }
+    },
+    "/api/logs/lines": {
+      "post": {
+        "description": "One log line file. Its lines go through the saved lines mapping (vector reads them like Kafka messages) and are\nstored as CSV uploads are: one upload to cancel, the same counts on the screen.",
+        "operationId": "upload_lines_api_logs_lines_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Upload Lines"
+      }
+    },
+    "/api/logs/lines/mapping": {
+      "get": {
+        "description": "`mapping` is the saved one (None before the first upload); `default_mapping` the suggested keys.",
+        "operationId": "get_lines_mapping_api_logs_lines_mapping_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Lines Mapping"
+      },
+      "put": {
+        "operationId": "put_lines_mapping_api_logs_lines_mapping_put",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Put Lines Mapping"
       }
     },
     "/api/logs/mapping": {

@@ -250,6 +250,7 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
       {(node.system || node.type === 'clients' || db || unresolvedTotal(view.unresolved) > 0) && <section className="border-t border-line">
         <KeyValueList>
           {node.system && <KeyValue label={t('System')}><span className="font-mono">{node.system}</span></KeyValue>}
+          {node.address_unresolved && <KeyValue label={t('Address')}>{t('Not found in code')}</KeyValue>}
           {node.type === 'clients' && <OriginFacts node={node} />}
           {db && <KeyValue label={t('Tables')}>{db.tables.length.toLocaleString('en-US')}</KeyValue>}
           {unresolvedTotal(view.unresolved) > 0 && <KeyValue label={t('Unresolved')}><Hint hint={Object.entries(view.unresolved).map(([kind, count]) => `${t(UNRESOLVED_KIND_LABEL[kind as FlowEdgeKind])}: ${count}`).join(', ')}><span>{unresolvedTotal(view.unresolved)}</span></Hint></KeyValue>}
@@ -448,6 +449,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
                     <span className="text-muted-foreground">→</span>
                     <ApiKey runId={runId} apiKey={a.to_api} fallback={`${labelOf(p.target)} (${t('API unidentified')})`} />
                   </span>
+                  {a.package_sites?.map(site => <code key={`${site.file}:${site.line}`} className="break-all text-xs text-muted-foreground">{site.file}:{site.line}</code>)}
                   <dl className="m-0 grid gap-2 text-[13px]">
                     {(['request', 'response'] as const).map(side => (
                       <div key={side}>
