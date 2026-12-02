@@ -20,11 +20,16 @@ CONTROLLER = """package shop;
 """
 
 
-def _auth(security: str | None, controller: str = CONTROLLER) -> dict[tuple[str, str], str | None]:
+def _auth(security: str | None, controller: str = CONTROLLER, *,
+          boot: str | None = None) -> dict[tuple[str, str], str | None]:
     files = {"src/main/java/shop/ShopController.java": controller,
              "src/main/java/shop/ShopApplication.java": "package shop; @SpringBootApplication class ShopApplication {}"}
     if security is not None:
         files["src/main/java/shop/SecurityConfig.java"] = "package shop;\n" + security
+    if boot:
+        files["pom.xml"] = f"""<project><modelVersion>4.0.0</modelVersion><parent>
+          <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>
+          <version>{boot}</version></parent><artifactId>shop</artifactId></project>"""
     artifacts = scan_snapshot(SourceSnapshot("example/shop", "https://github.com/example/shop", "a" * 40, None, files),
                               "security-rules")
     validate_artifacts(artifacts)
@@ -597,6 +602,58 @@ def test_login_permit_all_opens_only_its_own_urls(body, expected):
 ])
 def test_scope_and_partial_overlaps(body, path, expected):
     assert _auth(_config(body), LOGIN_CONTROLLER)[("GET", path)] == expected
+
+
+@pytest.mark.parametrize(("boot", "patterns", "expected"), [
+    ("2.7.18", '"/orders"', None),
+    ("2.7.18", '"/orders", "/orders/"', "required"),
+    ("3.2.0", '"/orders"', "required"),
+])
+def test_exact_ant_rule_accounts_for_boot_2_handler_slash_alias(boot, patterns, expected):
+    chain = _config(f"""@Bean SecurityFilterChain c(HttpSecurity http) throws Exception {{
+      return http.authorizeRequests().antMatchers({patterns}).authenticated().anyRequest().authenticated()
+        .and().build();
+    }}""")
+    assert _auth(chain, boot=boot)[("GET", "/orders")] == expected
+
+
+def test_boot_2_exact_ant_chain_scope_is_partial():
+    chain = _config("""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {
+        return http.antMatcher("/orders").authorizeRequests().anyRequest().authenticated().and().build();
+      }
+      @Bean @Order(2) SecurityFilterChain other(HttpSecurity http) throws Exception {
+        return http.authorizeRequests().anyRequest().authenticated().and().build();
+      }
+    """)
+    auth = _auth(chain, boot="2.7.18")
+    assert auth[("GET", "/orders")] is None
+    assert auth[("GET", "/public/info")] == "required"
+
+
+@pytest.mark.parametrize("registry", [
+    """http.authorizeHttpRequests(a -> {
+      var rule = a.requestMatchers("/orders");
+      rule.authenticated();
+      a.anyRequest().authenticated();
+    });""",
+    """var rule = http.authorizeRequests().antMatchers("/orders");
+    rule.authenticated().anyRequest().authenticated();""",
+])
+def test_stored_authorization_matcher_only_invalidates_its_chain(registry):
+    chain = _config(f"""
+      @Bean @Order(1) SecurityFilterChain api(HttpSecurity http) throws Exception {{
+        http.securityMatcher("/orders/**");
+        {registry}
+        return http.build();
+      }}
+      @Bean @Order(2) SecurityFilterChain other(HttpSecurity http) throws Exception {{
+        return http.authorizeHttpRequests(a -> a.anyRequest().authenticated()).build();
+      }}
+    """)
+    auth = _auth(chain)
+    assert auth[("GET", "/orders")] is None
+    assert auth[("GET", "/public/info")] == "required"
 
 
 @pytest.mark.parametrize(("expression", "expected"), [
