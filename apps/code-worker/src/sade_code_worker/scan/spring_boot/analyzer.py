@@ -1821,7 +1821,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
             if auth_evidence := security_rules.evidence(
-                    application, module, api_path, method_name, access,
+                    application, module, api_path, method_name, access_declarations,
                     servlet_path=bool(config.values(module, "spring.mvc.servlet.path"))):
                 api["code"]["auth_evidence"] = auth_evidence
             if method_owner.language == "kotlin":

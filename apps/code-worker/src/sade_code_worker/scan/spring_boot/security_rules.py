@@ -32,7 +32,8 @@ NON_API_HELPERS = {"toStaticResources", "toH2Console", "atCommonLocations", "dis
 ACTUATOR_HELPERS = {"toAnyEndpoint", "to", "toLinks"}
 HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
 METHOD_SECURITY_KIND = {"PreAuthorize": "prepost", "PostAuthorize": "prepost", "Secured": "secured",
-                        "RolesAllowed": "jsr250", "DenyAll": "jsr250"}
+                        "RolesAllowed": "jsr250", "DenyAll": "jsr250", "PermitAll": "jsr250"}
+METHOD_SECURITY_SCOPES = ("handler_method", "route_method", "handler_class", "route_class")
 CHAIN_TYPES = {"SecurityFilterChain", "SecurityWebFilterChain", "DefaultSecurityFilterChain"}
 ADAPTER_ORDER = 100       # WebSecurityConfigurerAdapter carries @Order(100)
 CHANNEL_ACTIONS = {"requiresSecure", "requiresInsecure"}       # requiresChannel rules: not authentication
@@ -262,6 +263,8 @@ def _annotation_requires_authentication(item: dict) -> bool | None:
     arguments = item.get("arguments") or []
     if item["name"] == "DenyAll":
         return True
+    if item["name"] == "PermitAll":
+        return False
     if item["name"] in {"Secured", "RolesAllowed"}:
         if not arguments:
             return None
@@ -644,9 +647,9 @@ class SecurityRules:
             return rule if relation == MATCH and rule.mode != "unknown" else None
         return None
 
-    def evidence(self, application, module: str, path: str | None, method: str, access: list[dict],
+    def evidence(self, application, module: str, path: str | None, method: str, access_declarations: list[dict],
                  *, servlet_path: bool = False) -> dict | None:
-        """auth_evidence for one API, or None when the URL rules do not decide it (then annotations stay the record).
+        """auth_evidence for one API. An undecided method declaration must not become a verdict downstream.
         With spring.mvc.servlet.path set, matchers see a path the API path does not carry: URL rules are not read."""
         if not path:
             return None
@@ -667,19 +670,35 @@ class SecurityRules:
                     mode = rule.mode
                     declarations.append(_declaration(rule.call, rule))
         enabled = {kind for clazz, kinds in self.method_security if mine(clazz) for kind in kinds}
-        method_security = [item for item in access if item["name"] in METHOD_SECURITY_KIND]
-        verdicts = [(item, _annotation_requires_authentication(item)) for item in method_security
-                    if METHOD_SECURITY_KIND[item["name"]] in enabled]
-        requiring = [item for item, requires in verdicts if requires]
+        checks: dict[str, list[dict]] = {}
+        for item in access_declarations:
+            name = item["name"]
+            if kind := METHOD_SECURITY_KIND.get(name):
+                # PreAuthorize and PostAuthorize share an enable flag but run separate checks.
+                checks.setdefault(kind if kind == "jsr250" else name, []).append(item)
+        requiring, undecided = [], False
+        for items in checks.values():
+            for scope in METHOD_SECURITY_SCOPES:
+                effective = [item for item in items if item["scope"] == scope]
+                if effective:
+                    break
+            if not effective:
+                undecided = True
+                continue
+            item = effective[0]
+            verdict = _annotation_requires_authentication(item)
+            signatures = {(candidate["name"], tuple(candidate["arguments"])) for candidate in effective}
+            if METHOD_SECURITY_KIND[item["name"]] not in enabled or len(signatures) != 1 or verdict is None:
+                undecided = True
+            elif verdict:
+                requiring.append(item)
         if requiring:
             declarations.extend({"name": "@" + item["name"], "values": list(item.get("arguments") or []),
                                  "source": dict(item["source"])} for item in requiring)
             mode = "required"
-        elif mode != "required" and (len(verdicts) < len(method_security)
-                                     or any(requires is None for _, requires in verdicts)):
-            # an annotation that is off (no @Enable...MethodSecurity found) or whose expression is not read
-            return None
-        if mode not in {"required", "anonymous"}:
+        elif mode != "required" and checks and (undecided or mode is None):
+            return {"mode": "unknown", "conditions": [], "declarations": [], "checks": []}
+        if mode is None:
             return None
         return {"mode": mode, "conditions": [], "declarations": declarations, "checks": []}
 
