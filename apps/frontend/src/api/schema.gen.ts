@@ -420,9 +420,11 @@ export interface paths {
      * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
      * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
      * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+     * The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+     * done with other rules), so any save re-runs it.
      * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
-     * there is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes
-     * nothing queues nothing.
+     * there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+     * changes nothing queues nothing.
      */
     put: operations["put_sensitive_rules_api_v1_rules_sensitive_put"];
   };
@@ -4020,7 +4022,7 @@ export interface components {
      * RulesSaved
      * @description PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each
      * repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is
-     * none and the impacts changed, `mapping` is queued directly.
+     * none and the impacts changed, `mapping` is queued directly (202 with empty `jobs`).
      */
     RulesSaved: {
       /** Applies To */
@@ -7217,9 +7219,11 @@ export interface operations {
    * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
    * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
    * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+   * The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+   * done with other rules), so any save re-runs it.
    * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
-   * there is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes
-   * nothing queues nothing.
+   * there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+   * changes nothing queues nothing.
    */
   put_sensitive_rules_api_v1_rules_sensitive_put: {
     requestBody: {

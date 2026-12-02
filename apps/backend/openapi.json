@@ -10977,7 +10977,7 @@
       },
       "RulesSaved": {
         "additionalProperties": false,
-        "description": "PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each\nrepository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is\nnone and the impacts changed, `mapping` is queued directly.",
+        "description": "PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each\nrepository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is\nnone and the impacts changed, `mapping` is queued directly (202 with empty `jobs`).",
         "properties": {
           "applies_to": {
             "items": {
@@ -19679,7 +19679,7 @@
         ]
       },
       "put": {
-        "description": "Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must\nbe current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.\n\nWhen the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),\none `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping\nreads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).\nEach finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or\nthere is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes\nnothing queues nothing.",
+        "description": "Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must\nbe current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.\n\nWhen the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),\none `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping\nreads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).\nThe same happens when the rules did not change but the code_scan classification is pending (failed, missing or\ndone with other rules), so any save re-runs it.\nEach finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or\nthere is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that\nchanges nothing queues nothing.",
         "operationId": "put_sensitive_rules_api_v1_rules_sensitive_put",
         "requestBody": {
           "content": {

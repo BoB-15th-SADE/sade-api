@@ -403,7 +403,7 @@ export const policyHandlers = [
     if (body.base_version !== state.rulesVersion) return problem(409, 'Version conflict', 'The rules were changed by someone else. Reload and try again.');
     state.disabledTypes = new Set(TYPE_DEFS.map(([id]) => id).filter(id => !body.enabled_types.includes(id)));
     state.custom = body.custom_rules.map((r, i) => ({ ...r, id: `custom-${state.rulesVersion + 1}-${i + 1}` }));
-    state.impacts = { ...body.impacts };
+    if (body.impacts != null) state.impacts = { ...body.impacts };
     state.rulesVersion += 1;
     state.rulesSavedAt = Date.now();
     return HttpResponse.json(rulesView());

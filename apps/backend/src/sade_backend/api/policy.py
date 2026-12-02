@@ -91,9 +91,11 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
     When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
     one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
     reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+    The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+    done with other rules), so any save re-runs it.
     Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
-    there is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes
-    nothing queues nothing.
+    there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+    changes nothing queues nothing.
     """
     try:
         payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules],
@@ -108,9 +110,13 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
             if body.impacts is None:
                 payload = keep_impacts(payload, before)
             saved = engine.catalog(*engine.save_rules(conn, body.base_version, payload))
-            rules_changed = sensitive.effective(before).version != sensitive.effective(payload).version
+            new_rules = sensitive.effective(payload).version
+            rules_changed = sensitive.effective(before).version != new_rules
             impacts_changed = sensitive.impact_overrides(before) != sensitive.impact_overrides(payload)
-            queued = recompute.request_classify(conn) if rules_changed else []
+            # A failed, missing or stale classification (e.g. built-in rules changed on deploy) is re-run too; one
+            # already queued is coalesced by its dedupe key.
+            reclassify = rules_changed or recompute.code_scan_applied(conn, new_rules)["state"] == "pending"
+            queued = recompute.request_classify(conn) if reclassify else []
             remapping = not queued and impacts_changed and recompute.request_mapping(conn)
     except settings_service.VersionConflict as e:
         raise _conflict(e) from None

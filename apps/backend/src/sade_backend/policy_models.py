@@ -67,9 +67,11 @@ class ClassifyJob(Model):
 class RulesSaved(RulesView):
     """PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each
     repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is
-    none and the impacts changed, `mapping` is queued directly."""
+    none and the impacts changed, `mapping` is queued directly (202 with empty `jobs`)."""
 
-    jobs: list[ClassifyJob]  # empty (200) when there is no code scan or uploaded spec; otherwise 202
+    # Empty when nothing was classified again. The status is 202 when any job was queued (classify, or `mapping`
+    # alone after an impact-only save), else 200.
+    jobs: list[ClassifyJob]
 
 
 class AppliedEngine(Model):
