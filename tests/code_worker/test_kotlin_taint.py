@@ -9,7 +9,7 @@ HEAD = '''package t
 import org.springframework.web.bind.annotation.*
 import org.slf4j.LoggerFactory
 import org.springframework.data.jpa.repository.JpaRepository
-class Req(val email: String, val note: String, val emails: List<String>)
+class Req(val email: String, val note: String, val emails: List<String>, val userEmails: List<String> = emptyList())
 data class Member(var email: String? = null, var note: String? = null)
 interface MemberRepository : JpaRepository<Member, Long>
 class Notes(private val repository: MemberRepository) {
@@ -134,3 +134,124 @@ def test_an_untranslated_kotlin_statement_makes_the_api_partial(statement, reaso
     }}''')
     assert taint["status"] == "partial"
     assert reason in taint["unresolved"], taint
+
+
+# read from the Kotlin syntax tree: each construct gives its sink a finding and leaves the API complete
+NATIVE = {
+    "template_member": ('log.info("user=${r.email}")', ("email", "log", "C.x")),
+    "multiline_template": ('log.info("""user ${r.email}""")', ("email", "log", "C.x")),
+    "cast": ('log.info(r.email as String)', ("email", "log", "C.x")),
+    "safe_cast": ('log.info(r.email as? String)', ("email", "log", "C.x")),
+    "not_null": ('log.info(r.email!!)', ("email", "log", "C.x")),
+    "parenthesized": ('log.info((r.email))', ("email", "log", "C.x")),
+    "annotated": ('log.info(@Suppress("x") r.email)', ("email", "log", "C.x")),
+    "map_of_index": ('val m = mapOf("e" to r.email)\n        log.info(m["e"])', ("email", "log", "C.x")),
+    "map_of_get": ('val m = mapOf("e" to r.email)\n        log.info(m.getValue("e"))', ("email", "log", "C.x")),
+    "map_set_index": ('val m = mutableMapOf<String, String>()\n        m["e"] = r.email\n        log.info(m["e"])',
+                      ("email", "log", "C.x")),
+    "infix_pair": ('val p = "e" to r.email\n        log.info(p.second)', ("email", "log", "C.x")),
+    "pair": ('val p = Pair(r.note, r.email)\n        log.info(p.second)', ("email", "log", "C.x")),
+    "destructure_infix_pair": ('val (a, b) = r.note to r.email\n        log.info(b)', ("email", "log", "C.x")),
+    "list_index": ('log.info(r.userEmails[0])', ("userEmails", "log", "C.x")),
+    "list_of_index": ('val l = listOf(r.email)\n        log.info(l[0])', ("email", "log", "C.x")),
+    "function_reference": ('r.userEmails.forEach(log::info)', ("userEmails", "log", "C.x")),
+    "take_if": ('val e = r.email.takeIf { it.isNotBlank() }\n        log.info(e)', ("email", "log", "C.x")),
+    "take_unless": ('val e = r.email.takeUnless { it.isBlank() }\n        log.info(e)', ("email", "log", "C.x")),
+    "run_receiver": ('r.email.run { log.info(this) }', ("email", "log", "C.x")),
+    "when_subject": ('when (val e = r.email) {\n            "" -> log.info("none")\n            else -> log.info(e)\n        }',
+                     ("email", "log", "C.x")),
+    "catch_block": ('try { audit() } catch (e: Exception) { log.info(r.email) }', ("email", "log", "C.x")),
+    "while": ('while (r.note.isEmpty()) { log.info(r.email); break }', ("email", "log", "C.x")),
+    "member_assignment": ('val m = Member()\n        m.email = r.email\n        repository.save(m)', ("email", "database", "C.x")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(NATIVE))
+def test_a_kotlin_expression_carries_the_value_and_stays_complete(name):
+    body, expected = NATIVE[name]
+    taint, sinks = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {{
+        {body}
+        return "ok"
+    }}''')
+    assert expected in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+@pytest.mark.parametrize("members, extra", [
+    ('', 'private val logger = mu.KotlinLogging.logger {}\n'),
+    ('    companion object { private val logger = io.github.oshai.kotlinlogging.KotlinLogging.logger {} }\n', ''),
+])
+def test_a_kotlin_logging_logger_is_a_log_sink_with_a_lambda_message(members, extra):
+    taint, sinks = _scan(members + '''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {
+        logger.info { "user ${r.email}" }
+        return "ok"
+    }''', extra)
+    assert ("email", "log", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_an_expression_body_with_block_branches_is_walked():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req) = if (r.note.isEmpty()) {
+        "a"
+    } else {
+        repository.save(Member(r.email))
+        "b"
+    }''')
+    assert ("email", "database", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+def test_a_block_body_returns_only_what_its_return_gives():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@RequestBody r: Req) {
+        r.email.let { log.info("seen") }
+    }''')
+    assert "response" not in {s[1] for s in sinks}, (taint, sinks)
+
+
+@pytest.mark.parametrize("body", [
+    'log.info(r.email.length)',
+    'log.info(r.userEmails.size)',
+    'if (r.email == "x") log.info("y")',
+    'log.info(r.email.isNotBlank())',
+])
+def test_a_check_or_size_of_the_value_is_not_the_value(body):
+    taint, sinks = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {{
+        {body}
+        return "ok"
+    }}''')
+    assert not sinks, (taint, sinks)
+    assert taint["status"] == "complete", taint
+
+
+# pairs of the cases above: the same value handed to what the trace does not read is partial, never complete
+@pytest.mark.parametrize("body, reason", [
+    ('log.info(Library.wrap(r.email))', "call_target_unresolved"),
+    ('r.userEmails.forEach(::unknownFn)', "call_target_unresolved"),
+    ('log.info(r.email concat "x")', "expression_unresolved"),
+    ('log.info(r.email.foo)', "expression_unresolved"),
+    ('val f = r::email\n        log.info(f.get())', "expression_unresolved"),
+    ('val o = Member()\n        o.email = r.email\n        notes.keep(o)', "call_target_unresolved"),
+])
+def test_an_unread_kotlin_expression_keeps_the_api_partial(body, reason):
+    taint, _ = _scan(f'''    @PostMapping("/x")
+    fun x(@RequestBody r: Req): String {{
+        {body}
+        return "ok"
+    }}''')
+    assert taint["status"] == "partial", taint
+    assert reason in taint["unresolved"], taint
+
+
+def test_a_property_typed_by_its_literal_initializer_is_a_request_field():
+    taint, sinks = _scan('''    @PostMapping("/x")
+    fun x(@ModelAttribute p: Profile): String {
+        repository.save(Member(p.email))
+        return "ok"
+    }''', extra='class Profile {\n    var email = ""\n    var visits = 0\n}\n')
+    assert ("email", "database", "C.x") in {s[:3] for s in sinks}, (taint, sinks)
+    assert "request_fields_partial" not in taint["unresolved"], taint
