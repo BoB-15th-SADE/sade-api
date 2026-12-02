@@ -183,7 +183,7 @@ def test_multiple_repositories_and_rescan_keep_spec_and_logs(connection):
     assert conn.execute("SELECT count(*) FROM staging.code_inventory").fetchone()[0] == 3
 
 
-def test_service_collision_retains_existing_latest(connection):
+def test_service_collision_publishes_distinct_repositories(connection):
     conn = connection
     enqueue_scan(conn)
     job_runner.process_one(conn)
@@ -193,8 +193,11 @@ def test_service_collision_retains_existing_latest(connection):
         service = "alpha"
     enqueue_scan(conn, "different/repository", reader=CollisionReader)
     result = mapper.process_one(conn)
-    assert result["error_type"] == "ValueError"
-    assert latest(conn) == previous
+    assert result["status"] == "done"
+    assert latest(conn)[0] != previous[0]
+    services = {item[0]["sade.service"] for item in rows(conn)}
+    assert len(services) == 2
+    assert all(service.startswith("alpha--") for service in services)
 
 
 def test_judgment_during_mapping_preserves_invalidation(connection):

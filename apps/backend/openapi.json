@@ -5894,6 +5894,13 @@
             "title": "Nodes",
             "type": "array"
           },
+          "service_name_collisions": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceNameCollision"
+            },
+            "title": "Service Name Collisions",
+            "type": "array"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
@@ -12769,6 +12776,61 @@
           "counts"
         ],
         "title": "ServiceItem",
+        "type": "object"
+      },
+      "ServiceNameCollision": {
+        "properties": {
+          "log_matching": {
+            "title": "Log Matching",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceNameCollisionScope"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes",
+          "log_matching"
+        ],
+        "title": "ServiceNameCollision",
+        "type": "object"
+      },
+      "ServiceNameCollisionScope": {
+        "properties": {
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "scan_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Root"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "repository"
+        ],
+        "title": "ServiceNameCollisionScope",
         "type": "object"
       },
       "ServiceNameRule": {

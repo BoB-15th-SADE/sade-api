@@ -1,5 +1,7 @@
 """One test per mapping rule, on small inline inputs (mapping_rules.md chapter numbers in names)."""
 
+import dataclasses
+
 import pytest
 
 from sade_analysis_worker.mapping import MappingInputs, MappingRetryableError, SpecUpload, build_results
@@ -9,8 +11,15 @@ def test_multiscan_service_collision_includes_nodes_without_apis():
     def code(scan):
         return MappingInputs('run', code_inventory={'scan': {'id': scan}, 'apis': []},
             code_flow={'scan': {'id': scan}, 'nodes': {'gateway': {'kind': 'service', 'name': 'gateway'}}, 'edges': []})
-    with pytest.raises(ValueError, match='Ambiguous service ownership'):
-        build_results(MappingInputs('run', code_bundles=(code('scan-a'), code('scan-b'))))
+    inv, flow = build_results(MappingInputs('run', code_bundles=(code('scan-a'), code('scan-b'))))
+    warning = inv['sade.service_name_collisions'][0]
+    assert warning['name'] == 'gateway' and len(warning['scopes']) == 2
+    scoped = {item['service'] for item in warning['scopes']}
+    assert len(scoped) == 2
+    assert scoped == {service['sade.service'] for service in inv['sade.services']}
+    assert all(service['sade.service_name_collisions'] == [warning] for service in inv['sade.services'])
+    assert {f'svc:{name}' for name in scoped} <= {node['id'] for node in flow['nodes']}
+    assert flow['sade.service_name_collisions'] == inv['sade.service_name_collisions']
 
 WINDOW = {"from": "2026-11-01T00:00:00Z", "to": "2026-11-02T00:00:00Z"}
 NO_FIELDS = {"request": {"parameters": [], "body": {"state": "absent"}}, "responses": [{"status_code": "200", "headers": [], "body": {"state": "absent"}}]}
@@ -67,6 +76,52 @@ def run(count=None, **kwargs):
 
 def apis(inventory_result):
     return {api["sade.api_key"]: api for api in inventory_result["sade.apis"]}
+
+
+def test_colliding_code_apis_keep_repository_provenance_and_unscoped_logs_separate():
+    def bundle(repo_name, scan):
+        fields = {"request": {"parameters": [], "body": {"state": "absent"}},
+                  "responses": [{"status_code": "200", "headers": [], "body": {"content": [{
+                      "media_type": "application/json", "schema": {"type": "object", "properties": {"email": {"type": "string"}}}}]}}]}
+        doc = inventory(code_api("shop-api", "GET", "/health", fields))
+        doc["scan"]["id"] = scan
+        doc["repo"] = {"name": repo_name, "url": f"https://github.example/{repo_name}", "commit": "abc"}
+        flow = {"scan": {"id": scan}, "repo": doc["repo"],
+                "nodes": {"gw": {"kind": "service", "name": "nginx"},
+                          "app": {"kind": "service", "name": "shop-api",
+                                  "aliases": [{"name": "shop-api", "kind": "otel_service_name"}] if scan == "scan-a" else []}},
+                "edges": [{"kind": "route", "from": "gw", "to": "app", "resolution": "resolved",
+                           "basis": "route_rule", "route": {"match": {"kind": "prefix", "path": "/health", "methods": ["GET"]},
+                                                          "rewrite": {"kind": "identity"}}}]}
+        sensitive = [{"service": "shop-api", "method": "GET", "path": "/health", "direction": "response",
+                      "part": "body", "field_path": ["email"], "status_code": "200", "mime_type": "application/json",
+                      "labels": ["email"], "field_matched": True}]
+        return MappingInputs("r", code_inventory=doc, code_flow=flow, code_sensitive=sensitive,
+                             generated_specs=(generated("shop-api", paths={"/health": {"get": {"summary": repo_name,
+                                                                                                     "responses": {"200": {"description": "OK"}}}}}),))
+
+    first, second = bundle("team/shop-a", "scan-a"), bundle("team/shop-b", "scan-b")
+    inputs = MappingInputs("r", code_bundles=(first, second),
+                           log_inventory=logs(log_api("shop-api", "GET", "/health", calls=4)))
+    result, graph = build_results(inputs)
+    code_apis = [api for api in result["sade.apis"] if api["sade.sources"]["code"]]
+    assert len(code_apis) == 2 and len({api["sade.api_key"] for api in code_apis}) == 2
+    assert {api["sade.code"]["repo"] for api in code_apis} == {"team/shop-a", "team/shop-b"}
+    assert {api["sade.summary"] for api in code_apis} == {"team/shop-a", "team/shop-b"}
+    assert all(api["sade.sensitive_labels"] == ["email"] for api in code_apis)
+    assert all(api["sade.usage"]["calls"] == 0 for api in code_apis)
+    assert apis(result)["shop-api:GET:/health"]["sade.usage"]["calls"] == 4
+    for warning in result['sade.service_name_collisions']:
+        affected = {warning['name'], *(scope['service'] for scope in warning['scopes'])}
+        assert {service['sade.service'] for service in result['sade.services']
+                if warning in service.get('sade.service_name_collisions', [])} == (
+                    affected & {service['sade.service'] for service in result['sade.services']})
+    assert len([edge for edge in graph["edges"] if edge["kind"] == "route"]) == 2
+    assert len({node["id"] for node in graph["nodes"] if node["type"] == "service"}) == 5
+    assert first.code_inventory["apis"][0]["service"]["name"] == "shop-api"  # source documents are untouched
+    reversed_result, reversed_graph = build_results(dataclasses.replace(inputs, code_bundles=(second, first)))
+    assert {api["sade.api_key"] for api in reversed_result["sade.apis"]} == {api["sade.api_key"] for api in result["sade.apis"]}
+    assert {node["id"] for node in reversed_graph["nodes"]} == {node["id"] for node in graph["nodes"]}
 
 
 def test_non_uri_versions_keep_distinct_selectors_on_one_inventory_asset():

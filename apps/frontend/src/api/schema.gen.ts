@@ -2469,6 +2469,8 @@ export interface components {
       layers: components["schemas"]["FlowLayers"];
       /** Nodes */
       nodes: components["schemas"]["FlowNode"][];
+      /** Service Name Collisions */
+      service_name_collisions?: components["schemas"]["ServiceNameCollision"][];
       /** Truncated */
       truncated: boolean;
       /** Unresolved */
@@ -4525,6 +4527,24 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+    };
+    /** ServiceNameCollision */
+    ServiceNameCollision: {
+      /** Log Matching */
+      log_matching: string;
+      /** Name */
+      name: string;
+      /** Scopes */
+      scopes: components["schemas"]["ServiceNameCollisionScope"][];
+    };
+    /** ServiceNameCollisionScope */
+    ServiceNameCollisionScope: {
+      /** Repository */
+      repository: string;
+      /** Scan Root */
+      scan_root?: string | null;
+      /** Service */
+      service: string;
     };
     /** ServiceNameRule */
     ServiceNameRule: {
