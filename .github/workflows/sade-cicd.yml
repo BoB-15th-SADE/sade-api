@@ -111,6 +111,7 @@ jobs:
           node-version: ${{ inputs.node-version }}
           service: ${{ inputs.service }}
         env:
+          SADE_ALLOW_PARTIAL: ${{ inputs.request-scan && 'true' || 'false' }}
           SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
           SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
       - id: archive

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import time
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -176,3 +177,74 @@ def test_maven_profile_is_added_for_the_build_and_restored_on_failure(tmp_path, 
             assert b"sade-javac-plugin" in pom.read_bytes()
             raise RuntimeError("failed compile")
     assert pom.read_bytes() == original
+
+
+@pytest.mark.parametrize(("error", "recover_on", "attempts", "succeeds"), [
+    ("Could not transfer artifact org.example:app:jar:1, status code: 429", 2, 2, True),
+    ("Failed to transfer artifact org.example:app:jar:1, HTTP 503", 4, 3, False),
+    ("Could not transfer artifact org.example:app:jar:1, status code: 401", 2, 1, False),
+    ("Compilation failure: unexpected HTTP 429 constant", 2, 1, False),
+])
+def test_maven_retries_only_transient_downloads(tmp_path, monkeypatch, capsys, error, recover_on, attempts, succeeds):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "deploy/integrations/spring"))
+    from maven_evidence import maven_runner
+
+    counter = tmp_path / "attempts"
+    (tmp_path / "mvnw").write_text(
+        'count=0\n[ ! -f "$COUNTER" ] || count=$(cat "$COUNTER")\n'
+        'count=$((count + 1))\nprintf "%s" "$count" > "$COUNTER"\n'
+        'if [ "$count" -lt "$RECOVER_ON" ]; then printf "[ERROR] %s\\n" "$ERROR" >&2; exit 1; fi\n'
+        'echo "Apache Maven 3.9.11"\n'
+    )
+    monkeypatch.setenv("COUNTER", str(counter))
+    monkeypatch.setenv("RECOVER_ON", str(recover_on))
+    monkeypatch.setenv("ERROR", error)
+    sleeps = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    run = maven_runner(tmp_path, tmp_path)
+    if succeeds:
+        run("package")
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            run("package")
+    assert counter.read_text() == str(attempts)
+    assert len(sleeps) == attempts - 1
+    transcript = capsys.readouterr().out
+    assert error in transcript
+    assert ("Apache Maven 3.9.11" in transcript) is succeeds
+
+
+@pytest.mark.parametrize(("allow_partial", "successful"), [(True, True), (True, False), (False, True)])
+def test_partial_maven_collection_only_keeps_complete_successes(tmp_path, action_env, monkeypatch,
+                                                               allow_partial, successful):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "deploy/integrations/spring"))
+    import maven_evidence
+    from deploy.integrations.ci.build import build
+
+    seen = []
+
+    def collect(repository, module, service, revision, profile, flatten, report, *, install_profile):
+        seen.append(module)
+        report.with_name("sade-ci-input.json").write_text("{}")
+        if module == "cart" or not successful:
+            raise subprocess.CalledProcessError(1, ["mvn", "package"])
+        report.write_text("{}")
+
+    monkeypatch.setattr(maven_evidence, "collect_maven", collect)
+    directory, summary = tmp_path / "evidence", tmp_path / "summary"
+    directory.mkdir()
+    env = {**action_env, "SADE_ALLOW_PARTIAL": str(allow_partial).lower(), "GITHUB_STEP_SUMMARY": str(summary)}
+    plan = {"tool": "maven", "modules": ["cart", "catalog"], "flatten": False}
+    if allow_partial and successful:
+        build(env, directory, plan)
+        assert sorted(file.name for file in (directory / "catalog").iterdir()) == [
+            "sade-build-evidence.json", "sade-ci-input.json",
+        ]
+    else:
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            build(env, directory, plan)
+        assert not list(directory.rglob("*.json"))
+    assert not (directory / "cart").exists()
+    assert seen == (["cart", "catalog"] if allow_partial else ["cart"])
+    if allow_partial:
+        assert "cart" in summary.read_text()

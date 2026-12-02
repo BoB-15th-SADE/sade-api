@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
@@ -18,6 +19,8 @@ from sade_code_worker.scan.build_evidence import main as collect_jar
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 FILE_LIMIT = 4 * 1024**2
+TRANSFER_FAILURE = re.compile(r"(?:could not|failed to) transfer (?:artifact|metadata)", re.IGNORECASE)
+TRANSIENT_HTTP_STATUS = re.compile(r"\b(?:HTTP\s+|status(?:\s+code)?\s*:\s*)(429|502|503|504)\b", re.IGNORECASE)
 
 
 def pom_value(pom, path):
@@ -147,8 +150,26 @@ def maven_runner(repository, module):
     cwd = wrapper.parent if wrapper else repository
 
     def run(*args, stdout=None):
-        subprocess.run([*command, "-B", "-Dstyle.color=never", "-f", str(repository / "pom.xml"), *args],
-                       cwd=cwd, stdout=stdout, check=True)
+        arguments = [*command, "-B", "-Dstyle.color=never", "-f", str(repository / "pom.xml"), *args]
+        if stdout is not None:
+            subprocess.run(arguments, cwd=cwd, stdout=stdout, check=True)
+            return
+        for delay in (5, 15, None):
+            transient = None
+            with subprocess.Popen(arguments, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as process:
+                for line in process.stdout:
+                    print(line, end="", flush=True)
+                    if "[ERROR]" in line and TRANSFER_FAILURE.search(line):
+                        transient = TRANSIENT_HTTP_STATUS.search(line) or transient
+                status = process.wait()
+            if status == 0:
+                return
+            if transient is None or delay is None:
+                reason = f"Maven dependency transfer returned HTTP {transient[1]} after three attempts" if transient else None
+                raise subprocess.CalledProcessError(status, arguments, stderr=reason)
+            print(f"Maven dependency transfer returned HTTP {transient[1]}; retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
     return run
 

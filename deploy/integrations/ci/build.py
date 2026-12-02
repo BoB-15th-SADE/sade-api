@@ -47,11 +47,39 @@ def build(env, directory, build_plan):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "spring"))
         from maven_evidence import collect_maven
 
-        for module in build_plan["modules"]:
-            report = directory / module / "sade-build-evidence.json"
-            report.parent.mkdir(parents=True, exist_ok=True)
-            collect_maven(root, module, env.get("SERVICE", ""), env["GITHUB_SHA"], "sade-ci",
-                          build_plan["flatten"], report, install_profile=True)
+        modules = build_plan["modules"]
+        allow_partial = env.get("SADE_ALLOW_PARTIAL") == "true"
+        failures = []
+        for module in modules:
+            with tempfile.TemporaryDirectory(prefix="sade-module-", dir=directory.parent) as temporary:
+                report = Path(temporary) / "sade-build-evidence.json"
+                compiler = report.with_name("sade-ci-input.json")
+                try:
+                    collect_maven(root, module, env.get("SERVICE", ""), env["GITHUB_SHA"], "sade-ci",
+                                  build_plan["flatten"], report, install_profile=True)
+                    if not report.is_file() or not compiler.is_file():
+                        raise ValueError("The module did not produce both JAR and compiler evidence")
+                except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                    if not allow_partial:
+                        raise
+                    reason = "Evidence collection failed"
+                    if isinstance(exc, subprocess.CalledProcessError):
+                        reason = exc.stderr or f"Maven command exited with code {exc.returncode}"
+                    failures.append((module, reason))
+                    print(f"{module}: {exc}", file=sys.stderr, flush=True)
+                    continue
+                target = directory / module
+                target.mkdir(parents=True, exist_ok=True)
+                report.replace(target / report.name)
+                compiler.replace(target / compiler.name)
+        if failures:
+            succeeded = len(modules) - len(failures)
+            with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                print(f"### SADE Maven evidence\nCollected evidence for {succeeded} of {len(modules)} modules.", file=summary)
+                for module, reason in failures:
+                    print(f"- {module}: {reason}. See the Maven output in the collection step.", file=summary)
+            if not succeeded:
+                raise ValueError("No Maven modules produced build evidence")
         return
 
     from action import collect
