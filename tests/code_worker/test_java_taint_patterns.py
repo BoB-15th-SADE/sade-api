@@ -446,6 +446,59 @@ def test_code_after_a_finally_runs_only_when_the_try_completed():
     assert not flows and taint["status"] == "complete", taint
 
 
+# ----- lambdas: what they write outside, and lambdas held in locals -----
+def test_what_a_lambda_adds_to_an_outer_list_reaches_the_frame():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'List.of(1, 2).forEach(i -> acc.add(d.email)); log.info("{}", acc); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_held_in_a_local_runs_where_it_is_called():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); r.run(); log.info("{}", acc); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_held_in_a_local_has_not_run_before_it_is_called():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); log.info("{}", acc); r.run(); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+
+
+def test_a_function_held_in_a_local_is_called_with_its_arguments():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { '
+                        'java.util.function.Function<String, String> f = s -> s.trim(); '
+                        'java.util.function.Supplier<String> g = () -> d.nick; '
+                        'log.info(f.apply(d.email)); log.info(f.apply(g.get())); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_handed_on_from_a_local_may_run_there():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); exec.execute(r); log.info("{}", acc); } '
+                        'private java.util.concurrent.Executor exec;', _DTO)
+    assert _EMAIL in flows, taint
+
+
+def test_an_array_element_written_in_a_lambda_is_kept():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String[] h = {""}; '
+                        'List.of(1).forEach(i -> h[0] = d.email); log.info(h[0]); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_an_array_held_by_another_local_keeps_object_mutation_unresolved():
+    _, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d, @RequestParam String[] tags) '
+                    '{ String[] h = tags; h[0] = d.email; log.info(tags[0]); }', _DTO)
+    assert "object_mutation_unresolved" in _reasons(taint)
+
+
+def test_a_value_set_on_a_holder_in_if_present_is_not_dropped():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { '
+                        'java.util.concurrent.atomic.AtomicReference<String> r = new java.util.concurrent.atomic.AtomicReference<>(); '
+                        'Optional.ofNullable(d.email).ifPresent(v -> r.set(v)); log.info(r.get()); }', _DTO)
+    assert _EMAIL in flows or taint["status"] == "partial", taint
+
+
 # ----- Jackson: an ignored field bound through an annotated setter -----
 _JACKSON = "import com.fasterxml.jackson.annotation.*;\n"
 

@@ -166,6 +166,9 @@ _EVENT_PUBLISHERS = {"org.springframework.context.ApplicationEventPublisher", "o
                      "org.springframework.web.context.WebApplicationContext"}
 _ONE_WAY_CALLS = {"digest", "doFinal", "sign", "generateSecret", "update", "init", "initSign", "initVerify", "reset"}
 _QUIET = {"method_reference", "class_literal", "instanceof_expression", "this", "super"}
+# methods of a functional interface that are not its one abstract method (they make another function)
+_FUNCTION_DEFAULTS = {"andThen", "compose", "negate", "and", "or", "reversed", "thenComparing", "thenComparingInt",
+                      "thenComparingLong", "thenComparingDouble", "equals", "hashCode", "toString", "getClass"}
 
 
 def name_key(name: Any) -> str:
@@ -271,16 +274,35 @@ class _Frame:
     # enclosing try blocks of this method: each collects the state before every statement its body runs (what a
     # catch or finally block may start from when that statement throws); copies of the frame share the lists
     watch: tuple[list, ...] = ()
+    callables: dict[str, Node] = field(default_factory=dict)  # locals holding a lambda or method reference
 
     def branch(self) -> "_Frame":
-        return replace(self, variables=self.variables.copy(), types=self.types.copy())
+        return replace(self, variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
 
 
 def _created(frame: _Frame, name: str, value: Node | None) -> None:
-    if value is not None and value.type == "object_creation_expression":
+    if value is not None and value.type in {"object_creation_expression", "array_creation_expression", "array_initializer"}:
         frame.created.add(name)
     else:
         frame.created.discard(name)
+    function = _function(value)
+    if function is not None:
+        frame.callables[name] = function           # Runnable r = () -> ..: its body runs where r is called
+    elif function is not None and function.type == "identifier" and _text_of(function, frame) in frame.callables:
+        frame.callables[name] = frame.callables[_text_of(function, frame)]
+    else:
+        frame.callables.pop(name, None)
+
+
+def _function(value: Node | None) -> Node | None:
+    """The lambda or method reference an initializer is (casts and parentheses unwrapped), else None."""
+    while value is not None and value.type in {"parenthesized_expression", "cast_expression"}:
+        value = value.child_by_field_name("value") if value.type == "cast_expression" else _first_expression(value)
+    return value if value is not None and value.type in {"lambda_expression", "method_reference"} else None
+
+
+def _text_of(node: Node, frame: _Frame) -> str:
+    return _text(node, frame.owner.source)
 
 
 def _fragments(value: _Value) -> _Value:
@@ -1175,12 +1197,12 @@ class _Review:
             if name in jdk.OPTIONAL_KEEP:
                 return self.merge(received, flowing)
             if name in jdk.OPTIONAL_MAP and function is not None:
-                return self.apply(function, received, element, frame, depth)
+                return self.apply(function, received, element, frame, depth, once=True)
             if name in jdk.OPTIONAL_SAME and function is not None:
-                self.apply(function, received, element, frame, depth)
+                self.apply(function, received, element, frame, depth, once=True)
                 return received
             if name in jdk.OPTIONAL_EACH:
-                results = [self.apply(item, received, element, frame, depth) for item in arguments]
+                results = [self.apply(item, received, element, frame, depth, once=True) for item in arguments]
                 return self.merge(received, *results) if name == "orElseGet" else ()
             return () if name in jdk.OPTIONAL_TEST else None
         if kind == jdk.REACTIVE:
@@ -1234,33 +1256,64 @@ class _Review:
         return None
 
     def apply(self, function: Node | None, elements: _Value, element: str | None, frame: _Frame, depth: int,
-              *, types: tuple | list = (), arity: int = 1, arguments: list[_Value] | None = None) -> _Value:
+              *, types: tuple | list = (), arity: int = 1, arguments: list[_Value] | None = None,
+              once: bool = False) -> _Value:
         """Run a lambda or method reference on the elements (each parameter stands for them, or for its own value
-        in `arguments`) and return its result."""
+        in `arguments`) and return its result. What a lambda assigns outside is joined into the frame; one handed to
+        code that may call it again (forEach, map) runs until that settles, `once` runs it a single time (Optional)."""
         if function is None:
             return ()
-        source = frame.owner.source
         if function.type == "lambda_expression":
-            fork = frame.branch()
-            for index, item in enumerate(self.lambda_parameters(function, source)):
-                given = elements if arguments is None else arguments[index] if index < len(arguments) else ()
-                fork.variables[item] = tuple(trace.step(frame.owner, frame.method, function) for trace in given)
-                known = types[index] if index < len(types) else element
-                if known:
-                    fork.types[item] = known
-            body = function.child_by_field_name("body")
-            if body is None:
-                return ()
-            result = self.statements(body, fork, depth)[0] if body.type == "block" else self.expression(body, fork, depth)
-            frame.objects_invalidated |= fork.objects_invalidated
-            for item in frame.variables:           # what the body added to an outer local (list.add inside forEach)
-                if item in fork.variables:
-                    frame.variables[item] = self.merge(frame.variables[item], fork.variables[item])
-            return result
+            count = len(self.lambda_parameters(function, frame.owner.source))
+            given = [elements] * count if arguments is None else arguments
+            known = [types[index] if index < len(types) else element for index in range(count)]
+            return self.run_function(function, given, frame, depth, again=not once, types=known)
         if function.type == "method_reference":
             return self.method_reference(function, elements, element, frame, depth, arity, arguments)
         self.unresolved.add("call_target_unresolved")              # a function held in a variable: not read
         return ()
+
+    def run_function(self, function: Node, arguments: list[_Value] | None, frame: _Frame, depth: int, *,
+                     again: bool, types: list[str | None] | tuple = ()) -> _Value:
+        """A lambda run on a copy of the frame, each parameter given its argument (None: not known, nothing traced);
+        what it assigns outside (list.add, an array element) is joined into the frame, which also stands for it not
+        having run. `again`: it may run any number of times, so it runs until that settles. Its result."""
+        source = frame.owner.source
+        body = function.child_by_field_name("body")
+        names = self.lambda_parameters(function, source)
+        if body is None:
+            return ()
+
+        def run(fork: _Frame) -> tuple[_Value, bool]:
+            for index, name in enumerate(names):
+                given = arguments[index] if arguments is not None and index < len(arguments) else ()
+                fork.variables[name] = tuple(trace.step(frame.owner, frame.method, function) for trace in given)
+                fork.callables.pop(name, None)
+                fork.created.discard(name)
+                if index < len(types) and types[index]:
+                    fork.types[name] = types[index]
+            result = self.statements(body, fork, depth)[0] if body.type == "block" else self.expression(body, fork, depth)
+            return result, True
+        if again:
+            return self.repeat(frame, run)
+        fork = frame.branch()
+        result, _ = run(fork)
+        self.join(frame, [fork])
+        return result
+
+    def call_function(self, function: Node, values: list[_Value], frame: _Frame, holder: Node, depth: int) -> _Value:
+        """r.run() / f.apply(x) on a local holding a lambda or method reference: its body runs here, with these
+        arguments (typed as the local's type arguments say: Function<String, R>, BiConsumer<K, V>)."""
+        if function.type == "method_reference":
+            return self.method_reference(function, self.merge(*values), None, frame, depth, len(values), values)
+        if len(self.lambda_parameters(function, frame.owner.source)) != len(values):
+            self.unresolved.add("call_target_unresolved")
+            return self.run_function(function, None, frame, depth, again=True)
+        written = self.type_of(holder, frame) or ""
+        arguments = jdk.type_arguments(written) if not written.startswith("static:") else []
+        if _simple(written) in {"UnaryOperator", "BinaryOperator"} and arguments:
+            arguments = arguments * 2
+        return self.run_function(function, values, frame, depth, again=False, types=arguments[:len(values)])
 
     def method_reference(self, function: Node, elements: _Value, element: str | None, frame: _Frame, depth: int,
                          arity: int, arguments: list[_Value] | None = None) -> _Value:
@@ -1496,6 +1549,10 @@ class _Review:
                 return ()
             return tuple(self.dto_traces(dto, "RequestBody", owner.file, node.start_point.row + 1, (),
                                          frozenset({dto.name})))
+        if (receiver is not None and receiver.type == "identifier" and _text(receiver, owner.source) in frame.callables
+                and name not in _FUNCTION_DEFAULTS):
+            values = [self.expression(item, frame, depth) for item in arguments]
+            return self.call_function(frame.callables[_text(receiver, owner.source)], values, frame, receiver, depth)
         # the request handed whole to a method of the scan: that method reads it by key in turn
         handed = {index for index, item in enumerate(arguments)
                   if self.bag(item, frame)}
@@ -1702,6 +1759,13 @@ class _Review:
             name = _text(node, source)
             if name in frame.bags:
                 self.unresolved.add("request_map_unresolved")   # the whole request map handed on: its keys are not read
+            if name in frame.callables:
+                # a lambda held in a local, handed on (executor.execute(r), return r): it may run there, any number of
+                # times, with arguments not known
+                function = frame.callables[name]
+                if function.type == "method_reference":
+                    return self.method_reference(function, (), None, frame, depth, 1)
+                return self.run_function(function, None, frame, depth, again=True)
             value = frame.variables.get(name)
             return value if value is not None else _member(frame.receiver, name)
         if kind == "field_access":
@@ -1725,12 +1789,19 @@ class _Review:
             self.expression(operand, frame, depth)
             return ()
         if kind == "assignment_expression":
-            value = self.expression(node.child_by_field_name("right"), frame, depth)
+            right = node.child_by_field_name("right")
+            value = self.expression(right, frame, depth) if _function(right) is None else ()
             left = node.child_by_field_name("left")
             name = _text(left, source)
             operator = _text(node.child_by_field_name("operator"), source)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
+            if left is not None and left.type == "array_access":
+                # h[i] = v: the array local holds its elements together; an array others may hold is partial
+                self.expression(left.child_by_field_name("index"), frame, depth)
+                self.add_to(left.child_by_field_name("array"), self.merge(
+                    value, self.expression(left, frame, depth) if operator != "=" else ()), frame)
+                return value
             if left and left.type == "identifier" and name in frame.variables and operator == "=":
                 _created(frame, name, node.child_by_field_name("right"))
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
@@ -1787,21 +1858,14 @@ class _Review:
             values = node.child_by_field_name("value")
             return self.merge(*(self.expression(child, frame, depth) for child in (values.named_children if values else ())))
         if kind == "lambda_expression":
-            # the body may run later or not at all: follow it once on a copy of the frame, as a flow that may happen;
-            # what it returns is the lambda's value (() -> email handed to a call the model does not read)
-            body = node.child_by_field_name("body")
-            result: _Value = ()
-            if body is not None:
-                fork = frame.branch()
-                for name in _walk(node.child_by_field_name("parameters") or node.named_children[0]):
-                    if name.type == "identifier":
-                        fork.variables[_text(name, source)] = ()
-                if body.type == "block":
-                    result = self.statements(body, fork, depth)[0]
-                else:
-                    result = self.expression(body, fork, depth)
-                frame.objects_invalidated |= fork.objects_invalidated
-            return result
+            # handed to code the model does not read: the body may run later, any number of times, or not at all;
+            # what it assigns outside is joined into the frame, what it returns is the lambda's value
+            return self.run_function(node, None, frame, depth, again=True)
+        if kind == "array_access":
+            self.expression(node.child_by_field_name("index"), frame, depth)
+            return self.expression(node.child_by_field_name("array"), frame, depth)   # an array holds its elements
+        if kind == "array_initializer":
+            return self.merge(*(self.expression(child, frame, depth) for child in node.named_children))
         if kind.endswith("_literal") or kind in {"true", "false", "null_literal"} or kind in _QUIET:
             return ()
         self.unresolved.add("expression_unresolved")
@@ -1995,7 +2059,8 @@ class _Review:
                             frame.bags = frame.bags | {_text(child.child_by_field_name("name"), source)}
                         else:
                             frame.bags = frame.bags - {_text(child.child_by_field_name("name"), source)}
-                        value = self.expression(child.child_by_field_name("value"), frame, depth)
+                        initial = child.child_by_field_name("value")
+                        value = self.expression(initial, frame, depth) if _function(initial) is None else ()
                         _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
