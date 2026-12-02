@@ -339,3 +339,233 @@ class C { public function __construct(private Known $known) {}
     php = report["languages"]["php"]
     assert (php["followed"], php["sink"], php["type_unknown"]) == (1, 1, 1)
     assert report["apis"] == 1
+
+
+def handler_taint(body: str, classes: str = "", **extra) -> dict:
+    artifacts = laravel("Route::post('/t', [C::class, 'run']);",
+                        f"{classes}\nclass C {{ public function run(Request $request) {{ {body} }} }}", **extra)
+    result = taint(artifacts, "POST", "/api/t")
+    assert "handler_body_unresolved" not in result["unresolved"]       # the evaluator read the whole body
+    return result
+
+
+@pytest.mark.parametrize("body, found", [
+    # a later write does not take back what an earlier sink saw
+    ("$x = $request->input('email'); Log::info($x); $x = 'n';", {("email", "log", False)}),
+    ("$x = $request->input('email'); Log::info($x); $x = strlen($x);", {("email", "log", False)}),
+    # a value carried around a loop reaches the sink on a later pass
+    ("$prev = ''; $cur = ''; foreach ([1, 2] as $i) { Log::info($prev); $prev = $cur; "
+     "$cur = $request->input('email'); }", {("email", "log", False)}),
+    ("$x = ''; $i = 0; while ($i < 2) { Log::info($x); $x = $request->input('phone'); $i++; }",
+     {("phone", "log", False)}),
+    # both arms of a branch reach the join
+    ("if ($request->has('a')) { $x = $request->input('email'); } else { $x = $request->input('phone'); } "
+     "Log::info($x);", {("email", "log", False), ("phone", "log", False)}),
+    ("$x = $request->input('email'); if ($request->has('a')) { $x = 'n'; } Log::info($x);", {("email", "log", False)}),
+    ("$x = ''; switch ($request->input('kind')) { case 'a': $x = $request->input('email'); break; default: break; } "
+     "Log::info($x);", {("email", "log", False)}),
+    ("$x = ''; try { $x = $request->input('email'); json_decode('a'); } catch (\\Exception $e) { Log::info($x); }",
+     {("email", "log", False)}),
+    # a value overwritten before the sink is not reported; a return ends its path
+    ("$x = $request->input('email'); $x = 'n'; Log::info($x);", set()),
+    ("$x = 'n'; if ($request->has('a')) { $x = $request->input('email'); return ['ok' => 1]; } Log::info($x);",
+     set()),
+    # the key of an array is not one of its values
+    ("foreach (['email' => $request->input('email')] as $k => $v) { Log::info($k); }", set()),
+], ids=["overwrite-after-sink", "overwrite-with-test", "loop-carried", "while-carried", "branch-arms",
+        "branch-keeps-old", "switch", "catch", "overwritten-before-sink", "return-ends-path", "foreach-key"])
+def test_sinks_see_the_values_at_their_own_point(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
+
+
+EMAIL = "$x = $request->input('email'); $f = $request->has('a'); "
+
+
+@pytest.mark.parametrize("body, found", [
+    # the right side of && || ??, a ternary arm and a match arm may not run: the old value may reach the sink
+    (EMAIL + "$f && ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f and ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f || ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$y = $request->input('page') ?? ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f ? ($x = 'masked') : null; Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f ?: ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "match ($f) { true => ($x = 'masked'), default => null }; Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$y = match ($f) { ($x = 'masked') => 1, default => 2 }; Log::info($x);", {("email", "log", False)}),
+    # a value set in an arm that may run reaches the sink; c ?: b gives c
+    ("$x = 'n'; $request->has('a') ? ($x = $request->input('email')) : null; Log::info($x);",
+     {("email", "log", False)}),
+    ("Log::info($request->input('email') ?: 'none');", {("email", "log", False)}),
+    # guards: the left side and the subject always run, and every arm overwriting is an overwrite
+    (EMAIL + "($x = 'masked') && $f; Log::info($x);", set()),
+    (EMAIL + "$f ? ($x = 'a') : ($x = 'b'); Log::info($x);", set()),
+    (EMAIL + "match ($x = 'masked') { 1 => 1, default => 2 }; Log::info($x);", set()),
+    (EMAIL + "match ($f) { true => ($x = 'a'), default => ($x = 'b') }; Log::info($x);", set()),
+    (EMAIL + "$x = 'masked'; $f && Log::info($x);", set()),
+], ids=["and", "and-word", "or", "coalesce", "ternary-arm", "short-ternary", "match-arm", "match-condition",
+        "arm-sets", "short-ternary-value", "left-runs", "both-arms", "match-subject", "all-match-arms",
+        "overwritten-before-sink"])
+def test_conditional_expressions_may_not_run(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
+
+
+MIDDLE = "$x = $request->input('email'); risky(); $x = 'n';"
+
+
+@pytest.mark.parametrize("body, found", [
+    # any statement of a try block may throw: catch and finally see the values in its middle
+    (f"$x = ''; try {{ {MIDDLE} }} catch (\\Exception $e) {{ Log::info($x); }}", {("email", "log", False)}),
+    (f"$x = ''; try {{ if ($request->has('a')) {{ {MIDDLE} }} }} catch (\\Exception $e) {{ Log::info($x); }}",
+     {("email", "log", False)}),
+    ("$x = ''; try { $y = [$x = $request->input('email'), risky(), $x = 'n']; } catch (\\Exception $e) "
+     "{ Log::info($x); }", {("email", "log", False)}),
+    (f"$x = ''; try {{ {MIDDLE} }} finally {{ Log::info($x); }}", {("email", "log", False)}),
+    ("$x = ''; try { risky(); } catch (\\Exception $e) { $x = $request->input('email'); throw $e; } "
+     "finally { Log::info($x); }", {("email", "log", False)}),
+    (f"$x = ''; try {{ try {{ {MIDDLE} }} catch (\\LogicException $e) {{ $x = 'm'; }} }} "
+     "catch (\\Exception $e) { Log::info($x); }", {("email", "log", False)}),
+    ("$x = ''; try { $x = $request->input('email'); return ['ok' => 1]; } finally { Log::info($x); }",
+     {("email", "log", False)}),
+    # guards: a throw path does not go on after the statement, and an overwrite before the sink is one
+    (f"$x = ''; try {{ {MIDDLE} }} catch (\\Exception $e) {{ return ['ok' => 0]; }} Log::info($x);", set()),
+    (f"$x = ''; try {{ {MIDDLE} }} finally {{ $y = 1; }} Log::info($x);", set()),
+    ("$x = $request->input('email'); $x = 'n'; try { risky(); } catch (\\Exception $e) { Log::info($x); }", set()),
+    ("try { $x = $request->input('email'); risky(); } catch (\\Exception $e) { $x = 'n'; Log::info($x); }", set()),
+], ids=["try-middle", "nested-block", "inside-expression", "finally-try-middle", "finally-catch-end",
+        "nested-try", "finally-after-return", "throw-path-stops", "finally-normal-path", "overwritten-before-try",
+        "overwritten-in-catch"])
+def test_catch_and_finally_see_every_point_of_the_try_block(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
+
+
+@pytest.mark.parametrize("body, found", [
+    ("$u = $request->input('user'); Log::info($u['email']);", {("email", "log", False)}),
+    ("Log::info($request->input('user')['email']);", {("email", "log", False)}),
+    ("$d = $request->all(); Log::info($d['profile']['phone']);", {("phone", "log", False)}),
+    ("foreach ($request->input('users') as $u) { Log::info($u['email']); }", {("email", "log", False)}),
+    ("Log::info($request->input('profile.phone'));", {("profile.phone", "log", False)}),
+    ("Log::info($request->header('X-User-Email'));", {("x-user-email", "log", False)}),
+    ("Log::info($request->headers->get('x-email'));", {("x-email", "log", False)}),
+    ("Log::info($request->input('userEmail'));", {("userEmail", "log", False)}),
+    # a key that is not personal, used whole, stays as before
+    ("Log::info($request->input('page')); $request->input('page')->format('Y');", set()),
+], ids=["variable", "inline", "map-path", "list", "dot-path", "header-compound", "bag-compound", "camel-compound",
+        "not-personal"])
+def test_nested_request_keys_and_compound_names(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete" if found else "not_analyzed", found)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("foreach ($request->all() as $k => $v) { Log::info($v); }", "partial", set(), ["request_map_unresolved"]),
+    ("foreach ($request->all() as $k => $v) { Log::info($k); }", "not_analyzed", set(), []),
+    ("foreach ($request->validate(['email' => 'email', 'page' => 'int']) as $v) { Log::info($v); }", "complete",
+     {("email", "log", False)}, []),
+    ("foreach ($request->all() as $row) { Log::info($row['email']); }", "complete", {("email", "log", False)}, []),
+    ("Log::info(json_encode($request->all()));", "partial", set(), ["request_map_unresolved"]),
+    ("Log::info(['data' => $request->all()]);", "partial", set(), ["request_map_unresolved"]),
+], ids=["values", "keys", "known-keys", "by-name", "string-function", "in-array"])
+def test_request_maps_in_loops_and_arrays(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("$x = ''; array_walk($list, function ($v) use (&$x, $request) { $x = $request->input('email'); }); "
+     "Log::info($x);", "complete", {("email", "log", False)}, []),
+    ("$x = ''; array_map(function ($v) use (&$x) { $x = $v; }, [$request->input('email')]); Log::info($x);",
+     "complete", {("email", "log", False)}, []),
+    ("$x = ''; $set = function () use (&$x, $request) { $x = $request->input('email'); }; $set(); Log::info($x);",
+     "complete", {("email", "log", False)}, []),
+    ("$f = fn($v) => trim($v); Log::info($f($request->input('email')));", "complete", {("email", "log", False)}, []),
+    ("$f = function ($v) { return $v; }; Log::info($f($request->input('phone')));", "complete",
+     {("phone", "log", False)}, []),
+    # a by-value capture is what the closure saw when it was made
+    ("$e = $request->input('email'); $f = function () use ($e) { Log::info($e); }; $e = 'n'; $f();", "complete",
+     {("email", "log", False)}, []),
+    ("$e = $request->input('email'); $f = function () use ($e) { return $e; }; Log::info(array_map(fn($v) => 1, [$e]));",
+     "complete", set(), []),
+    # closures given to code the scan does not read still run
+    ("DB::transaction(function () use ($request) { Log::info($request->input('email')); });", "complete",
+     {("email", "log", False)}, []),
+    ("dispatch(function () use ($request) { Log::info($request->input('phone')); });", "complete",
+     {("phone", "log", False)}, []),
+    ("User::where(function ($q) use ($request) {\n $q->where('email', $request->input('email'));\n })->first();",
+     "complete", {("email", "database", False)}, []),
+], ids=["array_walk-by-ref", "array_map-param-by-ref", "called-by-ref", "arrow-call", "closure-call", "by-value",
+        "array_map-returns", "transaction", "dispatch", "query-builder"])
+def test_closures_run_and_write_back(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("$c = collect([$request->input('email')]); Log::info($c->first());", "complete", {("email", "log", False)}, []),
+    ("$c = collect(['e' => $request->input('email')]); return $c->toArray();", "complete",
+     {("email", "response", False)}, []),
+    ("$d = new \\ArrayObject([$request->input('email')]); Log::info($d->getArrayCopy());", "complete",
+     {("email", "log", False)}, []),
+    ("Log::info(collect([$request->input('email')])->map(fn($v) => strtolower($v))->implode(','));", "complete",
+     {("email", "log", False)}, []),
+    ("$out = []; collect([1])->each(function ($v) use (&$out, $request) { $out[] = $request->input('email'); }); "
+     "Log::info($out);", "complete", {("email", "log", False)}, []),
+    ("$c = collect([]); $c->push($request->input('phone')); Log::info($c->all());", "complete",
+     {("phone", "log", False)}, []),
+    ("Log::info(collect([$request->input('email')])->count());", "complete", set(), []),
+    ("Log::info($request->string('email')->trim()->lower());", "complete", {("email", "log", False)}, []),
+    # what an object holds goes with a call made on it
+    ("$u = new User(); $u->email = $request->input('email'); $u->save();", "complete",
+     {("email", "database", False)}, []),
+    ("$c = new \\Some\\Lib\\Thing($request->input('email')); $c->send();", "partial", set(),
+     ["call_target_unresolved"]),
+], ids=["collect-first", "collect-toArray", "array-object", "collect-map", "collect-each", "collect-push",
+        "collect-count", "stringable", "model-save", "library-object"])
+def test_methods_of_objects_that_hold_personal_values(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+OBJECTS = """
+class Pair { public function __construct(public $email, public $phone) {} public function id() { return 1; } }
+class Wrap { public function __construct(private $e) {} public function __get($n) { return $n === 'id' ? 1 : null; } }
+class Magic { private $d; public function __construct($d) { $this->d = $d; } public function __get($n) { return $this->d[$n]; } }
+class Box { private $v; public function set($v) { $this->v = $v; } public function get() { return $this->v; } }
+"""
+
+
+@pytest.mark.parametrize("body, found", [
+    ("$p = new Pair($request->input('email'), $request->input('phone')); Log::info($p->phone);",
+     {("phone", "log", False)}),
+    ("Log::info((new Pair($request->input('email'), 'x'))->id());", set()),
+    ("$w = new Wrap($request->input('email')); Log::info($w->id);", set()),
+    ("$w = new Magic(['email' => $request->input('email')]); Log::info($w->email);", {("email", "log", False)}),
+    ("$b = new Box(); $b->set($request->input('email')); Log::info($b->get());", {("email", "log", False)}),
+    ("[$a, $b] = [$request->input('email'), 'x']; Log::info($b);", set()),
+    ("[$a, $b] = [$request->input('email'), 'x']; Log::info($a);", {("email", "log", False)}),
+    ("['email' => $e] = $request->all(); Log::info($e);", {("email", "log", False)}),
+    ("[, $p] = [$request->input('email'), $request->input('phone')]; Log::info($p);", {("phone", "log", False)}),
+    ("$l = [$request->input('email'), 'x']; Log::info($l[1]);", set()),
+], ids=["promoted-property", "method", "magic-get-constant", "magic-get-array", "setter", "destructure-other",
+        "destructure-same", "destructure-request", "destructure-hole", "list-index"])
+def test_objects_and_arrays_keep_values_apart(body, found):
+    result = handler_taint(body, OBJECTS)
+    assert (result["status"], sinks(result)) == ("complete", found)
+    assert result["unresolved"] == []
+
+
+def test_static_properties_are_tracked_fields():
+    artifacts = laravel("Route::post('/a', [C::class, 'a']); Route::post('/b', [C::class, 'b']);"
+                        "Route::post('/d', [C::class, 'd']);", """
+class C {
+    private static $cache = ''; private static $log = [];
+    public function peek() { return ['who' => self::$cache]; }
+    public function a(Request $request) { self::$cache = $request->input('email'); return $this->peek(); }
+    public function b(Request $request) { static::$log[] = $request->input('phone'); Log::info(self::$log); }
+    public function d(Request $request) { $this->make()->x = $request->input('email'); }
+}""")
+    a, b, d = (taint(artifacts, "POST", "/api/" + k) for k in "abd")
+    assert (a["status"], sinks(a)) == ("complete", {("email", "response", False)})
+    assert (b["status"], sinks(b)) == ("complete", {("phone", "log", False)})
+    assert (d["status"], d["unresolved"]) == ("partial", ["object_mutation_unresolved"])
