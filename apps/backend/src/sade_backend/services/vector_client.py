@@ -61,16 +61,17 @@ def read_csv(payload: bytes) -> tuple[list[str], list[dict], dict]:
     return header, rows, {"encoding": encoding, "delimiter": sep}
 
 
-def lines(rows: list[dict], profile: str, body_columns: list[str]) -> str:
+def lines(rows: list[dict], profile: str, body_columns: list[str], access_context: dict | None = None) -> str:
     """NDJSON for vector: {"row": <columns>, "profile": <which saved mapping reads these columns>,
     "detections": <sorted type codes from the body columns>}."""
     return "\n".join(json.dumps({"row": row, "profile": profile, "detections": log_detection.detect_row(row, body_columns),
-                                "priority_evidence": log_detection.priority_row(row, body_columns)},
+                                "priority_evidence": log_detection.priority_row(row, body_columns),
+                                **({"access_context": access_context} if access_context else {})},
                                 ensure_ascii=False) for row in rows)
 
 
-def post(url: str, rows: list[dict], profile: str, body_columns: list[str], *, timeout: int = 120) -> None:
-    body = lines(rows, profile, body_columns).encode()
+def post(url: str, rows: list[dict], profile: str, body_columns: list[str], access_context: dict | None = None, *, timeout: int = 120) -> None:
+    body = lines(rows, profile, body_columns, access_context).encode()
     req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/x-ndjson"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as res:
@@ -79,11 +80,11 @@ def post(url: str, rows: list[dict], profile: str, body_columns: list[str], *, t
         raise VectorUnavailable("vector did not accept the rows") from error
 
 
-def send(url: str, rows: list[dict], profile: str, body_columns: list[str]) -> int:
+def send(url: str, rows: list[dict], profile: str, body_columns: list[str], access_context: dict | None = None) -> int:
     """Each post returns once vector has stored its rows (acknowledgements), so a few go at once."""
     batches = [rows[start:start + BATCH_ROWS] for start in range(0, len(rows), BATCH_ROWS)]
     with ThreadPoolExecutor(max_workers=SENDERS) as pool:
-        list(pool.map(lambda batch: post(url, batch, profile, body_columns), batches))
+        list(pool.map(lambda batch: post(url, batch, profile, body_columns, access_context), batches))
     return len(rows)
 
 

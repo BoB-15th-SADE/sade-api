@@ -33,6 +33,17 @@ def test_exact_gateway_app_id_establishes_app_403_using_gateway_peer():
         {"environment": "poc", "ip": "203.0.113.7", "outcome": "reached", "response_from": "app", "status": 403}]
 
 
+def test_attested_csv_app_direct_peer_can_establish_reachability_but_route_miss_cannot():
+    reached = row("app", status=200, rid="", peer="10.0.0.2", route=PATH,
+                  source_ip="203.0.113.7", csv_attested=True)
+    assert observations(reached) == [
+        {"environment": "poc", "ip": "203.0.113.7", "outcome": "reached", "response_from": "app", "status": 200}]
+    missed = row("app", status=404, rid="", route=PATH, source_ip="203.0.113.7", csv_attested=True)
+    assert observations(missed)[0]["outcome"] == "unknown"
+    untrusted = row("app", status=200, rid="", route=PATH, source_ip="203.0.113.7")
+    assert observations(untrusted)[0]["ip"] is None
+
+
 def test_trusted_app_route_matches_inventory_even_when_the_raw_slug_is_not_an_id():
     api = {"sade.api_key": "shop-api:GET:/api/items/{}"}
     path = "/api/items/featured-item"

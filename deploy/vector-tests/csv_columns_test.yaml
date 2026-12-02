@@ -12,6 +12,7 @@ transforms:
       row = object(.row) ?? {}
       detections = .detections
       priority_evidence = .priority_evidence
+      access_context = .access_context
       . = {"log.source": "csv"}
       ."@timestamp" = get(row, ["@timestamp"]) ?? null
       ."service.name" = get(row, ["service.name"]) ?? null
@@ -32,6 +33,51 @@ transforms:
         }
       }
       if is_string(tp_value) { ."sade.traceparent" = tp_value }
+      if is_object(access_context) {
+        ac_env = to_string(access_context.environment) ?? ""
+        ac_role = to_string(access_context.role) ?? ""
+        ac_col = to_string(access_context.source_ip_column) ?? ""
+        ac_ip = strip_whitespace(to_string(get(row, [ac_col]) ?? "") ?? "")
+        if access_context.verified_forwarded == true {
+          ac_first = null
+          ac_public = null
+          for_each(split(ac_ip, ",")) -> |_i, value| {
+            candidate = replace(strip_whitespace(value), r'^(?i)::ffff:(\d{1,3}(?:\.\d{1,3}){3})$', "$$1")
+            if is_ipv4(candidate) || is_ipv6(candidate) {
+              if ac_first == null { ac_first = candidate }
+              ac_private = false
+              for_each(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "fc00::/7", "fe80::/10", "::1/128"]) -> |_j, cidr| {
+                if ip_cidr_contains(cidr, candidate) ?? false { ac_private = true }
+              }
+              if !ac_private { ac_public = candidate }
+            }
+          }
+          ac_pick = if ac_public != null { ac_public } else { ac_first }
+          ac_ip = string(ac_pick) ?? ""
+        }
+        ac_status = to_int(."http.response.status_code") ?? null
+        ac_service = to_string(."service.name") ?? ""
+        ac_path = to_string(."url.path") ?? ""
+        if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {
+          if ac_role == "app" && ac_service != "" {
+            ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""
+            if ac_route == "" { ac_route = ac_path }
+            ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')
+            ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",
+              "route_matched": ac_matched, "route": ac_route, "source_ip": ac_ip, "csv_attested": true}
+          } else if ac_role == "gateway" {
+            ac_target = to_string(access_context.target_service) ?? ""
+            ac_up_col = to_string(access_context.upstream_status_column) ?? ""
+            ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null
+            ac_dest = to_string(."destination.address") ?? ""
+            if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {
+              ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",
+                "target": true, "target_conflict": false, "no_upstream": false,
+                "upstream_status": ac_up, "source_ip": ac_ip, "csv_attested": true}
+            }
+          }
+        }
+      }
       labels, err = array(detections)
       if err == null {
         bad = filter(labels) -> |_i, v| { !is_string(v) }

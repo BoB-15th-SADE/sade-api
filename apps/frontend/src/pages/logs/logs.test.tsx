@@ -187,6 +187,7 @@ describe('CSV upload', { timeout: 20_000 }, () => {
     fireEvent.change(input, { target: { files } });
     expect(await screen.findByText('Choose up to 5 files at once.')).toBeInTheDocument();
   });
+
 });
 
 // A Caddy access log (one JSON object per line), with a line that is no log line. Made-up values.
@@ -399,4 +400,19 @@ describe('Syslog', { timeout: 20_000 }, () => {
     expect(await screen.findByRole('button', { name: 'Start receiving samples' })).toBeInTheDocument();
     expect(container.textContent).not.toMatch(NOT_SHOWN);
   });
+});
+
+it('passes attested CSV access provenance only when selected', async () => {
+  const requests = recordRequests();
+  const { container } = renderApp('/csv');
+  fireEvent.change(await fileInput(container), { target: { files: [await ORDERS()] } });
+  fireEvent.change(await screen.findByRole('combobox', { name: 'orders.csv Log role' }), { target: { value: 'app' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'orders.csv Environment' }), { target: { value: 'prod' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'orders.csv Client IP column' }), { target: { value: 'client_ip' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
+  await waitFor(() => expect(requests().some(url => url.pathname === '/api/logs/csv')).toBe(true));
+  const query = requests().find(url => url.pathname === '/api/logs/csv')!.searchParams;
+  expect(query.get('access_environment')).toBe('prod');
+  expect(query.get('access_role')).toBe('app');
+  expect(query.get('access_source_ip_column')).toBe('client_ip');
 });

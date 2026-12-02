@@ -38,6 +38,43 @@ FIELDS = [
     {"name": "http.response.body.content", "description": "Response body (masked before storage)", "group": "body", "needs": ""},
 ]
 FIELD_NAMES = [f["name"] for f in FIELDS]
+ACCESS_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+ACCESS_PARAMS = ("access_environment", "access_role", "access_source_ip_column", "access_target_service",
+                 "access_upstream_status_column", "access_verified_forwarded")
+
+
+def csv_access_context(params, columns: list[str]) -> tuple[dict | None, str | None]:
+    """Explicit upload provenance; absent selection never upgrades CSV to access evidence."""
+    values = {key: params.get(key) for key in ACCESS_PARAMS}
+    if not any(values.values()):
+        return None, None
+    environment, role = values["access_environment"], values["access_role"]
+    source = values["access_source_ip_column"]
+    if not isinstance(environment, str) or not ACCESS_NAME.fullmatch(environment):
+        return None, "Choose an environment (lowercase letters, numbers, dots, hyphens or underscores)."
+    if role not in ("gateway", "app"):
+        return None, "Choose the access log role: gateway or app."
+    if source not in columns:
+        return None, "Choose a client IP column from this file."
+    forwarded = any(marker in re.sub(r"[^a-z0-9]", "", source.lower())
+                    for marker in ("forwarded", "header", "xff", "xrealip"))
+    if forwarded and (role != "gateway" or values["access_verified_forwarded"] != "true"):
+        return None, "A forwarded IP needs a gateway log and confirmation that the gateway validates and rewrites this header."
+    if not forwarded and values["access_verified_forwarded"]:
+        return None, "Forwarded header confirmation is only for a forwarded IP column."
+    context = {"environment": environment, "role": role, "source_ip_column": source}
+    if forwarded:
+        context["verified_forwarded"] = True
+    if role == "gateway":
+        target, status = values["access_target_service"], values["access_upstream_status_column"]
+        if not isinstance(target, str) or not ACCESS_NAME.fullmatch(target):
+            return None, "Choose the single app service that this gateway file forwards to."
+        if status not in columns:
+            return None, "Choose the upstream response status column."
+        context.update(target_service=target, upstream_status_column=status)
+    elif values["access_target_service"] or values["access_upstream_status_column"]:
+        return None, "App access logs do not use gateway target fields."
+    return context, None
 KINDS = {"column", "fixed", "url_path", "path_prefix", "join", "request_line"}
 ONLY_FOR = {"path_prefix": "service.name", "join": "@timestamp"}
 # "GET /orders/1 HTTP/1.1" in one column (nginx $request, many SIEM exports): first word is the method, second the path.
@@ -292,13 +329,65 @@ def _profiles(mapping_or_profiles: dict) -> dict:
     return mapping_or_profiles
 
 
+def _csv_access_lines() -> list[str]:
+    """A CSV observation requires upload provenance and row-level evidence, never just an external IP."""
+    return [
+        "if is_object(access_context) {",
+        '  ac_env = to_string(access_context.environment) ?? ""',
+        '  ac_role = to_string(access_context.role) ?? ""',
+        '  ac_col = to_string(access_context.source_ip_column) ?? ""',
+        '  ac_ip = strip_whitespace(to_string(get(row, [ac_col]) ?? "") ?? "")',
+        '  if access_context.verified_forwarded == true {',
+        '    ac_first = null',
+        '    ac_public = null',
+        '    for_each(split(ac_ip, ",")) -> |_i, value| {',
+        '      candidate = replace(strip_whitespace(value), r\'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$\', "$$1")',
+        '      if is_ipv4(candidate) || is_ipv6(candidate) {',
+        '        if ac_first == null { ac_first = candidate }',
+        '        ac_private = false',
+        '        for_each([' + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + ']) -> |_j, cidr| {',
+        '          if ip_cidr_contains(cidr, candidate) ?? false { ac_private = true }',
+        '        }',
+        '        if !ac_private { ac_public = candidate }',
+        '      }',
+        '    }',
+        '    ac_pick = if ac_public != null { ac_public } else { ac_first }',
+        '    ac_ip = string(ac_pick) ?? ""',
+        '  }',
+        '  ac_status = to_int(."http.response.status_code") ?? null',
+        '  ac_service = to_string(."service.name") ?? ""',
+        '  ac_path = to_string(."url.path") ?? ""',
+        '  if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {',
+        '    if ac_role == "app" && ac_service != "" {',
+        '      ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""',
+        '      if ac_route == "" { ac_route = ac_path }',
+        '      ac_matched = match(ac_route, r\'^/[A-Za-z0-9._~/:{}-]{0,511}$$\')',
+        '      ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",',
+        '        "route_matched": ac_matched, "route": ac_route, "source_ip": ac_ip, "csv_attested": true}',
+        '    } else if ac_role == "gateway" {',
+        '      ac_target = to_string(access_context.target_service) ?? ""',
+        '      ac_up_col = to_string(access_context.upstream_status_column) ?? ""',
+        '      ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null',
+        '      ac_dest = to_string(."destination.address") ?? ""',
+        '      if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {',
+        '        ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",',
+        '          "target": true, "target_conflict": false, "no_upstream": false,',
+        '          "upstream_status": ac_up, "source_ip": ac_ip, "csv_attested": true}',
+        '      }',
+        '    }',
+        '  }',
+        '}',
+    ]
+
+
 def vrl(mapping_or_profiles: dict) -> str:
     """Each row carries the ID of the mapping saved for its file's header (`profile`); that mapping fills the fields.
     A row none of whose mapped columns has a value is dropped (the preview counts it as skipped)."""
     profiles = _profiles(mapping_or_profiles)
     # detections: type codes backend found in the body columns (services/log_detection.py). Kept only when it is
     # a list of strings; otherwise the field is left out and ClickHouse stores [].
-    lines = ["row = object(.row) ?? {}", "detections = .detections", "priority_evidence = .priority_evidence"]
+    lines = ["row = object(.row) ?? {}", "detections = .detections", "priority_evidence = .priority_evidence",
+             "access_context = .access_context"]
     if list(profiles) == [""]:
         lines += ['. = {"log.source": "csv"}'] + _rule_lines(profiles[""])
     else:
@@ -314,6 +403,7 @@ def vrl(mapping_or_profiles: dict) -> str:
     # two requests that differ only there (response size, user agent) in the same second stay two rows.
     lines += ['."sade.line" = sha2(encode_json(row), variant: "SHA-256")']
     lines += traceparent_lines("row", '."sade.traceparent"')
+    lines += _csv_access_lines()
     lines += [
         "labels, err = array(detections)",
         "if err == null {",
