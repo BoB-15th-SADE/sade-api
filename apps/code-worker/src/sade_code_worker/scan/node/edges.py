@@ -170,6 +170,10 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
         # a destination-less edge needs an issue at /edges/{index})
         issue["detail"] += f" ({count} database_access edge{'s' if count != 1 else ''} without a destination)"
     result = tracer.result
+    compiler_links = tracer.compiler_calls.applied if tracer.compiler_calls else {}
     return {"scope": GRAPH_SCOPE, "functions": result.functions,
-            "edges": [{"from": a, "to": b, "line": line} for a, b, line in sorted(result.graph_edges)],
+            "edges": [{"from": a, "to": b, "line": line,
+                       **({"compiler_evidence": list(compiler_links[a, b, line].values())}
+                          if (a, b, line) in compiler_links else {})}
+                      for a, b, line in sorted(result.graph_edges)],
             "truncated": False}, tracer

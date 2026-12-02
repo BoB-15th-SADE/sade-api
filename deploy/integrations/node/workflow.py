@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "libs/sade-common/src"))
-from sade_common.node_evidence import LABEL, valid_build_path, valid_capture, valid_identity, valid_implementation
+from sade_common.node_evidence import LABEL, scoped_artifact_name, valid_build_path, valid_capture, valid_identity, valid_implementation
 
 
 def read_json(path):
@@ -25,6 +25,9 @@ def read_json(path):
 
 def prepare(e):
     phase = e["PHASE"]
+    scope = e.get("ARTIFACT_SCOPE", "legacy")
+    if scope not in {"legacy", "service"}:
+        raise ValueError("artifact-scope must be service or legacy")
     if e.get("REQUEST_SCAN", "auto") not in ("auto", "true", "false"):
         raise ValueError("request-scan must be auto, true or false")
     repo, commit, service, build_id = (e[k] for k in ("SOURCE_REPO", "SOURCE_COMMIT", "SERVICE", "BUILD_ID"))
@@ -56,9 +59,12 @@ def prepare(e):
             if not valid_implementation(receipt):
                 raise ValueError("Invalid package receipt")
             data["node_implementation"] = receipt
-        return "sade-code-evidence", data
+        if e.get("TSCONFIG"):
+            attach_typescript(data, e)
+        base = "sade-code-evidence"
+        return (scoped_artifact_name(base, data) if scope == "service" else base), data
     env, version = e["ENVIRONMENT"], e["DEPLOYMENT_VERSION"]
-    if not LABEL.fullmatch(env) or not LABEL.fullmatch(version) or e.get("IMPLEMENTATION"):
+    if not LABEL.fullmatch(env) or not LABEL.fullmatch(version) or e.get("IMPLEMENTATION") or e.get("TSCONFIG"):
         raise ValueError("CD requires environment and deployment version; package implementations belong in CI")
     data.update(capture={"environment": env, "deployment_version": version}, route_collection="not_collected")
     if e.get("ROUTES"):
@@ -93,7 +99,24 @@ def prepare(e):
                            for b in bindings)):
                 raise ValueError("Invalid handler registration evidence")
     external = repo.lower() != e["GITHUB_REPOSITORY"].lower()
-    return "sade-deploy-evidence" + ("-" + commit if external else ""), data
+    base = "sade-deploy-evidence" + ("-" + commit if external else "")
+    return (scoped_artifact_name(base, data) if scope == "service" else base), data
+
+
+def attach_typescript(data, e):
+    # Optional analysis must never discard valid build or package evidence.
+    with tempfile.TemporaryDirectory(dir=e["RUNNER_TEMP"]) as temp:
+        out = Path(temp) / "calls.json"
+        try:
+            subprocess.run([
+                "node", str(Path(__file__).with_name("typescript.mjs")),
+                "--root", e["GITHUB_WORKSPACE"], "--workspace", e.get("TYPESCRIPT_WORKSPACE") or ".",
+                "--project", e["TSCONFIG"], "--repo", data["source"]["repo"],
+                "--commit", data["source"]["commit"], "--output", str(out),
+            ], check=True, timeout=180)
+            data["typescript_evidence"] = read_json(out)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            print("::warning::TypeScript call evidence unavailable. Continuing with build evidence.", file=sys.stderr)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

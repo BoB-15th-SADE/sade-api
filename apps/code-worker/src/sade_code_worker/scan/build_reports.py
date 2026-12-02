@@ -112,7 +112,8 @@ def _runtime_routes(report: dict, capture: dict, *, spring: bool) -> None:
 
 def _generic_report(report: dict) -> dict:
     required = {"schema_version", "source", "service", "build"}
-    node_fields = {"route_collection", "node_implementation", "node_package", "node_registrations", "node_build_paths"}
+    ci_fields = {"node_implementation", "typescript_evidence"}
+    node_fields = ci_fields | {"route_collection", "node_package", "node_registrations", "node_build_paths"}
     if not required <= report.keys() <= required | {"dependencies", "capture", "registered_routes", "gateway_routes"} | node_fields:
         raise ValueError("Invalid version 3 evidence fields.")
     source, build = report["source"], report["build"]
@@ -138,9 +139,9 @@ def _generic_report(report: dict) -> dict:
         if "digest_kind" not in build:
             raise ValueError("Node workflow evidence requires a digest kind.")
         if "environment" in capture:
-            if "node_implementation" in report or not valid_capture(report.get("route_collection"), report.get("registered_routes")):
+            if ci_fields & report.keys() or not valid_capture(report.get("route_collection"), report.get("registered_routes")):
                 raise ValueError("Invalid runtime route collection.")
-        elif node_fields & report.keys() != {"node_implementation"}:
+        elif (node_fields - ci_fields) & report.keys():
             raise ValueError("Runtime observations require a deployment.")
         if "node_build_paths" in report and not (isinstance(report["node_build_paths"], list)
                 and len(report["node_build_paths"]) <= MAX_LIBRARY_ROUTES and all(map(valid_build_path, report["node_build_paths"]))):
