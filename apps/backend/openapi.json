@@ -725,6 +725,16 @@
             ],
             "title": "Line"
           },
+          "next_route": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NextRoute"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "owner_candidates": {
             "items": {
               "$ref": "#/components/schemas/CodeOwnerCandidate"
@@ -7369,6 +7379,60 @@
           }
         },
         "title": "ModelsInput",
+        "type": "object"
+      },
+      "NextRoute": {
+        "properties": {
+          "automatic_methods": {
+            "items": {
+              "enum": [
+                "HEAD",
+                "OPTIONS"
+              ],
+              "type": "string"
+            },
+            "title": "Automatic Methods",
+            "type": "array"
+          },
+          "catch_all": {
+            "anyOf": [
+              {
+                "enum": [
+                  "required",
+                  "optional"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch All"
+          },
+          "handler_resolved": {
+            "title": "Handler Resolved",
+            "type": "boolean"
+          },
+          "method_resolved": {
+            "default": true,
+            "title": "Method Resolved",
+            "type": "boolean"
+          },
+          "router": {
+            "default": "app",
+            "enum": [
+              "pages",
+              "app"
+            ],
+            "title": "Router",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handler_resolved",
+          "automatic_methods"
+        ],
+        "title": "NextRoute",
         "type": "object"
       },
       "OpenApiDocumentView": {

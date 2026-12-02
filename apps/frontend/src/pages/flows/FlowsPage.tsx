@@ -582,7 +582,7 @@ function ApiData({ runId, apiRef, params, update }: { runId: string; apiRef: str
   if (detail.isError) return <ErrorState error={detail.error} what="API details" onRetry={() => void detail.refetch()} />;
   const api = detail.data;
   const close = () => update({ api: null, focus: null, trace: null, data: null, impact: null });
-  const linked = impact.data && (impact.data.upstream.length || impact.data.downstream.length || impact.data.tables.length);
+  const linked = graph && (graph.edges.length > 0 || graph.unresolved.length > 0);
   return <>
     <div className="flex flex-wrap items-center gap-2 border-b px-5 py-3 text-[14px]" data-selected-api={api.api_key}>
       <button type="button" className="font-mono text-primary-text hover:underline" title={t('Show {service} on the service map', { service: api.service })}

@@ -864,6 +864,7 @@ export interface components {
       library: components["schemas"]["LibraryMapping"] | null;
       /** Line */
       line: number | null;
+      next_route?: components["schemas"]["NextRoute"] | null;
       /** Owner Candidates */
       owner_candidates: components["schemas"]["CodeOwnerCandidate"][];
       privacy_taint: components["schemas"]["PrivacyTaint"] | null;
@@ -2986,6 +2987,26 @@ export interface components {
       secret_access_key?: string | null;
       /** Session Token */
       session_token?: string | null;
+    };
+    /** NextRoute */
+    NextRoute: {
+      /** Automatic Methods */
+      automatic_methods: ("HEAD" | "OPTIONS")[];
+      /** Catch All */
+      catch_all?: ("required" | "optional") | null;
+      /** Handler Resolved */
+      handler_resolved: boolean;
+      /**
+       * Method Resolved
+       * @default true
+       */
+      method_resolved?: boolean;
+      /**
+       * Router
+       * @default app
+       * @enum {string}
+       */
+      router?: "pages" | "app";
     };
     /**
      * OpenApiDocumentView

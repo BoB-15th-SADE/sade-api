@@ -301,11 +301,11 @@ class InventoryBuilder:
                 best, best_score = prefix, score
         return best
 
-    def _entry(self, group: str, method: str, path_key: str) -> Entry:
-        key = f"{self.names.display(group)}:{method}:{path_key}"
+    def _entry(self, group: str, method: str, path_key: str, identity_path: str | None = None) -> Entry:
+        key = f"{self.names.display(group)}:{method}:{identity_path or path_key}"
         if key in self.entries:
             return self.entries[key]
-        folded = (group, method, path_key.lower())
+        folded = (group, method, (identity_path or path_key).lower())
         if self._ignore_case(group) and folded in self._folded:
             return self._folded[folded]  # the first spelling (code, then spec, then log) names the API
         self.entries[key] = self._folded[folded] = Entry(key, group, method, path_key)
@@ -325,9 +325,16 @@ class InventoryBuilder:
         for group, apis in sorted(by_group.items()):
             prefixes = self._context_prefixes(group, self.generated.get(group))
             prefix = self._pick_prefix(group, prefixes, [(api["method"].upper(), api["path"]) for _, api in apis])
+            ordinary = {(api["method"], make_path_key(api["path"], "declared")) for _, api in apis
+                        if "next_route" in api["code"] and not api["code"]["next_route"].get("catch_all")}
             for index, api in apis:
                 full_path = join_path(prefix, api["path"])
-                entry = self._entry(group, api["method"].upper(), make_path_key(full_path, "declared"))
+                path_key = make_path_key(full_path, "declared")
+                catch_all = (api["code"].get("next_route") or {}).get("catch_all")
+                identity = None
+                if catch_all and (api["method"], make_path_key(api["path"], "declared")) in ordinary:
+                    identity = path_key.rpartition("/")[0] + ("/{...}" if catch_all == "required" else "/{...}?")
+                entry = self._entry(group, api["method"].upper(), path_key, identity)
                 entry.codes.append(CodeRef(index, api, full_path, code))
                 # Stable representative for legacy display columns only. All
                 # occurrences below contribute fields, labels and completeness.
@@ -352,18 +359,40 @@ class InventoryBuilder:
         """Declared APIs a log key belongs to. `fixed_first`: only those that match without a `{}` taking a plain
         segment (several are split by exact path). Otherwise the one closest API among those that need it."""
         fold = self._ignore_case(group)
-        matched = []
+        matched, next_matches = [], []
         for entry in self.entries.values():
             if entry.group == group and (entry.code or entry.spec):
-                taken = declared_match(observed_key, entry.path_key, fold, self._tail)
+                route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
+                catch_all = route.get("catch_all") if route else None
+                taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
+                                       next_catch_all=catch_all, next_file_route=route is not None)
+                if route is not None and taken is not None:
+                    # Next resolves the pathname before dispatching the HTTP method.
+                    segments = [0 if part != "{}" else 1 for part in entry.path_key.strip("/").split("/")]
+                    if catch_all:
+                        segments[-1] = 2 if catch_all == "required" else 3
+                    next_matches.append((segments, entry, taken, route))
+                    continue
                 if taken is not None and (not taken) == fixed_first:
-                    matched.append((entry, taken))
+                    if entry.method == "*" and route and route.get("method_resolved") is False:
+                        continue
+                    matched.append((entry, taken, bool(catch_all)))
+        if next_matches:
+            best = min(rank for rank, *_ in next_matches)
+            # A normalized numeric/UUID segment can represent an exact literal route as
+            # well as a parameter. Preserve the mapper's exact-path count split there.
+            exact_split = any(value == "{}" and pattern != "{}"
+                              for _, candidate, _, _ in next_matches
+                              for value, pattern in zip(observed_key.split("/"), candidate.path_key.split("/")))
+            for rank, entry, taken, route in next_matches:
+                if (rank == best or exact_split) and (not taken) == fixed_first and route.get("method_resolved") is not False:
+                    matched.append((entry, taken, bool(route.get("catch_all"))))
         for wanted in (method, "*"):
-            found = [(e, taken) for e, taken in matched if e.method == wanted and (wanted == method or e.code)]
+            found = [(e, taken, catch_all) for e, taken, catch_all in matched if e.method == wanted and (wanted == method or e.code)]
             if found and fixed_first:
-                return sorted((e for e, _ in found), key=lambda e: e.key)
+                return sorted((e for e, _, _ in found), key=lambda e: e.key)
             if found:
-                return [min(found, key=lambda item: (match_rank(item[1]), item[0].key))[0]]
+                return [min(found, key=lambda item: (item[2], match_rank(item[1]), item[0].key))[0]]
         return []
 
     def _find(self, log: LogApi) -> tuple[str, list[Entry], Callable[[str], str] | None]:
@@ -770,6 +799,7 @@ class InventoryBuilder:
             "file": code.get("file"),
             "line": code.get("line"),
             "handler": code.get("handler"),
+            **({"next_route": code["next_route"]} if "next_route" in code else {}),
             **({"request_versions": request_versions} if request_versions else {}),
             **({"registration_chains": registration_chains} if registration_chains else {}),
             **{name: code[name] for name in ("owner_candidates", "first_change", "last_change",

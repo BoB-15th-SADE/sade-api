@@ -276,8 +276,10 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         anonymous = code_anonymous(ref)
         code = ref.api.get("code") or {}
         auth_key = "auth_evidence" if code.get("auth_evidence") else "access_declarations"
-        if code.get(auth_key):
-            versions.add("fastify-auth-evidence-v1" if auth_key == "auth_evidence" else "code-access-declarations-v1")
+        if auth_key == "auth_evidence":
+            versions.add("nextjs-auth-evidence-v1" if code.get("framework") == "nextjs" else "fastify-auth-evidence-v1")
+        elif code.get(auth_key):
+            versions.add("code-access-declarations-v1")
         auth_code.append(anonymous)
         add("anonymous_allowed", anonymous, "code", "inference" if auth_key == "auth_evidence" else "declaration", ref_id,
             f"/apis/{ref.index}/code/{auth_key}" if auth_key in code else None,

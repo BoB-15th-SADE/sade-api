@@ -17,10 +17,17 @@ class ApiIndex:
     def __init__(self, entries: Iterable[Any], apis: list[Json]):
         self.apis = {api["sade.api_key"]: api for api in apis}
         self._paths: dict[tuple[str, str], list[tuple[str, set[str]]]] = {}
+        self._next_paths: dict[tuple[str, str, str], set[str]] = {}
+        self._unknown_methods = set()
         for entry in entries:
             keys = {entry.path_key}
             if entry.code:
                 for ref in entry.codes:
+                    if "next_route" in ref.api["code"]:
+                        if ref.api["code"]["next_route"].get("method_resolved") is False:
+                            self._unknown_methods.add(entry.key)
+                        for path in (ref.api["path"], ref.full_path):
+                            self._next_paths.setdefault((entry.group, entry.method, path), set()).add(entry.key)
                     keys |= {make_path_key(ref.api["path"], "declared"), make_path_key(ref.full_path, "declared")}
             if entry.spec:
                 keys |= {make_path_key(entry.spec.path, "declared"), make_path_key(entry.spec.full_path, "declared")}
@@ -31,8 +38,12 @@ class ApiIndex:
         if not api or not api.get("method") or not api.get("path"):
             return None
         method, key = api["method"].upper(), make_path_key(api["path"], "declared")
+        exact = self._next_paths.get((group, method, api["path"]))
+        if exact and len(exact) == 1:
+            return next(iter(exact))
         for wanted in (method, "*"):
-            found = sorted({k for k, keys in self._paths.get((group, wanted), []) if key in keys})
+            found = sorted({k for k, keys in self._paths.get((group, wanted), [])
+                            if key in keys and (wanted == method or k not in self._unknown_methods)})
             if len(found) == 1:
                 return found[0]
             if found:

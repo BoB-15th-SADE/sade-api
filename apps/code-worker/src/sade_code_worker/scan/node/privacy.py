@@ -839,7 +839,7 @@ class NodePrivacy:
     # ---------- per API ----------
     def run(self, entry: dict | None, handler: FuncV | None, api: dict, path: tuple = ((), ())) -> dict:
         """path: (functions on the request path besides the handler, reasons some of it cannot be followed)."""
-        if handler is None or handler.node is None:
+        if handler is None or handler.node is None or api["code"].get("framework") == "nextjs":
             return {"status": "not_analyzed", "findings": [], "unresolved": []}
         framework = api["code"].get("framework")
         review = _Review(self, framework)
