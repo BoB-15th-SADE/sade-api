@@ -404,6 +404,22 @@ def test_a_key_put_without_a_literal_may_be_either():
     assert flows == {_EMAIL} and taint["status"] == "complete", taint
 
 
+# ----- loops -----
+def test_a_loop_carries_a_value_through_several_locals():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String prev = ""; String cur = ""; '
+                        'for (int i = 0; i < 3; i++) { log.info(prev); prev = cur; cur = d.email; } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_loop_that_does_not_settle_within_the_bound_is_partial():
+    names = [f"v{index}" for index in range(12)]
+    declared = " ".join(f'String {name} = "";' for name in names)
+    shifted = " ".join(f"{a} = {b};" for a, b in zip(names, names[1:]))
+    _, taint = _app(f'@PostMapping("/x") void x(@RequestBody Dto d) {{ {declared} '
+                    f'while (d.nick != null) {{ log.info({names[0]}); {shifted} {names[-1]} = d.email; }} }}', _DTO)
+    assert taint["status"] == "partial" and "analysis_limit" in _reasons(taint), taint
+
+
 # ----- Jackson: an ignored field bound through an annotated setter -----
 _JACKSON = "import com.fasterxml.jackson.annotation.*;\n"
 

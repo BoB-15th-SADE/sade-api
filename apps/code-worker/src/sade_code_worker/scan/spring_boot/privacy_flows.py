@@ -32,6 +32,8 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 
 MAX_GRAPH_EDGES = 50000
 _MAX_STEPS = 1800
+_LOOP_PASSES = 6           # a loop body (or a lambda that may run again) is run until what it assigns stops growing,
+                           # this often at most: past that the result is partial (analysis_limit)
 _MAX_CHAIN = 14
 _MAX_FLOWS = 32            # per API
 _MAX_SCAN_FLOWS = 2000
@@ -1714,9 +1716,10 @@ class _Review:
             self.expression(node.child_by_field_name("condition"), frame, depth)
             return self.merge(self.expression(node.child_by_field_name("consequence"), frame, depth),
                               self.expression(node.child_by_field_name("alternative"), frame, depth))
-        if kind == "unary_expression":
-            # Unary operators may read a value, but yield no raw personal value.
-            self.expression(node.child_by_field_name("operand"), frame, depth)
+        if kind in {"unary_expression", "update_expression"}:
+            # Unary operators and i++ / --i may read a value, but yield no raw personal value.
+            operand = node.child_by_field_name("operand") if kind == "unary_expression" else _first_expression(node)
+            self.expression(operand, frame, depth)
             return ()
         if kind == "assignment_expression":
             value = self.expression(node.child_by_field_name("right"), frame, depth)
@@ -1824,6 +1827,67 @@ class _Review:
         return returned, True
 
     @staticmethod
+    def settled(frame: _Frame) -> tuple:
+        """What a frame holds, the path each value took left out: a body run again that adds nothing new to it has
+        settled."""
+        def shape(value: _Value) -> frozenset:
+            return frozenset(replace(trace, via=()) for trace in value)
+        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver)
+
+    def join(self, frame: _Frame, forks: list[_Frame]) -> None:
+        """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
+        for name in frame.variables:
+            frame.variables[name] = self.merge(frame.variables[name], *(fork.variables.get(name, ()) for fork in forks))
+        frame.receiver = self.merge(frame.receiver, *(fork.receiver for fork in forks))
+        for fork in forks:
+            frame.objects_invalidated |= fork.objects_invalidated
+
+    def repeat(self, frame: _Frame, run: Callable[[_Frame], tuple[_Value, bool]]) -> _Value:
+        """A body that may run any number of times (a loop body, a lambda handed to code that may call it again): run
+        on a copy of the frame and joined into it until what it assigns no longer grows, `_LOOP_PASSES` times at
+        most; a body still growing then is partial (analysis_limit). Its results, merged."""
+        returned: _Value = ()
+        for _ in range(_LOOP_PASSES):
+            before = self.settled(frame)
+            fork = frame.branch()
+            result, continues = run(fork)
+            returned = self.merge(returned, result)
+            frame.objects_invalidated |= fork.objects_invalidated
+            if continues:
+                self.join(frame, [fork])
+            if self.settled(frame) == before:
+                return returned
+        self.unresolved.add("analysis_limit")
+        return returned
+
+    def loop_statement(self, statement: Node, frame: _Frame, depth: int, response) -> _Value:
+        """for / for-each / while / do: the body (then the update and the condition) any number of times."""
+        kind, source = statement.type, frame.owner.source
+        if kind == "enhanced_for_statement":
+            items = self.expression(statement.child_by_field_name("value"), frame, depth)
+            if (name := statement.child_by_field_name("name")) is not None:
+                frame.variables[_text(name, source)] = tuple(
+                    trace.step(frame.owner, frame.method, statement) for trace in items)
+        for item in statement.children_by_field_name("init") if kind == "for_statement" else ():
+            if item.type == "local_variable_declaration":
+                self.statements(item, frame, depth)
+            else:
+                self.expression(item, frame, depth)
+        condition = statement.child_by_field_name("condition")
+        if kind != "do_statement":
+            self.expression(condition, frame, depth)
+        updates = statement.children_by_field_name("update") if kind == "for_statement" else []
+
+        def run(fork: _Frame) -> tuple[_Value, bool]:
+            body = statement.child_by_field_name("body")
+            result, continues = self.statements(body, fork, depth, response=response) if body else ((), True)
+            if continues:
+                for item in (*updates, condition):
+                    self.expression(item, fork, depth)
+            return result, continues
+        return self.repeat(frame, run)
+
+    @staticmethod
     def switch_arms(node: Node) -> list[Node]:
         body = node.child_by_field_name("body")
         return [arm for arm in (body.named_children if body else ()) if arm.type in {"switch_block_statement_group", "switch_rule"}]
@@ -1906,16 +1970,7 @@ class _Review:
                 if not continues:
                     return returned, False
             elif kind in {"for_statement", "enhanced_for_statement", "while_statement", "do_statement"}:
-                if kind == "enhanced_for_statement":
-                    items = self.expression(statement.child_by_field_name("value"), frame, depth)
-                    if (name := statement.child_by_field_name("name")) is not None:
-                        frame.variables[_text(name, source)] = tuple(
-                            trace.step(frame.owner, frame.method, statement) for trace in items)
-                else:
-                    self.expression(statement.child_by_field_name("condition"), frame, depth)
-                for _ in range(2):   # the second pass carries values assigned late in the body into the next iteration
-                    result, _ = self.branches(frame, depth, [statement.child_by_field_name("body")], response, may_skip=True)
-                    returned = self.merge(returned, result)
+                returned = self.merge(returned, self.loop_statement(statement, frame, depth, response))
             elif kind in {"try_statement", "try_with_resources_statement"}:
                 body = statement.child_by_field_name("body")
                 catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
