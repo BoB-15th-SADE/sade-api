@@ -131,6 +131,35 @@
         "title": "AnalysesView",
         "type": "object"
       },
+      "AnalysisActivity": {
+        "properties": {
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "AnalysisActivity",
+        "type": "object"
+      },
       "AnalysisCounts": {
         "properties": {
           "completed": {
@@ -13591,6 +13620,16 @@
       },
       "StatusResponse": {
         "properties": {
+          "analysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisActivity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "analysis_failure": {
             "anyOf": [
               {
@@ -15818,6 +15857,21 @@
         "summary": "Provider Test",
         "tags": [
           "ai-assessments"
+        ]
+      }
+    },
+    "/api/v1/analysis/retry": {
+      "post": {
+        "description": "Queue mapping for stale results if no mapping or input preparation is active.",
+        "operationId": "retry_analysis_api_v1_analysis_retry_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Retry Analysis",
+        "tags": [
+          "results"
         ]
       }
     },
@@ -22477,7 +22531,7 @@
     },
     "/api/v1/status": {
       "get": {
-        "description": "Result run, input connection state and counts. `inputs` and `results_stale` always describe now.",
+        "description": "Result run, counts, current input freshness and activity for the next analysis.",
         "operationId": "get_status_api_v1_status_get",
         "parameters": [
           {

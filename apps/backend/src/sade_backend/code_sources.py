@@ -790,6 +790,8 @@ def upload_spec(body: SpecUpload):
 async def upload_spec_file(file: UploadFile = File(), service: str = Form(),
                            logical_spec_id: UUID | None = Form(None)):
     if not (file.filename or "").lower().endswith(".json"):
+        if (file.filename or "").lower().endswith((".yaml", ".yml")):
+            raise HTTPException(422, "YAML is not supported. Upload OpenAPI JSON (.json).")
         raise HTTPException(422, "Choose an OpenAPI .json file")
     raw = await file.read(MAX_SPEC_BYTES + 1)
     document = _parse_spec_bytes(raw)
@@ -849,8 +851,10 @@ def _parse_spec_bytes(raw: bytes) -> dict:
             return result
         document = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique_pairs,
             parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Non-finite JSON number")))
-    except (UnicodeError, ValueError):
-        raise HTTPException(422, "Invalid UTF-8 OpenAPI JSON") from None
+    except UnicodeError:
+        raise HTTPException(422, "OpenAPI JSON must be UTF-8 encoded.") from None
+    except ValueError:
+        raise HTTPException(422, "Invalid OpenAPI JSON.") from None
     if not isinstance(document, dict) or "x-sade" in document:
         raise HTTPException(422, "OpenAPI object must not contain reserved x-sade")
     if not isinstance(document.get("openapi"), str) or not re.fullmatch(r"3\.[01]\.\d+", document["openapi"]):

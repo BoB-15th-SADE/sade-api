@@ -59,7 +59,8 @@ def _text(value):
     return isinstance(value, str) and bool(value) and len(value) <= 2048 and not re.search(r"[\x00-\x1f]", value)
 
 
-def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expected_sites, *, module_manifest=None):
+def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expected_sites, *,
+                            module_manifest=None, expected_types=None):
     """Return only symbols anchored at known source calls in a matching build.
 
     expected_sites maps (repo-relative file, 1-based line, 1-based UTF-8
@@ -67,8 +68,9 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
     supplies it from the same scan. The caller obtains approved bytes from
     its authorized store; refs are never fetched or interpreted as paths.
     """
-    def result(status, reasons, symbols=(), unbound=0):
+    def result(status, reasons, symbols=(), unbound=0, types=()):
         return {"status": status, "reasons": sorted(set(reasons)), "symbols": list(symbols),
+                "types": list(types),
                 **({"unbound_call_count": unbound} if unbound else {})}
 
     if ci_input is None:
@@ -101,7 +103,7 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
     if not attachments:
         return result("ignored", ["attachment_missing"])
     reasons = {"partial_capture"} if ci["coverage"] == "partial" else set()
-    accepted, observed = {}, set()
+    accepted, observed, accepted_types = {}, set(), {}
     conflicts = set()
     scoped = modules[0].get("source_manifest_scope") == MODULE_SOURCE_SCOPE
 
@@ -160,6 +162,34 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
                 reasons.add("partial_capture")
             if evidence.get("lombok") is True:
                 reasons.add("lombok_project")
+        inferred = evidence.get("inferred_types", [])
+        if not isinstance(inferred, list) or language != "kotlin" and inferred:
+            reasons.add("attachment_invalid")
+            inferred = []
+        for row in inferred if expected_types is not None else ():
+            if not isinstance(row, dict):
+                reasons.add("type_unverified")
+                continue
+            file, line, column = (row.get(k) for k in ("file", "line", "column"))
+            if (not source_path(file) or not file.endswith(".kt")
+                    or any(type(x) is not int or x < 1 for x in (line, column))):
+                reasons.add("type_unverified")
+                continue
+            key = (file, line, column)
+            anchor = expected_types.get(key)
+            provenance = {k: row.get(k) for k in ("source_sha256", "source_blob_hash")}
+            if (not isinstance(anchor, dict) or evidence["compiled_files"].get(file) != provenance
+                    or any(anchor.get(k) != v for k, v in provenance.items())
+                    or anchor.get("name") != row.get("name") or anchor.get("language") != language
+                    or not _text(row.get("type"))
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.$]*", row["type"])):
+                reasons.add("type_unverified")
+                continue
+            if key in accepted_types and accepted_types[key] != row:
+                reasons.add("ambiguous_type")
+                accepted_types.pop(key)
+            elif key not in accepted_types:
+                accepted_types[key] = row
         for row, bound in [(row, True) for row in evidence["calls"]] + [(row, False) for row in observations]:
             if not isinstance(row, dict):
                 reasons.add("callsite_unverified")
@@ -208,8 +238,9 @@ def verify_compiler_symbols(code_artifact, ci_input, approved_attachments, expec
         conflicts.update(overlap)
         reasons.add("ambiguous_symbol")
     symbols = [{**symbol, "artifact_ref": ref} for key, (symbol, ref) in sorted(accepted.items()) if key not in conflicts]
-    if not symbols:
+    types = [accepted_types[key] for key in sorted(accepted_types)]
+    if not symbols and not types:
         return result("ignored", reasons or ["no_verified_symbols"])
     if (accepted.keys() | observed) - conflicts != set(expected_sites):
         reasons.add("callsite_uncovered")
-    return result("partial" if reasons else "accepted", reasons, symbols, len(observed - conflicts))
+    return result("partial" if reasons else "accepted", reasons, symbols, len(observed - conflicts), types)

@@ -267,6 +267,11 @@ class _Reader:
 def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[FunctionalRoute], list[tuple[JavaClass, int, str]]]:
     routes, problems = [], []
     for owner in classes.values():
+        if owner.language == "kotlin":
+            found, unresolved = _kotlin_routes(owner, classes)
+            routes.extend(found)
+            problems.extend((owner, line, reason) for line, reason in unresolved)
+            continue
         if not _PACKAGE.search(owner.source):
             continue
         for methods in owner.methods.values():
@@ -290,6 +295,128 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
                             reader.builder_variable(_text(node.parent.child_by_field_name("name"), owner.source), body, state)
                 routes.extend(reader.routes)
                 problems.extend((owner, line, reason) for line, reason in reader.problems)
+    return routes, problems
+
+
+def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRoute], list[tuple[int, str]]]:
+    """Spring Kotlin router/coRouter DSL, read from Kotlin call and lambda nodes."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, text, walk
+
+    routes, problems = [], []
+    spring_functions = {
+        "org.springframework.web.reactive.function.server.router",
+        "org.springframework.web.reactive.function.server.coRouter",
+        "org.springframework.web.servlet.function.router",
+    }
+    imported = {local_name for local_name, qualified_name in owner.imports.items()
+                if qualified_name in spring_functions}
+    if "org.springframework.web.reactive.function.server" in owner.wildcard_imports:
+        imported.update(name for name in ("router", "coRouter") if name not in owner.imports)
+    if "org.springframework.web.servlet.function" in owner.wildcard_imports and "router" not in owner.imports:
+        imported.add("router")
+    if not imported:
+        return routes, problems
+
+    def arguments(node):
+        args = child(node, "value_arguments")
+        return [part.named_children[-1] for part in args.named_children
+                if part.type == "value_argument" and part.named_children] if args else []
+
+    def literal(node):
+        if node is None or node.type != "string_literal":
+            return None
+        values = re.findall(r'"((?:\\.|[^"\\])*)"', text(node, owner.source))
+        return values[0] if len(values) == 1 and "$" not in values[0] else None
+
+    def condition_call(node):
+        return node is not None and node.type == "call_expression" and bool(node.named_children) and \
+            text(node.named_children[0], owner.source) in _CONDITIONS
+
+    def route_body(lam, method, prefix="", conditions=()):
+        body = child(lam, "lambda_literal") if lam.type == "annotated_lambda" else lam
+        if body is None:
+            return
+        for statement in body.named_children:
+            if statement.type != "call_expression":
+                continue
+            callee = next(iter(statement.named_children), None)
+            if callee is None:
+                continue
+            trailing = child(statement, "annotated_lambda")
+            argument_call = statement
+            if callee.type == "call_expression" and trailing is not None:
+                argument_call = callee
+                callee = next(iter(callee.named_children), None)
+                if callee is None:
+                    continue
+            name = text(callee, owner.source).rsplit(".", 1)[-1]
+            args = arguments(argument_call)
+            if name == "nest" and trailing:
+                receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
+                nested = literal(receiver)
+                if nested is not None:
+                    route_body(trailing, method, _join_path(prefix, nested), conditions)
+                elif condition_call(receiver):
+                    route_body(trailing, method, prefix, (*conditions, text(receiver, owner.source)))
+                else:
+                    problems.append((statement.start_point.row + 1, "Kotlin nest path or predicate is not known"))
+                continue
+            if name not in _VERBS:
+                if name not in _IGNORED:
+                    problems.append((statement.start_point.row + 1,
+                                     f"Kotlin router DSL call {name} is not read statically"))
+                continue
+            if not args:
+                problems.append((statement.start_point.row + 1, f"Kotlin {name} route has no path"))
+                continue
+            path = literal(args[0])
+            if path is None:
+                predicate = args[0]
+                if not prefix or not condition_call(predicate):
+                    problems.append((statement.start_point.row + 1, f"Kotlin {name} path is not a constant"))
+                    continue
+                path = ""
+                route_conditions = [*conditions, text(predicate, owner.source)]
+            else:
+                route_conditions = list(conditions)
+            handler_node = args[-1] if len(args) >= 2 else trailing
+            handler = None
+            if handler_node is not None and "::" in text(handler_node, owner.source):
+                receiver, _, method_name = text(handler_node, owner.source).partition("::")
+                declared = owner.fields.get(receiver) or next(
+                    (kind for name_, kind, _ in method.params if name_ == receiver), None)
+                target = _resolve_class(classes, owner, declared) if declared else None
+                candidates = target.methods.get(method_name, ()) if target else ()
+                if len(candidates) == 1:
+                    handler = (target, candidates[0])
+            elif trailing is not None:
+                lambda_body = child(trailing, "lambda_literal")
+                if lambda_body is not None:
+                    handler = (owner, JavaMethod(f"lambda@{lambda_body.start_point.row + 1}", "void",
+                                                 lambda_body, [], [], captured_types={
+                                                     **owner.fields,
+                                                     **{name: kind for name, kind, _ in method.params}}))
+            if handler is None:
+                problems.append((statement.start_point.row + 1,
+                                 f"Kotlin {name} handler is not resolved"))
+                continue
+            routes.append(FunctionalRoute(owner, name, _join_path(prefix, path),
+                                          statement.start_point.row + 1, handler, route_conditions))
+
+    for methods in owner.methods.values():
+        for method in methods:
+            body = child(method.node, "function_body")
+            if body is None:
+                continue
+            for node in walk(body):
+                if node.type != "call_expression":
+                    continue
+                callee = next(iter(node.named_children), None)
+                if callee is None or text(callee, owner.source) not in imported:
+                    continue
+                lam = child(node, "annotated_lambda")
+                if lam is not None:
+                    route_body(lam, method)
     return routes, problems
 
 

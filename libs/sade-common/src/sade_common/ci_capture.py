@@ -2,6 +2,7 @@
 from hashlib import sha256
 from io import BytesIO
 import json
+import re
 from zipfile import BadZipFile, ZipFile
 
 from sade_common.ci_symbols import MAX_ATTACHMENT_BYTES, MODULE_SOURCE_SCOPE, SYMBOL_VERSION, _hash, source_path
@@ -80,10 +81,10 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
     header = rows[0] if rows else None
     scoped_java = header == "sade-javac-symbols-v2"
     language = {"sade-javac-symbols-v1": "java", "sade-javac-symbols-v2": "java",
-                "sade-kotlin-symbols-v1": "kotlin"}.get(header)
+                "sade-kotlin-symbols-v1": "kotlin", "sade-kotlin-symbols-v2": "kotlin"}.get(header)
     if language is None or language == "java" and scoped_java != (source_manifest_scope == MODULE_SOURCE_SCOPE):
         return manifest, None
-    compiled, records, partial = {}, [], False
+    compiled, records, type_records, partial = {}, [], [], False
     for raw in rows[1:]:
         if not raw:
             continue
@@ -97,6 +98,9 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
                 continue
         elif (len(fields) == 9 and fields[0] == "C") or (scoped_java and len(fields) == 6 and fields[0] == "O"):
             records.append(fields[1:])
+            continue
+        elif header == "sade-kotlin-symbols-v2" and len(fields) == 7 and fields[0] == "T":
+            type_records.append(fields[1:])
             continue
         partial = True
 
@@ -125,6 +129,19 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
             continue
         calls.append({**location, "receiver_type": receiver, "declaration": declaration})
 
+    inferred_types = []
+    for file, line, column, digest, name, type_name in type_records:
+        provenance = compiled.get(file)
+        if (not provenance or provenance["source_sha256"] != digest or not line.isascii()
+                or not column.isascii() or not line.isdigit() or not column.isdigit()
+                or len(line) > 9 or len(column) > 9 or min(int(line), int(column)) < 1
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", name)
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9.$]*", type_name)):
+            partial = True
+            continue
+        inferred_types.append({"file": file, "line": int(line), "column": int(column),
+                               **provenance, "name": name, "type": type_name})
+
     uncovered = sorted(file for file in approved_sources if file.endswith(".kt") == (language == "kotlin")
                        and file not in compiled)
     has_lombok = any(d.get("gav", "").startswith("org.projectlombok:lombok:") for d in dependencies)
@@ -134,6 +151,7 @@ def package_compiler_capture(*, build, toolchain, source_manifest_sha256, approv
                 "source_manifest_sha256": source_manifest_sha256,
                 **({"source_manifest_scope": source_manifest_scope} if source_manifest_scope else {}),
                 "coverage": coverage, "compiled_files": compiled, "calls": calls,
+                **({"inferred_types": inferred_types} if header == "sade-kotlin-symbols-v2" else {}),
                 **({"observed_calls": observed_calls} if scoped_java else {}),
                 **({"uncovered_sources": uncovered} if uncovered else {}),
                 **({"lombok": True} if has_lombok else {})}

@@ -55,7 +55,7 @@ export function ErrorState({ error, what, onRetry, flush = false, message }: { e
         <strong className="font-semibold">{t('Could not load {what}', { what: t(what) })}</strong>
         <p>{message ?? <>{t(d.title)}{d.status ? <span className="font-mono"> (HTTP {d.status})</span> : null}</>}</p>
         {!message && d.detail && d.detail !== d.title && (
-          <p className="font-mono text-[13.5px] [overflow-wrap:anywhere] text-error-detail">{d.detail}</p>
+          <p className="font-mono text-[13.5px] [overflow-wrap:anywhere] text-error-detail">{t(d.detail)}</p>
         )}
       </div>
       {onRetry && (

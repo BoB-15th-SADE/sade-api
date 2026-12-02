@@ -1102,6 +1102,13 @@ class _Review:
         if identity in self.stack or depth >= _MAX_CHAIN or self.flows.may_override(target, callee, self.module):
             self.unresolved.add("call_target_unresolved")
             return ()
+        if target.language == "kotlin":
+            from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
+            parameters = {param[0]: tuple(trace.step(owner, method, node) for trace in value)
+                          for param, value in zip(callee.params, values)}
+            native = KotlinPrivacy(self.flows, self.module)
+            native.review, native.active = self, self.stack
+            return native.method(_Frame(target, callee, parameters, received), depth + 1)
         body = callee.node.child_by_field_name("body")
         if body is None or body.has_error:
             self.unresolved.add("callee_parse_error")
@@ -1410,6 +1417,13 @@ class _Review:
             if any(trace.path for trace in self.merge(received, *values)):
                 self.invalidate_objects(frame)
             return ()
+        if target.language == "kotlin":
+            from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
+            parameters = {param[0]: tuple(trace.step(owner, method, node) for trace in value)
+                          for param, value in zip(callee.params, values)}
+            native = KotlinPrivacy(self.flows, self.module)
+            native.review, native.active = self, self.stack
+            return native.method(_Frame(target, callee, parameters, received), depth + 1)
         body = callee.node.child_by_field_name("body")
         if body is None or body.has_error:
             self.unresolved.add("callee_parse_error")
@@ -1699,9 +1713,11 @@ class PrivacyFlows:
     def __init__(self, classes: dict[tuple[str, str], JavaClass],
                  resolve: Callable[[JavaClass, JavaMethod, Node, str], list[tuple[JavaClass, JavaMethod]]],
                  sinks: dict[tuple[str, int], dict], saved_rules: dict | None = None,  # (file, call start byte)
-                 reachable: Callable[[str], Collection[str]] | None = None):
+                 reachable: Callable[[str], Collection[str]] | None = None,
+                 kotlin_beans: Callable | None = None):
         self.classes, self.resolve, self.sinks = classes, resolve, sinks
         self.reachable = reachable or (lambda module: {module})
+        self.kotlin_beans = kotlin_beans
         from sade_common.sensitive import effective
         self.ruleset = effective(saved_rules)
         self.rules = sensitive_rules(saved_rules)
@@ -1986,6 +2002,9 @@ class PrivacyFlows:
 
     def analyze(self, owner: JavaClass, method: JavaMethod, route: JavaMethod, controller: JavaClass | None,
                 module: str) -> dict:
+        if owner.language == "kotlin":
+            from sade_code_worker.scan.spring_boot.kotlin_privacy import KotlinPrivacy
+            return KotlinPrivacy(self, module).analyze(owner, method, route, controller)
         review = _Review(self, module)
         seeded, bags = review.seeds(owner, method, route)
         variables = {name: seeded.get(name, ()) for name, _, _ in method.params}

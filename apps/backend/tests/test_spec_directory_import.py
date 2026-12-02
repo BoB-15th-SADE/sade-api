@@ -76,7 +76,7 @@ def test_invalid_file_does_not_prevent_other_directory_imports(client, conn, mon
         assert response.status_code == 202
         failed, queued = response.json()["items"]
         assert failed["status"] == "failed"
-        assert failed["error"] == "Invalid UTF-8 OpenAPI JSON"
+        assert failed["error"] == "Invalid OpenAPI JSON."
         assert queued["status"] == "queued"
         assert conn.execute("SELECT original_bytes FROM staging.openapi_spec WHERE id=%s",
                             (queued["spec_id"],)).fetchone()[0] == valid

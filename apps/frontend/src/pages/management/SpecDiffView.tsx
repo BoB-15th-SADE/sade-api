@@ -5,9 +5,13 @@ import { useQueries } from '@tanstack/react-query';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronRightIcon } from 'lucide-react';
 import { apiGet } from '../../api/client';
+import { useServices } from '../../api/hooks';
 import type { Json, Specification } from '../../api/management';
+import { usePolicyGet, type Settings } from '../../api/policy';
+import { useRun } from '../../api/run';
 import { Empty, ErrorState, Loading } from '../../components/states';
 import { useT } from '../../i18n/i18n';
+import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { Editor } from './shared';
@@ -29,11 +33,29 @@ function Endpoint({ op }: { op: Pick<OperationDiff, 'method' | 'path'> }) {
 
 const Count = ({ n, tone }: { n: number; tone?: string }) => <span className={cn('tabular-nums', n ? tone : 'text-faint')}>{n}</span>;
 
-export function SpecComparison({ pairs }: { pairs: SpecPair[] }) {
+function ComparisonEmpty({ uploads, onOpenUpload }: { uploads: Specification[]; onOpenUpload: (item: Specification) => void }) {
+  const t = useT(), { run } = useRun();
+  const services = useServices(run.kind === 'ready' ? run.runId ?? '' : '');
+  const settings = usePolicyGet<Settings>('/settings');
+  const aliases = new Set(settings.data?.service_aliases?.map(rule => rule.alias) ?? []);
+  const suggestions = settings.data ? uploads.filter(upload => !aliases.has(upload.service) &&
+    services.data?.some(service => service.service === upload.service &&
+      service.alias_suggestions?.some(suggestion => suggestion.spec_apis != null))) : [];
+  return <Empty title="No services to compare" text="A service appears here when it has both an uploaded specification and one generated from code under the same service name.">
+    {suggestions.length > 0 && <div className="grid gap-2 text-center">
+      <p>{t('Suggested merges are available for uploaded specifications.')}</p>
+      {suggestions.map(upload => <Button key={upload.spec_id} variant="outline" onClick={() => onOpenUpload(upload)}>
+        {t('View merge suggestion for {service}', { service: upload.service })}
+      </Button>)}
+    </div>}
+  </Empty>;
+}
+
+export function SpecComparison({ pairs, uploads, onOpenUpload }: { pairs: SpecPair[]; uploads: Specification[]; onOpenUpload: (item: Specification) => void }) {
   // The open row is kept by service name: the parent rebuilds the pairs on each list refresh, so object identity changes.
   const t = useT(), [open, setOpen] = useState<string | null>(null);
   const docs = useQueries({ queries: pairs.flatMap(p => [doc(p.upload), doc(p.generated)]) });
-  if (!pairs.length) return <Empty title="No services to compare" text="A service appears here when it has both an uploaded specification and one generated from code under the same service name." />;
+  if (!pairs.length) return <ComparisonEmpty uploads={uploads} onOpenUpload={onOpenUpload} />;
   if (docs.some(q => q.isLoading)) return <Loading />;
   const failed = docs.find(q => q.error);
   if (failed?.error) return <ErrorState error={failed.error} what="specifications" />;

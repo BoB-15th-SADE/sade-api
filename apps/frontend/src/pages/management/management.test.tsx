@@ -695,6 +695,26 @@ describe('Management dashboard', () => {
     expect(within(dialog).getByText('coupon')).toBeInTheDocument();
   });
 
+  it('opens an uploaded spec with a merge suggestion when there is no comparison pair', async () => {
+    const metadata = { scan_id: null, created_at: '2026-11-08T00:00:00Z',
+      info: { title: 'Orders', version: '1' }, openapi: '3.1.0', operation_count: 4, base_url: null };
+    server.use(
+      http.get('/api/v1/specs', () => HttpResponse.json({ items: [
+        { ...metadata, spec_id: 'upload', service: 'orders-openapi', source: 'upload', repo: null },
+        { ...metadata, spec_id: 'code', service: 'orders', source: 'generated', repo: { name: 'shop' } },
+      ], next_cursor: null })),
+      http.get('/api/v1/services', () => HttpResponse.json({ items: [{ service: 'orders-openapi',
+        alias_suggestions: [{ service: 'orders', display: 'orders', shared_apis: 3, spec_apis: 4, examples: [] }],
+      }], next_cursor: null })),
+      http.get('/api/v1/settings', () => HttpResponse.json({ version: 1, service_aliases: [] })),
+    );
+    renderApp('/specs?tab=compare');
+    const open = await screen.findByRole('button', { name: 'View merge suggestion for orders-openapi' }, { timeout: 1000 });
+    fireEvent.click(open);
+    expect(await screen.findByRole('dialog', { name: 'Specification details' })).toBeInTheDocument();
+    expect(screen.getByText('Suggested merges')).toBeInTheDocument();
+  });
+
   it('suggests a service name from the file and uploads its original bytes with an edited name', async () => {
     const raw = '{ "openapi":"3.1.0", "info":{"title":"Payments API","version":"1"}, "paths":{} }\n';
     const file = new File([raw], 'payment.json', { type: 'application/json' });
@@ -716,13 +736,63 @@ describe('Management dashboard', () => {
     fireEvent.change(picker, {
       target: { files: [file] },
     });
-    const service = screen.getByRole('textbox', { name: 'Service name for payment.json' });
+    const service = await screen.findByRole('textbox', { name: 'Service name for payment.json' });
     expect(service).toHaveValue('payment');
     fireEvent.change(service, { target: { value: 'payment-service' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Upload' })).toBeEnabled());
     fireEvent.submit(screen.getByRole('button', { name: 'Upload' }).closest('form')!);
     await waitFor(() => expect(send.mock.calls.some(([url]) => new URL(String(url)).pathname === '/api/v1/specs/files')).toBe(true));
     expect(await screen.findByText('File upload results')).toBeInTheDocument();
+  });
+
+  it('uses info.title when it exactly matches a generated service', async () => {
+    const file = new File(['{"openapi":"3.1.0","info":{"title":"orders","version":"1"},"paths":{}}'],
+      'orders-openapi.json', { type: 'application/json' });
+    const metadata = { scan_id: null, created_at: '2026-11-08T00:00:00Z',
+      info: { title: 'orders', version: '1' }, openapi: '3.1.0', operation_count: 0, base_url: null };
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [
+      { ...metadata, spec_id: 'generated', service: 'orders', source: 'generated', repo: { name: 'shop' } },
+      { ...metadata, spec_id: 'existing', logical_spec_id: 'logical-orders', service: 'orders', source: 'upload', repo: null },
+    ], next_cursor: null })));
+    renderApp('/specs');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
+    fireEvent.change(screen.getByLabelText('OpenAPI JSON files'), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Service name for orders-openapi.json' })).toHaveValue('orders'));
+    expect(screen.getByText('Adds a new version of the registered specification.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['en', 'YAML is not supported. Upload OpenAPI JSON (.json).'],
+    ['ko', 'YAML은 지원하지 않습니다. OpenAPI JSON(.json)을 올려 주세요.'],
+  ] as const)('explains unsupported YAML in %s', async (lang, message) => {
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
+    renderApp('/specs', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: lang === 'en' ? 'Add specification' : '명세 추가' }));
+    fireEvent.change(screen.getByLabelText(lang === 'en' ? 'OpenAPI JSON files' : 'OpenAPI JSON 파일'), {
+      target: { files: [new File(['openapi: 3.1.0'], 'api.yaml')] },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: lang === 'en' ? 'Upload' : '업로드' })).toBeDisabled();
+  });
+
+  it.each([
+    ['en', 'Invalid OpenAPI JSON.'],
+    ['ko', 'OpenAPI JSON 형식이 올바르지 않습니다.'],
+  ] as const)('shows the JSON format error in %s', async (lang, message) => {
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+      new URL(String(url)).pathname === '/api/v1/specs/files'
+        ? Promise.resolve(HttpResponse.json({ detail: 'Invalid OpenAPI JSON.' }, { status: 422 }))
+        : originalFetch(url, init));
+    renderApp('/specs', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: lang === 'en' ? 'Add specification' : '명세 추가' }));
+    fireEvent.change(screen.getByLabelText(lang === 'en' ? 'OpenAPI JSON files' : 'OpenAPI JSON 파일'), {
+      target: { files: [new File(['{not json'], 'api.json')] },
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: lang === 'en' ? 'Upload' : '업로드' })).toBeEnabled());
+    fireEvent.submit(screen.getByRole('button', { name: lang === 'en' ? 'Upload' : '업로드' }).closest('form')!);
+    expect(await screen.findByText(message, {}, { timeout: 1000 })).toBeInTheDocument();
   });
 
   it('uploads selected files with editable unique service names and reports each result', async () => {
@@ -750,11 +820,11 @@ describe('Management dashboard', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add specification' });
     fireEvent.change(within(dialog).getByLabelText('OpenAPI JSON files'), { target: { files: [orders, payments] } });
-    const first = within(dialog).getByRole('textbox', { name: 'Service name for orders.json' });
+    const first = await within(dialog).findByRole('textbox', { name: 'Service name for orders.json' });
     const second = within(dialog).getByRole('textbox', { name: 'Service name for payments.json' });
     expect(first).toHaveValue('orders');
     expect(second).toHaveValue('payments');
-    expect(within(dialog).getByText('Updates registered specification')).toBeInTheDocument();
+    expect(within(dialog).getByText('Adds a new version of the registered specification.')).toBeInTheDocument();
     fireEvent.change(second, { target: { value: 'orders' } });
     expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeDisabled();
     fireEvent.change(second, { target: { value: 'billing' } });

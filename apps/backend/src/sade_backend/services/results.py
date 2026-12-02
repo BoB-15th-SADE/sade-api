@@ -614,6 +614,18 @@ def latest_inputs(conn: psycopg.Connection) -> dict[str, dict[str, Any] | None]:
 _SERVICE_IN_TWO_SCANS = "Ambiguous service ownership: "
 
 
+def analysis_activity(conn: psycopg.Connection) -> dict[str, Any] | None:
+    """Work that can publish a mapping run. Expired leases are waiting to be reclaimed."""
+    row = conn.execute("""SELECT status = 'running' AND COALESCE(lease_until > now(), false) AS running,
+        started_at
+        FROM ops.jobs
+        WHERE kind IN ('mapping', 'spec_convert', 'sensitive_classify') AND status IN ('queued', 'running')
+        ORDER BY running DESC, started_at, created_at, id LIMIT 1""").fetchone()
+    if row is None:
+        return None
+    return {"state": "running", "started_at": row["started_at"]} if row["running"] else {"state": "queued"}
+
+
 def analysis_failure(conn: psycopg.Connection, latest_run: Run | None) -> dict[str, Any] | None:
     """The newest mapping job when it failed after the latest run, with the reason the mapper recorded.
 

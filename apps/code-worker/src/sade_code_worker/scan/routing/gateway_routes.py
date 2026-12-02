@@ -822,6 +822,8 @@ class Extractor:
         module = ('/' + rel).split('/src/main/')[0].strip('/') or '.'
         own = (self.spring.get(module) or {}).get('name')
         gateway = self.gateway_name(rel, kind, own or (PurePosixPath(module).name if module != '.' else None))
+        if rel.endswith('.kt'):
+            return self.scg_kotlin_code(rel, text, kind, gateway)
         starts = [m.start() for m in re.finditer(r'\.route\s*\(', text)]
         for i, start in enumerate(starts):
             end = starts[i + 1] if i + 1 < len(starts) else len(text)
@@ -852,6 +854,60 @@ class Extractor:
             target = self.target(host, port, rel, line, kind, rid)
             if target is False: continue
             self.emit_paths(kind, rel, line, gateway, paths, target, filters, methods, rid, other, hosts)
+
+    def scg_kotlin_code(self, rel, content, kind, gateway):
+        """Read Spring Cloud Gateway Kotlin route lambdas from Kotlin call nodes."""
+        from sade_code_worker.scan.spring_boot.kotlin_native import _PARSER, _repair, calls, child, text, walk
+
+        source = _repair(content.encode('utf-8'))
+        root = _PARSER.parse(source).root_node
+
+        def values(call):
+            return [text(arg, source) for arg in call.arguments]
+
+        def strings(call):
+            return [self.java_string(value[1:-1]) for value in values(call)
+                    if re.fullmatch(r'"(?:[^"\\]|\\.)*"', value)]
+
+        for route_node in walk(root):
+            if route_node.type != 'call_expression':
+                continue
+            lam = child(route_node, 'annotated_lambda')
+            if lam is None:
+                continue
+            route_call = next(calls(route_node, source), None)
+            if route_call and route_call.name != 'route':
+                nested = next(iter(route_node.named_children), None)
+                route_call = next(calls(nested, source), None) if nested and nested.type == 'call_expression' else None
+            if route_call is None or route_call.name != 'route' or route_call.receiver is None:
+                continue
+            line = route_call.site_line
+            rid = strings(route_call)[0] if strings(route_call) else None
+            body = child(lam, 'lambda_literal')
+            statements = [call for call in calls(body, source)] if body else []
+            paths = [path for call in statements if call.name == 'path' for path in strings(call)]
+            uris = [strings(call) for call in statements if call.name == 'uri']
+            if not paths:
+                self.skip(kind, rel, line, 'route has no .path(...) predicate with fixed text', rid)
+                continue
+            if len(uris) != 1 or len(uris[0]) != 1:
+                self.skip(kind, rel, line, 'route target (.uri) is not a fixed string', rid)
+                continue
+            methods = [value.rsplit('.', 1)[-1].upper() for call in statements if call.name == 'method'
+                       for value in values(call) if value.rsplit('.', 1)[-1].upper() in METHODS]
+            hosts = [host for call in statements if call.name == 'host' for host in strings(call)]
+            other = sorted({call.name.lower() for call in statements
+                            if call.name in {'header', 'query', 'cookie', 'remoteAddr', 'weight'}})
+            filter_names = {'stripPrefix', 'prefixPath', 'rewritePath', 'setPath',
+                            'modifyRequestBody', 'modifyResponseBody'}
+            filters = [(call.name, strings(call) or values(call)) for call in statements if call.name in filter_names]
+            host, port, _, problem = host_of(uris[0][0])
+            if problem:
+                self.skip(kind, rel, line, problem, rid)
+                continue
+            target = self.target(host, port, rel, line, kind, rid)
+            if target is not False:
+                self.emit_paths(kind, rel, line, gateway, paths, target, filters, methods, rid, other, hosts)
 
     @staticmethod
     def java_string(s):

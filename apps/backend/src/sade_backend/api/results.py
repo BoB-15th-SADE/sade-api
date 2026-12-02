@@ -42,7 +42,7 @@ from sade_backend.problems import ProblemException
 from sade_backend.services import api_owners, client_ips, data_flows, framework_checks, impact
 from sade_backend.services.assessment_score import aggregate_score
 from sade_backend.services import flow as flows
-from sade_backend.services import inventory_csv, inventory_xlsx, log_store, results, settings, table_reach, traces
+from sade_backend.services import inventory_csv, inventory_xlsx, log_store, recompute, results, settings, table_reach, traces
 from sade_backend.services.results import ApiFilters, Run
 
 log = logging.getLogger("sade_backend.results")
@@ -183,16 +183,18 @@ def get_framework_checks(response: Response, run_id: RunIdQuery = None) -> Frame
 
 @router.get("/status", response_model=StatusResponse, responses=problems.responses(404, 422))
 def get_status(response: Response, run_id: RunIdQuery = None) -> StatusResponse:
-    """Result run, input connection state and counts. `inputs` and `results_stale` always describe now."""
+    """Result run, counts, current input freshness and activity for the next analysis."""
     with db.connection() as conn:
         return _status(conn, response, run_id)
 
 
 def _status(conn: psycopg.Connection, response: Response, run_id: str | None) -> StatusResponse:
+    # Workers commit the completed run and finish the job together. Read activity first so an
+    # observed completion is followed by a read of the new run, or polling continues.
+    analysis = _analysis_activity(conn)
     run = _run_or_404(conn, run_id)
     latest_run = run if run_id is None else results.resolve_run(conn, None)
     latest = results.latest_inputs(conn)
-    settings_version = settings.current_version(conn)
     if run:
         response.headers[RUN_HEADER] = run.run_id
     logs = _log_freshness(conn)
@@ -204,14 +206,39 @@ def _status(conn: psycopg.Connection, response: Response, run_id: str | None) ->
                 for source, row in latest.items()
             },
             # Logs stored or deleted after the newest log analysis are inputs the results do not show yet either.
-            "results_stale": (results.results_stale(latest_run, latest, settings_version)
-                              or results.judgments_stale(conn, latest_run)
+            "results_stale": (_mapping_stale(conn, latest_run, latest)
                               or bool(logs and logs["out_of_date"])),
             "counts": results.counts(conn, run.run_id if run else None),
             "logs": logs,
-            "analysis_failure": _analysis_failure(conn, latest_run),
+            "analysis": analysis,
+            "analysis_failure": None if analysis else _analysis_failure(conn, latest_run),
         }
     )
+
+
+def _mapping_stale(conn: psycopg.Connection, latest_run: Run | None, latest: dict) -> bool:
+    return (results.results_stale(latest_run, latest, settings.current_version(conn))
+            or results.judgments_stale(conn, latest_run))
+
+
+@router.post("/analysis/retry", status_code=204, response_class=Response)
+def retry_analysis() -> Response:
+    """Queue mapping for stale results if no mapping or input preparation is active."""
+    with db.connection() as conn:
+        recompute.lock_inputs(conn)
+        if results.analysis_activity(conn) is None:
+            latest_run = results.resolve_run(conn, None)
+            if _mapping_stale(conn, latest_run, results.latest_inputs(conn)):
+                recompute.request_mapping(conn)
+    return Response(status_code=204)
+
+
+def _analysis_activity(conn: psycopg.Connection) -> dict | None:
+    try:
+        with conn.transaction():
+            return results.analysis_activity(conn)
+    except psycopg.Error:
+        return None
 
 
 def _analysis_failure(conn: psycopg.Connection, latest_run) -> dict | None:

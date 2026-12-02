@@ -44,7 +44,34 @@ class JavaSymbols:
 
     def __init__(self, classes: dict[tuple[str, str], "JavaClass"]):
         self.expressions: dict[tuple[str, str], tuple[Node, JavaClass]] = {}
+        self.kotlin_expressions: dict[tuple[str | None, str], dict[str, tuple[Node, JavaClass]]] = {}
         for clazz in classes.values():
+            if clazz.language == "kotlin" and clazz.node:
+                from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
+                from sade_code_worker.scan.spring_boot.kotlin_native import text as kotlin_text
+                is_file = clazz.kind == "kotlin_file"
+                scope = "" if is_file else clazz.qualified_name
+                body = clazz.node if is_file else kotlin_child(clazz.node, "class_body", "enum_class_body")
+                companion = kotlin_child(body, "companion_object")
+                companion_name = kotlin_text(kotlin_child(companion, "identifier"), clazz.source) or "Companion"
+                for group in (body, kotlin_child(companion, "class_body")):
+                    for prop in _children(group, "property_declaration") if group else ():
+                        modifiers = kotlin_text(kotlin_child(prop, "modifiers"), clazz.source).split()
+                        if "const" not in modifiers:
+                            continue
+                        variable = kotlin_child(prop, "variable_declaration")
+                        name = kotlin_text(kotlin_child(variable, "identifier"), clazz.source)
+                        value = next((part for part in prop.named_children if part.type not in {
+                            "modifiers", "variable_declaration"}), None)
+                        if not name or value is None:
+                            continue
+                        scopes = [scope] if group == body else [scope, f"{scope}.{companion_name}"]
+                        for declaring_scope in scopes:
+                            full_name = ".".join(filter(None, (clazz.package, declaring_scope, name)))
+                            private_file = clazz.file if is_file and "private" in modifiers else None
+                            key = (private_file, full_name)
+                            self.kotlin_expressions.setdefault(key, {})[clazz.module] = (value, clazz)
+                continue
             body = clazz.node.child_by_field_name("body") if clazz.node else None
             for field_node in body.named_children if body else []:
                 if field_node.type == "field_declaration":
@@ -114,9 +141,79 @@ class JavaSymbols:
         initializer, declaring_class = self.expressions[matches[0]]
         return self.value(initializer, declaring_class.source, declaring_class, active | {matches[0]})
 
+    def kotlin_value(self, node: Node, source: bytes, owner: "JavaClass",
+                     active: frozenset[tuple[str, str]] = frozenset()) -> str | None:
+        written = _text(node, source)
+        if node.type in {"string_literal", "multiline_string_literal"}:
+            multiline = node.type == "multiline_string_literal"
+            value = written[3:-3] if multiline else written[1:-1]
+            pattern = r'\$\{([^}]*)\}|\$([A-Za-z_]\w*)'
+            if not multiline:
+                pattern = r'\\.|' + pattern
+            pieces = []
+            offset = 0
+            for match in re.finditer(pattern, value):
+                pieces.append(value[offset:match.start()])
+                name = match.group(1) or match.group(2)
+                if name is not None:
+                    resolved = self._kotlin_constant(name, owner, active)
+                    if resolved is None:
+                        return None
+                    pieces.append(resolved if multiline else json.dumps(resolved, ensure_ascii=False)[1:-1])
+                else:
+                    pieces.append("$" if match.group() == r"\$" else match.group())
+                offset = match.end()
+            pieces.append(value[offset:])
+            result = "".join(pieces)
+            try:
+                return result if multiline else json.loads(f'"{result}"')
+            except ValueError:
+                return None
+        if node.type == "binary_expression" and _text(node.child_by_field_name("operator"), source) == "+":
+            operands = [self.kotlin_value(part, source, owner, active) for part in node.named_children]
+            return "".join(operands) if len(operands) == 2 and None not in operands else None
+        if node.type == "parenthesized_expression" and node.named_children:
+            return self.kotlin_value(node.named_children[0], source, owner, active)
+        if node.type in {"identifier", "navigation_expression"} and re.fullmatch(r"\w+(?:\.\w+)*", written):
+            return self._kotlin_constant(written, owner, active)
+        return None
+
+    def _kotlin_constant(self, name: str, owner: "JavaClass", active: frozenset[tuple[str, str]]) -> str | None:
+        candidates = []
+        scope = owner.qualified_name if owner.kind != "kotlin_file" else ""
+        while scope:
+            candidates.append((None, ".".join(filter(None, (owner.package, scope, name)))))
+            scope = scope.rpartition(".")[0]
+        package_name = ".".join(filter(None, (owner.package, name)))
+        candidates.extend(((owner.file, package_name), (owner.file, name)))
+        head, _, tail = name.partition(".")
+        if head in owner.imports:
+            candidates.append((None, ".".join(filter(None, (owner.imports[head], tail)))))
+        candidates.append((None, package_name))
+        candidates.extend((None, f"{package}.{name}") for package in owner.wildcard_imports)
+        candidates.append((None, name))
+        for candidate in candidates:
+            definitions = self.kotlin_expressions.get(candidate, {})
+            definition = definitions.get(owner.module)
+            if definition is None and len(definitions) == 1:
+                definition = next(iter(definitions.values()))
+            if definition:
+                node, declaring_class = definition
+                key = (declaring_class.file, candidate[1])
+                if key not in active:
+                    return self.kotlin_value(node, declaring_class.source, declaring_class, active | {key})
+                return None
+        return None
+
 
 def _mapping_paths(raw: str, constants: JavaSymbols | None = None,
                    owner: "JavaClass | None" = None) -> list[str | None]:
+    if owner and owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+        symbols = constants if constants else JavaSymbols({})
+        named, positional = annotation_arguments(raw, lambda node, source: symbols.kotlin_value(node, source, owner))
+        selected = next((named[key] for key in ("path", "value", "url") if key in named), positional)
+        return list(dict.fromkeys(selected)) if selected else [""]
     source = (raw + " class X {}").encode()
     root = _PARSER.parse(source).root_node
     annotation = next((node for node in _walk(root) if node.type in {"annotation", "marker_annotation"}), None)
@@ -150,6 +247,15 @@ def _mapping_paths(raw: str, constants: JavaSymbols | None = None,
 
 
 def _mapping_methods(raw: str, owner: "JavaClass | None") -> list[str | None]:
+    if owner and owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+        named, _ = annotation_arguments(raw)
+        values = named.get("method")
+        if values is None:
+            return ["*"]
+        allowed = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"}
+        return list(dict.fromkeys(value.rsplit(".", 1)[-1] if value and value.rsplit(".", 1)[-1] in allowed
+                                  else None for value in values)) or ["*"]
     source = (raw + " class X {}").encode()
     root = _PARSER.parse(source).root_node
     annotation = next((node for node in _walk(root) if node.type in {"annotation", "marker_annotation"}), None)
@@ -310,6 +416,8 @@ class JavaMethod:
     node: Node
     annotations: list[tuple[str, str, int]]
     params: list[tuple[str, str, list[tuple[str, str, int]]]]
+    extension_receiver: str | None = None
+    captured_types: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -321,6 +429,7 @@ class JavaClass:
     source: bytes
     annotations: list[tuple[str, str, int]]
     fields: dict[str, str] = field(default_factory=dict)
+    constructor_fields: set[str] = field(default_factory=set)
     field_annotations: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict)
     field_modifiers: dict[str, set[str]] = field(default_factory=dict)
     methods: dict[str, list[JavaMethod]] = field(default_factory=dict)
@@ -335,6 +444,7 @@ class JavaClass:
     imports: dict[str, str] = field(default_factory=dict)
     static_imports: dict[str, list[str]] = field(default_factory=dict)
     wildcard_imports: list[str] = field(default_factory=list)
+    compiler_types: dict[tuple[int, str], str] = field(default_factory=dict)
     generated: bool = False      # rebuilt from an OpenAPI spec: the generator writes it at build time
     node: Node | None = None     # the declaration in the parsed source
     language: str = "java"
@@ -367,16 +477,18 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
                     if path.endswith(".kt") and any(root in f"/{path}"
                                                     for root in ("/src/main/kotlin/", "/src/main/java/"))]
     if kotlin_files:
-        from pathlib import PurePosixPath
-        from sade_code_worker.scan.spring_boot import kotlin_bridge
-        sources = [(PurePosixPath(path), content.encode("utf-8")) for path, content in kotlin_files]
-        members = kotlin_bridge.prepass(sources)
-        for path, content in sources:
+        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
+        for path, content in kotlin_files:
             try:
-                transformed, parse_error, _ = kotlin_bridge.to_java(path, content, members)
-                if parse_error:
-                    issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"})
-                java_files.append((str(path), transformed.decode("utf-8"), None, False, "kotlin"))
+                parsed, kotlin_issues = parse_file(path, content)
+                issues.extend(kotlin_issues)
+                for clazz in parsed:
+                    key = (clazz.module, ".".join(filter(None, (clazz.package, clazz.qualified_name))))
+                    if key in classes:
+                        issues.append({"code": "DUPLICATE_TYPE", "at": "/apis",
+                                       "detail": f"Duplicate Kotlin type in {clazz.module}: {key[1]}"})
+                    else:
+                        classes[key] = clazz
             except (IndexError, ValueError, TypeError) as exc:
                 issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}: {exc}"})
     for index, (path, content, module_override, generated, language) in enumerate(java_files, 1):
@@ -496,6 +608,14 @@ def _composed_annotations(files: dict[str, str], on_progress: Callable[[float], 
                     result[name] = (_annotations(node, source), path)
         if on_progress:
             on_progress(index / len(java_files))
+    kotlin_files = [(path, content) for path, content in files.items() if path.endswith(".kt")]
+    if kotlin_files:
+        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
+        for path, content in kotlin_files:
+            classes, _ = parse_file(path, content)
+            for clazz in classes:
+                if clazz.kind == "annotation_type_declaration":
+                    result[clazz.name] = (clazz.annotations, path)
     return result
 
 
@@ -1205,7 +1325,88 @@ def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str |
     return result
 
 
+def _kotlin_response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict]:
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, expression_body, receiver_type, return_expressions
+
+    source_body = method.node if method.node.type == "lambda_literal" else child(method.node, "function_body")
+    expressions = list(return_expressions(source_body)) if source_body else []
+    inferred = (method.returns == "void" and expression_body(source_body) is not None
+                and not any(token.type == ":" for token in method.node.children))
+    response_entity = method.returns.startswith("ResponseEntity<") or method.returns == "ResponseEntity"
+    declared_type = method.returns
+    if response_entity:
+        declared_type = method.returns[len("ResponseEntity<"):-1] if method.returns.startswith("ResponseEntity<") else None
+    produces = _media_types(method, clazz, "produces") or [None]
+
+    def value_type(node: Node) -> str | None:
+        if node.type == "number_literal":
+            value = _text(node, clazz.source).lower()
+            if value.endswith("l"):
+                return "Long"
+            if value.endswith("f"):
+                return "Float"
+            return "Double" if "." in value or ("e" in value and not value.startswith(("0x", "0b"))) else "Integer"
+        if _text(node, clazz.source) in {"true", "false"}:
+            return "Boolean"
+        literal = {"string_literal": "String", "multiline_string_literal": "String", "character_literal": "Character"}
+        return literal.get(node.type) or receiver_type(clazz, method, node, classes)
+
+    def body(type_name: str | None) -> dict:
+        if type_name == "void":
+            return {"state": "absent"}
+        if not type_name:
+            return {"state": "unresolved"}
+        return {"content": [{"media_type": media_type, "schema": _schema(
+            type_name, classes, clazz.module, definitions, owner=clazz)} for media_type in produces]}
+
+    results = []
+    if response_entity or inferred:
+        factories = {"ok": "200", "created": "201", "accepted": "202", "noContent": "204",
+                     "badRequest": "400", "unauthorized": "401", "forbidden": "403",
+                     "notFound": "404", "unprocessableEntity": "422", "internalServerError": "500"}
+        for expression in expressions:
+            terminal = next(calls(expression, clazz.source), None)
+            if not terminal or terminal.node != expression:
+                continue
+            factory = terminal
+            while factory.receiver is not None and factory.receiver.type == "call_expression":
+                receiver = next(calls(factory.receiver, clazz.source), None)
+                if receiver is None or receiver.node != factory.receiver:
+                    break
+                factory = receiver
+            receiver_name = _text(factory.receiver, clazz.source)
+            if clazz.imports.get(receiver_name, receiver_name).rsplit(".", 1)[-1] != "ResponseEntity":
+                continue
+            if factory.name == "status" and len(factory.arguments) == 1:
+                value = _text(factory.arguments[0], clazz.source).rsplit(".", 1)[-1]
+                status = value if value.isdecimal() and 100 <= int(value) <= 599 else _HTTP_STATUS_NAMES.get(value)
+            elif factory.name in factories:
+                status = factories[factory.name]
+            else:
+                continue
+            response_type = declared_type if response_entity else None
+            if terminal.name == "build":
+                response_type = "void"
+            elif terminal.name in {"body", "ok"} and terminal.arguments and response_type in {None, "Object", "*", "ResponseEntity"}:
+                response_type = value_type(terminal.arguments[0])
+            results.append({"status_code": status, "headers": [], "body": body(response_type)})
+        if results:
+            if len(results) < len(expressions):
+                results.append({"status_code": None, "headers": None, "body": {"state": "unresolved"}})
+            return [item for index, item in enumerate(results) if item not in results[:index]]
+
+    if inferred:
+        known_types = {value_type(expression) for expression in expressions}
+        declared_type = next(iter(known_types)) if len(known_types) == 1 else None
+    declared_status, declared, has_reason = _declared_response_status(method, clazz)
+    return [{"status_code": None if response_entity else declared_status if declared else "200",
+             "headers": None if response_entity else [],
+             "body": {"state": "unresolved"} if has_reason else body(declared_type)}]
+
+
 def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict] | None:
+    if clazz.language == "kotlin":
+        return _kotlin_response(method, clazz, classes, definitions)
     type_name = method.returns
     if not type_name:
         return None

@@ -110,6 +110,33 @@ jobs:
           name: sade-spring-scan-proof
           path: spring-scan-proof/
 
+  kotlin-scan-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --all-packages
+      - name: Build the Kotlin symbol plugin
+        run: gradle --no-daemon -p deploy/integrations/spring/kotlin-compiler jar
+      - name: Compare source and compiler backed Kotlin scans
+        shell: bash
+        run: |
+          plugin_jar=$(find deploy/integrations/spring/kotlin-compiler/build/libs -maxdepth 1 -name 'sade-kotlin-symbols*.jar' -print -quit)
+          test -n "$plugin_jar"
+          uv run --frozen python tests/code_worker/fixtures/kotlin_scan_proof/run_proof.py \
+            --plugin-jar "$plugin_jar" --revision "$GITHUB_SHA" --out kotlin-scan-proof
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sade-kotlin-scan-proof
+          path: kotlin-scan-proof/
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
