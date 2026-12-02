@@ -990,6 +990,11 @@ class _Review:
         return self.merge(tuple(out))
 
     @staticmethod
+    def map_keys(value: _Value) -> _Value:
+        """A map's keys: what was put without a literal key (the key and the value are not told apart there)."""
+        return tuple(trace for trace in value if not (trace.path and trace.path[0].entry))
+
+    @staticmethod
     def entry_values(value: _Value, key: str | None) -> _Value:
         """map.get(key): entries under that literal key, and values put without one (None: every value)."""
         out = []
@@ -1122,12 +1127,16 @@ class _Review:
                 key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
                     if arguments[0].type == "string_literal" else None
                 return self.merge(self.entry_values(received, key), *values[1:])
+            if name in {"keySet", "sequencedKeySet"}:
+                return self.map_keys(received)
             if name in jdk.MAP_KEEP:
                 return self.rendered(received, "object_rendering_unresolved") if name == "toString" \
                     else self.entry_values(received, None)
             if name == "forEach" and arguments:
-                self.apply(arguments[0], self.entry_values(received, None), None, frame, depth,
-                           types=pair if len(pair) == 2 else ())
+                # (k, v): the key is never what was put under a literal key; a value put under another key may be either
+                values_of = self.entry_values(received, None)
+                self.apply(arguments[0], values_of, None, frame, depth, types=pair if len(pair) == 2 else (),
+                           arity=2, arguments=[self.map_keys(received), values_of])
                 return ()
             return () if name in jdk.MAP_TEST else None
         if kind == jdk.ENTRY:
@@ -1220,15 +1229,17 @@ class _Review:
         return None
 
     def apply(self, function: Node | None, elements: _Value, element: str | None, frame: _Frame, depth: int,
-              *, types: tuple | list = (), arity: int = 1) -> _Value:
-        """Run a lambda or method reference on the elements (each parameter stands for them) and return its result."""
+              *, types: tuple | list = (), arity: int = 1, arguments: list[_Value] | None = None) -> _Value:
+        """Run a lambda or method reference on the elements (each parameter stands for them, or for its own value
+        in `arguments`) and return its result."""
         if function is None:
             return ()
         source = frame.owner.source
         if function.type == "lambda_expression":
             fork = frame.branch()
             for index, item in enumerate(self.lambda_parameters(function, source)):
-                fork.variables[item] = tuple(trace.step(frame.owner, frame.method, function) for trace in elements)
+                given = elements if arguments is None else arguments[index] if index < len(arguments) else ()
+                fork.variables[item] = tuple(trace.step(frame.owner, frame.method, function) for trace in given)
                 known = types[index] if index < len(types) else element
                 if known:
                     fork.types[item] = known
@@ -1242,57 +1253,60 @@ class _Review:
                     frame.variables[item] = self.merge(frame.variables[item], fork.variables[item])
             return result
         if function.type == "method_reference":
-            return self.method_reference(function, elements, element, frame, depth, arity)
+            return self.method_reference(function, elements, element, frame, depth, arity, arguments)
         self.unresolved.add("call_target_unresolved")              # a function held in a variable: not read
         return ()
 
     def method_reference(self, function: Node, elements: _Value, element: str | None, frame: _Frame, depth: int,
-                         arity: int) -> _Value:
+                         arity: int, arguments: list[_Value] | None = None) -> _Value:
         owner, method, source = frame.owner, frame.method, frame.owner.source
+        # each parameter's value: the elements for all of them, or one value each
+        given = [elements] * arity if arguments is None else [*arguments[:arity], *[()] * (arity - len(arguments))]
+        flowing = self.merge(*given)
         left = function.named_children[0] if function.named_children else None
         name = _text(function, source).rsplit("::", 1)[-1].strip()
         written = _text(left, source) if left is not None else ""
         if left is not None and left.type == "this":
             found = self.class_method(owner, name, arity)
             if found is not None:
-                return self.invoke(*found, frame.receiver, [elements] * arity, frame, function, depth)
+                return self.invoke(*found, frame.receiver, given, frame, function, depth)
         elif left is not None and (left.type in {"type_identifier", "scoped_type_identifier", "generic_type"}
                                    or written[:1].isupper() and written not in frame.variables
                                    and _receiver_type(owner, method, left, source) is None):
             full = self.library_type(owner, written)
             if full == "java.lang.String":
                 if name in jdk.STRING_KEEP or name == "valueOf":
-                    return self.rendered(elements, "object_rendering_unresolved")
+                    return self.rendered(flowing, "object_rendering_unresolved")
                 if name in jdk.STRING_TEST:
                     return ()
             if full == "java.util.Objects":
                 if name in {"nonNull", "isNull", "hash", "hashCode", "equals"}:
                     return ()
                 if name in {"toString", "requireNonNull"}:
-                    return self.rendered(elements, "object_rendering_unresolved") if name == "toString" else elements
+                    return self.rendered(flowing, "object_rendering_unresolved") if name == "toString" else flowing
             target = self.resolve(owner, written) if full is None else None
             if target is not None and name == "new":
-                return self.construct(written, [elements] * arity, frame)     # Email::new
+                return self.construct(written, given, frame)     # Email::new
             if target is not None:
                 static = self.class_method(target, name, arity)
                 if static is not None and _is_static(static[1]):
-                    return self.invoke(*static, (), [elements] * arity, frame, function, depth)
+                    return self.invoke(*static, (), given, frame, function, depth)
                 instance = self.class_method(target, name, arity - 1)      # User::getEmail: the element is `this`
                 if instance is not None:
-                    return self.invoke(*instance, elements, [elements] * (arity - 1), frame, function, depth)
+                    return self.invoke(*instance, given[0] if given else (), given[1:], frame, function, depth)
                 field_name = self.getter_field(target, name) if arity == 1 else None
                 if field_name is not None:
-                    return _member(elements, field_name)                  # Lombok getter / record accessor
+                    return _member(flowing, field_name)                  # Lombok getter / record accessor
         elif left is not None:
             if (self.logger(owner, method, left) and name in _LOG_METHODS) or (
                     written in {"System.out", "System.err"} and name.startswith("print")):
-                for trace in self.rendered(elements, "log_object_rendering_unresolved"):
+                for trace in self.rendered(flowing, "log_object_rendering_unresolved"):
                     self.record(trace, {"kind": "log", "call": name}, frame, function)
                 return ()
             target = self.resolve(owner, self.type_of(left, frame) or "")
             found = self.class_method(target, name, arity) if target is not None else None
             if found is not None:
-                return self.invoke(*found, self.expression(left, frame, depth), [elements] * arity, frame, function, depth)
+                return self.invoke(*found, self.expression(left, frame, depth), given, frame, function, depth)
         self.unresolved.add("call_target_unresolved")
         return ()
 

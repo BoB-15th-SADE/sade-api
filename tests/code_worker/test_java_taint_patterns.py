@@ -385,6 +385,23 @@ def test_a_map_read_out_of_a_map_body_is_read_by_key():
 
 
 _EMAIL = ("email", ("email",), "log", "C.x")
+_DTO = "class Dto { String email; String nick; }"
+
+
+# ----- map entries: a key and a value -----
+def test_map_for_each_binds_the_key_and_the_value_apart():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put("e", d.email); m.forEach((k, v) -> log.info(k)); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put("e", d.email); m.forEach((k, v) -> log.info(v)); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_key_put_without_a_literal_may_be_either():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put(d.email, "v"); m.forEach((k, v) -> log.info(k)); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
 
 
 # ----- Jackson: an ignored field bound through an annotated setter -----
