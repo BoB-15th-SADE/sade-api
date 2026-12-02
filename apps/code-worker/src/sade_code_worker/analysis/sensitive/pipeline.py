@@ -114,8 +114,8 @@ def _apis_with_issues(issues, apis_total):
                 if "…" in shared.group(1):
                     return every
                 named.update("/" + part.strip().lstrip("/") for part in shared.group(1).split(","))
-        elif item.get("code") in FIELDS_SCAN_WIDE:
-            return every
+        elif at in ("", "/apis") and item.get("code") in FIELDS_SCAN_WIDE:
+            return every    # a type under /$defs is not here: the fields that use it are unresolved declarations
     return named
 
 

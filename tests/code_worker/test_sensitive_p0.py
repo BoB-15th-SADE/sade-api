@@ -62,9 +62,11 @@ def test_an_api_whose_schema_leaves_fields_unread_is_not_listed_as_classified():
     ({'code': 'TYPE_UNRESOLVED', 'at': '/apis/0'}, []),
     ({'code': 'PARAMETERS_PARTIAL', 'at': '/apis/0/fields/request/parameters'}, []),
     ({'code': 'TYPE_UNRESOLVED', 'at': '/apis'}, []),                       # a global response interceptor
+    ({'code': 'TYPE_UNRESOLVED', 'at': '/$defs/Other/properties/x'}, ['/apis/0']),   # a type this API does not use
 ])
 def test_a_scan_issue_on_an_api_keeps_it_out_of_the_classified_list(issue, classified):
     bundle = database_bundle()
+    bundle['inventory'].setdefault('$defs', {})['Other'] = {'type': 'object', 'properties': {'x': {'type': 'string'}}}
     bundle['inventory']['scan']['issues'] = [{**issue, 'detail': 'probe'}]
     report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
     _for_storage(bundle, report)
