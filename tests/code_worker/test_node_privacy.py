@@ -697,3 +697,27 @@ def test_array_literal_elements_keep_their_members():
     assert _verdict(taints["/element"]) == ("complete", [])
     assert _verdict(taints["/whole"]) == ("complete", [("email", "log"), ("password", "log"), ("phone", "log")])
     assert _verdict(taints["/joined"]) == ("complete", [("email", "log"), ("phone", "log")])
+
+
+def test_literal_argument_names_the_member_a_helper_reads():
+    taints = _routes({
+        "/header": "  const h = (k: string) => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };\n"
+                   "  console.log(h('x-trace-id'), req.body.note);",
+        "/closure": "  const pick = (k: string) => req.body[k];\n  console.log(pick('email'));",
+        "/module": "  console.log(field(req.body, 'phone'), relay(req.body, 'note'));",
+        "/twice": "  const pick = (k: string) => req.body[k];\n  console.log(pick('note'));\n  console.log(pick('password'));",
+        "/unknown": "  const pick = (k: string) => req.body[k];\n  console.log(pick(String(req.query.k)));",
+        "/reassigned": "  const pick = (k: string) => { if (req.query.raw) k = String(req.query.k); return req.body[k]; };\n"
+                       "  console.log(pick('note'));",
+    }, head="function field(o: any, k: string) { return o[k]; }\n"
+            "function relay(o: any, k: string) { return field(o, k); }\n")
+    # the key is the literal the caller passed: that member only, no dynamic read
+    assert _verdict(taints["/header"]) == ("complete", [])
+    assert _verdict(taints["/closure"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/module"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/twice"]) == ("complete", [("password", "log")])
+    # a key not known, or a parameter written inside the function, is still a dynamic read of every member
+    every = [("email", "log"), ("password", "log"), ("phone", "log")]
+    assert _verdict(taints["/unknown"]) == ("partial", every)
+    assert _verdict(taints["/reassigned"]) == ("partial", every)
+    assert taints["/reassigned"]["unresolved"] == ["dynamic_property_access"]

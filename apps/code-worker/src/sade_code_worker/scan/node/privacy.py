@@ -1024,7 +1024,7 @@ class _Review:
             child.type in FUNCTION_LITERALS or child.type == "identifier" and (
                 text(child, frame.file.src) in frame.given or self.closure(child, frame) is not None)
             for child in arguments.named_children)
-        constants = self.constant_arguments(target, node, frame)
+        constants = self.constant_arguments(target, node, frame, values)
         if target.node.type == "arrow_function":
             this = None                                # an arrow function's this is the one around it
         scope = self.scope_of(target, frame)           # a closure: it reads and writes its scope's variables
@@ -1062,16 +1062,25 @@ class _Review:
             self.store(receiver, added, frame)
         return returned
 
-    def constant_arguments(self, target: FuncV, node, frame) -> dict:
+    def constant_arguments(self, target: FuncV, node, frame, values: list | None = None) -> dict:
         """{parameter: Const} for arguments the evaluator knows as literals (handleMessage(LogLevel.Warn, ...)), so a
-        switch on that parameter in the callee takes its own case only."""
+        switch on that parameter in the callee takes its own case only, and a member read with it (headers[k] in
+        h('x-id')) reads that member. Only parameters the callee never assigns, used by a switch, as a computed key
+        or handed to another call (which may use them so); only when the arguments are the call's own (one value
+        per argument), not those of a call that runs the function later (emit(name, payload))."""
         arguments = node.child_by_field_name("arguments") if node.type in ("call_expression", "new_expression") else None
-        if arguments is None or frame.ctx is None or b"switch" not in target.node.text:
-            return {}                                  # only a switch in the callee uses them
+        if arguments is None or frame.ctx is None:
+            return {}
         args = [child for child in arguments.named_children if child.type != "comment"]
+        if values is not None and len(values) != len(args):
+            return {}
+        used = _keyed_params(target.node, target.file.src)
+        if not used:
+            return {}
         out = {}
         for (_, pattern, *_), arg in zip(param_patterns(target.node), args):
-            if pattern is None or pattern.type != "identifier" or arg.type in FUNCTION_LITERALS:
+            if pattern is None or pattern.type != "identifier" or arg.type in FUNCTION_LITERALS or \
+                    text(pattern, target.file.src) not in used:
                 continue
             try:
                 value = self.e.tracer.ev.deref(self.e.value_of(arg, frame))
@@ -1789,6 +1798,35 @@ def _fixed(node) -> bool:
                 holder.type == "pair" and holder.child_by_field_name("value") == use or holder.type == "arguments"):
             return False                            # paths.push(...), paths = [], paths.length = 0 ...
     return True
+
+
+def _keyed_params(function, src) -> frozenset:
+    """Parameters of `function` whose literal argument is worth knowing: any when it has a switch, else those used as
+    a computed key (obj[k]) or handed to a call (read(k)). A parameter the function assigns anywhere (k = ...,
+    k += ..., k++) is left out: its value is not the argument everywhere."""
+    names = {text(pattern, src) for _, pattern, *_ in param_patterns(function)
+             if pattern is not None and pattern.type == "identifier"}
+    body = function.child_by_field_name("body")
+    if not names or body is None:
+        return frozenset()
+    used = set(names) if b"switch" in body.text else set()
+    for current in _walk(body, {"subscript_expression", "arguments", "assignment_expression",
+                                "augmented_assignment_expression", "update_expression", "for_in_statement"}):
+        if current.type == "subscript_expression":
+            index = current.child_by_field_name("index")
+            if index is not None and index.type == "identifier":
+                used.add(text(index, src))
+        elif current.type == "arguments":
+            used |= {text(arg, src) for arg in current.named_children if arg.type == "identifier"}
+        else:
+            target = current.child_by_field_name("left") if current.type != "update_expression" \
+                else current.child_by_field_name("argument")
+            if target is not None and target.type == "identifier":
+                names.discard(text(target, src))
+            elif target is not None and target.type in ("object_pattern", "array_pattern", "parenthesized_expression"):
+                names -= {text(item, src) for item in _walk(target, {"identifier",
+                                                                     "shorthand_property_identifier_pattern"})}
+    return frozenset(used & names)
 
 
 def _walk(node, types: set):
