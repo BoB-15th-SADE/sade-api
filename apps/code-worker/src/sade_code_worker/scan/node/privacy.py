@@ -1362,7 +1362,9 @@ class _Review:
 
     def try_statement(self, node, frame) -> frozenset:
         """try / catch / finally: the catch starts from any state the try block went through (the one before it
-        and the one after each of its statements); finally from any state of the try and the catch."""
+        and the one after each of its statements). finally is read from any state of the try and the catch (a throw
+        runs it too); the code after it continues only from the try or catch that completed: it is read again from
+        those states for that."""
         outer, self.thrown = self.thrown, frozenset()
         seen = dict(frame.vars)
         frame.trys.append(seen)
@@ -1400,6 +1402,10 @@ class _Review:
                 returned |= self.body(body, frame)
                 if not ends:
                     frame.dead = True              # finally runs, then the throw / return goes on
+                elif _join([seen, *ends]) != _join(ends):
+                    # a throw ends after finally: what follows starts from the blocks that completed
+                    frame.vars, frame.dead = _join(ends), False
+                    returned |= self.body(body, frame)
                 return returned
         self.land(frame, ends)
         return returned

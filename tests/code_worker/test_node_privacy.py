@@ -746,3 +746,21 @@ def test_dynamic_read_of_an_object_the_trace_built_is_every_member_it_holds():
     assert _verdict(taints["/written"]) == ("partial", [("email", "log")])
     assert taints["/written"]["unresolved"] == ["dynamic_property_access"]
     assert taints["/write-taint"]["status"] == "partial"
+
+
+def test_code_after_finally_continues_only_from_blocks_that_completed():
+    taints = _routes({
+        "/overwritten": "  let x = req.body.email;\n  try { x = 'n'; } finally { console.info('done'); }\n  console.log(x);",
+        "/assigned": "  let x = '';\n  try { x = req.body.email; } finally { console.info('done'); }\n  console.log(x);",
+        "/in-finally": "  let x = req.body.email;\n  try { x = 'n'; JSON.parse(req.body.note); } finally { console.log(x); }",
+        "/caught": "  let x = req.body.email;\n  try { x = 'n'; JSON.parse(req.body.note); } catch (e) { x = req.body.phone; }"
+                   " finally { console.info('done'); }\n  console.log(x);",
+        "/rethrown": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'n'; } catch (e) { throw e; }"
+                     " finally { x = x + ''; }\n  console.log(x);",
+    })
+    # a throw out of the try does not reach the code after finally; finally itself runs from any state
+    assert _verdict(taints["/overwritten"]) == ("complete", [])
+    assert _verdict(taints["/assigned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/in-finally"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/caught"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/rethrown"]) == ("complete", [])
