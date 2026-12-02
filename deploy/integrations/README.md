@@ -12,6 +12,8 @@ On the dashboard, open **Source Code** over HTTPS and enter the token to start a
 
 ## CI
 
+For Node.js services, use the [Node evidence action and runtime registration collectors](node/README.md).
+
 After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.
 
 ### Spring Boot GitHub Actions

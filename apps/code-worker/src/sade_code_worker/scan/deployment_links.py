@@ -81,6 +81,10 @@ def link_deployments(analysis, deployments: list[dict], *, unverified_services: 
             url["deployment"] = {key_: deployment[key_] for key_ in ("environment", "deployment_version", "build_sha256")}
             if deployment["target"]:
                 url["deployment"]["target"] = deployment["target"]
+            if key not in deployment["routes"] and deployment.get("partial"):
+                url["route_status"] = "configuration"
+                url["route_status_reason"] = "the partial route capture does not establish absence"
+                continue
             url["route_status"] = "deployed" if key in deployment["routes"] else "not_deployed"
             gateway_host = url.get("host")
             if url["route_status"] == "deployed" and gateway_host and deployment.get("observed_at"):

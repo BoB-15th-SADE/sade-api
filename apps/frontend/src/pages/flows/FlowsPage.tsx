@@ -197,6 +197,13 @@ function Band({ tone, children }: { tone: keyof typeof BAND_TONE; children: Reac
   );
 }
 
+function CollisionNotice({ collisions }: { collisions?: { name: string }[] }) {
+  const t = useT();
+  if (!collisions?.length) return null;
+  const names = collisions.map(item => item.name).join(', ');
+  return <Band tone="amber">{t('Service name collision ({names}): code APIs were separated by repository. Name-only logs and specs were not linked. Calls and Shadow/Zombie results may be incomplete; review API owners, history, findings, and name-based settings.', { names })}</Band>;
+}
+
 // A data type's places on the drawn view. A store whose database is unknown lights the service's unresolved-database box.
 function dataOnView(paths: ReturnType<typeof dataLights>, view: FlowView) {
   const lit = pathsOnView(paths, view);
@@ -525,7 +532,8 @@ function OverviewData({ runId, params, update }: { runId: string; params: FlowPa
   const flow = useFlow(runId, params.layers);
   if (flow.isPending) return <Loading />;
   if (flow.isError) return <ErrorState error={flow.error} what="flows" onRetry={() => void flow.refetch()} />;
-  return <Workspace runId={runId} graph={flow.data} truncated={flow.data.truncated} params={params} update={update} explore={null} />;
+  return <><CollisionNotice collisions={flow.data.service_name_collisions} />
+    <Workspace runId={runId} graph={flow.data} truncated={flow.data.truncated} params={params} update={update} explore={null} /></>;
 }
 
 function ExploreView({ runId, focus, params, update }: { runId: string; focus: string; params: FlowParams; update: (c: FlowChange) => void }) {

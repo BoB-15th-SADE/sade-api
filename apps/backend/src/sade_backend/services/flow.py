@@ -22,6 +22,7 @@ class Graph:
     unresolved: list[dict[str, Any]] = field(default_factory=list)
     layers: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     truncated: bool = False
+    service_name_collisions: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any] | None) -> "Graph":
@@ -31,6 +32,7 @@ class Graph:
             edges=list(payload.get("edges") or []),
             unresolved=list(payload.get("unresolved") or []),
             layers=dict(payload.get("layers") or {}),
+            service_name_collisions=list(payload.get("sade.service_name_collisions") or []),
         )
 
     def node_ids(self) -> set[str]:
@@ -46,13 +48,16 @@ class Graph:
                 "nodes": [i for i in layer.get("nodes") or [] if i in node_ids],
                 "edges": [i for i in layer.get("edges") or [] if i in edge_ids],
             }
-        return {
+        response = {
             "nodes": self.nodes,
             "edges": self.edges,
             "unresolved": self.unresolved,
             "layers": layers,
             "truncated": self.truncated,
         }
+        if self.service_name_collisions:
+            response["service_name_collisions"] = self.service_name_collisions
+        return response
 
 
 def filter_layers(graph: Graph, layers: Collection[str]) -> Graph:
@@ -76,7 +81,8 @@ def filter_layers(graph: Graph, layers: Collection[str]) -> Graph:
     kept = {n["id"] for n in nodes}
     edges = [e for e in edges if e["source"] in kept and e["target"] in kept]
     unresolved = [u for u in graph.unresolved if "code" in layers and u.get("from") in kept]
-    return Graph(nodes=nodes, edges=edges, unresolved=unresolved, layers=graph.layers, truncated=graph.truncated)
+    return Graph(nodes=nodes, edges=edges, unresolved=unresolved, layers=graph.layers, truncated=graph.truncated,
+                 service_name_collisions=graph.service_name_collisions)
 
 
 def truncate(
@@ -95,7 +101,7 @@ def truncate(
     edges = [e for e in graph.edges if e["source"] in by_id and e["target"] in by_id]
     if len(by_id) <= max_nodes and len(edges) <= max_edges:
         return Graph(nodes=graph.nodes, edges=edges, unresolved=graph.unresolved, layers=graph.layers,
-                     truncated=graph.truncated)
+                     truncated=graph.truncated, service_name_collisions=graph.service_name_collisions)
 
     chosen: dict[str, None] = {}  # insertion-ordered set
     for node_id in keep:
@@ -129,6 +135,7 @@ def truncate(
         unresolved=[u for u in graph.unresolved if u.get("from") in chosen],
         layers=graph.layers,
         truncated=True,
+        service_name_collisions=graph.service_name_collisions,
     )
 
 
@@ -181,4 +188,5 @@ def explore(graph: Graph, focus: str, *, direction: str, depth: int) -> Graph:
         edges=[e for e in graph.edges if e["id"] in edges],
         unresolved=[u for u in graph.unresolved if u.get("from") in nodes],
         layers=graph.layers,
+        service_name_collisions=graph.service_name_collisions,
     )

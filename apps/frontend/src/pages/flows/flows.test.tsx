@@ -48,6 +48,15 @@ const marks = (el: HTMLElement) => ({
 });
 
 describe('Flows page', () => {
+  it('warns when equal service names in different repositories leave logs unassigned', async () => {
+    server.use(http.get('/api/v1/flow', () => HttpResponse.json({ ...FLOW_GRAPH,
+      service_name_collisions: [{ name: 'api', log_matching: 'unassigned_without_explicit_scope',
+        scopes: [{ service: 'api--team-a-123', repository: 'team/a', scan_root: null },
+          { service: 'api--team-b-456', repository: 'team/b', scan_root: null }] }] })));
+    renderApp('/flows');
+    expect(await screen.findByText(/Service name collision \(api\)/)).toHaveTextContent('Shadow/Zombie results may be incomplete');
+  });
+
   it('draws every node once with its marks and no view or server nodes', async () => {
     renderApp('/flows');
     await screen.findByText('api-gateway');

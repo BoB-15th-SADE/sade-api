@@ -804,6 +804,7 @@
   "Rule:": "규칙:",
   "Handler": "핸들러",
   "Route registration": "라우트 등록 경로",
+  "Deployment registration": "배포 등록 근거",
   "Conditional registration": "조건부 등록",
   "Application": "앱 시작점",
   "Controller": "컨트롤러",

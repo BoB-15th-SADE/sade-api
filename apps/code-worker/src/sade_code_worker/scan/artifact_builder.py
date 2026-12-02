@@ -335,6 +335,10 @@ def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, 
                     build_evidence: list[dict] | None = None,
                     requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
+    if not build_evidence:
+        for issue in inv_issues:
+            if issue.get("at") == "/build_evidence":
+                issue["at"] = "/repo"
     flow_issues = deepcopy(snapshot.issues) + deepcopy(analysis.flow_issues)
     inventory = {"schema_version": "1.0.0", "scan": _scan(scan_id, inv_issues),
                  "repo": _repo(snapshot, analysis.active_profiles), "apis": analysis.apis}
