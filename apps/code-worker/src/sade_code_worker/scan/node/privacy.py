@@ -7,6 +7,9 @@ source       req.body.x / req.query.x / req.params.x / req.headers.x (members, d
 propagation  assignment, destructuring, spread, object and array literals, template strings and +, string
              methods, function and method calls the evaluator resolves (arguments -> parameters, return values),
              callbacks of map / forEach / filter / then
+control flow branches, switch, ternaries, try / catch / finally and loops join the states that reach a point; a
+             catch starts from any state its try block went through; a loop body is read again until its values
+             stop changing (MAX_LOOP_PASSES, past it partial)
 sinks        console / winston / pino / bunyan / log4js / Nest Logger calls, res.json / res.send / res.end / a Nest
              handler's return value, and the database and HTTP calls of code_flow (same call sites)
 Anything not followed makes the API `partial` with the reason in `unresolved`, never `complete`:
@@ -33,6 +36,8 @@ MAX_STEPS = 12000            # measured: the largest API of a 151-API app needs 
 MAX_DEPTH = 20
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
+MAX_LOOP_PASSES = 6          # a loop body (or a callback that changes the variables around it) read again at most this often
+LOOP_STATEMENTS = {"for_statement", "for_in_statement", "while_statement", "do_statement"}
 PERSON = {"customer", "person", "people", "patient", "employee", "user", "profile", "owner", "recipient", "sender",
           "contact", "member", "account", "applicant", "student", "mentor", "mentee", "guest", "buyer", "seller"}
 SUFFIXES = {"request", "response", "dto", "entity", "model", "form", "vo", "info", "data", "detail", "details",
@@ -320,7 +325,13 @@ class _Review:
         if t == "binary_expression":
             operator = node.child_by_field_name("operator")
             operator = operator.type if operator is not None else ""
-            left, right = self.value(node.child_by_field_name("left"), frame), self.value(node.child_by_field_name("right"), frame)
+            left = self.value(node.child_by_field_name("left"), frame)
+            if operator in ("&&", "||", "??"):         # the right side may not run: the states join
+                before = dict(frame.vars)
+                right = self.value(node.child_by_field_name("right"), frame)
+                frame.vars = _join([before, frame.vars])
+            else:
+                right = self.value(node.child_by_field_name("right"), frame)
             if operator in COMPARISONS:
                 return frozenset()                     # a boolean, not the value
             if operator in ("&&", "||", "??"):
@@ -328,14 +339,25 @@ class _Review:
             return self.flatten(left, node, frame.file.rel) | self.flatten(right, node, frame.file.rel)
         if t == "ternary_expression":
             self.value(node.child_by_field_name("condition"), frame)
-            return self.value(node.child_by_field_name("consequence"), frame) | \
-                self.value(node.child_by_field_name("alternative"), frame)
+            before = dict(frame.vars)
+            taken = self.value(node.child_by_field_name("consequence"), frame)
+            after, frame.vars = frame.vars, dict(before)
+            taken |= self.value(node.child_by_field_name("alternative"), frame)
+            frame.vars = _join([after, frame.vars])
+            return taken
         if t == "unary_expression" and node.child_by_field_name("operator") is not None and \
                 node.child_by_field_name("operator").type in ("!", "typeof", "void", "delete"):
             self.value(node.child_by_field_name("argument"), frame)
             return frozenset()
-        if t in ("template_string", "array", "unary_expression",
-                 "template_substitution", "augmented_assignment_expression"):
+        if t == "augmented_assignment_expression":     # s += email: s holds both now
+            left = node.child_by_field_name("left")
+            operator = node.child_by_field_name("operator")
+            current, given = self.value(left, frame), self.value(node.child_by_field_name("right"), frame)
+            result = current | given if operator is not None and operator.type in ("||=", "&&=", "??=") else \
+                self.flatten(current, node, frame.file.rel) | self.flatten(given, node, frame.file.rel)
+            self.assign(left, result, frame)
+            return result
+        if t in ("template_string", "array", "unary_expression", "template_substitution"):
             return frozenset().union(*(self.flatten(self.value(child, frame), child, frame.file.rel)
                                        for child in node.named_children)) if node.named_children else frozenset()
         if t == "object":
@@ -1034,81 +1056,272 @@ class _Review:
 
     # ---------- statements ----------
     def body(self, block, frame) -> frozenset:
+        return self.statements(block.named_children, frame)
+
+    def statements(self, nodes, frame) -> frozenset:
+        """Run statements in order; a statement no path reaches is not read. Inside a try every state is kept for
+        its catch (a throw can come from any statement)."""
         returned = frozenset()
-        stack = list(reversed(block.named_children))
-        while stack:
-            node = stack.pop()
-            self.tick()
-            t = node.type
-            if t in ("lexical_declaration", "variable_declaration"):
-                for declarator in node.named_children:
-                    if declarator.type == "variable_declarator":
-                        value = self.value(declarator.child_by_field_name("value"), frame)
-                        self.assign(declarator.child_by_field_name("name"), value, frame)
-                        target = declarator.child_by_field_name("name")
-                        kind = self.collection_kind(declarator.child_by_field_name("value"), frame)
-                        if target is not None and target.type == "identifier":
-                            if kind:
-                                frame.kinds[text(target, frame.file.src)] = kind
-                            else:
-                                frame.kinds.pop(text(target, frame.file.src), None)
-            elif t == "return_statement":
-                value = frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
-                    if node.named_children else frozenset()
-                returned |= value
-            elif t == "throw_statement":
-                for child in node.named_children:      # throw new Error(email): the error carries the value
-                    self.thrown |= self.flatten(self.value(child, frame), child, frame.file.rel)
-            elif t == "try_statement":
-                outer, self.thrown = self.thrown, frozenset()
-                block = node.child_by_field_name("body")
-                if block is not None:
-                    returned |= self.body(block, frame)
-                handler = node.child_by_field_name("handler")
-                if handler is not None:                # catch (e): what the block threw, caught here
-                    caught, self.thrown = self.thrown, outer
-                    parameter = handler.child_by_field_name("parameter")
-                    if parameter is not None:
-                        self.assign(parameter, caught, frame)
-                    inner = handler.child_by_field_name("body")
-                    if inner is not None:
-                        returned |= self.body(inner, frame)
+        for node in nodes:
+            if frame.dead:
+                break
+            returned |= self.statement(node, frame)
+            for seen in frame.trys:
+                _merge(seen, frame.vars)
+        return returned
+
+    def statement(self, node, frame, label: str | None = None) -> frozenset:
+        self.tick()
+        t = node.type
+        if t in ("comment", "empty_statement", "debugger_statement"):
+            return frozenset()
+        if t in ("lexical_declaration", "variable_declaration"):
+            for declarator in node.named_children:
+                if declarator.type == "variable_declarator":
+                    value = self.value(declarator.child_by_field_name("value"), frame)
+                    self.assign(declarator.child_by_field_name("name"), value, frame)
+                    target = declarator.child_by_field_name("name")
+                    kind = self.collection_kind(declarator.child_by_field_name("value"), frame)
+                    if target is not None and target.type == "identifier":
+                        if kind:
+                            frame.kinds[text(target, frame.file.src)] = kind
+                        else:
+                            frame.kinds.pop(text(target, frame.file.src), None)
+            return frozenset()
+        if t == "return_statement":
+            value = frozenset().union(*(self.value(child, frame) for child in node.named_children)) \
+                if node.named_children else frozenset()
+            frame.exits.append(dict(frame.vars))
+            frame.dead = True
+            return value
+        if t == "throw_statement":
+            for child in node.named_children:          # throw new Error(email): the error carries the value
+                self.thrown |= self.flatten(self.value(child, frame), child, frame.file.rel)
+            frame.exits.append(dict(frame.vars))
+            frame.dead = True
+            return frozenset()
+        if t == "try_statement":
+            return self.try_statement(node, frame)
+        if t == "expression_statement":
+            for child in node.named_children:
+                self.value(child, frame)
+            return frozenset()
+        if t in FUNCTION_TYPES or t in ("class_declaration", "function_declaration"):
+            return frozenset()
+        if t == "statement_block":
+            return self.statements(node.named_children, frame)
+        if t == "if_statement":
+            self.value(node.child_by_field_name("condition"), frame)
+            before = dict(frame.vars)
+            consequence = node.child_by_field_name("consequence")
+            returned = self.statement(consequence, frame) if consequence is not None else frozenset()
+            ends = [] if frame.dead else [frame.vars]
+            frame.vars, frame.dead = dict(before), False
+            self.falsy(node.child_by_field_name("condition"), frame)
+            alternative = node.child_by_field_name("alternative")
+            if alternative is not None:
+                returned |= self.statements(alternative.named_children if alternative.type == "else_clause"
+                                            else [alternative], frame)
+            if not frame.dead:
+                ends.append(frame.vars)
+            self.land(frame, ends)
+            return returned
+        if t == "switch_statement":
+            return self.switch_statement(node, frame, label)
+        if t == "labeled_statement":
+            name = node.child_by_field_name("label")
+            inner = node.child_by_field_name("body")
+            name = text(name, frame.file.src) if name is not None else None
+            if inner is None:
+                return frozenset()
+            if inner.type in LOOP_STATEMENTS:
+                return self.statement(inner, frame, name)
+            target = _Target(name, "block")
+            frame.targets.append(target)
+            try:
+                returned = self.statement(inner, frame)
+            finally:
+                frame.targets.pop()
+            self.land(frame, ([] if frame.dead else [frame.vars]) + target.breaks)
+            return returned
+        if t in ("break_statement", "continue_statement"):
+            name = node.child_by_field_name("label")
+            name = text(name, frame.file.src) if name is not None else None
+            for target in reversed(frame.targets):
+                if name is not None and target.label != name or name is None and target.kind == "block":
+                    continue
+                if t == "continue_statement" and target.kind != "loop":
+                    continue
+                (target.breaks if t == "break_statement" else target.continues).append(dict(frame.vars))
+                break
+            frame.dead = True
+            return frozenset()
+        if t in LOOP_STATEMENTS:
+            return self.loop_statement(node, frame, label)
+        returned = frozenset()
+        for child in node.named_children:
+            if child.type.endswith("statement") or child.type in ("lexical_declaration", "variable_declaration",
+                                                                 "statement_block"):
+                returned |= self.statement(child, frame)
+            else:
+                self.value(child, frame)
+        return returned
+
+    def falsy(self, condition, frame) -> None:
+        """On the path where `if (obj.member)` is not taken the member holds nothing (empty, null, 0): it no longer
+        carries the personal value."""
+        while condition is not None and condition.type == "parenthesized_expression" and condition.named_children:
+            condition = condition.named_children[0]
+        if condition is None or condition.type != "member_expression":
+            return
+        base = condition.child_by_field_name("object")
+        if base is None or base.type not in ("identifier", "this"):
+            return
+        local = text(base, frame.file.src) if base.type == "identifier" else "this"
+        if local in frame.vars:
+            frame.vars[local] = _without(frame.vars[local], text(condition.child_by_field_name("property"), frame.file.src))
+
+    def land(self, frame, ends: list) -> None:
+        """Continue from where the paths in `ends` meet; none: no path gets past this point."""
+        if ends:
+            frame.vars, frame.dead = _join(ends), False
+        else:
+            frame.dead = True
+
+    def try_statement(self, node, frame) -> frozenset:
+        """try / catch / finally: the catch starts from any state the try block went through (the one before it
+        and the one after each of its statements); finally from any state of the try and the catch."""
+        outer, self.thrown = self.thrown, frozenset()
+        seen = dict(frame.vars)
+        frame.trys.append(seen)
+        returned = frozenset()
+        try:
+            block = node.child_by_field_name("body")
+            if block is not None:
+                returned |= self.body(block, frame)
+        finally:
+            _pop(frame.trys, seen)
+        ends = [] if frame.dead else [frame.vars]
+        handler = node.child_by_field_name("handler")
+        if handler is not None:                    # catch (e): what the block threw, caught here
+            caught, self.thrown = self.thrown, outer
+            frame.vars, frame.dead = dict(seen), False
+            frame.trys.append(seen)
+            try:
+                parameter = handler.child_by_field_name("parameter")
+                if parameter is not None:
+                    self.assign(parameter, caught, frame)
+                inner = handler.child_by_field_name("body")
+                if inner is not None:
+                    returned |= self.body(inner, frame)
+            finally:
+                _pop(frame.trys, seen)
+            if not frame.dead:
+                ends.append(frame.vars)
+        else:
+            self.thrown |= outer
+        final = node.child_by_field_name("finalizer")
+        if final is not None:
+            body = final.child_by_field_name("body") or next(iter(final.named_children), None)
+            if body is not None:
+                frame.vars, frame.dead = _join([seen, *ends]), False
+                returned |= self.body(body, frame)
+                if not ends:
+                    frame.dead = True              # finally runs, then the throw / return goes on
+                return returned
+        self.land(frame, ends)
+        return returned
+
+    def switch_statement(self, node, frame, label: str | None) -> frozenset:
+        """A case starts from the state before the switch or the case falling into it; a break leaves the switch.
+        When the value and the labels are literals the evaluator knows, only the case taken is read."""
+        returned = frozenset()
+        target = _Target(label, "switch")
+        frame.targets.append(target)
+        try:
+            known = self.e.switch_case(node, frame)
+            if known is not None:
+                self.value(node.child_by_field_name("value"), frame)
+                returned |= self.statements(known, frame)
+                ends = [] if frame.dead else [frame.vars]
+            else:
+                self.value(node.child_by_field_name("value"), frame)
+                before = dict(frame.vars)
+                body = node.child_by_field_name("body")
+                cases = [case for case in (body.named_children if body is not None else [])
+                         if case.type in ("switch_case", "switch_default")]
+                falling = None
+                for case in cases:
+                    frame.vars, frame.dead = _join([before] + ([falling] if falling is not None else [])), False
+                    if case.type == "switch_case":
+                        self.value(case.child_by_field_name("value"), frame)
+                    returned |= self.statements([child for child in case.named_children
+                                                 if child != case.child_by_field_name("value")], frame)
+                    falling = None if frame.dead else frame.vars
+                ends = [falling] if falling is not None else []
+                if not any(case.type == "switch_default" for case in cases):
+                    ends.append(before)            # no case matched
+        finally:
+            frame.targets.pop()
+        self.land(frame, ends + target.breaks)
+        return returned
+
+    def loop_statement(self, node, frame, label: str | None) -> frozenset:
+        """for / for-in / for-of / while / do: the body is read again from the join of the states that reach the
+        loop head until they stop changing (MAX_LOOP_PASSES; past it the result is partial)."""
+        t, src = node.type, frame.file.src
+        if t == "for_statement":
+            start = node.child_by_field_name("initializer")
+            if start is not None:
+                if start.type.endswith("statement") or start.type in ("lexical_declaration", "variable_declaration"):
+                    self.statement(start, frame)
                 else:
-                    self.thrown |= outer
-                final = node.child_by_field_name("finalizer")
-                if final is not None:
-                    body = final.child_by_field_name("body") or next(iter(final.named_children), None)
-                    if body is not None:
-                        returned |= self.body(body, frame)
-            elif t == "expression_statement":
-                for child in node.named_children:
-                    self.value(child, frame)
-            elif t in FUNCTION_TYPES or t in ("class_declaration", "function_declaration"):
-                continue
-            elif t == "for_in_statement":
-                # for (const x of items): x is each element (an element of a request array keeps its member names);
-                # for (const k in obj): k is a key, not a value
-                right = self.value(node.child_by_field_name("right"), frame)
-                left = node.child_by_field_name("left")
-                if left is not None and any(child.type == "of" for child in node.children):
-                    self.assign(left, right, frame)
-                elif left is not None:
-                    self.assign(left, frozenset(), frame)
+                    self.value(start, frame)
+        elements = frozenset()
+        if t == "for_in_statement":
+            # for (const x of items): x is each element (an element of a request array keeps its member names);
+            # for (const k in obj): k is a key, not a value
+            elements = self.value(node.child_by_field_name("right"), frame)
+            if not any(child.type == "of" for child in node.children):
+                elements = frozenset()
+        target = _Target(label, "loop")
+        frame.targets.append(target)
+        head, returned = dict(frame.vars), frozenset()
+        try:
+            for _ in range(MAX_LOOP_PASSES):
+                frame.vars, frame.dead = dict(head), False
+                target.continues = []
+                condition = node.child_by_field_name("condition")
+                if t in ("for_statement", "while_statement") and condition is not None:
+                    if condition.type.endswith("statement"):
+                        self.statement(condition, frame)
+                    else:
+                        self.value(condition, frame)
+                    target.breaks.append(dict(frame.vars))      # the condition is false: the loop ends here
+                if t == "for_in_statement" and node.child_by_field_name("left") is not None:
+                    self.assign(node.child_by_field_name("left"), elements, frame)
                 inner = node.child_by_field_name("body")
                 if inner is not None:
-                    stack.append(inner)
-            elif t == "switch_statement" and self.e.switch_case(node, frame) is not None:
-                self.value(node.child_by_field_name("value"), frame)
-                stack.extend(reversed(self.e.switch_case(node, frame)))
+                    returned |= self.statement(inner, frame)
+                ends = ([] if frame.dead else [frame.vars]) + target.continues
+                if ends:
+                    frame.vars, frame.dead = _join(ends), False
+                    if t == "for_statement" and node.child_by_field_name("increment") is not None:
+                        self.value(node.child_by_field_name("increment"), frame)
+                    if t == "do_statement" and condition is not None:
+                        self.value(condition, frame)
+                    ends = [frame.vars]
+                joined = _join([head, *ends])
+                if joined == head:
+                    break
+                head = joined
             else:
-                for child in reversed(node.named_children):
-                    if child.type in ("statement_block", "else_clause", "switch_body", "switch_case", "switch_default",
-                                      "catch_clause", "finally_clause"):
-                        stack.append(child)
-                    elif child.type.endswith("statement") or child.type in ("lexical_declaration", "variable_declaration"):
-                        stack.append(child)
-                    else:
-                        self.value(child, frame)
+                self.unresolved.add("analysis_limit")          # still changing after MAX_LOOP_PASSES passes
+        finally:
+            frame.targets.pop()
+        if t in ("for_in_statement", "do_statement"):
+            target.breaks.append(head)            # the elements run out / the condition is false
+        self.land(frame, target.breaks or [head])
         return returned
 
     def record(self, values: frozenset, sink: dict, frame, node) -> None:
@@ -1140,6 +1353,36 @@ class _Stop(Exception):
 
 
 @dataclass
+class _Target:
+    """A statement break / continue go to: the states that leave it early, joined where they land."""
+    label: str | None
+    kind: str                                   # "loop", "switch" or "block" (a labelled statement)
+    breaks: list = field(default_factory=list)
+    continues: list = field(default_factory=list)
+
+
+def _join(states) -> dict:
+    """The variables after paths meet: a name holds what it holds on any of them."""
+    out: dict = {}
+    for state in states:
+        for key, value in state.items():
+            out[key] = out[key] | value if key in out else value
+    return out
+
+
+def _merge(into: dict, state: dict) -> None:
+    for key, value in state.items():
+        into[key] = into[key] | value if key in into else value
+
+
+def _pop(items: list, item) -> None:
+    for index in range(len(items) - 1, -1, -1):
+        if items[index] is item:
+            del items[index]
+            return
+
+
+@dataclass
 class _Frame:
     file: object
     vars: dict
@@ -1153,6 +1396,12 @@ class _Frame:
     kinds: dict = field(default_factory=dict)   # local name -> "map" / "set" / "array" (a built-in collection)
     nexts: set = field(default_factory=set)     # Express `next`: next(err) hands err to the error handlers
     given: dict = field(default_factory=dict)   # parameter -> (function literal passed for it, frame it was written in)
+    # control flow: the variables are one state per program point; branches and loops join the states that reach a point
+    dead: bool = False                          # no path reaches the current statement (after return / throw / break)
+    exits: list = field(default_factory=list)   # states at each return / throw of this function
+    targets: list = field(default_factory=list) # enclosing loops, switches and labelled statements (_Target)
+    trys: list = field(default_factory=list)    # states seen inside the try blocks around (what a catch can start from)
+    caller: object = None                       # the frame this one was entered from (closures read their scope's)
 
     def function_name(self) -> str:
         fv = self.function

@@ -553,3 +553,77 @@ def test_a_request_part_kept_under_a_key_is_not_read_through_another_key():
         "  const { who } = box;\n  console.log(who);\n  res.end();\n});\n"))
     # `who` is a literal: the untyped body under `data` is not what it holds, so nothing personal is read
     assert taints[("POST", "/x")]["status"] == "not_analyzed"
+
+
+PROFILE = "interface Profile { email: string; password: string; phone: string; note: string }\n"
+
+
+def _routes(routes: dict, head: str = "", deps=None) -> dict:
+    """One POST route per entry, its body typed Profile; {path: privacy_taint}."""
+    source = PROFILE + head + "".join(
+        f"app.post('{path}', (req: {{ body: Profile }}, res) => {{\n{body}\n  res.end();\n}});\n"
+        for path, body in routes.items())
+    taints, _ = _taint(_express(source, deps))
+    return {path: taints[("POST", path)] for path in routes}
+
+
+def _verdict(taint) -> tuple:
+    return taint["status"], _sinks(taint)
+
+
+def test_branches_join_the_values_each_path_leaves():
+    taints = _routes({
+        "/kept": "  let x = req.body.email;\n  if (req.body.note) { x = 'safe'; }\n  console.log(x);",
+        "/either": "  let x = '';\n  if (req.body.note) { x = req.body.email; } else { x = 'n'; }\n  console.log(x);",
+        "/both": "  let x = req.body.email;\n  if (req.body.note) x = 'a'; else x = 'b';\n  console.log(x);",
+        "/returned": "  let x = 'n';\n  if (req.body.note) { x = req.body.email; return; }\n  console.log(x);",
+        "/case": "  let x = req.body.email;\n  switch (req.body.note) { case 'a': x = 'n'; break; default: break; }\n  console.log(x);",
+        "/arms": "  let x = req.body.email;\n  req.body.note ? (x = 'a') : (x = req.body.phone);\n  console.log(x);",
+        "/added": "  let s = '';\n  s += req.body.email;\n  console.log(s);",
+    })
+    # a branch that is not taken keeps the earlier value
+    assert _verdict(taints["/kept"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/either"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/case"]) == ("complete", [("email", "log")])
+    # every path overwrites it, or the path that set it returned before the log
+    assert _verdict(taints["/both"]) == ("complete", [])
+    assert _verdict(taints["/returned"]) == ("complete", [])
+    assert _verdict(taints["/arms"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/added"]) == ("complete", [("email", "log")])
+
+
+def test_catch_starts_from_any_state_the_try_block_went_through():
+    taints = _routes({
+        "/before": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'safe'; } catch (e) { console.log(x); }",
+        "/during": "  let x = '';\n  try { x = req.body.email; JSON.parse(x); x = ''; } catch (e) { console.log(x); }",
+        "/finally": "  let x = '';\n  try { JSON.parse(req.body.note); } finally { x = req.body.email; }\n  console.log(x);",
+        "/after": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'safe'; } catch (e) { return; }\n  console.log(x);",
+    })
+    assert _verdict(taints["/before"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/during"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/finally"]) == ("complete", [("email", "log")])
+    # the catch returns: only a try block that ran to its end reaches the log, and it overwrote the value
+    assert _verdict(taints["/after"]) == ("complete", [])
+
+
+def test_loop_bodies_are_read_until_the_values_stop_changing():
+    taints = _routes({
+        "/two-steps": "  let prev = ''; let cur = '';\n"
+                      "  for (const i of [1, 2, 3]) { console.log(prev); prev = cur; cur = req.body.email; }",
+        "/while": "  let prev = '';\n  let i = 0;\n  while (i < 3) { console.log(prev); prev = req.body.email; i++; }",
+        "/for": "  let prev = '';\n  for (let i = 0; i < 3; i++) { console.log(prev); prev = req.body.phone; }",
+        "/do": "  let prev = '';\n  do { console.log(prev); prev = req.body.email; } while (req.body.note);",
+        "/labelled": "  let x = '';\n  outer: for (const a of [1]) { for (const b of [2]) { x = req.body.email; break outer; }"
+                     " x = 'n'; }\n  console.log(x);",
+        "/maybe-never": "  let x = req.body.email;\n  for (const a of [1]) { x = 'n'; }\n  console.log(x);",
+        "/growing": "  let o: any = {};\n  for (const a of [1, 2]) { o = { inner: o, e: req.body.email }; }\n  console.log(o);",
+    })
+    assert _verdict(taints["/two-steps"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/while"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/for"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/do"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/labelled"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/maybe-never"]) == ("complete", [("email", "log")])
+    # a value that keeps changing shape past the pass limit: followed as far as read, and partial
+    assert taints["/growing"]["status"] == "partial" and "analysis_limit" in taints["/growing"]["unresolved"]
+    assert _sinks(taints["/growing"]) == [("email", "log")]
