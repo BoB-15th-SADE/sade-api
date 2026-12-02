@@ -1,4 +1,4 @@
-"""Collect CI evidence and verify the scan of the uploaded artifact."""
+"""Collect CI or CD evidence and verify the scan of the uploaded artifacts."""
 
 import json
 import os
@@ -70,6 +70,46 @@ def stage(source, directory):
         write_report(path, read_json(file))
 
 
+def source_identity(env):
+    repo, commit, branch = (env[key] for key in ("GITHUB_REPOSITORY", "GITHUB_SHA", "GITHUB_REF_NAME"))
+    if env.get("PHASE") == "cd":
+        repo = env.get("APP_REPO") or repo
+        commit = env.get("APP_SHA") or commit
+        branch = env.get("APP_BRANCH") or branch
+        if not re.fullmatch(r"[a-f0-9]{40}", commit):
+            raise ValueError("Provide the full application commit SHA")
+        if repo.lower() == env["GITHUB_REPOSITORY"].lower():
+            if commit != env["GITHUB_SHA"]:
+                raise ValueError("Same-repository deployment evidence must run at the application commit")
+        elif not all(env.get(key) for key in ("APP_SHA", "APP_BRANCH")):
+            raise ValueError("A separate deployment repository requires app-sha and app-branch")
+    return repo, commit, branch
+
+
+def collect_deployment(env, directory):
+    repo, commit, _ = source_identity(env)
+    same_repo = repo.lower() == env["GITHUB_REPOSITORY"].lower()
+    spring = any(env.get(key) for key in ("SADE_CONTAINER", "SADE_JAR", "SADE_MAPPINGS_URL"))
+    package = any(env.get(key) for key in ("DIGEST", "ARTIFACT_FILE"))
+    if spring == package:
+        raise ValueError("Provide either a Spring Boot deployment or a deployed Node.js package or image digest")
+    path = directory / REPORT
+    if spring:
+        if not same_repo:
+            raise ValueError("Spring Boot deployment evidence must be collected in the application repository")
+        tool_root = Path(__file__).resolve().parents[3]
+        script = tool_root / "deploy/integrations/spring/collect_deploy_evidence.sh"
+        subprocess.run(["bash", str(script)], env={**env, "SADE_TOOL_ROOT": str(tool_root),
+                       "SADE_REVISION": commit, "SADE_OUTPUT": str(path)}, check=True)
+        return "sade-deploy-evidence"
+
+    name, report = prepare({**env, "PHASE": "cd", "SOURCE_REPO": repo, "SOURCE_COMMIT": commit,
+                            "BUILD_ID": env.get("BUILD_ID", ""), "ENVIRONMENT": env["SADE_ENVIRONMENT"],
+                            "DEPLOYMENT_VERSION": env["SADE_VERSION"]})
+    write_report(path, report)
+    return name
+
+
 def client(env):
     server = urlsplit(env["SERVER"])
     if (server.scheme != "https" or not server.hostname or server.username or server.password
@@ -103,10 +143,15 @@ def scan(env, directory):
     digest = env["ARTIFACT_DIGEST"].removeprefix("sha256:")
     if not re.fullmatch(r"[a-f0-9]{64}", digest) or not re.fullmatch(r"[1-9][0-9]*", env["ARTIFACT_ID"]):
         raise ValueError("A published evidence artifact ID and SHA-256 digest are required")
-    commit = env["GITHUB_SHA"]
+    repo, commit, branch = source_identity(env)
+    artifacts = {"ci_id": int(env["ARTIFACT_ID"]), "release_key": digest}
+    deployment = env.get("PHASE") == "cd"
+    if deployment:
+        if not re.fullmatch(r"[1-9][0-9]*", env.get("CI_ARTIFACT_ID", "")):
+            raise ValueError("A deployment scan requires the CI evidence artifact ID")
+        artifacts.update(ci_id=int(env["CI_ARTIFACT_ID"]), deploy_id=int(env["ARTIFACT_ID"]))
     result = request(f"/api/v1/sources/code/{uuid.UUID(env['SOURCE_ID'])}/scans", {
-        "repo": env["GITHUB_REPOSITORY"], "branch": env["GITHUB_REF_NAME"], "commit": commit,
-        "workflow_artifacts": {"ci_id": int(env["ARTIFACT_ID"]), "release_key": digest},
+        "repo": repo, "branch": branch, "commit": commit, "workflow_artifacts": artifacts,
     })
     job, scan_id = result["job_id"], result["scan_id"]
     print(f"SADE scan ID: {scan_id}", flush=True)
@@ -125,6 +170,17 @@ def scan(env, directory):
     inventory = request(f"{base}/code_inventory")
     if inventory["repo"]["commit"] != commit:
         raise ValueError("SADE scanned a different commit")
+    if deployment:
+        expected = read_json(directory / REPORT)
+        if not any(row["service"] == expected["service"] and row["revision_match"] == "match"
+                   and row.get("ci_build_match") == "match"
+                   and all(row["build"].get(key) == value for key, value in expected["build"].items())
+                   and all(row.get(key) == expected[key] for key in ("capture", "registered_routes", "gateway_routes")
+                           if key in expected)
+                   for row in inventory.get("build_evidence", [])):
+            raise ValueError(f"SADE did not verify the deployment evidence for {expected['service']}")
+        return scan_id
+
     matches = {(row["service"], row["build"]["sha256"]) for row in inventory.get("build_evidence", [])
                if row.get("revision_match") == "match"}
     for file in directory.rglob(REPORT):
@@ -153,7 +209,14 @@ def output(**values):
 
 def main():
     if sys.argv[1] == "collect":
-        directory = Path(tempfile.mkdtemp(prefix="sade-ci-", dir=os.environ["RUNNER_TEMP"]))
+        phase = os.environ.get("PHASE", "ci")
+        if phase not in {"ci", "cd"}:
+            raise ValueError("Set phase to ci or cd")
+        directory = Path(tempfile.mkdtemp(prefix=f"sade-{phase}-", dir=os.environ["RUNNER_TEMP"]))
+        if phase == "cd":
+            name = collect_deployment(os.environ, directory)
+            output(directory=directory, **{"artifact-name": name})
+            return
         source, build_plan = (os.environ.get(key) for key in ("EVIDENCE_DIRECTORY", "BUILD_PLAN"))
         if source:
             stage(Path(source).resolve(), directory)
@@ -170,7 +233,9 @@ def main():
         scan_id = scan(os.environ, Path(os.environ["EVIDENCE_DIRECTORY"]))
         output(**{"scan-id": scan_id})
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
-            print(f"SADE scan `{scan_id}` verified the build evidence for `{os.environ['GITHUB_SHA']}`.", file=summary)
+            evidence = "deployment" if os.environ.get("PHASE") == "cd" else "build"
+            print(f"SADE scan `{scan_id}` verified the {evidence} evidence for `{source_identity(os.environ)[1]}`.",
+                  file=summary)
 
 
 if __name__ == "__main__":

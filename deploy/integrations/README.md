@@ -83,6 +83,8 @@ CodeScan verifies compiler records by module and reports each status in `code_ev
 
 ## After deploying
 
+To collect, upload and verify a deployment with the same integration entry point as CI, call `sade-action` with `phase: cd` after the deployment succeeds. Pass the CI invocation's `artifact-id` as `ci-artifact-id` to request a scan pinned to both artifacts. Spring Boot supports the Docker or internal Actuator inputs below in the application repository. Node.js accepts the observed deployment digest or package file and can run in a linked deployment repository. See the [CI and CD calling guide](spring/examples/CI%EA%B0%80%EC%9D%B4%EB%93%9C.md).
+
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.
 
 After your deployment starts the container, run the `deploy-evidence` action on a runner with access to that Docker host. The `ci-release` directory contains the build's `sade-ci-input.json`, `sade-build-evidence.json`, and `service.jar` (or a JAR named after the service). The action compares the running JAR with that release and reads the Actuator mappings inside the container.

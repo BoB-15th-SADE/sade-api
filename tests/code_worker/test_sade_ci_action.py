@@ -76,6 +76,62 @@ def test_request_pins_uploaded_artifact_and_checks_result(tmp_path, action_env, 
     assert calls[0][1]["workflow_artifacts"] == {"ci_id": 42, "release_key": "c" * 64}
 
 
+@pytest.mark.parametrize("outcome", ["match", "different", "missing_routes"])
+def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, action_env, monkeypatch, outcome):
+    from deploy.integrations.ci import action
+
+    directory = tmp_path / "deployment"
+    directory.mkdir()
+    env = {**action_env, "PHASE": "cd", "DIGEST": "sha256:" + "b" * 64, "BUILD_ID": "12-1",
+           "SADE_ENVIRONMENT": "staging", "SADE_VERSION": "1.0", "CI_ARTIFACT_ID": "42",
+           "ARTIFACT_ID": "43", "ARTIFACT_DIGEST": "c" * 64,
+           "SOURCE_ID": "12345678-1234-1234-1234-123456789abc"}
+    routes = tmp_path / "routes.json"
+    routes.write_text(json.dumps({
+        "identity": ["example/app", action_env["GITHUB_SHA"], "orders", "12-1", "staging", "1.0"],
+        "state": "complete", "routes": [{"method": "GET", "path": "/orders"}],
+        "observed_at": "2026-01-01T00:00:00Z",
+    }))
+    env["ROUTES"] = str(routes)
+    assert action.collect_deployment(env, directory) == "sade-deploy-evidence"
+    report = json.loads((directory / "sade-build-evidence.json").read_text())
+    assert report["registered_routes"] == [{"method": "GET", "path": "/orders"}]
+    assert report["capture"]["environment"] == "staging"
+    calls = []
+
+    def request(path, body=None):
+        calls.append((path, body))
+        if body:
+            return {"job_id": "test-job", "scan_id": "test-scan"}
+        if path.endswith("test-job"):
+            return {"status": "done"}
+        observed = {**report, "revision_match": "match",
+                    "ci_build_match": "different" if outcome == "different" else "match"}
+        if outcome == "missing_routes":
+            del observed["registered_routes"]
+        return {"repo": {"commit": action_env["GITHUB_SHA"]}, "build_evidence": [observed]}
+
+    monkeypatch.setattr(action, "client", lambda env: request)
+    if outcome == "match":
+        assert action.scan(env, directory) == "test-scan"
+    else:
+        with pytest.raises(ValueError, match="deployment evidence"):
+            action.scan(env, directory)
+    payload = calls[0][1]
+    assert payload["commit"] == action_env["GITHUB_SHA"]
+    assert payload["workflow_artifacts"] == {"ci_id": 42, "deploy_id": 43, "release_key": "c" * 64}
+
+
+def test_cd_names_node_evidence_for_the_app_commit_in_a_separate_repository(tmp_path, action_env):
+    from deploy.integrations.ci.action import collect_deployment
+
+    env = {**action_env, "PHASE": "cd", "APP_REPO": "example/orders", "APP_SHA": "a" * 40, "APP_BRANCH": "release",
+           "DIGEST": "sha256:" + "b" * 64, "BUILD_ID": "12-1", "SADE_ENVIRONMENT": "staging", "SADE_VERSION": "1.0"}
+    assert collect_deployment(env, tmp_path) == "sade-deploy-evidence-" + "a" * 40
+    report = json.loads((tmp_path / "sade-build-evidence.json").read_text())
+    assert report["source"] == {"repo": "example/orders", "commit": "a" * 40}
+
+
 def test_actions_plan_detects_npm_from_the_selected_module(tmp_path, action_env):
     from deploy.integrations.ci.build import plan
 

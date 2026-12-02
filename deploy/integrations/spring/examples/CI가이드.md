@@ -48,3 +48,32 @@ SADE에 등록한 GitHub 연결에는 대상 저장소의 `Contents: Read`와 `A
 ## 결과 확인
 
 Actions의 `sade-code-evidence`에는 빌드 보고서와, 수집된 경우 컴파일러 기록이 들어 있습니다. 실행 요약의 스캔 ID를 SADE에서 열어 **커밋 SHA, 빌드 해시, 컴파일러 검증 상태**를 확인합니다. 배포 근거는 회사의 기존 배포 이후에 수집합니다. [배포 근거 연동 안내](../../README.md#after-deploying)
+
+## 배포 성공 후 같은 Action 호출하기
+
+회사 배포 Job이 성공한 뒤 `sade-action`을 `phase: cd`로 호출합니다. 자동 재스캔을 사용하려면 CI에서 반환된 `artifact-id`를 CD에 전달합니다. 재사용 워크플로를 호출했다면 `needs.<CI-Job>.outputs.artifact-id`로 받을 수 있습니다. 별도 실행에서는 릴리스 메타데이터에 앱 커밋, CI 아티팩트 ID, 빌드 ID를 전달합니다.
+
+```yaml
+- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@<CD가-포함된-커밋-SHA>
+  with:
+    phase: cd
+    ci-artifact-id: ${{ needs.ci.outputs.artifact-id }}
+    container: orders
+    ci-release: release
+    ci-build-id: ${{ steps.release.outputs.build-id }}
+    release-image: ${{ steps.release.outputs.image }}
+    environment: staging
+    deployment-version: ${{ github.sha }}
+    config-revision: ${{ steps.deploy.outputs.config-revision }}
+    server: ${{ vars.SADE_URL }}
+    source-id: ${{ vars.SADE_SOURCE_ID }}
+    ca-cert: ${{ vars.SADE_CA_CERT }}
+  env:
+    SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+```
+
+Spring Boot 예제는 앱 저장소에서 앱 커밋으로 실행합니다. `release/`에는 CI의 JAR과 두 보고서가 있어야 하며, 러너는 배포된 컨테이너에 접근할 수 있어야 합니다. 배포 JAR과 Actuator 내부 URL을 이미 확보했다면 `jar`, `service`, `mappings-url`로 수집할 수도 있습니다.
+
+Node.js는 `service`, CI의 `build-id`, 배포에서 관측한 `digest` 또는 `artifact-file`을 전달합니다. 등록 API를 수집했다면 `node-routes`에 캡처 파일을 지정합니다. 별도 CD 저장소를 연결한 경우 `app-repo`, `app-sha`, `app-branch`도 지정합니다.
+
+CD는 실행당 배포 근거 하나를 올립니다. 재스캔은 지정한 CI·CD 아티팩트를 읽고 실제 배포 빌드가 일치하는지 확인합니다. 결과의 `ci_build_match: match`와 수집한 `registered_routes`를 확인합니다.
