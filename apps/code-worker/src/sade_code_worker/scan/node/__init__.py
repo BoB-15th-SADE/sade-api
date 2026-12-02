@@ -99,7 +99,7 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
                  requested_profiles: dict[str, list[str]] | None = None,
                  packages: list[NodePackage] | None = None, sensitive_rules: dict | None = None,
                  taken_names: set[str] | frozenset = frozenset(), deployment_databases: dict | None = None,
-                 dependency_data: dict | None = None) -> NodeScan:
+                 dependency_data: dict | None = None, compiler_reports: dict | None = None) -> NodeScan:
     packages = node_packages(files, scan_root) if packages is None else packages
     services = resolve_services(packages, files, compose, requested_profiles, scan_root, taken_names)
     inventory_issues: list[dict] = []
@@ -114,6 +114,9 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
         return NodeScan(Analysis([], {}, {}, [], inventory_issues, flow_issues), packages, services)
     next_apps = {p.directory for p in supported if "nextjs" in p.frameworks}
     with _engine(files, services, next_apps, dependency_data) as (adapter, report, applications, controllers):
+        if compiler_reports:
+            from sade_code_worker.scan.node.compiler import CompilerCalls
+            adapter.compiler_calls = CompilerCalls(adapter, services, compiler_reports, flow_issues)
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
                         inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 

@@ -1,0 +1,41 @@
+# Paste the first step after image publication in the existing build job.
+- name: Upload reports build evidence
+  id: reports_ci
+  continue-on-error: true
+  uses: BoB-15th-SADE/sade-api/.github/actions/node-evidence@SADE_RELEASE_SHA
+  with:
+    phase: ci
+    artifact-scope: service
+    source-repo: ${{ github.repository }}
+    source-commit: ${{ github.sha }}
+    service: reports
+    build-id: ${{ steps.publish.outputs.build_id }}
+    digest: ${{ steps.publish.outputs.manifest_digest }}
+    # Optional, after dependency installation; omit these lines for JS-only projects.
+    # typescript-workspace: services/reports
+    # tsconfig: services/reports/tsconfig.json
+    # implementation: reports-package.json
+
+# Paste the second step in the deployment job after a successful rollout.
+# Propagate reports_ci.outputs.artifact-id through job outputs or release metadata.
+- name: Upload reports deployment evidence and request CodeScan
+  id: reports_cd
+  continue-on-error: true
+  uses: BoB-15th-SADE/sade-api/.github/actions/node-evidence@SADE_RELEASE_SHA
+  env:
+    SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+  with:
+    phase: cd
+    artifact-scope: service
+    source-repo: ${{ steps.release.outputs.app_repo }}
+    source-commit: ${{ steps.release.outputs.app_sha }}
+    branch: ${{ steps.release.outputs.app_branch }}
+    service: reports
+    build-id: ${{ steps.release.outputs.build_id }}
+    ci-artifact-id: ${{ steps.release.outputs.reports_ci_artifact_id }}
+    digest: ${{ steps.inspect.outputs.deployed_manifest_digest }}
+    environment: ${{ steps.inspect.outputs.environment }}
+    deployment-version: ${{ steps.inspect.outputs.version }}
+    routes: reports-routes.json
+    server: ${{ vars.SADE_URL }}
+    source-id: ${{ vars.SADE_SOURCE_ID }}

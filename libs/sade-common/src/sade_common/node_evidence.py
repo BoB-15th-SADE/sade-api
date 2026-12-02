@@ -1,5 +1,6 @@
 """Additional, opt-in fields on Node v3 reports. Legacy v3 producers omit them."""
 import hashlib
+import json
 import re
 from pathlib import PurePosixPath
 
@@ -9,6 +10,15 @@ PACKAGE = re.compile(r"(?:@[a-z0-9_.-]+/)?[a-z0-9][a-z0-9_.-]{0,127}")
 PACKAGE_VERSION = re.compile(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", re.ASCII)
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+~-]{0,199}")
 SEGMENT = re.compile(r"(?:[A-Za-z0-9._~-]|\{[A-Za-z_][A-Za-z0-9_.-]*\})+")
+
+
+def scoped_artifact_name(base, report):
+    """Stable on retry, unique across services, builds and deployment environments."""
+    capture = report.get("capture", {})
+    identity = [report["source"]["repo"].lower(), report["source"]["commit"], report["service"],
+                report["build"]["build_id"], capture.get("environment"), capture.get("deployment_version")]
+    suffix = hashlib.sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()[:32]
+    return f"{base}--{report['service']}--{suffix}"
 
 
 def valid_path(path):
