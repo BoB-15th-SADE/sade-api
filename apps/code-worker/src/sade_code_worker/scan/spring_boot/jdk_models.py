@@ -24,6 +24,8 @@ STREAM = "stream"
 OPTIONAL = "optional"
 ITERATOR = "iterator"
 B64_CODER = "base64"
+JSON_MAPPER = "json"
+REACTIVE = "reactive"
 STATIC = "static"
 
 # qualified JDK type -> kind
@@ -40,13 +42,17 @@ _TYPES = {
     "java.util.Map.Entry": ENTRY, "java.util.Iterator": ITERATOR, "java.util.ListIterator": ITERATOR,
     "java.util.stream.Stream": STREAM, "java.util.Optional": OPTIONAL,
     "java.util.Base64.Encoder": B64_CODER, "java.util.Base64.Decoder": B64_CODER,
+    "com.fasterxml.jackson.databind.ObjectMapper": JSON_MAPPER, "com.fasterxml.jackson.databind.ObjectWriter": JSON_MAPPER,
+    "reactor.core.publisher.Mono": REACTIVE, "reactor.core.publisher.Flux": REACTIVE,
 }
 _JAVA_LANG = {"String", "CharSequence", "StringBuilder", "StringBuffer", "Iterable", "Objects"}
 # static classes whose methods are modelled
 STATICS = {"java.util.List", "java.util.Set", "java.util.Map", "java.util.Arrays", "java.util.Collections",
            "java.util.stream.Stream", "java.util.stream.Collectors", "java.util.Optional", "java.util.Objects",
            "java.lang.String", "java.util.Base64", "org.springframework.util.Base64Utils",
-           "org.apache.commons.codec.binary.Base64", "java.lang.Objects"}
+           "org.apache.commons.codec.binary.Base64", "java.lang.Objects", "org.apache.commons.lang3.StringUtils",
+           "org.springframework.util.StringUtils", "org.springframework.util.ObjectUtils",
+           "reactor.core.publisher.Mono", "reactor.core.publisher.Flux"}
 
 STRING_KEEP = {"toLowerCase", "toUpperCase", "trim", "strip", "stripLeading", "stripTrailing", "substring",
                "subSequence", "replace", "replaceAll", "replaceFirst", "concat", "intern", "toString", "repeat",
@@ -88,6 +94,24 @@ OPTIONAL_MAP = {"map", "flatMap"}
 OPTIONAL_SAME = {"filter"}
 OPTIONAL_TEST = {"isPresent", "isEmpty", "equals", "hashCode"}
 OPTIONAL_EACH = {"ifPresent", "ifPresentOrElse", "orElseGet"}
+# Reactor Mono / Flux: a value that arrives later, read like an Optional / Stream (each operator's function runs on it)
+REACTIVE_MAP = {"map", "flatMap", "flatMapMany", "flatMapIterable", "concatMap", "flatMapSequential", "mapNotNull",
+                "switchMap", "handle"}
+REACTIVE_SAME = {"filter", "doOnNext", "doOnSuccess", "doOnEach", "delayUntil", "filterWhen", "takeWhile",
+                 "skipWhile", "distinct", "sort"}
+REACTIVE_KEEP = {"block", "blockOptional", "blockFirst", "blockLast", "cache", "single", "singleOrEmpty", "next",
+                 "last", "take", "takeLast", "skip", "collectList", "collectSortedList", "buffer", "retry",
+                 "retryWhen", "timeout", "subscribeOn", "publishOn", "log", "share", "hide", "checkpoint",
+                 "contextWrite", "doOnSubscribe", "doOnRequest", "doOnCancel", "doOnTerminate", "doFinally",
+                 "doOnError", "onErrorMap", "onErrorContinue", "onErrorStop", "elapsed", "timestamp", "tag", "name",
+                 "metrics", "delayElement", "delayElements", "asFlux", "flux", "mono", "toFuture", "toStream",
+                 "toIterable", "repeat", "limitRate", "defaultIfEmpty", "switchIfEmpty", "onErrorReturn",
+                 "onErrorResume", "concatWith", "mergeWith", "or", "zipWith", "thenReturn", "then", "thenMany",
+                 "materialize", "dematerialize", "cast", "ofType", "index"}
+# what comes out is not the value it held (then(..) waits for completion; the argument's value is what is given)
+REACTIVE_REPLACE = {"then", "thenMany", "thenReturn"}
+REACTIVE_TEST = {"hasElement", "hasElements", "count", "any", "all", "isEmpty"}
+REACTIVE_EACH = {"subscribe"}
 # static methods: (class, method) -> what the result is
 STATIC_KEEP = {
     ("java.util.List", "of"), ("java.util.List", "copyOf"), ("java.util.Set", "of"), ("java.util.Set", "copyOf"),
@@ -100,6 +124,8 @@ STATIC_KEEP = {
     ("java.util.Map", "copyOf"), ("java.util.Map", "ofEntries"), ("java.util.Map", "entry"),
     ("java.util.stream.Stream", "of"), ("java.util.stream.Stream", "concat"), ("java.util.stream.Stream", "ofNullable"),
     ("java.util.Optional", "of"), ("java.util.Optional", "ofNullable"),
+    *((f"reactor.core.publisher.{kind}", name) for kind in ("Mono", "Flux") for name in (
+        "just", "justOrEmpty", "fromIterable", "fromStream", "fromArray", "from", "concat", "merge", "zip", "firstWithValue")),
     ("java.util.Objects", "requireNonNull"), ("java.util.Objects", "requireNonNullElse"), ("java.util.Objects", "toString"),
     ("java.lang.String", "copyValueOf"),
     ("org.springframework.util.Base64Utils", "encode"), ("org.springframework.util.Base64Utils", "encodeToString"),
@@ -111,13 +137,34 @@ STATIC_KEEP = {
     ("org.apache.commons.codec.binary.Base64", "encodeBase64URLSafeString"),
     ("org.apache.commons.codec.binary.Base64", "encodeBase64Chunked"), ("org.apache.commons.codec.binary.Base64", "decodeBase64"),
 }
+STATIC_KEEP |= {("org.apache.commons.lang3.StringUtils", name) for name in (
+    "defaultString", "defaultIfBlank", "defaultIfEmpty", "firstNonBlank", "firstNonEmpty", "trim", "trimToNull",
+    "trimToEmpty", "strip", "stripToNull", "stripToEmpty", "lowerCase", "upperCase", "capitalize", "uncapitalize",
+    "normalizeSpace", "deleteWhitespace")} | {("org.springframework.util.StringUtils", name) for name in (
+    "trimWhitespace", "trimAllWhitespace", "capitalize", "uncapitalize")}
 STATIC_TEST = {("java.util.Objects", name) for name in ("equals", "isNull", "nonNull", "hash", "hashCode", "deepEquals",
                                                         "compare", "checkIndex")} | {
     ("java.util.Collections", "emptyList"), ("java.util.Collections", "emptyMap"), ("java.util.Collections", "emptySet"),
-    ("java.util.stream.Stream", "empty"), ("java.util.Optional", "empty")}
+    ("java.util.stream.Stream", "empty"), ("java.util.Optional", "empty"), ("reactor.core.publisher.Mono", "empty"),
+    ("reactor.core.publisher.Flux", "empty"), ("reactor.core.publisher.Mono", "error"),
+    ("reactor.core.publisher.Flux", "error"), ("reactor.core.publisher.Mono", "never")}
+# string checks of Apache Commons Lang and Spring: a boolean or a count, not the value
+STATIC_TEST |= {("org.apache.commons.lang3.StringUtils", name) for name in (
+    "isEmpty", "isNotEmpty", "isBlank", "isNotBlank", "isAnyEmpty", "isNoneEmpty", "isAllEmpty", "isAnyBlank",
+    "isNoneBlank", "isAllBlank", "equals", "equalsIgnoreCase", "equalsAny", "equalsAnyIgnoreCase", "compare",
+    "compareIgnoreCase", "contains", "containsIgnoreCase", "containsAny", "containsNone", "containsOnly",
+    "containsWhitespace", "startsWith", "startsWithIgnoreCase", "endsWith", "endsWithIgnoreCase", "isNumeric",
+    "isAlpha", "isAlphanumeric", "isWhitespace", "isAllLowerCase", "isAllUpperCase", "length", "indexOf",
+    "countMatches")} | {("org.springframework.util.StringUtils", name) for name in (
+    "hasText", "hasLength", "isEmpty", "containsWhitespace", "startsWithIgnoreCase", "endsWithIgnoreCase",
+    "substringMatch", "countOccurrencesOf")} | {("org.springframework.util.ObjectUtils", name) for name in (
+    "isEmpty", "nullSafeEquals", "nullSafeHashCode")}
 STATIC_CODERS = {("java.util.Base64", name) for name in ("getEncoder", "getUrlEncoder", "getMimeEncoder", "getDecoder",
                                                           "getUrlDecoder", "getMimeDecoder")}
 MAP_OF = {("java.util.Map", "of"), ("java.util.Collections", "singletonMap")}
+# Jackson: the JSON text holds every member of the object; a tree / converted object holds them under the same names
+JSON_TEXT = {"writeValueAsString", "writeValueAsBytes"}
+JSON_SAME = {"valueToTree", "convertValue"}
 B64_KEEP = {"encode", "encodeToString", "decode", "wrap", "withoutPadding"}
 
 

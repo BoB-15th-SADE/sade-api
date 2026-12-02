@@ -124,13 +124,23 @@ class ExpressionTypes:
             return None
         found = self.class_method(target, name, arity)
         if found is not None:
-            return found[1].returns or None
+            return self.qualify(found[0], found[1].returns) or None
         for current in self.chain(target):
             field_name = getter_field(current, name) if arity == 0 else None
             if field_name is not None:
-                return current.fields.get(field_name) or next(
-                    (t for item, t in current.record_fields if item == field_name), None)
+                return self.qualify(current, current.fields.get(field_name) or next(
+                    (t for item, t in current.record_fields if item == field_name), None))
         return None
+
+    def qualify(self, declaring: JavaClass, written: str | None) -> str | None:
+        """A type as `declaring` writes it, made readable from any class: a nested or same-package class of the
+        scan by its full name (Outer.Builder returned to a caller in another package)."""
+        if not written or "<" in written or written.endswith("[]"):
+            return written
+        found = _resolve_class(self.classes, declaring, written)
+        if found is None or "." in written:
+            return written
+        return ".".join(filter(None, (found.package, found.qualified_name or found.name)))
 
     # ----- expressions -----
     def of(self, owner: JavaClass, method: JavaMethod, node: Node | None, overrides: dict | None = None,
@@ -213,7 +223,7 @@ class ExpressionTypes:
                     if kind == jdk.MAP:
                         pair = jdk.type_arguments(held)
                         return pair[params.index(name)] if len(pair) == 2 and len(params) == 2 else None
-                    if kind in {jdk.STREAM, jdk.COLLECTION, jdk.OPTIONAL, jdk.ITERATOR}:
+                    if kind in {jdk.STREAM, jdk.COLLECTION, jdk.OPTIONAL, jdk.ITERATOR, jdk.REACTIVE}:
                         return jdk.element_type(held)
                     return None
             current = current.parent
@@ -256,8 +266,13 @@ class ExpressionTypes:
             found = self.class_method(start, name, len(arguments))
             if found is None and receiver is None and (imported := self.static_import(owner, name)) is not None:
                 found = self.class_method(imported, name, len(arguments))
-            return found[1].returns if found else None
-        written = self.of(owner, method, receiver, overrides, depth + 1, variables)
+            library = next((declaration.rsplit(".", 1)[0] for declaration in owner.static_imports.get(name, [])
+                            if declaration.rsplit(".", 1)[0] in jdk.STATICS), None) if receiver is None else None
+            if found is not None or library is None:
+                return found[1].returns if found else None
+            written = "static:" + library                     # import static java.util.Optional.ofNullable
+        else:
+            written = self.of(owner, method, receiver, overrides, depth + 1, variables)
         if written is None:
             return None
         first = self.of(owner, method, arguments[0], overrides, depth + 1, variables) if arguments else None
@@ -289,6 +304,10 @@ class ExpressionTypes:
             return None
         full = self.library_type(owner, written)
         kind, element = jdk.kind_of(full), jdk.element_type(written)
+        if (kind is None and name in {"bodyToMono", "bodyToFlux"} and jdk.base(written).rsplit(".", 1)[-1] == "ServerRequest"
+                and len(arguments) == 1 and arguments[0].type == "class_literal"):
+            body = _text(arguments[0], source).removesuffix(".class").strip()       # request.bodyToMono(Dto.class)
+            return f"reactor.core.publisher.{'Mono' if name == 'bodyToMono' else 'Flux'}<{body}>"
         if kind is None:
             return self.member_type(owner, written, name, len(arguments))
         function = arguments[0] if arguments else None
@@ -346,4 +365,17 @@ class ExpressionTypes:
             return written if name == "filter" else None
         if kind == jdk.B64_CODER:
             return "String" if name == "encodeToString" else written if name == "withoutPadding" else "byte[]"
+        if kind == jdk.REACTIVE:
+            box = jdk.base(written)
+            if name in jdk.REACTIVE_SAME or name in jdk.REACTIVE_KEEP - jdk.REACTIVE_REPLACE - {
+                    "block", "blockFirst", "blockLast", "blockOptional", "collectList", "collectSortedList", "next",
+                    "last", "single", "flux", "mono", "asFlux", "toFuture", "toStream", "toIterable"}:
+                return written
+            if name in {"block", "blockFirst", "blockLast"}:
+                return element
+            if name in {"map", "mapNotNull"}:
+                mapped = self.function_returns(owner, method, function, element, overrides)
+                return f"{box}<{mapped}>" if mapped else box
+            if name == "collectList":
+                return f"reactor.core.publisher.Mono<java.util.List<{element}>>" if element else "reactor.core.publisher.Mono"
         return None

@@ -352,18 +352,33 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                 apis[index]["code"]["framework"])
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
-    from sade_code_worker.scan.node.privacy import NodePrivacy, async_throws, service_paths, sink_sites
+    from sade_code_worker.scan.node.privacy import HOOK_READS_URL, HOOK_URL_PERSONAL, NodePrivacy, async_throws, nest_paths, \
+        service_paths, sink_sites
     privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules, async_throws(packages, files))
     everywhere = service_paths(files, adapter.service_of)
+    nest_wide = nest_paths(adapter) if any(api["code"].get("framework") == "nestjs" for api in apis) else {}
     # a plugin file no route is registered through: where it is registered is not seen, so its hooks count everywhere
     registered = set().union(*(paths[3] for paths in request_paths.values() if paths[3]))
     for entry, func, _, index in starts:
         (functions, reasons), framework, service, through = request_paths.get(index, (([], set()), None, None, None))
         reasons = reasons | everywhere.get((service, framework), set())
-        for key, scoped in everywhere.items():          # hooks of encapsulated plugins: routes through that file
+        if framework == "nestjs":
+            for key, (wide, why) in nest_wide.items():
+                route = apis[index]["path"] or ""
+                if key == service or isinstance(key, tuple) and key[0] == service and (
+                        route == key[1] or route.startswith(key[1] + "/")):
+                    functions, reasons = wide + list(functions), reasons | why
+        instance = ((apis[index]["code"].get("registration") or {}).get("instance") or {})
+        for key, scoped in everywhere.items():
+            # what one Fastify instance's options turn on: its routes (all when the API's instance is not known)
+            if len(key) == 5 and key[:2] == (service, framework) and (
+                    not instance or (instance.get("file"), instance.get("line")) == key[3:]):
+                reasons = reasons | scoped
             if len(key) == 3 and key[:2] == (service, framework) and (
                     through is None or key[2] in through or key[2] not in registered):
                 reasons = reasons | scoped
+        if HOOK_READS_URL in reasons:   # a hook that reads only the URL: partial when the URL carries a personal value
+            reasons = reasons - {HOOK_READS_URL} | ({HOOK_URL_PERSONAL} if privacy.url_personal(apis[index], func) else set())
         apis[index]["code"]["privacy_taint"] = privacy.run(entry, func, apis[index], (functions, reasons))
     analysis = Analysis(apis, definitions, nodes, edges, inventory_issues, flow_issues,
                         openapi_meta=metas, openapi_constraints=constraints, definition_sources=sources,

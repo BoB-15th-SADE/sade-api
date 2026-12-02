@@ -39,7 +39,10 @@ HTTP_LIBRARIES = {"global": "fetch", "node-fetch": "node-fetch", "undici": "undi
 DB_LIBRARIES = {"@prisma/client": "prisma", "typeorm": "typeorm", "mongoose": "mongoose", "@nestjs/mongoose": "mongoose",
                 "sequelize": "sequelize", "sequelize-typescript": "sequelize", "knex": "knex", "pg": "pg", "mongodb": "mongodb",
                 "mysql2": "mysql2", "mysql2/promise": "mysql2", "mysql": "mysql2", "postgres": "postgres",
-                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle"}
+                "ioredis": "redis", "redis": "redis", "drizzle-orm": "drizzle", "kysely": "kysely"}
+# Kysely query builders: the verb that starts a chain, and whether it writes
+KYSELY_VERBS = {"selectFrom": "read", "insertInto": "write", "replaceInto": "write", "updateTable": "write",
+                "deleteFrom": "write", "mergeInto": "write"}
 REDIS_READ = {"get", "mget", "hget", "hgetall", "hmget", "exists", "smembers", "sismember", "lrange", "zrange",
               "zrangebyscore", "zscore", "keys", "scan", "ttl", "pttl", "llen", "scard", "zcard", "getex", "strlen"}
 REDIS_IGNORED = {"connect", "quit", "disconnect", "on", "once", "off", "duplicate", "pipeline", "multi", "exec",
@@ -181,7 +184,7 @@ class FlowTracer:
     def library_root(self, value, depth: int = 0):
         """(module, path, creating call value) of a value coming from a package, or None. The path keeps the
         member names and marks calls "()" and instances "#": axios.create(cfg).post -> ("axios", (create, (), post))."""
-        if value is None or depth > 12:
+        if value is None or depth > 40:              # a query-builder chain is one level per member and call
             return None
         value = self.ev.deref(value) if not isinstance(value, (MemberV, CallV)) else value
         if isinstance(value, ExtV):
@@ -301,6 +304,8 @@ class FlowTracer:
                 family = "prisma"
         if family == "drizzle":
             return self._drizzle_sink(call, names, ctx)
+        if family == "kysely":
+            return self._kysely_sink(call, names, ctx)
         if family == "redis":
             if last in REDIS_IGNORED or not last:
                 return None
@@ -349,6 +354,30 @@ class FlowTracer:
                     sink.table = table
                     break
             node = fn.child_by_field_name("object") if fn is not None and fn.type == "member_expression" else None
+        return sink
+
+    def _kysely_sink(self, call, names, ctx) -> Sink | None:
+        """db.selectFrom('user').where(...).execute() / db.insertInto('t').values(v): one edge for the whole chain (its
+        outermost call), operation from the verb that starts it, table from the verb's first argument."""
+        parent = call.parent
+        if parent is not None and parent.type == "member_expression" and parent.parent is not None \
+                and parent.parent.type == "call_expression":
+            return None
+        verb = next((name for name in names if name in KYSELY_VERBS), None)
+        if verb is None:
+            return None
+        sink = Sink("db", "kysely", call=verb, receiver="kysely", operation=KYSELY_VERBS[verb])
+        node = call
+        while node is not None and node.type == "call_expression":
+            fn = node.child_by_field_name("function")
+            if fn is None or fn.type != "member_expression":
+                break
+            if text(fn.child_by_field_name("property"), ctx.file.src) == verb and self.ev.args_of(node):
+                table, _ = self._string(self.ev.args_of(node)[0], ctx)
+                if table:
+                    sink.table = sink.entity = table.split(" as ")[0].strip()
+                break
+            node = fn.child_by_field_name("object")
         return sink
 
     def _drizzle_table(self, node, ctx) -> str | None:
@@ -406,6 +435,8 @@ class FlowTracer:
         return sink
 
     def _db_sink(self, system, path, names, last, args, ctx, value, call) -> Sink | None:
+        if system == "sequelize" and "()" in path and last in BUILTIN_METHODS:
+            return None                         # rows.map(...) / list.filter(...) on what a query gave back: no I/O
         if system in {"mongoose", "typeorm"}:
             # Local entity construction, query filters and result transformations do not perform I/O.
             if call.type == "new_expression" or last in {"toString", "toJSON", "toObject", "map", "filter",
@@ -581,6 +612,7 @@ class FlowTracer:
         seen: set = set()
         functions = set()
         emitted = set()
+        entry_nodes = {item[0].node for item in queue}    # handler, wrapper and hooks: the framework calls them
         clients = ClientInitializations(self)
         while queue:
             fv, via, ctx, signature, inherited_condition = queue.pop(0)
@@ -682,6 +714,8 @@ class FlowTracer:
                     self.result.issues.append({"code": "CALL_TARGET_UNRESOLVED", "at": "/edges",
                                                "detail": f"No matching function at {fv.file.rel}:{line_of(call)} "
                                                          f"({text(fn, fv.file.src)[:80]})"})
+                elif fv.node in entry_nodes and _framework_param(value, fv):
+                    call_probe.note("node", "library", *where, said)   # res.json() / next(): the framework's objects
                 else:
                     call_probe.note("node", "type_unknown", *where, said)   # a built-in or a value the evaluator does not know
 
@@ -932,3 +966,15 @@ def http_target(url: str | None):
     if url.startswith("/"):
         return None, None, None, url.split("?", 1)[0]
     return None, None, None, None
+
+
+def _framework_param(value, fv: FuncV) -> bool:
+    """A member or call of the response / next parameter (2nd and later) of a function the framework calls with its own
+    objects (route handler, middleware, hook): res.json(), reply.send(), next(). Only for counting call outcomes."""
+    while isinstance(value, (MemberV, CallV)):
+        value = value.base if isinstance(value, MemberV) else value.callee
+    if not isinstance(value, Unknown) or not str(value.reason).startswith("param "):
+        return False
+    names = [text(pattern, fv.file.src) if pattern is not None and pattern.type == "identifier" else None
+             for _, pattern, *_ in param_patterns(fv.node)]
+    return str(value.reason)[6:] in names[1:]

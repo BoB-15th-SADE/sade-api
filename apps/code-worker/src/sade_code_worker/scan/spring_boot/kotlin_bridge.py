@@ -2,7 +2,8 @@
 
 Only what the analysis reads is emitted: package/imports, annotations (use-site targets dropped), classes, interfaces,
 enums, annotation classes, objects and companion objects (members become static), primary-constructor properties,
-properties, function signatures, and return/throw statements and typed locals of function bodies. Every fragment is
+properties, function signatures, top-level and extension functions (static holders), and function bodies
+(kotlin_body: statement by statement, untranslated ones marked so the taint is never complete over them). Every fragment is
 placed on the line where it appears in the Kotlin file, so evidence (file:line) points at the Kotlin source.
 Kotlin facts Java lacks are kept as marker annotations: KotlinNullable (T?), KotlinDefault (parameter has a default),
 KotlinRequired (non-null constructor property without default: required for Jackson's Kotlin module).
@@ -12,6 +13,8 @@ import re
 import tree_sitter as ts
 import tree_sitter_kotlin as tsk
 
+from sade_code_worker.scan.spring_boot import kotlin_body
+
 KOTLIN = ts.Language(tsk.language())
 TYPE_MAP = {'Int': 'Integer', 'Long': 'Long', 'Short': 'Short', 'Byte': 'Byte', 'Double': 'Double', 'Float': 'Float',
             'Boolean': 'Boolean', 'Char': 'Character', 'Any': 'Object', 'Unit': 'void', 'Nothing': 'void',
@@ -19,6 +22,8 @@ TYPE_MAP = {'Int': 'Integer', 'Long': 'Long', 'Short': 'Short', 'Byte': 'Byte', 
             'Sequence': 'List', 'Flow': 'Flux', 'Deferred': 'Mono', 'IntArray': 'int[]', 'LongArray': 'long[]',
             'ByteArray': 'byte[]', 'DoubleArray': 'double[]', 'BooleanArray': 'boolean[]', 'CharSequence': 'String'}
 DECLS = ('class_declaration', 'object_declaration')
+LOGGER_FACTORIES = {'LoggerFactory.getLogger': 'org.slf4j.Logger', 'org.slf4j.LoggerFactory.getLogger': 'org.slf4j.Logger',
+                    'LogManager.getLogger': 'org.apache.logging.log4j.Logger', 'Logger.getLogger': 'java.util.logging.Logger'}
 
 
 def t(node, src):
@@ -136,9 +141,11 @@ class Bridge:
         named = [c for c in value_argument.named_children]
         return named[-1] if named else None
 
-    def template(self, node):
+    def template(self, node, expr=None, ident=None):
         """Kotlin string template -> Java concatenation: "$BASE/users" -> BASE + "/users"; "${A.B}/x" -> A.B + "/x"."""
         s = self.src
+        expr = expr or self.expr
+        ident = ident or (lambda name: name)
         out, buf, dollar, unicode = [], '', False, False
         def flush():
             nonlocal buf
@@ -161,18 +168,18 @@ class Bridge:
                     dollar = False
                     m = re.match(r'([A-Za-z_]\w*)(.*)', text_, re.S)
                     if m:
-                        flush(); out.append(m.group(1)); buf += m.group(2); continue
+                        flush(); out.append(ident(m.group(1))); buf += m.group(2); continue
                     buf += '$'
                 if text_ == '$':
                     dollar = True; continue
                 pieces = re.split(r'(?<!\\)\$([A-Za-z_]\w*)', text_)
                 for i, piece in enumerate(pieces):
-                    if i % 2: flush(); out.append(piece)
+                    if i % 2: flush(); out.append(ident(piece))
                     else: buf += piece.replace('\\$', '$')
             elif c.is_named:
                 flush()
                 inner = kids(c)
-                out.append(self.expr(inner[0]) if inner else t(c, s).strip('${}'))
+                out.append(expr(inner[0]) if inner else t(c, s).strip('${}'))
         if dollar: buf += '$'
         flush()
         return ' + '.join(out) if out else '""'
@@ -277,7 +284,10 @@ class Bridge:
             elif c.type == 'block_comment' and t(c, s).startswith('/**'):
                 self.put_block(c.start_point[0], t(c, s))
             elif c.type == 'function_declaration':
-                pass   # top-level functions are not Spring handlers
+                # its own holder class on its lines, so calls to it (and extension calls) reach the translated body
+                self.put(c.start_point[0], 'final class ' + function_holder(self.holder, c) + ' {')
+                self.function(c, static=True)
+                self.put(c.end_point[0], '}')
 
     def loose_annotations(self, node):
         """`@A\n@B("x")\nclass C` can parse as annotated_expression(annotation, parenthesized_expression ...):
@@ -364,6 +374,14 @@ class Bridge:
             elif p.type == 'class_parameter':
                 self.class_parameter(p, data=data or kind == 'class')
         body = first(node, 'class_body')
+        cparams = kids(params_node, 'class_parameter') if params_node is not None else []
+        if kind == 'class' and cparams and all({'val', 'var'} & {c.type for c in p.children if not c.is_named} for p in cparams) \
+                and not any(c.type in ('anonymous_initializer', 'secondary_constructor') for c in (body.named_children if body else [])):
+            # the primary constructor: each parameter is stored in its property (privacy taint follows the values in)
+            names = [t(first(p, 'identifier'), s) for p in cparams]
+            types = [self.jtype(first(p, 'user_type', 'nullable_type', 'function_type')) for p in cparams]
+            self.put(row, name + '(' + ', '.join(f'{ty} {n}' for ty, n in zip(types, names)) + ') { ' +
+                     ' '.join(f'this.{n} = {n};' for n in names) + ' }')
         if body: self.body(body, kind, static_members=(kind == 'object'))
         self.put(node.end_point[0], '}')
 
@@ -408,13 +426,23 @@ class Bridge:
         box = []
         declared = first(var, 'user_type', 'nullable_type')
         value = [c for c in p.named_children if c.type not in ('modifiers', 'variable_declaration', 'property_delegate', 'getter', 'setter')]
-        jtype = self.jtype(declared, box) if declared is not None else ('String' if value and value[0].type == 'string_literal' else 'Object')
+        jtype = self.jtype(declared, box) if declared is not None else self.inferred_type(value[0] if value else None)
         keywords = {c.type for c in p.children if not c.is_named}
         final = 'val' in keywords or 'const' in mods
         parts = anns + (['@KotlinNullable'] if box else []) + ['private' if 'private' in mods else 'public'] + \
                 (['static'] if static or 'const' in mods else []) + (['final'] if final else []) + [jtype, t(first(var, 'identifier'), s)]
         init = (' = ' + self.expr(value[0])) if value and final else ''
         self.put(p.start_point[0], ' '.join(parts) + init + ';')
+
+    def inferred_type(self, value):
+        """Type of an undeclared property from its initializer: a string, a constructor call, a logger factory."""
+        if value is None: return 'Object'
+        if value.type == 'string_literal': return 'String'
+        if value.type == 'call_expression':
+            callee = t(value.named_children[0], self.src)
+            if callee in LOGGER_FACTORIES: return LOGGER_FACTORIES[callee]
+            if re.fullmatch(r'[A-Z]\w*', callee): return callee
+        return 'Object'
 
     def function(self, f, interface=False, static=False):
         s = self.src
@@ -441,27 +469,42 @@ class Bridge:
                 if c.type == 'parameter': i += 1
                 elif c.type not in ('parameter_modifiers',) and i >= 0 and i < len(params) and '@KotlinDefault' not in params[i]:
                     params[i] = '@KotlinDefault ' + params[i]
-        ret_node = next((c for c in f.named_children if c.type in ('user_type', 'nullable_type', 'function_type')), None)
+        ident = first(f, 'identifier')
+        typed = [c for c in f.named_children if c.type in ('user_type', 'nullable_type', 'function_type')]
+        receiver_node = next((c for c in typed if c.start_byte < ident.start_byte), None) if ident is not None else None
+        ret_node = next((c for c in typed if c is not receiver_node), None)
+        receiver = None
+        if receiver_node is not None:           # extension function: a static helper taking the receiver first
+            params.insert(0, self.jtype(receiver_node) + ' $this')
+            receiver = ('$this', simple_type(receiver_node, s))
+            static = True
         body = first(f, 'function_body')
         ret = self.jtype(ret_node) if ret_node is not None else None
         statements = []
         if body is not None:
+            # a suspend function's body runs statement after statement too: it is translated like any other
+            translator = kotlin_body.Body(self, getattr(self.members, 'signatures', {}), self.param_types(plist), receiver,
+                                          self.param_elements(plist))
+            tps = first(f, 'type_parameters')
+            if 'inline' in mods and tps is not None and 'reified' in t(tps, s):
+                translator.mark(body.start_point[0], 'kotlin_reified_untranslated')
             block = first(body, 'block')
             if block is None:
-                expr = kids(body)
+                expr = [c for c in kids(body) if c.type not in ('line_comment', 'block_comment', 'multiline_comment')]
                 if expr:
-                    statements.extend((v.start_point[0], 'return ' + self.expr(v) + ';')
-                                      for v in self.branch_values(expr[0]))
+                    translator.statement(expr[0], 'return')
                     if ret is None:
                         guessed = t(expr[0], s)
                         ret = 'ResponseEntity<?>' if guessed.startswith('ResponseEntity') else 'Object'
             else:
-                self.statements(block, statements)
+                translator.block(block)
+            statements = translator.out
         if body is not None:
             # throws inside expressions (`x ?: throw NotFound()`, `require(...) ?: throw ...`) keep their exception
             for m in re.finditer(r'throw\s+([A-Z][\w.]*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)', t(body, s)):
                 stmt = 'throw new ' + m.group(1) + '(' + m.group(2) + ');'
-                if not any(text == stmt for _, text in statements):
+                row = body.start_point[0] + t(body, s)[:m.start()].count('\n')
+                if not any(text == stmt or (r == row and 'throw new ' + m.group(1) + '(' in text) for r, text in statements):
                     statements.append((body.start_point[0] + t(body, s)[:m.start()].count('\n'), stmt))
         if ret is None: ret = 'void'
         vis = 'private' if 'private' in mods else 'protected' if 'protected' in mods else 'public'
@@ -471,8 +514,12 @@ class Bridge:
             self.put(f.start_point[0], header + ';')
         else:
             self.put(f.start_point[0], header + ' {')
-            for row, statement in statements:
-                self.put(row, statement)
+            cursor = f.start_point[0]
+            for row, statement in statements:      # rows never go back: Java order is Kotlin order
+                cursor = max(cursor, row)
+                if statement:
+                    self.put_block(cursor, statement)   # a lambda / anonymous class keeps its inner lines
+                    cursor += statement.count('\n')
             self.put(f.end_point[0], '}')
 
     def branch_values(self, node, depth=0):
@@ -508,55 +555,32 @@ class Bridge:
             inner = kids(node)
             return self.branch_values(inner[0], depth + 1) if inner else []
         return [node]
+    def param_elements(self, plist):
+        """Element type of List<T> / Set<T> / Flow<T> .. parameters (destructuring their elements)."""
+        out = {}
+        for c in (plist.named_children if plist else []):
+            ut = first(c, 'user_type', 'nullable_type') if c.type == 'parameter' else None
+            if ut is not None and ut.type == 'nullable_type': ut = kids(ut)[0] if kids(ut) else None
+            args = first(ut, 'type_arguments') if ut is not None else None
+            proj = kids(args, 'type_projection') if args is not None else []
+            if len(proj) == 1:
+                out[t(first(c, 'identifier'), self.src)] = simple_type(first(proj[0], 'user_type', 'nullable_type'), self.src)
+        return out
 
-    def early_returns(self, node, out):
-        """`val x = f() ?: return notFound().build()`: a return inside an expression (not a lambda's own return)."""
-        todo = [node]
-        while todo:
-            n = todo.pop()
-            if n.type in ('lambda_literal', 'anonymous_function', 'function_declaration', 'class_declaration', 'object_literal',
-                          'block', 'control_structure_body'):
-                continue
-            if n.type in ('jump_expression', 'return_expression') and n is not node and re.match(r'return\b(?!@)', t(n, self.src)):
-                inner = kids(n)
-                for v in (self.branch_values(inner[0]) if inner else []):
-                    out.append((v.start_point[0], 'return ' + self.expr(v) + ';'))
-                continue
-            todo.extend(reversed(n.named_children))
+    def function_text(self, f, outer):
+        """A member function of an object expression as Java text (lines kept), for kotlin_body's anonymous class."""
+        saved = self.lines
+        self.lines = [''] * len(saved)
+        try:
+            self.function(f)
+            rows = self.lines[f.start_point[0]:f.end_point[0] + 1]
+        finally:
+            self.lines = saved
+        return f.start_point[0], '\n'.join(rows)
 
-    def statements(self, block, out, depth=0):
-        s = self.src
-        if depth > 6: return
-        for c in block.named_children:
-            if c.type not in ('return_expression', 'jump_expression'): self.early_returns(c, out)
-            if c.type == 'property_declaration':
-                var = first(c, 'variable_declaration')
-                declared = first(var, 'user_type', 'nullable_type') if var is not None else None
-                value = [x for x in c.named_children if x.type not in ('modifiers', 'variable_declaration')]
-                if var is not None:
-                    jt = self.jtype(declared) if declared is not None else 'var'
-                    out.append((c.start_point[0], jt + ' ' + t(first(var, 'identifier'), s) +
-                                (' = ' + self.expr(value[0]) if value else '') + ';'))
-            elif c.type == 'return_expression' or (c.type == 'jump_expression' and t(c, s).startswith('return')):
-                inner = kids(c)
-                if not inner: out.append((c.start_point[0], 'return;'))
-                for v in (self.branch_values(inner[0]) if inner else []):
-                    out.append((v.start_point[0], 'return ' + self.expr(v) + ';'))
-            elif c.type == 'jump_expression' and t(c, s).startswith('throw'):
-                inner = kids(c)
-                out.append((c.start_point[0], 'throw ' + (self.expr(inner[0]) if inner else 'null') + ';'))
-            elif c.type == 'call_expression':
-                out.append((c.start_point[0], self.expr(c) + ';'))
-            else:
-                for inner in c.named_children:
-                    if inner.type in ('block', 'control_structure_body', 'if_expression', 'when_expression', 'when_entry', 'try_expression'):
-                        sub = []
-                        self.statements(inner, sub, depth + 1)
-                        out.extend(sub)
-                if c.type in ('if_expression', 'when_expression', 'try_expression', 'control_structure_body', 'when_entry'):
-                    sub = []
-                    self.statements(c, sub, depth + 1)
-                    out.extend(x for x in sub if x not in out)
+    def param_types(self, plist):
+        return {t(first(c, 'identifier'), self.src): simple_type(first(c, 'user_type', 'nullable_type'), self.src)
+                for c in (plist.named_children if plist else []) if c.type in ('parameter', 'parameter_with_optional_type')}
 
 
 def kotlin_unescape(raw):
@@ -662,10 +686,17 @@ def java_string(text_):
     return '"' + text_.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
 
 
+class Members(dict):
+    """{package: {top_level_member: holder}}, plus `signatures` of what the scan declares (kotlin_body.Body)."""
+    signatures = None
+
+
 def prepass(path_bytes):
-    """{package: {top_level_member: holder}} for constant lookups across Kotlin files."""
+    """{package: {top_level_member: holder}} for constant lookups across Kotlin files, with the signatures function
+    bodies need: parameter names (named arguments), class members (apply/with), top-level and extension functions."""
     parser = ts.Parser(KOTLIN)
-    members = {}
+    members = Members()
+    sig = {'members': {}, 'constructors': {}, 'methods': {}, 'functions': {}, 'extensions': {}}
     for path, data in path_bytes:
         data = repair(data, parser)
         root = parser.parse(data).root_node
@@ -678,7 +709,68 @@ def prepass(path_bytes):
             if c.type == 'property_declaration':
                 var = first(c, 'variable_declaration')
                 if var is not None: members.setdefault(pkg, {})[t(first(var, 'identifier'), data)] = holder
+            elif c.type == 'function_declaration':
+                name, params, receiver = function_signature(c, data)
+                cls = function_holder(holder, c)
+                entry = {'holder': cls, 'package': pkg, 'params': params, 'receiver': receiver}
+                sig['functions'].setdefault(name, []).append(entry)
+                if receiver: sig['extensions'].setdefault(name, []).append(entry)
+        todo = [c for c in root.named_children if c.type in DECLS]
+        while todo:
+            d = todo.pop()
+            name = t(first(d, 'identifier'), data)
+            names = sig['members'].setdefault(name, set())
+            ctor = first(d, 'primary_constructor')
+            cparams = first(ctor, 'class_parameters') if ctor else None
+            plist = [{'name': t(first(p, 'identifier'), data), 'default': default_value(p) is not None,
+                      'property': bool({'val', 'var'} & {c.type for c in p.children if not c.is_named})}
+                     for p in (kids(cparams, 'class_parameter') if cparams else [])]
+            dmods = first(d, 'modifiers')
+            if dmods is not None and 'data' in t(dmods, data).split():
+                sig.setdefault('components', {})[name] = [p['name'] for p in plist if p['property']]
+            sig['constructors'].setdefault(name, []).append(plist)
+            names |= {p['name'] for p in plist}
+            body = first(d, 'class_body', 'enum_class_body')
+            for m in (body.named_children if body else []):
+                if m.type == 'property_declaration':
+                    var = first(m, 'variable_declaration')
+                    if var is not None: names.add(t(first(var, 'identifier'), data))
+                elif m.type == 'function_declaration':
+                    fname, params, _ = function_signature(m, data)
+                    names.add(fname)
+                    sig['methods'].setdefault(fname, []).append(params)
+                elif m.type in DECLS: todo.append(m)
+                elif m.type == 'companion_object':
+                    inner = first(m, 'class_body')
+                    if inner: todo.extend(x for x in inner.named_children if x.type in DECLS)
+    members.signatures = sig
     return members
+
+
+def function_signature(f, data):
+    """(name, [{'name', 'default'}], receiver simple type or None) of a function declaration."""
+    ident = first(f, 'identifier')
+    receiver = next((c for c in f.named_children if c.type in ('user_type', 'nullable_type')
+                     and ident is not None and c.start_byte < ident.start_byte), None)
+    plist = first(f, 'function_value_parameters')
+    params = []
+    for c in (plist.named_children if plist else []):
+        if c.type in ('parameter', 'parameter_with_optional_type'):
+            params.append({'name': t(first(c, 'identifier'), data), 'default': False})
+        elif c.type != 'parameter_modifiers' and params:
+            params[-1]['default'] = True
+    return t(ident, data), params, simple_type(receiver, data) if receiver is not None else None
+
+
+def function_holder(holder, f):
+    return f'{holder}F{f.start_point[0] + 1}'
+
+
+def simple_type(node, src):
+    if node is None: return None
+    if node.type == 'nullable_type': return simple_type(kids(node)[0] if kids(node) else None, src)
+    ids = [c for c in node.named_children if c.type == 'identifier']
+    return t(ids[-1], src) if ids else None
 
 
 def holder_name(path):

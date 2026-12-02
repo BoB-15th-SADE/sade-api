@@ -137,3 +137,66 @@ def test_every_builtin_type_has_cases():
     cases = sensitive.expand_cases(doc)
     assert {c.group for c in cases} == {"builtin", "custom"}
     json.dumps([c.expect for c in cases])  # plain data
+
+
+# ---- compound taint-source names (Ruleset.source_types) --------------------------------------------------------
+
+
+def test_name_words_split_every_naming_style():
+    assert sensitive.name_words("newEmail") == ("new", "email")
+    assert sensitive.name_words("OwnerEmail") == ("owner", "email")
+    assert sensitive.name_words("phone_number") == ("phone", "number")
+    assert sensitive.name_words("mobile-no") == ("mobile", "no")
+    assert sensitive.name_words("HTTPServerAddr") == ("http", "server", "addr")
+    assert sensitive.name_words("address2") == ("address", "2")
+
+
+def test_compound_names_match_the_rule_words_they_end_with():
+    rules = sensitive.effective(None)
+    for name in ("newEmail", "ownerEmail", "emailAddress", "userEmailAddr", "billingEmails", "confirm_email"):
+        assert rules.source_types(name) == {"email"}, name
+    for name in ("userPhone", "phoneNumber", "phone_no", "mobileNo", "ownerMobileNumber", "contact-phone", "phone2"):
+        assert rules.source_types(name) == {"phone"}, name
+    assert rules.source_types("newPassword") == {"password"}
+    assert rules.source_types("userBirthday") == {"birth_date"}
+    assert rules.source_types("billingAddress") == {"address"}
+    assert rules.source_types("webhookSecret") == {"secret"}
+
+
+def test_compound_names_that_change_the_meaning_are_not_personal():
+    rules = sensitive.effective(None)
+    for name in ("emailVerified", "phoneCountryCode", "emailSentAt", "emailCount", "emailEnabled", "emailExists",
+                 "maskedPhone", "passwordHash", "emailDomain", "emailTemplate", "emailId", "phoneType", "emailStatus",
+                 "verificationCode", "isMobile", "mobileApp", "ipAddress", "remoteAddress", "walletAddress",
+                 "emailToken", "mustChangePassword", "emailSubject"):
+        assert rules.source_types(name) == frozenset(), name
+    # a bare `name`, ci, di and pan only count as the exact field name
+    for name in ("userName", "fileName", "productName", "buildCi", "runDi", "cardPan"):
+        assert rules.source_types(name) == frozenset(), name
+    # a declared boolean or number is a flag, count or id, never the value
+    for declared in ("boolean", "Boolean", "java.lang.Integer", "long", "number", "integer"):
+        assert rules.source_types("newEmail", declared) == frozenset(), declared
+    assert rules.source_types("newEmail", "String") == {"email"}
+
+
+def test_exact_names_and_other_engines_are_unchanged():
+    rules = sensitive.effective(None)
+    assert rules.source_types("email_address") == rules.field_types("email_address") == {"email"}
+    assert rules.source_types("name") == {"name"}
+    # field_types (log detection, the VRL) keeps exact names only
+    assert rules.field_types("newEmail") == frozenset()
+    assert "newemail" not in rules.names
+
+
+def test_saved_custom_rules_match_compound_names_too():
+    payload = {"custom_types": [{"id": "custom_member_no", "label": "MEMBER", "category": "personal"}],
+               "custom_rules": [{"type_id": "custom_member_no", "mode": "field", "names": ["memberNo"], "enabled": True},
+                                {"type_id": "email", "mode": "field", "names": ["mailbox"], "enabled": True}]}
+    rules = sensitive.effective(payload)
+    assert rules.source_types("memberNo") == {"custom_member_no"}
+    assert rules.source_types("member_no") == {"custom_member_no"}
+    assert rules.source_types("newMemberNo") == {"custom_member_no"}
+    assert rules.source_types("ownerMailbox") == {"email"}
+    assert rules.source_types("memberNoVerified") == frozenset()
+    # a type turned off is off for compound names as well
+    assert sensitive.effective({"enabled_types": ["phone"]}).source_types("newEmail") == frozenset()

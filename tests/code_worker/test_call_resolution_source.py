@@ -184,3 +184,37 @@ def test_a_profile_or_conditional_implementation_keeps_its_condition_on_the_path
     assert any(part.get("profile") == "jdbc" for part in via["jdbc_items"])
     assert any("ConditionalOnProperty" in part.get("handler", "") for part in via["memory_items"])
     assert not any(part.get("profile") for part in via["memory_items"])
+
+
+def test_node_framework_parameters_count_as_library_calls(tmp_path: Path):
+    root = tmp_path / "api"
+    (root / "src").mkdir(parents=True)
+    (root / "package.json").write_text('{"name": "api", "dependencies": {"express": "4"}}', encoding="utf-8")
+    (root / "src/app.js").write_text(textwrap.dedent("""
+        const express = require('express');
+        const app = express();
+        function helper(thing) { return thing.go(); }
+        app.get('/x', (req, res, next) => {
+            helper(req.query);
+            req.custom.run();
+            res.status(200).json({ ok: true });
+            next();
+        });
+        app.listen(3000);
+        """), encoding="utf-8")
+    report = measure(root)
+    unresolved = {site.split(" ", 2)[2] for site in report["unresolved_sites"]}
+    # res and next come from the framework; req's own members and a helper's parameter stay unknown
+    assert unresolved == {"req.custom.run", "thing.go"}
+
+
+def test_array_methods_on_what_a_model_query_gave_back_are_not_database_calls(tmp_path: Path):
+    from .test_node_privacy import _model_app
+    files = _model_app("model.name")
+    files["src/app.js"] = files["src/app.js"].replace(
+        "res.json({ id: user.id });", "const rows = await User.findAll();\n  res.json(rows.map((row) => row.id));")
+    for name, source in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(source, encoding="utf-8")
+    report = measure(tmp_path)
+    assert report["languages"]["node"]["sink"] == 2          # User.findOne and User.findAll, not rows.map
