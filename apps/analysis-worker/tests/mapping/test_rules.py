@@ -909,6 +909,15 @@ def test_9_db_nodes_merge_only_when_all_four_known():
     assert [n for n in node_ids(flow) if n.startswith("db:")] == ["db:postgresql/h:5432/shop", "db:s1/d3", "db:s1/d4"]
 
 
+def test_9_db_node_without_a_port_merges_on_the_drivers_default_port():
+    written = {"system": "mongodb", "host": "localhost", "port": 27017, "name": "test"}
+    default = {"system": "mongodb", "host": "localhost", "port": None, "name": "test"}
+    unknown = {"system": "oracle", "host": "localhost", "port": None, "name": "test"}
+    _, flow = run(code_flow=db_flow(("d1", written), ("d2", default), ("d3", unknown),
+                                    edges=[db_edge("a", "d1"), db_edge("b", "d2"), db_edge("a", "d3")]))
+    assert [n for n in node_ids(flow) if n.startswith("db:")] == ["db:mongodb/localhost:27017/test", "db:s1/d3"]
+
+
 def outbound(target, path, calls, *, writers=("customer",), to_type="external"):
     """customer's outbound log names an API row after `target`; log_flow calls `target` as `to_type`."""
     log_inventory = logs(log_api(target, "GET", path, calls=calls, **{"sade.sensitive_labels": ["email"]}))
@@ -1278,6 +1287,21 @@ def test_9_database_edge_tables_and_estimated_labels():
     ]
     # read takes response labels, write takes request labels
     assert edge["labels"] == ["email", "phone"] and edge["labels_estimated"] is True and edge["apis"] == []
+
+
+def test_9_unknown_operation_merges_into_the_same_apis_known_access():
+    db = {"d": {"kind": "database", "system": "pg", "name": "shop", "host": None, "port": None}}
+
+    def access(method, path, operation):
+        return {"from": "b", "to": "d", "kind": "database_access", "resolution": "resolved",
+                "entry_api": {"method": method, "path": path},
+                "database": {"operation": operation, "tables": [{"name": "items", "schema": "public"}]}}
+    edges = [access("GET", "/items/{id}", "read"), access("GET", "/items/{id}", None), access("POST", "/items", None)]
+    _, flow = run(**link_inputs(edges, db))
+    assert edge_by_id(flow, "svc:b->db:s1/d#database")["tables"] == [
+        {"name": "items", "schema": "public", "operation": None, "by_api": ["b:POST:/items"]},
+        {"name": "items", "schema": "public", "operation": "read", "by_api": ["b:GET:/items/{}"]},
+    ]
 
 
 def test_9_database_kind_without_an_address_gets_its_own_node_and_tables():
