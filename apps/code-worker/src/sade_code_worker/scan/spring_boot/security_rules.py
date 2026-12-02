@@ -46,7 +46,7 @@ RULE_CALLS = MATCHERS | SCOPES | AUTHORIZE | {"ignoring"}
 # configurer -> {URL-setting call: default URL when that call is absent}
 LOGIN_URLS = {
     "formLogin": {"loginPage": "/login", "loginProcessingUrl": None, "failureUrl": None},
-    "logout": {"logoutUrl": "/logout", "logoutSuccessUrl": "/login"},
+    "logout": {"logoutUrl": "/logout", "logoutSuccessUrl": None},
     "oauth2Login": {"loginPage": "/login"},
 }
 OAUTH2_LOGIN_PATHS = ("/oauth2/authorization/**", "/login/oauth2/code/*")
@@ -66,13 +66,18 @@ class PathRule:
     file: str
     line: int
     patterns_known: bool = True          # False: which requests the rule takes is not read
+    query_condition: bool = False       # only the requests with this query match
 
     def relation(self, path: str, method: str) -> int:
         """MATCH: every request of the API is taken by this rule; PARTIAL: only some are, or that is not known;
         NONE: none is."""
         if not self.patterns_known:
             return PARTIAL
-        level = MATCH if self.patterns is None else max((path_relation(p, path) for p in self.patterns), default=NONE)
+        level = MATCH if self.patterns is None else max(
+            (path_relation(p.split("?", 1)[0] if self.query_condition else p, path) for p in self.patterns),
+            default=NONE)
+        if self.query_condition:
+            level = min(level, PARTIAL)
         if level == NONE or self.methods is None:
             return level
         if method == "*":
@@ -360,7 +365,7 @@ class SecurityRules:
             chain.scope = tuple(pattern for _, _, patterns, _ in chosen for pattern in patterns)
             chain.known = chain.known and all(known for *_, known in chosen) and (
                 not adding or len(adding) == len(scopes))
-        chain.rules = self._login_rules(clazz, method.node) + self._rules(
+        chain.rules = self._login_rules(clazz, method.node, builders) + self._rules(
             clazz, method.node, ignoring=False, exclude=scope_matchers)
         return chain
 
@@ -401,12 +406,50 @@ class SecurityRules:
             arg.type == "identifier" and _text(arg, source) in names for arg in _arguments(n))
             for n in (_walk(body) if body else []))
 
-    def _login_rules(self, clazz: JavaClass, body: Node) -> list[PathRule]:
+    def _form_login_page(self, clazz: JavaClass, body: Node, builders: set[str]) -> str | None:
+        source = clazz.source
+        calls = [node for node in _walk(body) if node.type == "method_invocation"
+                 and _name(node, source) == "formLogin"
+                 and (receivers := _receivers(node, source)) and receivers[-1] in builders]
+        if not calls:
+            return "/login"
+        if len(calls) != 1:
+            return None
+        call = calls[0]
+        args = _arguments(call)
+        settings = []
+        if not args:
+            for follow in _following_calls(call):
+                if _name(follow, source) == "and":
+                    break
+                settings.append(follow)
+        elif args[0].type == "lambda_expression":
+            params = args[0].child_by_field_name("parameters")
+            names = {_text(node, source) for node in (_walk(params) if params else []) if node.type == "identifier"}
+            lambda_body = args[0].child_by_field_name("body")
+            for node in _walk(lambda_body) if lambda_body else []:
+                if node.type != "method_invocation":
+                    continue
+                if any(arg.type == "identifier" and _text(arg, source) in names for arg in _arguments(node)):
+                    return None  # a helper may change the login page
+                receivers = _receivers(node, source)
+                if receivers and receivers[-1] in names:
+                    settings.append(node)
+        elif re.sub(r"\s+", "", _text(args[0], source)) != "Customizer.withDefaults()":
+            return None
+        pages = [node for node in settings if _name(node, source) == "loginPage"]
+        if not pages:
+            return "/login"
+        if len(pages) != 1 or not (args := _arguments(pages[0])):
+            return None
+        return self.constants.value(args[0], source, clazz)
+
+    def _login_rules(self, clazz: JavaClass, body: Node, builders: set[str]) -> list[PathRule]:
         """formLogin / logout / oauth2Login(...).permitAll() open that configurer's own URLs ahead of every
         authorization rule. The configurer is the one permitAll() is called on: the receiver chain up to and(), or
         the configurer lambda permitAll() sits in."""
         source = clazz.source
-        rules = []
+        rules, query_rules = [], []
         for node in _walk(body):
             if node.type != "method_invocation" or _name(node, source) != "permitAll":
                 continue
@@ -446,11 +489,14 @@ class SecurityRules:
                 continue
             settings = LOGIN_URLS[configurer]
             urls, known, seen = [], True, set()
+            scope_names = {_name(call, source) for call in scope_calls}
             for call in scope_calls:
                 name = _name(call, source)
                 if configurer == "oauth2Login" and name in OAUTH2_ENDPOINT_CALLS:
                     known = False          # moved OAuth2 endpoints are not read
                 if name not in settings:
+                    continue
+                if name == "logoutSuccessUrl" and "logoutSuccessHandler" in scope_names:
                     continue
                 seen.add(name)
                 args = _arguments(call)
@@ -458,13 +504,23 @@ class SecurityRules:
                 if value is None:
                     known = False
                 else:
-                    urls.append(value.split("?", 1)[0])
+                    urls.append(value)
             urls.extend(default for name, default in settings.items() if default and name not in seen)
+            if configurer == "logout" and not scope_names & {"logoutSuccessUrl", "logoutSuccessHandler"}:
+                if page := self._form_login_page(clazz, body, builders):
+                    urls.append(page + "?logout")
+                else:
+                    known = False
             if configurer == "oauth2Login":
                 urls.extend(OAUTH2_LOGIN_PATHS)
-            rules.append(PathRule(tuple(dict.fromkeys(urls)), None, "anonymous", call_name, clazz.file, line,
-                                  patterns_known=known))
-        return rules
+            paths = tuple(url for url in dict.fromkeys(urls) if "?" not in url)
+            query_urls = tuple(url for url in dict.fromkeys(urls) if "?" in url)
+            rules.append(PathRule(paths, None, "anonymous", call_name, clazz.file, line, patterns_known=known))
+            if query_urls:
+                query_rules.append(PathRule(query_urls, None, "anonymous", call_name, clazz.file, line,
+                                            query_condition=True))
+        # The configurer rules all grant access, so an unconditional grant also covers a query-only grant.
+        return rules + query_rules
 
     def _rules(self, clazz: JavaClass, body: Node, *, ignoring: bool,
                exclude: set[tuple[int, int]] = frozenset()) -> list[PathRule]:

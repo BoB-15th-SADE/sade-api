@@ -526,7 +526,24 @@ LOGIN_CONTROLLER = """package shop;
         {"/signin": "anonymous", "/login": "required"}, id="custom-login-page-replaces-default"),
     pytest.param("""return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
         .logout(l -> l.logoutUrl("/bye").permitAll()).build();""",
-        {"/bye": "anonymous", "/logout": "required", "/login": "anonymous"}, id="logout-success-url-default"),
+        {"/bye": "anonymous", "/logout": "required", "/login": None}, id="logout-success-url-default"),
+    pytest.param("""return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .formLogin(f -> f.loginPage("/signin")).logout(l -> l.permitAll()).build();""",
+        {"/login": "required", "/signin": None, "/orders": "required"}, id="logout-uses-custom-login-page"),
+    pytest.param("""return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .logout(l -> l.permitAll()).formLogin(f -> f.loginPage("/signin").permitAll()).build();""",
+        {"/login": "required", "/signin": "anonymous"}, id="login-page-has-its-own-permit-all"),
+    pytest.param("""http.authorizeRequests().anyRequest().authenticated().and()
+        .formLogin().loginPage("/signin").and().logout().permitAll();
+        return http.build();""",
+        {"/login": "required", "/signin": None}, id="legacy-logout-uses-custom-login-page"),
+    pytest.param("""return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .formLogin(f -> f.loginPage("/signin"))
+        .logout(l -> l.logoutSuccessUrl("/bye?done").permitAll()).build();""",
+        {"/login": "required", "/signin": "required", "/bye": None}, id="explicit-logout-success-query"),
+    pytest.param("""return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
+        .logout(l -> l.logoutSuccessHandler(successHandler).permitAll()).build();""",
+        {"/login": "required"}, id="custom-success-handler-has-no-success-url"),
     pytest.param("""return http.authorizeHttpRequests(a -> a.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
         .anyRequest().authenticated()).logout(Customizer.withDefaults()).build();""",
         {"/logout": "required"}, id="permit-all-of-another-call-is-not-logout"),
