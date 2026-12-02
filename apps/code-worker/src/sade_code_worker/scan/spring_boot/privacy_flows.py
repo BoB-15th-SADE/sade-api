@@ -407,14 +407,25 @@ _BINDER_TYPES = {"WebDataBinder", "DataBinder", "WebExchangeDataBinder", "Servle
                  "ExtendedServletRequestDataBinder"}
 _BINDER_LISTS = {"setAllowedFields": "allowed", "setDisallowedFields": "disallowed",
                  "allowedFields": "allowed", "disallowedFields": "disallowed"}
-_BINDER_LITERALS = r'\s*((?:"[^"\\]*"\s*,\s*)*"[^"\\]*")\s*,?\s*\)'
+_BINDER_LITERALS = rb'\s*((?:"[^"\\]*"\s*,\s*)*"[^"\\]*")\s*,?\s*\)'
 _UNREAD = "?"                                     # an @InitBinder name list that is not read
+# a binder call under one of these may not run (or run more than once): its list is not known to apply
+_BINDER_CONDITIONAL = {
+    "if_statement", "if_expression", "when_expression", "when_entry", "switch_expression", "switch_statement",
+    "switch_block_statement_group", "switch_rule", "ternary_expression", "conditional_expression", "elvis_expression",
+    "binary_expression", "for_statement", "enhanced_for_statement", "while_statement", "do_statement",
+    "do_while_statement", "try_statement", "try_with_resources_statement", "try_expression", "catch_clause",
+    "catch_block", "finally_clause", "finally_block", "lambda_expression", "lambda_literal", "annotated_lambda",
+    "anonymous_function", "function_declaration", "local_class_declaration", "class_body", "object_literal",
+    "labeled_statement", "labeled_expression"}
+_BINDER_JUMPS = {"return_statement", "return_expression", "throw_statement", "throw_expression", "jump_expression"}
+_COMMENTS = {"line_comment", "block_comment", "multiline_comment", "comment"}
 
 
 def _init_binder(clazz: JavaClass, method: JavaMethod) -> tuple[set[str] | str | None, dict[str, set[str]] | None]:
     """An @InitBinder method: the model attribute names it is for (None: every one, _UNREAD: not read) and the field
-    lists it sets ({"allowed": .., "disallowed": ..}; None: not read, as a pattern, a list built in code or the
-    binder handed on)."""
+    lists it leaves set ({"allowed": .., "disallowed": ..}; None: not read, as a list built in code, a call that may
+    not run, or the binder handed on). Each setter replaces its list, as in Spring: the last call of a kind wins."""
     raw = next(raw for name, raw, _ in method.annotations if name == "InitBinder")
     inner = raw[raw.index("(") + 1:raw.rindex(")")] if "(" in raw and ")" in raw else ""
     names: set[str] | str | None = set(_literal_strings(inner)) or None
@@ -425,28 +436,70 @@ def _init_binder(clazz: JavaClass, method: JavaMethod) -> tuple[set[str] | str |
         (item for item in method.node.named_children if item.type == "function_body"), None)
     if binder is None or body is None:
         return names, {}
-    written = re.sub(r"/\*.*?\*/|^\s*//.*$", "", clazz.source[body.start_byte:body.end_byte].decode(
-        "utf-8", "replace"), flags=re.S | re.M)
+    # comments blanked in place: offsets stay those of the syntax tree
+    written = bytearray(clazz.source[body.start_byte:body.end_byte])
+    jumps = []
+    for node in _walk(body):
+        if node.type in _COMMENTS:
+            written[node.start_byte - body.start_byte:node.end_byte - body.start_byte] = \
+                b" " * (node.end_byte - node.start_byte)
+        elif node.type in _BINDER_JUMPS or node.type == "identifier" and _text(node, clazz.source) in {"return", "throw"}:
+            jumps.append(node.start_byte)
+    written = bytes(written)
     lists: dict[str, set[str]] = {}
     read = 0
-    for use in re.finditer(rf"\b{re.escape(binder)}\b", written):
-        member = re.match(r"\s*\??\.\s*(\w+)", written[use.end():])
+    for use in re.finditer(rb"\b" + re.escape(binder.encode()) + rb"\b", written):
+        at = body.start_byte + use.start()
+        node = body.descendant_for_byte_range(at, at + len(binder.encode()))
+        if node is None or node.type not in {"identifier", "simple_identifier"}:
+            continue                                  # the name inside a string
+        member = re.match(rb"\s*\??\.\s*(\w+)", written[use.end():])
         if member is None:
             return names, None                        # the binder handed to other code
-        kind = _BINDER_LISTS.get(member.group(1))
+        kind = _BINDER_LISTS.get(member.group(1).decode())
         if kind is None:
             continue                                  # a validator, an editor, declarative binding: no field list
+        cursor = node.parent
+        while cursor is not None and cursor != body:
+            if cursor.type in _BINDER_CONDITIONAL:
+                return names, None                    # set under a condition, in a loop or a callback: may not apply
+            cursor = cursor.parent
+        if any(jump < at for jump in jumps):
+            return names, None                        # an early return may skip it
         rest = written[use.end() + member.end():]
-        argument = re.match(r"\s*\(" + _BINDER_LITERALS, rest) if member.group(1).startswith("set") else \
-            re.match(r"\s*=\s*arrayOf\s*\(" + _BINDER_LITERALS, rest)
-        values = _literal_strings(argument.group(1)) if argument else []
-        if not values or any("*" in value for value in values):
-            return names, None                        # a pattern or a list built in code
-        lists[kind] = lists.get(kind, set()) | set(values)
+        argument = re.match(rb"\s*\(" + _BINDER_LITERALS, rest) if member.group(1).startswith(b"set") else \
+            re.match(rb"\s*=\s*arrayOf\s*\(" + _BINDER_LITERALS, rest)
+        values = _literal_strings(argument.group(1).decode("utf-8", "replace")) if argument else []
+        if not values:
+            return names, None                        # a list built in code
+        lists[kind] = set(values)                     # setAllowedFields replaces the list: the last call wins
         read += 1
-    if read != len(re.findall(r"\b(?:set)?(?:[Aa]llowed|[Dd]isallowed)Fields\b", written)):
+    if read != len(re.findall(rb"\b(?:set)?(?:[Aa]llowed|[Dd]isallowed)Fields\b", written)):
         return names, None                            # a field list set some other way (apply { .. }, a helper)
     return names, lists
+
+
+def _canonical_property(name: str) -> str:
+    """Spring's PropertyAccessorUtils.canonicalPropertyName: map['key'] and map["key"] are map[key]."""
+    return re.sub(r"\[(['\"])([^\]]*?)\1\]", r"[\2]", name)
+
+
+def _simple_match(pattern: str, value: str, ignore_case: bool = False) -> bool:
+    """Spring's PatternMatchUtils.simpleMatch: `*` stands for any text (none included), the rest is literal."""
+    if ignore_case:
+        pattern, value = pattern.lower(), value.lower()
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), value, re.S) is not None
+
+
+def _binder_names(path: tuple[str, ...], indexed: list[bool], index: str) -> list[str]:
+    """The request parameter names that may bind this field path: a step that holds a list, an array or a map (or
+    one whose type is not read) with or without an index (items[0].email, map[key])."""
+    names = [""]
+    for position, step in enumerate(path):
+        joined = [name + ("." if position else "") + step for name in names]
+        names = [*joined, *(name + index for name in joined)] if position >= len(indexed) or indexed[position] \
+            else joined
+    return names
 
 
 def _attribute_name(declared: str | None) -> str | None:
@@ -536,11 +589,12 @@ class _Review:
                 continue
             if traces := self.dto_traces(dto, kind, owner.file, line, (), frozenset({dto.name})):
                 if kind == "ModelAttribute":       # form binding: @InitBinder field lists (a JSON body ignores them)
-                    traces = self.bound(owner, wire_name or _attribute_name(element), traces)
+                    traces = self.bound(owner, wire_name or _attribute_name(element), traces, dto)
                 seeded[name] = tuple(traces)
         return seeded, frozenset(bags)
 
-    def bound(self, controller: JavaClass, attribute: str | None, traces: list[_Trace]) -> list[_Trace]:
+    def bound(self, controller: JavaClass, attribute: str | None, traces: list[_Trace],
+              dto: JavaClass | None = None) -> list[_Trace]:
         """The request fields @InitBinder methods let Spring bind into the model attribute `attribute`: those of the
         controller (and its superclasses) and of the @ControllerAdvice classes that take it. Several lists of one
         kind are read the widest way (any allowed list keeps a field, a field is dropped only when every disallowed
@@ -571,20 +625,43 @@ class _Review:
                     if "allowed" in lists:
                         allowed.append(lists["allowed"])
                     if "disallowed" in lists:
-                        disallowed.append({value.lower() for value in lists["disallowed"]})
+                        disallowed.append(lists["disallowed"])
         if unknown:
             self.unresolved.add("init_binder_unresolved")
             return traces
         kept = []
         for trace in traces:
-            label = ".".join(member.name for member in trace.path) or trace.field
-            if allowed and not any(label == value or label.startswith(value + ".") for values in allowed
-                                   for value in values):
+            path = tuple(member.name for member in trace.path) or (trace.field,)
+            indexed = self.indexed_steps(dto, path)
+            # Spring's DataBinder.isAllowed: an allowed pattern must match the whole parameter name (its index matches
+            # any index here), a disallowed one (case ignored) leaves the indexes it does not name bound
+            if allowed and not any(
+                    _simple_match(re.sub(r"\[[^\]]*\]", "[]", _canonical_property(value)), name)
+                    for values in allowed for value in values for name in _binder_names(path, indexed, "[]")):
                 continue
-            if disallowed and all(label.lower() in values for values in disallowed):
+            if disallowed and all(all(any(_simple_match(_canonical_property(value), name, ignore_case=True)
+                                          for value in values) for name in _binder_names(path, indexed, "[\0]"))
+                                  for values in disallowed):
                 continue
             kept.append(trace)
         return kept
+
+    def indexed_steps(self, dto: JavaClass | None, path: tuple[str, ...]) -> list[bool]:
+        """For each step of a request field path: whether it holds a list, an array or a map (read by index or key).
+        Steps past what is read count as indexed."""
+        indexed, current = [], dto
+        for step in path:
+            if current is None:
+                break
+            declaring = next(((clazz, kind_) for clazz, name, kind_ in self.dto_fields(current) if name == step), None)
+            if declaring is None:
+                break
+            clazz, field_type = declaring
+            simple = _simple(field_type)
+            indexed.append(field_type.strip().endswith("[]") or simple in _CONTAINERS | _MAPS)
+            element = self.held_type(clazz, field_type)
+            current = self.resolve(clazz, element) if element else None
+        return indexed
 
     def dto_fields(self, dto: JavaClass) -> list[tuple[JavaClass, str, str]]:
         """(declaring class, field, type), the superclass chain included as far as its source is read."""

@@ -346,7 +346,24 @@ def test_an_advice_binder_applies_only_to_the_controllers_it_takes():
 
 
 def test_a_binder_list_that_is_not_read_keeps_every_field_with_a_reason():
-    for body in ('binder.setAllowedFields(FIELDS);', 'binder.setAllowedFields("e*");', 'configure(binder);'):
+    for body in ('binder.setAllowedFields(FIELDS);', 'configure(binder);',
+                 'if (binder.getTarget() instanceof String) binder.setAllowedFields("email");',
+                 'if ("a".equals(binder.getObjectName())) binder.setDisallowedFields("phone"); '
+                 'else binder.setDisallowedFields("id");',
+                 'if (binder.getTarget() == null) return; binder.setDisallowedFields("phone");',
+                 'for (String f : new String[]{"phone"}) binder.setDisallowedFields(f);',
+                 'try { binder.setDisallowedFields("phone"); } catch (RuntimeException e) { }'):
         fields, reasons = _bound("", body)
         assert fields == {"email", "phone"}, body
         assert "init_binder_unresolved" in reasons, body
+
+
+def test_a_binder_list_is_read_as_spring_applies_it():
+    for body, expected in (
+            ('binder.setDisallowedFields("phone"); binder.setDisallowedFields("id");', {"email", "phone"}),
+            ('binder.setDisallowedFields("id"); // binder.setDisallowedFields("phone");\n', {"email", "phone"}),
+            ('binder.setAllowedFields("e*");', {"email"}),
+            ('binder.setDisallowedFields("PHONE");', {"email"})):
+        fields, reasons = _bound("", body)
+        assert fields == expected, body
+        assert "init_binder_unresolved" not in reasons, body

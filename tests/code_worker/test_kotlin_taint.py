@@ -346,9 +346,57 @@ def test_an_advice_binder_applies_to_the_controllers_it_takes():
     assert "init_binder_unresolved" not in taint["unresolved"], taint
 
 
-@pytest.mark.parametrize("body", ['binder.setAllowedFields(*fields)', 'binder.setAllowedFields("e*")',
-                                  'binder.apply { setAllowedFields("email") }'])
+@pytest.mark.parametrize("body", ['binder.setAllowedFields(*fields)', 'binder.apply { setAllowedFields("email") }',
+                                  'if (binder.target is String) binder.setAllowedFields("email")',
+                                  'if (binder.objectName == "a") binder.setDisallowedFields("phone") '
+                                  'else binder.setDisallowedFields("id")',
+                                  'if (binder.target == null) return\n binder.setDisallowedFields("phone")',
+                                  'listOf("phone").forEach { binder.setDisallowedFields(it) }'])
 def test_a_binder_list_that_is_not_read_keeps_every_field_with_a_reason(body):
     found, taint = _bound(_BIND.format(names="", body=body))
     assert found == {"email", "phone"}, taint
     assert "init_binder_unresolved" in taint["unresolved"], taint
+
+
+@pytest.mark.parametrize("body, fields", [
+    ('binder.setDisallowedFields("phone")\n binder.setDisallowedFields("id")', {"email", "phone"}),   # the last call wins
+    ('binder.setAllowedFields("phone")\n binder.setAllowedFields("email")', {"email"}),
+    ('binder.setDisallowedFields("id") // binder.setDisallowedFields("phone")\n', {"email", "phone"}),   # a comment
+    ('/* binder.setAllowedFields("email") */ binder.setDisallowedFields("id")', {"email", "phone"}),
+    ('binder.setAllowedFields("e*")', {"email"}),                                     # Spring's simple pattern
+    ('binder.setAllowedFields("*one")', {"phone"}),
+    ('binder.setDisallowedFields("PHONE")', {"email"}),                               # disallowed: case ignored
+    ('binder.setAllowedFields("Email")', set()),                                      # allowed: case kept
+    ('binder.disallowedFields = arrayOf("phone")', {"email"}),
+])
+def test_a_binder_list_is_read_as_spring_applies_it(body, fields):
+    found, taint = _bound(_BIND.format(names="", body=body))
+    assert found == fields, taint
+    assert "init_binder_unresolved" not in taint["unresolved"], taint
+
+
+_NESTED = 'class Addr { var email = "" }\nclass NForm {\n    var phone = ""\n    var address: Addr = Addr()\n' \
+          '    var userEmails: List<String> = listOf()\n}\n'
+
+
+@pytest.mark.parametrize("body, fields", [
+    ('binder.setAllowedFields("address")', set()),                     # a whole parameter name: not address.email
+    ('binder.setAllowedFields("address.*")', {"address.email"}),
+    ('binder.setAllowedFields("address.email")', {"address.email"}),
+    ('binder.setDisallowedFields("address")', {"address.email", "phone", "userEmails"}),
+    ('binder.setDisallowedFields("userEmails")', {"address.email", "phone", "userEmails"}),   # userEmails[0] binds
+    ('binder.setDisallowedFields("userEmails*")', {"address.email", "phone"}),
+    ('binder.setAllowedFields("userEmails[0]")', {"userEmails"}),
+    ('binder.setDisallowedFields("phone[0]")', {"address.email", "phone", "userEmails"}),
+])
+def test_a_binder_pattern_matches_nested_and_indexed_parameter_names_as_spring_does(body, fields):
+    taint, sinks = _scan(f'''    @InitBinder fun bind(binder: org.springframework.web.bind.WebDataBinder) {{ {body} }}
+    @PostMapping("/x")
+    fun x(f: NForm): String {{
+        log.info(f.address.email)
+        log.info(f.phone)
+        log.info(f.userEmails[0])
+        return "ok"
+    }}''', _NESTED)
+    assert {s[0] for s in sinks} == fields, taint
+    assert "init_binder_unresolved" not in taint["unresolved"], taint
