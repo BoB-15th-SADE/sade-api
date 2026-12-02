@@ -88,8 +88,19 @@ def _read_zip(payload: bytes, scan_root: str | None, prefix: str = ".sade-ci/",
 
 
 def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | set[str] | None,
-                    name: str, limit: int) -> list[dict]:
+                    name: str, limit: int, artifact_id: int | None = None) -> list[dict]:
     """The newest matching artifacts first."""
+    if artifact_id is not None:
+        try:
+            row = reader._get(f"{prefix}/{artifact_id}")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+            # A private repository can also return 404 on denied access. Check whether this
+            # credential can list artifacts before describing the pinned ID as unavailable.
+            reader._get(f"{prefix}?name={name}&per_page=1")
+            return []
+        return [row] if _candidate(row, commit, name) and row["id"] == artifact_id else []
     found = []
     for page in range(1, MAX_INDEX_PAGES + 1):
         index = reader._get(f"{prefix}?name={name}&per_page={INDEX_PAGE_SIZE}&page={page}")
@@ -183,10 +194,10 @@ def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
 
 
 def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, external=False,
-          commits: set[str] | None = None) -> tuple[dict[str, str], set[str]]:
+          commits: set[str] | None = None, artifact_id: int | None = None) -> tuple[dict[str, str], set[str]]:
     """An empty successful search is normal. A failed read drops only that artifact."""
     try:
-        items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit)
+        items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit, artifact_id)
     except _READ_ERRORS as exc:
         if (not expected and isinstance(exc, httpx.HTTPStatusError)
                 and exc.response.status_code in {401, 403, 404}):
@@ -219,46 +230,55 @@ def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, exter
             problems.add(_read_problem(exc, "downloading an artifact"))
             continue
         files.update(read)
+    if artifact_id and not files and not problems:
+        problems.add(f"The requested {name} artifact {artifact_id} is missing, expired or contains no evidence.")
     return files, problems
 
 
 def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *, deployment_repo: str | None = None,
-                       deployment_reader: "GitHubSourceReader | None" = None, pinned_build: dict | None = None
+                       deployment_reader: "GitHubSourceReader | None" = None, pinned_build: dict | None = None,
+                       workflow_artifacts: dict | None = None
                        ) -> SourceSnapshot:
     if reader.base != "https://api.github.com":
         return snapshot
-    expected_build = BUILD_INDEX_DECLARATION in snapshot.files or pinned_build is not None
+    requested = workflow_artifacts or {}
+    expected_build = BUILD_INDEX_DECLARATION in snapshot.files or pinned_build is not None or bool(requested)
     if not reader.token:
         issues = list(snapshot.issues)
         if expected_build:
             issues.append(_artifact_issue("BUILD", {_MISSING_TOKEN}))
-        if deployment_repo is not None:
+        if deployment_repo is not None or requested.get("deploy_id"):
             issues.append(_artifact_issue("DEPLOY", {"Artifact retrieval requires an authenticated SADE source connection."}))
         return replace(snapshot, issues=issues) if len(issues) != len(snapshot.issues) else snapshot
     prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
     modules, origins = {}, set()
-    if BUILD_INDEX_DECLARATION in snapshot.files:
+    if BUILD_INDEX_DECLARATION in snapshot.files and not requested:
         from sade_code_worker.indexed_build_artifact import read_indexed_builds
         build, modules, origins, build_problems = read_indexed_builds(reader, prefix, snapshot, pinned_build)
     else:
         build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",),
-                                      expected=expected_build)
-    if deployment_repo is None:
+                                      expected=expected_build, artifact_id=requested.get("ci_id"))
+    if requested and not requested.get("deploy_id"):
+        deploy, deploy_problems = {}, set()
+    elif deployment_repo is None:
         limit = MAX_INDEXED_DEPLOY_ARTIFACTS if modules else MAX_DEPLOY_ARTIFACTS
         deploy, deploy_problems = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
                                       lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}),
-                                      expected=False, commits={snapshot.commit, *origins} if modules else None)
+                                      expected=bool(requested), commits={snapshot.commit, *origins} if modules else None,
+                                      artifact_id=requested.get("deploy_id"))
     elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
         deploy, deploy_problems = {}, {"The linked deployment repository needs an authenticated GitHub.com connection."}
     else:
         deployment_prefix = deployment_reader._repo_path(deployment_repo) + "/actions/artifacts"
         deploy, deploy_problems = _read(deployment_reader, deployment_prefix, snapshot,
             f"{DEPLOY_ARTIFACT_NAME}-{snapshot.commit}", MAX_DEPLOY_ARTIFACTS,
-            lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), expected=True, external=True)
+            lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), expected=True, external=True,
+            artifact_id=requested.get("deploy_id"))
     issues = []
     if build_problems:
         issues.append(_artifact_issue("BUILD", build_problems))
     if deploy_problems:
         issues.append(_artifact_issue("DEPLOY", deploy_problems))
     return replace(snapshot, files={**snapshot.files, **build, **deploy}, issues=[*snapshot.issues, *issues],
+                   workflow_evidence_files=frozenset(build) | frozenset(deploy),
                    verified_build_modules=modules)

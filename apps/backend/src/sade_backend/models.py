@@ -342,6 +342,22 @@ class RegistrationChain(Model):
     sites: list[RegistrationSite]
 
 
+class DeploymentRegistration(Model):
+    environment: str
+    deployment_version: str
+    build_id: str
+    sha256: str
+    observed_at: str
+    artifact: str
+    package: str | None = None
+    version: str | None = None
+    entry: str | None = None
+    build_path: str | None = None
+    symbol: str | None = None
+    mode: Literal["import", "require"] | None = None
+    implementation_sha256: str | None = None
+
+
 class NextRoute(Model):
     router: Literal["pages", "app"] = "app"
     method_resolved: bool = True
@@ -365,6 +381,7 @@ class ApiCode(ResponseWithDefaults):
     db_access: list[DbAccess]
     request_versions: list[RequestVersion] = Field(default_factory=list)
     registration_chains: list[RegistrationChain] = Field(default_factory=list)
+    deployment_registrations: list[DeploymentRegistration] | None = Field(default=None, exclude_if=lambda v: v is None)
     next_route: NextRoute | None = Field(default=None, exclude_if=lambda v: v is None)
     library: LibraryMapping | None = None
     # a library API: confirmed or unconfirmed by the build's mapping snapshots, and its state per captured environment
@@ -1184,6 +1201,7 @@ class EdgeApi(Model):
     request_labels: list[str]  # sensitive data sent (stays with the callee)
     response_labels: list[str]  # sensitive data that comes back (goes out to the caller)
     estimated: bool  # true for an external target: labels are the caller's request labels
+    package_sites: list[SourceLocation] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class EdgeTable(Model):

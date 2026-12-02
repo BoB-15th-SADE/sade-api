@@ -194,6 +194,14 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         {code && <KeyValue label={t('File')} className={mono}>{location && fileUrl
           ? <a className="underline decoration-input underline-offset-[3px] hover:decoration-foreground" href={fileUrl} target="_blank" rel="noreferrer noopener">{location}</a>
           : <Text value={location} why="File not recorded" />}{code.handler && <span className="ml-2 text-muted-foreground">{code.handler}</span>}</KeyValue>}
+        {!!code?.deployment_registrations?.length && <KeyValue label={t('Deployment registration')}>
+          {code.deployment_registrations.map(r => <div key={r.artifact}>
+            {r.environment}, {r.deployment_version}, {r.build_id}
+            {r.build_path && <code>, {r.build_path}</code>}
+            {r.package && <span>, {r.package}@{r.version} ({r.mode} {r.entry}{r.symbol && `#${r.symbol}`})</span>}
+            <div className="text-muted-foreground">{r.observed_at}, sha256:{r.sha256}</div>
+          </div>)}
+        </KeyValue>}
         {!!code?.registration_chains?.length && <KeyValue label={t('Route registration')}>
           {code.registration_chains.map(chain => <details key={JSON.stringify(chain)}>
             <summary className="cursor-pointer">{chain.repo}{chain.commit && `@${chain.commit.slice(0, 8)}`}

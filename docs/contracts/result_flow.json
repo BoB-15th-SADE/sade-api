@@ -34,6 +34,7 @@
         {
           "from_api": "<api_key | null>",         // 부르는 API
           "to_api": "<api_key | null>",           // 불리는 API
+          "package_sites": [{"file": "<package path>", "line": "<int>"}], // 선택. CI/CD에서 구현이 일치한 호출 위치
           "request_labels": ["<string>"],         // 보내는 민감 정보 (받는 쪽에 쌓임)
           "response_labels": ["<string>"],        // 되돌아오는 민감 정보 (부르는 쪽으로 나감)
           "estimated": "<bool>"                   // 외부 목적지 추정이면 true

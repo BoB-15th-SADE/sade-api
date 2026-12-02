@@ -1,0 +1,99 @@
+name: Node build and deployment evidence
+description: Publish evidence from an existing build or deployment and optionally request one commit-pinned CodeScan.
+inputs:
+  phase:
+    description: ci or cd
+    required: true
+  source-repo:
+    description: GitHub owner/repository of the application
+    required: true
+  source-commit:
+    description: Full application commit SHA
+    required: true
+  service:
+    description: CodeScan service name
+    required: true
+  build-id:
+    description: Unique build identifier shared with the release
+    required: true
+  digest:
+    description: Published OCI manifest digest in CI, or independently observed deployed manifest digest in CD
+    required: false
+  artifact-file:
+    description: Alternative to an OCI digest. Exact published or deployed package file
+    required: false
+  environment:
+    description: Deployment environment for CD
+    required: false
+  deployment-version:
+    description: Deployment version for CD
+    required: false
+  routes:
+    description: Optional private registration capture exported from this deployment
+    required: false
+  implementation:
+    description: Optional CI package implementation receipt
+    required: false
+  request-scan:
+    description: auto requests a scan after CD. Use true in CI-only workflows or false for evidence-only workflows.
+    default: 'auto'
+  ci-artifact-id:
+    description: CI upload artifact-id, required for CD scan requests
+    required: false
+  source-id:
+    description: Configured SADE GitHub connection UUID for scan requests
+    required: false
+  branch:
+    description: Application branch for scan requests
+    required: false
+  server:
+    description: HTTPS SADE base URL for scan requests
+    required: false
+outputs:
+  artifact-id:
+    description: GitHub artifact ID
+    value: ${{ steps.reuse.outputs.id || steps.upload.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        SOURCE_REPO: ${{ inputs.source-repo }}
+        SOURCE_COMMIT: ${{ inputs.source-commit }}
+        SERVICE: ${{ inputs.service }}
+        BUILD_ID: ${{ inputs.build-id }}
+        DIGEST: ${{ inputs.digest }}
+        ARTIFACT_FILE: ${{ inputs.artifact-file }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        DEPLOYMENT_VERSION: ${{ inputs.deployment-version }}
+        ROUTES: ${{ inputs.routes }}
+        IMPLEMENTATION: ${{ inputs.implementation }}
+        REQUEST_SCAN: ${{ inputs.request-scan }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/node/workflow.py" prepare
+    - id: reuse
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NAME: ${{ steps.prepare.outputs.name }}
+        RECEIPT: ${{ steps.prepare.outputs.path }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/node/workflow.py" reuse
+    - id: upload
+      if: steps.reuse.outputs.id == ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.prepare.outputs.name }}
+        path: ${{ steps.prepare.outputs.path }}
+        if-no-files-found: error
+    - if: inputs.request-scan == 'true' || (inputs.request-scan == 'auto' && inputs.phase == 'cd')
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        RECEIPT: ${{ steps.prepare.outputs.path }}
+        BRANCH: ${{ inputs.branch }}
+        SOURCE_ID: ${{ inputs.source-id }}
+        SERVER: ${{ inputs.server }}
+        CI_ARTIFACT_ID: ${{ inputs.ci-artifact-id }}
+        UPLOAD_ID: ${{ steps.reuse.outputs.id || steps.upload.outputs.artifact-id }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/node/workflow.py" scan

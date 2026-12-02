@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 from sade_common.paths import make_path_key
+from sade_common.node_evidence import valid_capture, valid_build_path
 
 from sade_code_worker.github_source_reader import BUILD_EVIDENCE_FILE, SourceSnapshot
 from sade_code_worker.scan.deployment_links import link_deployments
@@ -111,12 +112,14 @@ def _runtime_routes(report: dict, capture: dict, *, spring: bool) -> None:
 
 def _generic_report(report: dict) -> dict:
     required = {"schema_version", "source", "service", "build"}
-    if not required <= report.keys() <= required | {"dependencies", "capture", "registered_routes", "gateway_routes"}:
+    node_fields = {"route_collection", "node_implementation", "node_package", "node_registrations", "node_build_paths"}
+    if not required <= report.keys() <= required | {"dependencies", "capture", "registered_routes", "gateway_routes"} | node_fields:
         raise ValueError("Invalid version 3 evidence fields.")
     source, build = report["source"], report["build"]
     if (not isinstance(source, dict) or source.keys() != {"repo", "commit"}
             or not _matches(source["repo"], GITHUB_REPO) or not _matches(source["commit"], REVISION)
-            or not isinstance(build, dict) or build.keys() != {"sha256", "build_id"}
+            or not isinstance(build, dict) or not {"sha256", "build_id"} <= build.keys() <= {"sha256", "build_id", "digest_kind"}
+            or ("digest_kind" in build and build["digest_kind"] not in ("oci-manifest", "package-file"))
             or not _matches(build["sha256"], SHA256) or not _matches(build["build_id"], LABEL)):
         raise ValueError("Invalid generic source or build identity.")
     dependencies = report.get("dependencies", [])
@@ -131,6 +134,17 @@ def _generic_report(report: dict) -> dict:
     if not _capture_valid(capture, spring=False):
         raise ValueError("Invalid deployment capture metadata.")
     _runtime_routes(report, capture, spring=False)
+    if node_fields & report.keys():
+        if "digest_kind" not in build:
+            raise ValueError("Node workflow evidence requires a digest kind.")
+        if "environment" in capture:
+            if "node_implementation" in report or not valid_capture(report.get("route_collection"), report.get("registered_routes")):
+                raise ValueError("Invalid runtime route collection.")
+        elif node_fields & report.keys() != {"node_implementation"}:
+            raise ValueError("Runtime observations require a deployment.")
+        if "node_build_paths" in report and not (isinstance(report["node_build_paths"], list)
+                and len(report["node_build_paths"]) <= MAX_LIBRARY_ROUTES and all(map(valid_build_path, report["node_build_paths"]))):
+            raise ValueError("Invalid Next build paths.")
     return {**report, "build": {**build, "revision": source["commit"]}, "dependencies": dependencies, "library_routes": []}
 
 
@@ -204,7 +218,8 @@ def _revision_match(revision: str | None, commit: str | None) -> str:
     return "match" if revision == commit.lower() else "different"
 
 
-def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True) -> list[dict]:
+def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True,
+                         node_services: frozenset[str] = frozenset()) -> list[dict]:
     modules = snapshot.verified_build_modules
     paths = sorted((path for path in snapshot.files if PurePosixPath(path).name == BUILD_EVIDENCE_FILE),
                    key=lambda path: (path not in modules, path))
@@ -222,12 +237,14 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
     def source_identity(report):
         return report["service"], report["build"].get("revision")
 
-    scanned = ({api["service"]["name"] for api in analysis.apis}
+    scanned = (node_services | {api["service"]["name"] for api in analysis.apis}
                | {node["name"] for node in analysis.nodes.values() if node.get("kind") == "service"})
     for path in paths[:limit]:
         try:
             report = _parse(snapshot.files[path])
             if report["schema_version"] == 3:
+                if "digest_kind" in report["build"] and path not in snapshot.workflow_evidence_files:
+                    raise ValueError("Node evidence must come from a downloaded workflow artifact.")
                 if (not path.startswith(".sade-ci/") or report["source"]["repo"].lower() != snapshot.repo.lower()
                         or bool(DEPLOY_PATH.match(path)) != ("environment" in report.get("capture", {}))):
                     raise ValueError("Generic evidence must describe this source and match its CI/CD artifact type.")
@@ -283,7 +300,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
     selections, comparisons, unverified_services = {}, {}, set()
     for service, reports in by_service.items():
         by_service[service] = reports = newest_deploys(reports)
-        ci_builds = {(report["build"]["sha256"], report["build"].get("build_id")) for path, report in reports
+        ci_builds = {(report["build"]["sha256"], report["build"].get("build_id"), report["build"].get("digest_kind")) for path, report in reports
                      if path.startswith(".sade-ci/") and not DEPLOY_PATH.match(path)
                      and "environment" not in report.get("capture", {})}
         selected = selections[service] = []
@@ -295,9 +312,9 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
             if DEPLOY_PATH.match(path) and (ci_builds or report["schema_version"] == 3 or "gateway_routes" in report
                                            or DEPLOYMENT_METADATA & report.get("capture", {}).keys()):
                 generic = report["schema_version"] == 3
-                candidates = {(digest, build_id if generic else None) for digest, build_id in ci_builds
+                candidates = {(digest, build_id if generic else None, kind) for digest, build_id, kind in ci_builds
                               if not generic or build_id is not None}
-                identity = (report["build"]["sha256"], report["build"].get("build_id"))
+                identity = (report["build"]["sha256"], report["build"].get("build_id"), report["build"].get("digest_kind"))
                 match = "unknown"
                 if len(candidates) == 1:
                     match = "match" if identity in candidates else "different"
@@ -342,6 +359,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                 item.update(module=verified_paths[path], build_inputs_match="match")
             if path in comparisons:
                 item["ci_build_match"] = comparisons[path]
+                item.update({k: report[k] for k in ("route_collection", "node_build_paths") if k in report})
                 if "registered_routes" in report:
                     item["registered_routes"] = report["registered_routes"]
             evidence.append(item)
@@ -351,6 +369,10 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                     "detail": f"Library mappings in {path} describe the supplied build. "
                               "The build revision could not be matched to this scan.",
                 })
+        node_captures = [(path, report) for path, report in selected if "route_collection" in report and comparisons.get(path) == "match"]
+        if node_captures and service in node_services:
+            from sade_code_worker.scan.node.deployments import apply_registrations
+            apply_registrations(analysis, service, node_captures, selected)
         for _, report in selected:
             capture = report.get("capture") or {}
             if capture.get("environment") and (capture.get("mappings_sha256") or "registered_routes" in report):
@@ -360,6 +382,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                     "deployment_version": capture["deployment_version"], "build_sha256": report["build"]["sha256"],
                     "target": capture.get("target"),
                     "observed_at": capture.get("observed_at"),
+                    "partial": report.get("route_collection") == "partial",
                     "gateway_routes": {(route["host"].lower(), route["method"], make_path_key(route["path"], "declared"))
                                        for route in report.get("gateway_routes", ())},
                     "routes": None if routes is None else {(route["method"], make_path_key(route["path"], "declared"))

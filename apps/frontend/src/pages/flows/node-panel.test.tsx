@@ -177,6 +177,14 @@ describe('flow node perspectives', () => {
     expect(document.querySelectorAll('[data-api-pair]')).toHaveLength(1);
     expect(screen.getByRole('link', { name: /pair-44/ })).toBeInTheDocument();
   });
+
+  it('shows the package implementation location on the associated API pair', () => {
+    const edge = FLOW_GRAPH.edges.find(e => e.apis.length)!;
+    const site = { file: 'packages/report-plugin@1.2.3/lib/list.js', line: 19 };
+    const apis = [{ ...edge.apis[0]!, package_sites: [site] }];
+    render(<Providers client={testQueryClient()}><MemoryRouter><EdgePanel runId="run-20261106-0900" title="Relation" parts={[{ ...edge, apis }]} labelOf={id => id} onClose={() => {}} /></MemoryRouter></Providers>);
+    expect(screen.getByText(`${site.file}:19`)).toBeInTheDocument();
+  });
 });
 
 describe('service API server paging', () => {

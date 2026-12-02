@@ -63,7 +63,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
                                        extra=node.gateway)
     enrich_api_provenance(snapshot, analysis, history_reader)
-    build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source)
+    build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source,
+                                          node_services=frozenset(s.name for s in node.services.values()))
     if on_progress:
         on_progress(0.9)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues])

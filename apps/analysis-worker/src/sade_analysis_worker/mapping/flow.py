@@ -463,6 +463,7 @@ class FlowBuilder:
         source_group = self.nodes[source].get("group")
         target_node = self.nodes[target]
         items = []
+        package_sites = {}
         for edge in self.code_edges.get((source, target, kind), []):
             if kind == "route":
                 if target_node["type"] != "service":
@@ -481,6 +482,9 @@ class FlowBuilder:
                 if from_api is None and to_api is None:
                     continue
                 items.append(self._api_item(index, from_api, to_api, target_node["type"] == "external"))
+                if edge.get("package_implementation") and from_api:
+                    sites = package_sites.setdefault((from_api, to_api or ""), set())
+                    sites.update((s["file"], s["line"]) for s in edge["evidence"])
         if kind == "http" and target_node["type"] == "external":
             # APIs of an outside target, seen in callers' outbound logs (#154). Rows do not say which caller sent
             # them, so every caller's edge lists all of them. Log labels have no direction: given as request labels.
@@ -488,6 +492,8 @@ class FlowBuilder:
                 items.append({"from_api": None, "to_api": api["sade.api_key"], "request_labels": list(api["sade.sensitive_labels"]),
                               "response_labels": [], "estimated": True})
         unique = {(i["from_api"] or "", i["to_api"] or ""): i for i in items}
+        for pair, locations in package_sites.items():
+            unique[pair]["package_sites"] = [{"file": file, "line": line} for file, line in sorted(locations)]
         return [unique[k] for k in sorted(unique)]
 
     def _db_tables(self, inventory: Json, source: str, target: str) -> tuple[list[Json], list[str]]:
