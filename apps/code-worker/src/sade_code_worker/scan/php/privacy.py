@@ -37,6 +37,27 @@ MAX_DEPTH = 6
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 LOOP_PASSES = 4
+# Library classes that hold the values they are given (collections, array objects, strings, dates): their methods
+# give the values back (CONTAINER_ELEMENT one element, CONTAINER_TESTS nothing, callbacks run with the elements).
+COLLECTION, STRINGABLE, DATE = "Illuminate\\Support\\Collection", "Illuminate\\Support\\Stringable", "Carbon\\Carbon"
+CONTAINERS = {"Collection", "LazyCollection", "Fluent", "Stringable", "ArrayObject", "ArrayIterator", "SplFixedArray",
+              "SplObjectStorage", "SplDoublyLinkedList", "SplQueue", "SplStack", "Carbon", "CarbonImmutable",
+              "DateTime", "DateTimeImmutable"}
+CONTAINER_TESTS = {"count", "isempty", "isnotempty", "contains", "containsstrict", "doesntcontain", "has", "hasany",
+                   "offsetexists", "every", "search", "length", "exists", "keys", "startswith", "endswith", "is",
+                   "isascii", "isjson", "isurl", "isuuid", "isulid", "test", "wordcount", "containsall", "sum", "avg",
+                   "average", "valid", "key", "doesntstartwith", "doesntendwith", "ispast", "isfuture", "istoday",
+                   "eq", "gt", "lt", "gte", "lte", "diffindays", "diffinyears", "age", "timestamp"}
+CONTAINER_ELEMENT = {"first", "last", "get", "pop", "shift", "pull", "offsetget", "current", "sole", "firstwhere",
+                     "random", "find", "firstorfail", "max", "min", "median", "mode", "dequeue", "top", "bottom"}
+CONTAINER_PLAIN = {"toarray", "all", "getarraycopy", "jsonserialize", "values", "collapse", "flatten", "tobase",
+                   "getiterator", "tostring", "__tostring", "value", "implode", "join", "tojson", "format",
+                   "todatestring", "todatetimestring", "toisostring"}
+CONTAINER_RETURNS = {"map", "flatmap", "mapwithkeys", "maptogroups", "mapspread", "mapinto", "transform", "reduce",
+                     "pipe", "pipeinto", "pipethrough"}
+CONTAINER_WHOLE = {"pipe", "pipeinto", "pipethrough", "tap", "when", "unless", "whenempty", "whennotempty"}
+CONTAINER_MUTATORS = {"push", "put", "add", "prepend", "offsetset", "append", "transform", "splice", "exchangearray",
+                      "enqueue", "attach", "set", "setdate", "settime"}
 MAP_KINDS = {"map", "dto", "body", "input", "query"}
 REQUEST_RANK = {"input": 5, "map": 4, "dto": 3, "body": 3, "query": 3, "nested": 1}
 STRING_KEEP = {"strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "ucfirst", "lcfirst", "ucwords", "trim",
@@ -118,6 +139,7 @@ class Value:
     known: tuple[str, ...] | None = None     # keys a request map is known to hold (validation rules, DTO)
     closures: tuple = ()                     # closures the value may be (called with $f(), passed as callbacks)
     site: dict | None = None                 # a query / request builder handed to a closure by a sink call
+    cls: str | None = None                   # the class of an object value (a value container: CONTAINERS)
 
     def merge(self, other: "Value") -> "Value":
         request, known = self.request, self.known
@@ -129,7 +151,7 @@ class Value:
             known = None if known is None or other.known is None else tuple(sorted(set(known) | set(other.known)))
         closures = self.closures + tuple(c for c in other.closures if c.key not in {d.key for d in self.closures})
         result = Value(set(self.sources) | set(other.sources), dict(self.keys), request, self.owner or other.owner,
-                       known, closures, self.site or other.site)
+                       known, closures, self.site or other.site, self.cls or other.cls)
         for key, value in other.keys.items():
             result.keys[key] = result.keys[key].merge(value) if key in result.keys else value
         return result
@@ -687,8 +709,12 @@ class Frame:
                      "query", "cookie", "header", "file", "validated", "safe", "old", "route"} and args:
             if lname in {"has", "filled", "exists", "missing"}:
                 return NONE
-            return self.trace.source(first.lower() if lname == "header" and first else first, file, call,
-                                     base.owner) if first else self._unknown_key()
+            if not first:
+                return self._unknown_key()
+            value = self.trace.source(first.lower() if lname == "header" else first, file, call, base.owner)
+            if lname in {"string", "str", "date"} and value.request is None:
+                value = Value(set(value.sources), cls=STRINGABLE if lname != "date" else DATE)
+            return value
         if lname in {"has", "filled", "exists", "missing", "hasfile", "isjson", "ip", "user", "method", "path", "url",
                      "fullurl", "is", "routeis", "wantsjson", "expectsjson", "ajax", "accepts", "bearertoken",
                      "getmethod", "geturi", "getheaders", "getattribute", "getserverparams", "isformat"}:
@@ -733,12 +759,23 @@ class Frame:
         all_args: list[Value] = []
         result = base
         handled = None
+        before = base                             # the value the last call is made on
         for position, (name, call) in enumerate(calls):
             lname = name.lower()
             values = self.args(call)
             all_args.extend(values)
+            before = result
             if result.request == "nested":
                 result = Value()                  # a request value under a key that is not personal
+            holder = self.container(result.cls or (privacy.calls.receiver(file, root, self.types, self.owner)
+                                                   if position == 0 and kind == "object" else None))
+            if holder is not None:
+                receiver = result if result.cls else Value(set(result.sources), dict(result.keys), result.request,
+                                                           result.owner, result.known, cls=holder)
+                result = handled = self.container_call(receiver, lname, values, call)
+                if lname in CONTAINER_MUTATORS and position == 0 and root.type == "variable_name":
+                    self.env[file.text(root)] = receiver.merge(self._union_values(values))
+                continue
             handled = self.request_call(result, name, call) if result.request else None
             if handled is not None:
                 result = handled
@@ -751,6 +788,8 @@ class Frame:
                     return NONE
                 if (short, lname) in GIVE_BACK_FACADES or short == "Str" and lname in STR_FACADE_KEEP | {"of"}:
                     result = self._union_values(values)
+                    if short == "Str" and lname == "of":
+                        result.cls = STRINGABLE
                     continue
                 if short == "Str" and lname in STR_FACADE_FRAGMENT:
                     result = self._union_values(values).fragment()
@@ -767,6 +806,9 @@ class Frame:
         # sinks: a log call, a response, the code_flow database / HTTP call at this site
         sources = self.carried(all_args, node) if not isinstance(
             privacy.calls.resolve(self.owner, file, node, self.types), tuple) else set()
+        # what the object the call is made on holds goes with it ($user->save(), an unknown library method); the
+        # handler's own $this is not given to the framework methods it inherits
+        held = set() if kind == "static" or file.text(root) == "$this" and len(calls) == 1 else before.all()
         names = [n.lower() for n, _ in calls]
         receiver = privacy.calls.receiver(file, root, self.types, self.owner) if kind == "object" else static
         if (kind == "static" and short == "Log" and names[-1] in LOG_LEVELS) or \
@@ -786,7 +828,7 @@ class Frame:
             created = site.get("kind") == "database" and names[-1] in {"create", "forcecreate", "firstorcreate",
                                                                       "updateorcreate", "firstornew", "make"}
             self.run_passed(all_args, node, rest=Value(site=dict(site)))   # where(function ($q) {…}), transaction
-            self.sink(site.pop("kind"), node, sources, **site)
+            self.sink(site.pop("kind"), node, sources | held, **site)
             return Value(set(sources)) if created else NONE     # the created model holds what it was given
         # application methods: arguments -> parameters, the return value back
         if kind == "static" and short in {"Str", "Arr", "Hash", "Crypt", "Log", "Http", "DB", "Cache", "Validator"} \
@@ -804,6 +846,7 @@ class Frame:
             returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False)
             return returned
         passed = self.run_passed(all_args, node)           # closures given to code the scan does not read
+        sources |= held
         if target == "framework":
             if sources and not privacy.calls._is(static or receiver, privacy.MODELS):
                 self.trace.unresolved.add("call_target_unresolved")
@@ -812,6 +855,41 @@ class Frame:
         if sources:
             self.trace.unresolved.add("call_target_unresolved")
         return passed
+
+    def container(self, cls: str | None) -> str | None:
+        """The value-container class a class name is (a library class only: the project's own classes are read)."""
+        if not cls:
+            return None
+        short = cls.rsplit("\\", 1)[-1]
+        if short in CONTAINERS and (cls in {COLLECTION, STRINGABLE, DATE} or
+                                    self.trace.privacy.index.find(cls) is None):
+            return cls
+        return None
+
+    def container_call(self, receiver: Value, lname: str, values: list[Value], node: Node) -> Value:
+        """A method of a value container (CONTAINERS): what it gives back of the values it holds."""
+        plain = self._union_values([v for v in values if not v.closures])
+        returned = NONE
+        if any(v.closures for v in values):
+            given = receiver if lname in CONTAINER_WHOLE else self.element(receiver, node)
+            returned = self.run_passed(values, node, rest=given)
+        if lname in CONTAINER_RETURNS:
+            return Value(self.trace.expand(returned, self.file, node), cls=receiver.cls if lname not in {
+                "reduce", "pipe", "pipeinto", "pipethrough"} else None)
+        if lname in CONTAINER_TESTS:
+            return NONE
+        short = (receiver.cls or "").rsplit("\\", 1)[-1]
+        if short == "Stringable" and lname in STR_FACADE_FRAGMENT:
+            return Value(self.trace.expand(receiver, self.file, node), cls=receiver.cls).fragment()
+        if lname in CONTAINER_ELEMENT:
+            return self.element(receiver, node).merge(plain)
+        if lname in CONTAINER_PLAIN:
+            if lname in {"implode", "join", "tojson", "format", "tostring", "__tostring", "value"}:
+                return Value(self.trace.expand(receiver, self.file, node))
+            return Value(set(receiver.sources), dict(receiver.keys), receiver.request, receiver.owner, receiver.known)
+        result = receiver.merge(plain)             # filter, sort, merge, only, pluck … keep what it holds
+        result.cls = receiver.cls
+        return result
 
     def _union_values(self, values: list[Value]) -> Value:
         result = Value()
@@ -873,6 +951,10 @@ class Frame:
             if lname == "json_decode" and merged.request:
                 return Value(request="map", known=merged.known, owner=merged.owner)
             return Value(self.trace.expand(merged, file, node), dict(merged.keys))
+        if lname in {"collect", "str"}:
+            merged = self._union_values(values)
+            return Value(set(merged.sources), dict(merged.keys), merged.request, merged.owner, merged.known,
+                         cls=COLLECTION if lname == "collect" else STRINGABLE)
         passed = self.run_passed(values, node)            # closures given to a function the scan does not model
         if lname in {"app", "resolve", "now", "config", "env", "route", "url", "asset", "abort", "abort_if",
                      "abort_unless", "trans", "__", "collect", "event", "dispatch", "session", "auth", "cache"}:
@@ -976,6 +1058,11 @@ class Frame:
             return NONE
         if sources and any(c in name for c in ("Exception", "Error")):
             return Value(set(sources))                    # thrown or passed on: see throw_expression
+        holder = self.container(self.file.resolve(name))
+        if holder is not None:
+            merged = self._union_values(values)
+            return Value(set(merged.sources), dict(merged.keys), merged.request, merged.owner, merged.known,
+                         cls=holder)
         cls = self.trace.privacy.index.find(self.file.resolve(name))
         if cls is not None and "__construct" in cls.methods:
             env = self.bind(cls.methods["__construct"], cls.file, values)

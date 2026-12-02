@@ -436,3 +436,29 @@ def test_request_maps_in_loops_and_arrays(body, status, found, reasons):
 def test_closures_run_and_write_back(body, status, found, reasons):
     result = handler_taint(body)
     assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("$c = collect([$request->input('email')]); Log::info($c->first());", "complete", {("email", "log", False)}, []),
+    ("$c = collect(['e' => $request->input('email')]); return $c->toArray();", "complete",
+     {("email", "response", False)}, []),
+    ("$d = new \\ArrayObject([$request->input('email')]); Log::info($d->getArrayCopy());", "complete",
+     {("email", "log", False)}, []),
+    ("Log::info(collect([$request->input('email')])->map(fn($v) => strtolower($v))->implode(','));", "complete",
+     {("email", "log", False)}, []),
+    ("$out = []; collect([1])->each(function ($v) use (&$out, $request) { $out[] = $request->input('email'); }); "
+     "Log::info($out);", "complete", {("email", "log", False)}, []),
+    ("$c = collect([]); $c->push($request->input('phone')); Log::info($c->all());", "complete",
+     {("phone", "log", False)}, []),
+    ("Log::info(collect([$request->input('email')])->count());", "complete", set(), []),
+    ("Log::info($request->string('email')->trim()->lower());", "complete", {("email", "log", False)}, []),
+    # what an object holds goes with a call made on it
+    ("$u = new User(); $u->email = $request->input('email'); $u->save();", "complete",
+     {("email", "database", False)}, []),
+    ("$c = new \\Some\\Lib\\Thing($request->input('email')); $c->send();", "partial", set(),
+     ["call_target_unresolved"]),
+], ids=["collect-first", "collect-toArray", "array-object", "collect-map", "collect-each", "collect-push",
+        "collect-count", "stringable", "model-save", "library-object"])
+def test_methods_of_objects_that_hold_personal_values(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
