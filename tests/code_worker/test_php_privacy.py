@@ -410,6 +410,36 @@ def test_conditional_expressions_may_not_run(body, found):
     assert (result["status"], sinks(result)) == ("complete", found)
 
 
+MIDDLE = "$x = $request->input('email'); risky(); $x = 'n';"
+
+
+@pytest.mark.parametrize("body, found", [
+    # any statement of a try block may throw: catch and finally see the values in its middle
+    (f"$x = ''; try {{ {MIDDLE} }} catch (\\Exception $e) {{ Log::info($x); }}", {("email", "log", False)}),
+    (f"$x = ''; try {{ if ($request->has('a')) {{ {MIDDLE} }} }} catch (\\Exception $e) {{ Log::info($x); }}",
+     {("email", "log", False)}),
+    ("$x = ''; try { $y = [$x = $request->input('email'), risky(), $x = 'n']; } catch (\\Exception $e) "
+     "{ Log::info($x); }", {("email", "log", False)}),
+    (f"$x = ''; try {{ {MIDDLE} }} finally {{ Log::info($x); }}", {("email", "log", False)}),
+    ("$x = ''; try { risky(); } catch (\\Exception $e) { $x = $request->input('email'); throw $e; } "
+     "finally { Log::info($x); }", {("email", "log", False)}),
+    (f"$x = ''; try {{ try {{ {MIDDLE} }} catch (\\LogicException $e) {{ $x = 'm'; }} }} "
+     "catch (\\Exception $e) { Log::info($x); }", {("email", "log", False)}),
+    ("$x = ''; try { $x = $request->input('email'); return ['ok' => 1]; } finally { Log::info($x); }",
+     {("email", "log", False)}),
+    # guards: a throw path does not go on after the statement, and an overwrite before the sink is one
+    (f"$x = ''; try {{ {MIDDLE} }} catch (\\Exception $e) {{ return ['ok' => 0]; }} Log::info($x);", set()),
+    (f"$x = ''; try {{ {MIDDLE} }} finally {{ $y = 1; }} Log::info($x);", set()),
+    ("$x = $request->input('email'); $x = 'n'; try { risky(); } catch (\\Exception $e) { Log::info($x); }", set()),
+    ("try { $x = $request->input('email'); risky(); } catch (\\Exception $e) { $x = 'n'; Log::info($x); }", set()),
+], ids=["try-middle", "nested-block", "inside-expression", "finally-try-middle", "finally-catch-end",
+        "nested-try", "finally-after-return", "throw-path-stops", "finally-normal-path", "overwritten-before-try",
+        "overwritten-in-catch"])
+def test_catch_and_finally_see_every_point_of_the_try_block(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
+
+
 @pytest.mark.parametrize("body, found", [
     ("$u = $request->input('user'); Log::info($u['email']);", {("email", "log", False)}),
     ("Log::info($request->input('user')['email']);", {("email", "log", False)}),

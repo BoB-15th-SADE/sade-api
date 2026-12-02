@@ -14,9 +14,9 @@ propagation  assignment (also .=, array and object properties), string concatena
              on $this), objects of project classes by property (constructor, __get), static properties, closures
              (called, passed as callbacks or to code not read; by-reference captures written back), library value
              containers (collections, ArrayObject, Stringable: CONTAINERS) and what a receiver holds; statements run
-             in program order, so a sink sees the values at its own point (branches, loop heads, catch blocks and
-             the parts of && || ?? ?: and match that may not run join what every path left); request fields
-             under a key that is not personal are read by name
+             in program order, so a sink sees the values at its own point (branches, loop heads and the parts of
+             && || ?? ?: and match that may not run join what every path left; catch and finally blocks start from
+             any point of the try block); request fields under a key that is not personal are read by name
 sinks        Log facade, logger() / info() helpers, PSR-3 / Monolog loggers, error_log / syslog; the handler's return
              value and response()/view()/JsonResponse/->json()/->render()/->getBody()->write()/echo; the database and
              HTTP calls of code_flow (same call sites)
@@ -192,6 +192,21 @@ def join(states: list[dict]) -> dict:
     return result
 
 
+class Thrown:
+    """Where a catch or finally block may start: a throw may leave any state the try block passes through, so each
+    variable may hold what it held at any point of it (noted at each statement and each write, nested blocks too)."""
+
+    def __init__(self, state: dict):
+        self.state = dict(state)
+        self.seen = dict(state)              # the value last noted per variable (unchanged values are skipped)
+
+    def note(self, env: dict) -> None:
+        for name, value in env.items():
+            if self.seen.get(name) is not value:
+                self.seen[name] = value
+                self.state[name] = self.state[name].merge(value) if name in self.state else value
+
+
 def signature(state: dict) -> dict:
     return {name: (frozenset(value.all()), value.request, value.known, tuple(sorted(value.keys)),
                    tuple(sorted(c.key for c in value.closures)))
@@ -300,6 +315,7 @@ class Frame:
         self.exits: list[dict] = []           # variables where the function returns or throws
         self.exit_env: dict[str, Value] = {}
         self.jumps: list[dict] = []           # break / continue states of the loops and switches around
+        self.thrown: list[Thrown] = []        # the states a throw may leave, per try block around
         name = file.text(function.child_by_field_name("name")) if function.type == "method_declaration" else None
         self.name = f"{owner.name}.{name}" if owner is not None and name else name or "(anonymous)"
 
@@ -325,6 +341,7 @@ class Frame:
         False when control does not go on to the next statement (return, throw, break, continue, exit)."""
         if node is None:
             return True
+        self.note()                         # any statement may throw: its state may reach a catch block
         kind = node.type
         if kind in {"compound_statement", "colon_block"}:
             for child in node.named_children:
@@ -507,24 +524,45 @@ class Frame:
         self.env = join(ends) if ends else before
         return bool(ends)
 
+    def note(self) -> None:
+        if self.thrown:
+            self.thrown[-1].note(self.env)
+
     def attempt(self, node: Node) -> bool:
+        """try / catch / finally. A catch block starts from any state of the try block (Thrown); finally also from
+        any state of the catch blocks; only the paths that end normally go on after the statement."""
         before = self.env
         self.env = dict(before)
-        outs = [self.env] if self.exec(node.child_by_field_name("body")) else []
-        entry = join([before, self.env])                    # a catch block may start anywhere in the try block
+        caught = Thrown(before)
+        self.thrown.append(caught)
+        through = self.exec(node.child_by_field_name("body"))
+        self.note()
+        self.thrown.pop()
+        outs = [self.env] if through else []
+        handled = Thrown(caught.state)       # what a throw or return in the try or a catch block leaves to finally
+        self.thrown.append(handled)
         for clause in node.named_children:
             if clause.type != "catch_clause":
                 continue
-            self.env = dict(entry)
+            self.env = dict(caught.state)
             name = clause.child_by_field_name("name")
             if name is not None:
                 self.env[self.file.text(name)] = NONE
             if self.exec(clause.child_by_field_name("body")):
                 outs.append(self.env)
+            self.note()
+        self.thrown.pop()
+        if self.thrown:                      # what is not caught here (or thrown again) may be caught around
+            self.thrown[-1].note(handled.state)
         final = next((c for c in node.named_children if c.type == "finally_clause"), None)
-        self.env = join(outs) if outs else entry
-        if final is not None and not self.exec(final.child_by_field_name("body")):
-            return False
+        if final is not None:
+            self.env = dict(handled.state)   # finally runs on every path: its sinks see them all
+            self.exec(final.child_by_field_name("body"))
+            if not outs:
+                return False
+            self.env = join(outs)            # the paths that go on after the statement
+            return self.exec(final.child_by_field_name("body"))
+        self.env = join(outs) if outs else before
         return bool(outs)
 
     # ------------------------------------------------------------ expressions
@@ -542,6 +580,10 @@ class Frame:
     def store(self, left: Node, value: Value) -> None:
         """Write a value to a variable, an array element or an object property (the last write wins for the
         place it names; paths that meet later join their values)."""
+        self.place(left, value)
+        self.note()                          # a throw later in the same statement leaves this value
+
+    def place(self, left: Node, value: Value) -> None:
         target = left
         path: list[str | None] = []
         while target.type in {"subscript_expression", "member_access_expression"}:
@@ -922,6 +964,7 @@ class Frame:
                 result = handled = self.container_call(receiver, lname, values, call)
                 if lname in CONTAINER_MUTATORS and position == 0 and root.type == "variable_name":
                     self.env[file.text(root)] = receiver.merge(self._union_values(values))
+                    self.note()
                 continue
             handled = self.request_call(result, name, call) if result.request else None
             if handled is not None:
@@ -996,6 +1039,7 @@ class Frame:
                                            out)
             if kind == "object" and root.type == "variable_name" and "$this" in out:
                 self.env[file.text(root)] = out["$this"]  # what the method set on the object ($box->set($email))
+                self.note()
             return returned
         passed = self.run_passed(all_args, node)           # closures given to code the scan does not read
         sources |= held
@@ -1152,6 +1196,7 @@ class Frame:
             for variable in refs:
                 if variable in out:
                     closure.frame.env[variable] = closure.frame.env.get(variable, NONE).merge(out[variable])
+            closure.frame.note()
         return result
 
     def run_passed(self, values: list[Value], node: Node, rest: Value | None = None) -> Value:
