@@ -115,3 +115,21 @@ def test_unknown_profile_keeps_base_and_profiled_datasources_as_candidates():
     assert {node["host"] for node in nodes} == {"base.example.invalid", "prod.example.invalid"}
     assert resolved is False
     assert any(source["file"].endswith("application.yaml") for source in evidence)
+
+
+def test_compose_build_arg_picks_the_service_folder_of_a_shared_dockerfile():
+    # one Dockerfile in services/ builds every service; the SERVICE build arg says which folder
+    compose = ("services:\n"
+               "  order-service:\n    build: { context: ./services, args: { SERVICE: order } }\n"
+               "    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://order-db:5432/orderdb\n"
+               "  user-service:\n    build:\n      context: ./services\n      args: [SERVICE=user]\n"
+               "    environment:\n      SPRING_DATASOURCE_URL: jdbc:postgresql://user-db:5432/userdb\n")
+    files = {"compose.yaml": compose,
+             "services/order/src/main/resources/application.yml": "spring:\n  application:\n    name: order\n",
+             "services/user/src/main/resources/application.yml": "spring:\n  application:\n    name: user\n"}
+    config, index = analyze_application_config(files), analyze_compose(files)
+    for module, host in (("services/order", "order-db"), ("services/user", "user-db")):
+        nodes, _, resolved = _database(module, config, index)
+        assert resolved is True and [node["host"] for node in nodes] == [host]
+    nodes, _, _ = _database("services", config, index)
+    assert nodes == []

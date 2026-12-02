@@ -4,9 +4,9 @@ import type { ApiImpact, ImpactStep } from '../../api/types';
 import { Method } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { PanelHead } from './panel';
+import { groupTables, type TableGroup } from '../../flow/api-view';
 
 type T = ReturnType<typeof useT>;
-type Table = ApiImpact['tables'][number];
 const KIND = { service: 'Internal service', clients: 'External clients', host: 'Request host', database: 'Data store', external: 'External service' } as const;
 const OPERATION = { read: 'Reads', write: 'Writes', read_write: 'Reads and writes' } as const;
 
@@ -58,8 +58,9 @@ export function ImpactSummary({ data, title, onClose, wide = false }: { data: Ap
   const pendingHttp = data.unresolved_http_calls ?? [];
   const root = data.upstream.find(s => s.depth === 1)?.parent ?? data.downstream.find(s => s.depth === 1)?.parent ?? data.tables[0]?.parent ?? pending[0]?.parent ?? pendingHttp[0]?.parent ?? '';
   const name = (s: { node: string; node_kind: string }) => s.node_kind === 'clients' ? t(KIND.clients) : s.node;
-  const tables = (parent: string, level: number) => data.tables.filter(x => x.parent === parent).map((x: Table) =>
-    <Row key={'t' + x.edge + x.table} level={level} name={x.table ?? x.store} sub={x.store + (x.operation ? ', ' + t(OPERATION[x.operation]) : '')} labels={x.labels} tag={source(x.evidence, t)} />);
+  const grouped = groupTables(data.tables);
+  const tables = (parent: string, level: number) => grouped.filter(x => x.parent === parent).map((x: TableGroup) =>
+    <Row key={'t' + x.edge + (x.table ?? x.store)} level={level} name={x.table ?? x.store} sub={[x.store, ...x.operations.map(o => t(OPERATION[o]))].join(', ')} labels={x.labels} tag={source(x.evidence, t)} />);
   const unresolved = (parent: string, level: number) => pending.filter(row => row.parent === parent).map(row =>
     <Row key={'db-unresolved:' + parent} level={level} name={t('Unresolved database')}
       sub={t('{n} unresolved code relationships', { n: row.count })} labels={[]} tag={t('In source code')} />);
@@ -71,7 +72,7 @@ export function ImpactSummary({ data, title, onClose, wide = false }: { data: Ap
   const stats = [
     { label: 'Incoming paths', n: data.upstream.length },
     { label: 'Outgoing paths', n: data.downstream.length },
-    { label: 'Data stores', n: data.tables.length },
+    { label: 'Data stores', n: groupTables(data.tables, false).length },
     { label: 'External services', n: data.external_count },
   ];
   const head = <>

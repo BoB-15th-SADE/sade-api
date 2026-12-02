@@ -358,9 +358,13 @@ def analyze_application_config(files: dict[str, str]) -> ConfigIndex:
 
 
 def _compose_matches_module(service: ComposeService, module: str) -> bool:
-    return (service.build_context == module or
-            service.dockerfile_path is not None
-            and str(PurePosixPath(service.dockerfile_path).parent) == module)
+    if service.build_context == module or (service.dockerfile_path is not None
+                                           and str(PurePosixPath(service.dockerfile_path).parent) == module):
+        return True
+    # one Dockerfile for a folder of services, the service picked by a build arg: context ./services, SERVICE=order
+    return service.build_context is not None and any(
+        module == str(PurePosixPath(service.build_context) / value) for value in service.build_args.values()
+        if value and "/" not in value and value not in (".", ".."))
 
 
 def _compose_for_module(module: str, compose: ComposeIndex) -> ComposeService | None:

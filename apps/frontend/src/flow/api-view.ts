@@ -8,6 +8,25 @@ const serviceOf = (key: string) => key.split(/:(.*?):(.*)/s)[0] ?? '';
 export type NodeKicker = { kind: 'api'; service: string } | { kind: 'table'; operations: string[]; store: string | null };
 export type KickedNode = FlowNode & { kicker?: NodeKicker };
 export const kickerOf = (node: FlowNode): NodeKicker | undefined => (node as KickedNode).kicker;
+type ImpactTable = ApiImpact['tables'][number];
+export type TableGroup = ImpactTable & { operations: NonNullable<ImpactTable['operation']>[] };
+
+// One entry per table on a path, as the graph draws it: an impact lists a table once per operation (read, write,
+// unknown), and a list or a count of those rows would show the same table several times.
+export function groupTables(tables: readonly ImpactTable[], byParent = true): TableGroup[] {
+  const groups = new Map<string, TableGroup>();
+  for (const x of tables) {
+    const key = [byParent ? x.parent : '', x.edge, x.table ?? x.store].join('\u0000');
+    const group = groups.get(key) ?? { ...x, operations: [], labels: [] };
+    if (x.operation && !group.operations.includes(x.operation)) group.operations = [...group.operations, x.operation].sort();
+    group.labels = [...new Set([...group.labels, ...x.labels])].sort();
+    if (x.evidence.observed && !group.evidence.observed) group.evidence = x.evidence;   // logs win over code
+    group.operation = group.operations.length > 1 ? 'read_write' : group.operations[0] ?? null;
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 const methodPath = (key: string) => { const [, method, path] = key.split(/:(.*?):(.*)/s); return method && path ? `${method} ${path}` : key; };
 
 // "Flows by API": a graph whose nodes are APIs, built from an impact (GET /apis/{api_ref}/impact). A step that

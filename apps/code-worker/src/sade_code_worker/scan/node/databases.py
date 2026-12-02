@@ -32,6 +32,7 @@ KNEX_CLIENTS = {"pg": "postgresql", "postgres": "postgresql", "postgresql": "pos
 CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"), "mongodb": ("mongodb", "mongodb"),
            "typeorm": ("typeorm", None), "@nestjs/typeorm": ("typeorm", None),
            "sequelize": ("sequelize", None), "sequelize-typescript": ("sequelize", None),
+           "@nestjs/sequelize": ("sequelize", None),
            "knex": ("knex", None), "pg": ("pg", "postgresql"), "mysql2": ("mysql2", "mysql"),
            "mysql2/promise": ("mysql2", "mysql"), "mysql": ("mysql2", "mysql"),
            "postgres": ("postgres", "postgresql"), "ioredis": ("redis", "redis"), "redis": ("redis", "redis")}

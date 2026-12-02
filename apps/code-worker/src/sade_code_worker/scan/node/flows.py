@@ -19,7 +19,7 @@ from sade_code_worker.scan.node.engine.node_eval import (
     ArrV, BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, Unknown, activate,
 )
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text
-from sade_code_worker.scan.node.flow_sdks import ClientInitializations, direct_contentful_read
+from sade_code_worker.scan.node.flow_sdks import ClientInitializations, direct_contentful_read, sdk_host
 
 CALL_LIMIT = 100
 # One source function may now have multiple distinct request URL and adapter bindings.
@@ -288,6 +288,9 @@ class FlowTracer:
                     if isinstance(insecure, Const) and isinstance(insecure.value, bool):
                         sink.url = ("http://" if insecure.value else "https://") + host
             return sink
+        if host := sdk_host(root):
+            # One edge per API call to the vendor host; the request path is the SDK's, not the code's.
+            return Sink("http", module, url="https://" + host, url_known=True, call=last)
         if module in HTTP_LIBRARIES and not (module == "global" and path != ("fetch",)):
             return self._http_sink(module, path, last, args, ctx, creator)
         family = DB_LIBRARIES.get(module) or ("drizzle" if module.startswith("drizzle-orm") else None)

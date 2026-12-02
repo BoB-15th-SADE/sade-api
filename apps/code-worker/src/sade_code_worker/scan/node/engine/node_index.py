@@ -25,6 +25,9 @@ EXCLUDED_DIRS = {'node_modules', 'dist', 'build', 'coverage', 'out', '.next', '.
                  '.serverless', '.aws-sam', 'cdk.out', 'storybook-static', 'public', 'static', 'assets', 'vendor'}
 TEST_DIRS = {'test', 'tests', '__tests__', '__mocks__', 'e2e', 'spec', 'specs', 'cypress', 'playwright', 'test-utils',
              '__fixtures__', 'testing'}
+# Test harness folders kept next to a package.json (nestjs/nest integration/): only at a package root, where they
+# are not a source module (src/integration/ stays source).
+PACKAGE_TEST_DIRS = {'integration', 'integration-tests', 'integration_tests'}
 TEST_FILE = re.compile(r'\.(test|spec|e2e-spec|e2e|stories|story|bench)\.[cm]?[jt]sx?$', re.I)
 CONFIG_FILE = re.compile(r'^(jest|vitest|webpack|rollup|vite|babel|eslint|prettier|tailwind|postcss|karma|gulpfile|gruntfile|'
                          r'commitlint|lint-staged|nodemon|ecosystem|knexfile|playwright|cypress|next|nuxt|svelte|astro)'
@@ -265,6 +268,8 @@ class NodeIndex:
         if not self.include_tests and name in TEST_DIRS:
             # code-worker: a folder with its own package.json is a workspace package (libs/spec), not a test folder
             return not (path is not None and (path / 'package.json').is_file())
+        if not self.include_tests and name in PACKAGE_TEST_DIRS and path is not None:
+            return (path.parent / 'package.json').is_file() and not (path / 'package.json').is_file()
         return False
 
     def _read(self, path):

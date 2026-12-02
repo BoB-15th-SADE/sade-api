@@ -118,3 +118,70 @@ export async function PUT(req){
     assert row["code"]["auth_evidence"]["mode"] == "required"
     assert {(x["name"], x["source"]["file"], x["source"]["line"]) for x in row["code"]["access"]} == {
         ("role_check", "app/doc/route.ts", 6), ("ownership_check", "app/doc/route.ts", 8)}
+
+
+def test_next_boolean_and_throwing_auth_helpers_require_credentials():
+    rows = scan({"package.json": package("web"),
+                 "lib/admin.ts": """import {auth} from '@clerk/nextjs/server';
+import {redirect} from 'next/navigation';
+import User from './user';
+export async function isAdmin(){
+  try { const {userId} = await auth(); if (!userId) return false;
+        const user = await User.findOne({id:userId});
+        return user?.isAdmin === true || user?.role === 'admin';
+  } catch (e) { return false; }
+}
+export async function requireAdmin(){ const admin = await isAdmin(); if (!admin) { redirect('/home'); } }
+export async function loose(){
+  try { const {userId} = await auth(); if (!userId) return false; return true; } catch (e) { return true; }
+}
+export async function signedIn(){ const {userId} = await auth(); return Boolean(userId); }""",
+                 "lib/user.ts": "export default {findOne: async (q) => q};",
+                 "app/a/route.ts": """import {isAdmin} from '../../lib/admin';
+export async function GET(){ const ok = await isAdmin(); if (!ok) return Response.json({}, {status:403});
+  return Response.json({rows:[]}); }""",
+                 "app/b/route.ts": """import {requireAdmin} from '../../lib/admin';
+export async function GET(){ await requireAdmin(); return Response.json({rows:[]}); }""",
+                 "app/c/route.ts": """import {isAdmin} from '../../lib/admin';
+export async function GET(){ isAdmin(); return Response.json({rows:[]}); }""",
+                 "app/d/route.ts": """import {loose} from '../../lib/admin';
+export async function GET(){ if (!(await loose())) return Response.json({}, {status:401});
+  return Response.json({rows:[]}); }""",
+                 "app/e/route.ts": """import {signedIn} from '../../lib/admin';
+export async function GET(){ if (!(await signedIn())) return Response.json({}, {status:401});
+  return Response.json({rows:[]}); }""",
+                 })["code_inventory.json"]["apis"]
+    by_path = {row["path"]: row["code"] for row in rows}
+    assert {p: c["auth_evidence"]["mode"] for p, c in by_path.items()} == {
+        "/a": "required", "/b": "required", "/c": "optional", "/d": "optional", "/e": "optional"}
+    roles = {p: sorted(v for x in c["access"] if x["name"] == "role_check" for v in x.get("arguments") or [])
+             for p, c in by_path.items()}
+    assert roles["/a"] == ["admin"] and roles["/b"] == ["admin"]
+
+
+def test_vendor_sdk_calls_become_external_flows_but_setup_does_not():
+    result = scan({"package.json": package("web"),
+                   "lib/stripe.ts": """import Stripe from 'stripe';
+let stripe: Stripe | null = null;
+if (process.env.STRIPE_KEY) stripe = new Stripe(process.env.STRIPE_KEY);
+export const client = new Stripe('sk');
+export { stripe };""",
+                   "app/pay/route.ts": """import {client, stripe} from '../../lib/stripe';
+import {lemonSqueezySetup, createCheckout} from '@lemonsqueezy/lemonsqueezy.js';
+import {clerkClient} from '@clerk/nextjs/server';
+export async function POST(req){
+  lemonSqueezySetup({apiKey:'k'});
+  const session = await client.checkout.sessions.create({mode:'payment'});
+  await createCheckout('store', 'variant');
+  const user = await (await clerkClient()).users.getUser('u');
+  client.webhooks.constructEvent('b', 's', 'k');
+  if (stripe) await stripe.customers.create({email: 'x'});
+  return Response.json({id: session.id, email: user.id});
+}""",
+                   })
+    hosts = sorted({(n["host"], e["entry_api"]["method"]) for e in result["code_flow.json"]["edges"]
+                    if e["kind"] == "http_call" and e["to"]
+                    for n in [result["code_flow.json"]["nodes"][e["to"]]]})
+    assert hosts == [("api.clerk.com", "POST"), ("api.lemonsqueezy.com", "POST"), ("api.stripe.com", "POST")]
+    calls = [e for e in result["code_flow.json"]["edges"] if e["kind"] == "http_call"]
+    assert len(calls) == 4
