@@ -161,7 +161,7 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
             sink = trace.sink
             for lb in map(_label, trace.source.types):
                 traced = {**base, "evidence": ["code"], "field": trace.source.field, "direction": None,
-                          "file": sink.file, "line": sink.line, "fragment": bool(trace.fragment)}
+                          "file": sink.file, "line": sink.line, "fragment": bool(trace.fragment), "sink": sink}
                 if sink.kind == "database":
                     if sink.operation == "read":
                         continue  # the value only looks a row up: nothing is stored
