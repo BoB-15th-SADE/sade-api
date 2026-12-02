@@ -998,6 +998,7 @@ class MetricHistoryPoint(Model):
     apis: int = Field(ge=0)
     priority_p1_p2: int = Field(ge=0)
     external_apis: int = Field(ge=0)
+    external_access_apis: int = Field(ge=0, description="Listed APIs with a stored Public or Partner access scope.")
     sensitive_apis: int = Field(ge=0)
 
 

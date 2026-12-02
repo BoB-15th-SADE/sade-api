@@ -77,7 +77,7 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
   const metrics = [
     { label: 'API Assets', value: counts.apis, href: inventory, historyKey: 'apis' },
     { label: 'Priority P1 + P2', value: counts.by_priority.P1 + counts.by_priority.P2, href: inventory + '&priority_grade=P1,P2', historyKey: 'priority_p1_p2' },
-    { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner' },
+    { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner', historyKey: 'external_access_apis' },
     { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true', historyKey: 'sensitive_apis' },
   ] as const;
   const priorities = [...gradesInRun(run.priority_rule_version).map((grade, i) => ({ name: grade, value: counts.by_priority[grade] ?? 0, href: inventory + '&priority_grade=' + grade,
@@ -114,7 +114,7 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
                 </Hint>
               )}
             </div>
-            {'historyKey' in metric && <div className="relative z-10 w-full"><MetricHistory history={data.metric_history} metric={metric.historyKey} label={t(metric.label)} /></div>}
+            <div className="relative z-10 w-full"><MetricHistory history={data.metric_history} metric={metric.historyKey} label={t(metric.label)} /></div>
           </div>
         </Card>)}
       </div>

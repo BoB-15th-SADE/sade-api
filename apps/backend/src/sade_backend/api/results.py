@@ -130,6 +130,7 @@ def asset_overview(response: Response, run_id: RunIdQuery = None) -> AssetOvervi
             # Mapper stores from/to. Keep older start/end inputs and unknown bounds without filling them.
             window = {"start": window.get("from", window.get("start")), "end": window.get("to", window.get("end"))}
         counts = results.counts(conn, selected)
+        scopes = results.access_scope_counts(conn, selected)
         # The framework checks judged by rule for this run (GET /framework-checks); no run gives no score.
         # A row the checks cannot read must not take the Overview down: the score then reads "not assessed".
         score = aggregate_score([])
@@ -141,9 +142,9 @@ def asset_overview(response: Response, run_id: RunIdQuery = None) -> AssetOvervi
         return AssetOverview(state="ready" if run else "no_completed_run", run=_run_ref(run),
                              counts=counts, source_counts=results.source_counts(conn, selected),
                              exposure_counts=results.exposure_counts(conn, selected),
-                             access_scope_counts=results.access_scope_counts(conn, selected),
+                             access_scope_counts=scopes,
                              log_window=window, assessment_score=score,
-                             metric_history=results.metric_history(conn, run, counts))
+                             metric_history=results.metric_history(conn, run, counts, scopes))
 
 
 @router.get("/assessments", response_model=Assessments, dependencies=[Depends(_snapshot_query)],

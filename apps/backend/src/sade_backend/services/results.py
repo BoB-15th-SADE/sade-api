@@ -524,11 +524,22 @@ def counts(conn: psycopg.Connection, run_id: str | None) -> dict[str, Any]:
     }
 
 
-def metric_history(conn: psycopg.Connection, run: Run | None, current: dict[str, Any]) -> list[dict[str, Any]]:
+HISTORY_COUNTS_SQL = (
+    "count(i.api_key) AS apis,"
+    " count(*) FILTER (WHERE i.priority_grade IN ('P1','P2')) AS priority_p1_p2,"
+    " count(*) FILTER (WHERE i.external='public') AS external_apis,"
+    " count(*) FILTER (WHERE i.payload->>'sade.access_scope' IN ('public','partner')) AS external_access_apis,"
+    " count(*) FILTER (WHERE i.has_sensitive) AS sensitive_apis"
+)
+
+
+def metric_history(conn: psycopg.Connection, run: Run | None, current: dict[str, Any],
+                   scopes: dict[str, int]) -> list[dict[str, Any]]:
     """At most 12 comparable completed snapshots, with the selected run's actual counts last."""
     if run is None:
         return []
     point = {"run_id": run.run_id, "finished_at": run.finished_at, "apis": current["apis"],
+             "external_access_apis": scopes["public"] + scopes["partner"],
              "priority_p1_p2": current["by_priority"]["P1"] + current["by_priority"]["P2"],
              "external_apis": current["exposed_apis"], "sensitive_apis": current["sensitive_apis"]}
     basis = (run.inputs.get("input_scope"), run.settings_version, run.rule_version, run.priority_rule_version)
@@ -538,10 +549,7 @@ def metric_history(conn: psycopg.Connection, run: Run | None, current: dict[str,
         "WITH candidates AS (SELECT run_id,finished_at FROM result.run WHERE status='done'"
         " AND (finished_at,run_id)<(%s,%s) AND inputs->>'input_scope'=%s AND settings_version=%s"
         " AND rule_version=%s AND priority_rule_version=%s ORDER BY finished_at DESC,run_id DESC LIMIT 11)"
-        " SELECT r.run_id,r.finished_at,count(i.api_key) AS apis,"
-        " count(*) FILTER (WHERE i.priority_grade IN ('P1','P2')) AS priority_p1_p2,"
-        " count(*) FILTER (WHERE i.external='public') AS external_apis,"
-        " count(*) FILTER (WHERE i.has_sensitive) AS sensitive_apis"
+        f" SELECT r.run_id,r.finished_at,{HISTORY_COUNTS_SQL}"
         " FROM candidates r LEFT JOIN result.inventory i ON i.run_id=r.run_id"
         f" AND {LISTED_SQL.replace('payload', 'i.payload')}"
         " GROUP BY r.run_id,r.finished_at ORDER BY r.finished_at,r.run_id",

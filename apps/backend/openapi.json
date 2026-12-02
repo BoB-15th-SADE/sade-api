@@ -7221,6 +7221,12 @@
             "title": "Apis",
             "type": "integer"
           },
+          "external_access_apis": {
+            "description": "Listed APIs with a stored Public or Partner access scope.",
+            "minimum": 0.0,
+            "title": "External Access Apis",
+            "type": "integer"
+          },
           "external_apis": {
             "minimum": 0.0,
             "title": "External Apis",
@@ -7252,6 +7258,7 @@
           "apis",
           "priority_p1_p2",
           "external_apis",
+          "external_access_apis",
           "sensitive_apis"
         ],
         "title": "MetricHistoryPoint",

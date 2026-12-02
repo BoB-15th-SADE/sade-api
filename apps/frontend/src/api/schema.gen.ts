@@ -2933,6 +2933,11 @@ export interface components {
     MetricHistoryPoint: {
       /** Apis */
       apis: number;
+      /**
+       * External Access Apis
+       * @description Listed APIs with a stored Public or Partner access scope.
+       */
+      external_access_apis: number;
       /** External Apis */
       external_apis: number;
       /**

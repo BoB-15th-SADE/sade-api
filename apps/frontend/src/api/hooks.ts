@@ -75,6 +75,8 @@ export function useAssetOverview(runId: string | null, enabled = true) {
             (at === selectedAt && point.run_id > data.run!.run_id) ||
             (previous && (at < previous.at || (at === previous.at && point.run_id <= previous.id))) ||
             ![point.apis, point.priority_p1_p2, point.external_apis, point.sensitive_apis].every(n => Number.isSafeInteger(n) && n >= 0) ||
+            (point.external_access_apis !== undefined && (!Number.isSafeInteger(point.external_access_apis) ||
+              point.external_access_apis < 0 || point.external_access_apis > point.apis)) ||
             [point.priority_p1_p2, point.external_apis, point.sensitive_apis].some(n => n > point.apis)) {
           throw new ApiError('invalid_response', { type: 'about:blank', title: 'Invalid metric history', status: 200 });
         }
@@ -83,7 +85,8 @@ export function useAssetOverview(runId: string | null, enabled = true) {
       const last = history.at(-1);
       if (last && (last.run_id !== data.run?.run_id || Date.parse(last.finished_at) !== selectedAt ||
           last.apis !== data.counts.apis || last.priority_p1_p2 !== data.counts.by_priority.P1 + data.counts.by_priority.P2 ||
-          last.external_apis !== data.counts.exposed_apis || last.sensitive_apis !== data.counts.sensitive_apis)) {
+          last.external_apis !== data.counts.exposed_apis || last.sensitive_apis !== data.counts.sensitive_apis ||
+          (last.external_access_apis !== undefined && last.external_access_apis !== scope.public + scope.partner))) {
         throw new ApiError('invalid_response', { type: 'about:blank', title: 'Invalid metric history', status: 200 });
       }
       return { ...data, access_scope_counts: scope };

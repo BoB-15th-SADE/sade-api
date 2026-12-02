@@ -4,10 +4,10 @@ import type { MetricHistoryPoint } from '../../api/types';
 import { formatDate } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 
-type Metric = 'apis' | 'priority_p1_p2' | 'external_apis' | 'sensitive_apis';
+type Metric = 'apis' | 'priority_p1_p2' | 'external_access_apis' | 'sensitive_apis';
 
 export function MetricHistory({ history, metric, label }: { history: MetricHistoryPoint[]; metric: Metric; label: string }) {
-  if (history.length < 2) return null;
+  if (history.length < 2 || history.some(point => point[metric] == null)) return null;
   return <HistoryLine history={history} metric={metric} label={label} />;
 }
 

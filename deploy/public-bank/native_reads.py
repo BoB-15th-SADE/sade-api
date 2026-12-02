@@ -87,10 +87,7 @@ def register(app):
     def earlier_points(run_id):
         with db.connection() as conn:
             return conn.execute(
-                "SELECT r.run_id,r.finished_at,count(i.api_key) AS apis,"
-                " count(*) FILTER (WHERE i.priority_grade IN ('P1','P2')) AS priority_p1_p2,"
-                " count(*) FILTER (WHERE i.external='public') AS external_apis,"
-                " count(*) FILTER (WHERE i.has_sensitive) AS sensitive_apis"
+                f"SELECT r.run_id,r.finished_at,{results.HISTORY_COUNTS_SQL}"
                 " FROM result.run r LEFT JOIN result.inventory i ON i.run_id=r.run_id"
                 f" AND {results.LISTED_SQL.replace('payload', 'i.payload')}"
                 " WHERE r.status='done' AND r.run_id=ANY(%s)"

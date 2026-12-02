@@ -60,6 +60,18 @@ it('shows stored asset counts and priority with no compliance claim or global fi
   noLegacyRequests(requests());
 });
 
+it('plots confirmed Public and Partner history on the external access card', async () => {
+  const current = { run_id: RUN, finished_at: '2026-01-10T09:00:00Z', apis: 12, priority_p1_p2: 4,
+    external_apis: 8, external_access_apis: 3, sensitive_apis: 4 };
+  answer({ ...snapshot(), metric_history: [
+    { ...current, run_id: 'prior-run', finished_at: '2026-01-09T09:00:00Z', external_access_apis: 0 }, current,
+  ] });
+  renderApp('/overview'); await ready();
+  const chart = screen.getByRole('img', { name: 'External Access APIs: Completed analysis history' });
+  expect(Array.from(chart.querySelectorAll('circle'), p => p.getAttribute('aria-label')?.split(': ').at(-1)))
+    .toEqual(['0', '3']);
+});
+
 it('shows estimated outside access apart from the confirmed count, and only when it is more', async () => {
   answer({ ...snapshot(), access_scope_counts: { public: 0, partner: 0, internal: 0, unknown: 12 }, exposure_counts: { public: 4, partner: 1, internal: 0, unknown: 7 } });
   renderApp('/overview'); await ready();
