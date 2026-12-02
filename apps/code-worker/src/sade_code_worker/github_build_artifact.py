@@ -243,12 +243,13 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
         return snapshot
     requested = workflow_artifacts or {}
     expected_build = BUILD_INDEX_DECLARATION in snapshot.files or pinned_build is not None or bool(requested)
+    same_repository = deployment_repo is not None and deployment_repo.lower() == snapshot.repo.lower()
     if not reader.token:
         issues = list(snapshot.issues)
         if expected_build:
             issues.append(_artifact_issue("BUILD", {_MISSING_TOKEN}))
-        if deployment_repo is not None or requested.get("deploy_id"):
-            issues.append(_artifact_issue("DEPLOY", {"Artifact retrieval requires an authenticated SADE source connection."}))
+        if requested.get("deploy_id") or (deployment_repo is not None and not requested):
+            issues.append(_artifact_issue("DEPLOY", {_MISSING_TOKEN}))
         return replace(snapshot, issues=issues) if len(issues) != len(snapshot.issues) else snapshot
     prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
     modules, origins = {}, set()
@@ -260,12 +261,16 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
                                       expected=expected_build, artifact_id=requested.get("ci_id"))
     if requested and not requested.get("deploy_id"):
         deploy, deploy_problems = {}, set()
-    elif deployment_repo is None:
+    elif deployment_repo is None or same_repository:
         limit = MAX_INDEXED_DEPLOY_ARTIFACTS if modules else MAX_DEPLOY_ARTIFACTS
         deploy, deploy_problems = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
                                       lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}),
-                                      expected=bool(requested), commits={snapshot.commit, *origins} if modules else None,
+                                      expected=same_repository or bool(requested),
+                                      commits={snapshot.commit, *origins} if modules else None,
                                       artifact_id=requested.get("deploy_id"))
+        if same_repository and not deploy and not deploy_problems:
+            deploy_problems.add("No deployment evidence in this repository matched the scanned commit. "
+                                "Check that CD ran and uploaded the sade-deploy-evidence artifact.")
     elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
         deploy, deploy_problems = {}, {"The linked deployment repository needs an authenticated GitHub.com connection."}
     else:

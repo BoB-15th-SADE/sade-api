@@ -123,6 +123,8 @@ For example, add these fields to the deployment report:
 
 `registered_routes` describes routes registered by the running application. `gateway_routes` describes routes observed at the gateway. Send an empty array for a collected list that contained zero routes, or omit a list you did not collect. Upload the deployment record as `sade-deploy-evidence` from a run for the same source commit. Then request a scan of that commit. SADE compares the build ID and digest before linking the deployment to the CI build.
 
+For regular scans, select the repository in CodeScan and enable **Use deployment evidence from this repository** in **Deployment evidence settings**. With this setting enabled, scan details explain access errors or missing evidence. To enable it through the deployment-repository API below, use the source repository and connection ID as the deployment target.
+
 ## A separate GitHub deployment repository
 
 Register authenticated GitHub.com connections in SADE for the code and deployment repositories. A connection needs access to the repository it represents and permission to read its Actions artifacts. If one connection covers both repositories, reuse its ID. Configure one deployment repository for each source repository:

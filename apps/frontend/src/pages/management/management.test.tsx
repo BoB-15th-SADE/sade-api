@@ -360,6 +360,47 @@ describe('Management dashboard', () => {
     expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-cicd.yml');
   });
 
+  it('saves and removes same-repository deployment evidence settings', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const path = '/api/v1/sources/code/current/deployment-repository';
+    const link = { repo: 'acme/app', deployment_source_id: 'current', deployment_repo: 'acme/app' };
+    let saved: typeof link | null = null;
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/app', private: true, default_branch: 'main', branches: ['main'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.get(path, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('repo')).toBe(link.repo);
+        return HttpResponse.json(saved);
+      }),
+      http.put(path, async ({ request }) => {
+        expect(await request.json()).toEqual(link);
+        saved = link;
+        return HttpResponse.json(saved);
+      }),
+      http.delete(path, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('repo')).toBe(link.repo);
+        saved = null;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp('/code');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select acme/app' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Deployment evidence settings' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Deployment evidence settings' }));
+    const checkbox = await dialog.findByRole('checkbox', { name: 'Use deployment evidence from this repository' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).toBeChecked());
+    expect(saved).toEqual(link);
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).not.toBeChecked());
+    expect(saved).toBeNull();
+  });
+
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const scan = (repo: string, status: string, progress: number, source_id = 'current', inventory_available = status === 'done') => ({

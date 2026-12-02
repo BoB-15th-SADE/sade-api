@@ -343,14 +343,22 @@ def set_deployment_repository(source_id: UUID, body: DeploymentRepositoryInput):
     repo, deployment_repo = body.repo.lower(), body.deployment_repo.lower()
     _check_repository(repo, "main")
     _check_repository(deployment_repo, "main")
-    if repo == deployment_repo:
-        raise HTTPException(422, "Use a separate deployment repository, or remove the link for same-repository evidence")
+    same_repository = repo == deployment_repo
+    if same_repository and body.deployment_source_id != source_id:
+        raise HTTPException(422, "Same-repository deployment evidence must use the source connection")
+    connections = [(source_id, repo)]
+    if not same_repository:
+        connections.append((body.deployment_source_id, deployment_repo))
     with db.connect() as conn, conn.transaction():
-        for connection_id, repository in ((source_id, repo), (body.deployment_source_id, deployment_repo)):
+        for connection_id, repository in connections:
             base_url, token = _repository_access(conn, connection_id, repository)
             if github_api_url(base_url) != "https://api.github.com" or not token:
                 raise HTTPException(422, "Deployment links require authenticated GitHub.com connections")
-            _github_get("https://api.github.com", token, f"/repos/{repository}/actions/artifacts", {"per_page": 1})
+            path = f"/repos/{repository}"
+            if same_repository:
+                _github_get("https://api.github.com", token, path)
+            else:
+                _github_get("https://api.github.com", token, f"{path}/actions/artifacts", {"per_page": 1})
         conn.execute("""INSERT INTO ops.code_deployment_source (source_id, source_repo, deployment_source_id, deployment_repo)
             VALUES (%s,%s,%s,%s) ON CONFLICT (source_id, source_repo) DO UPDATE SET
             deployment_source_id=EXCLUDED.deployment_source_id, deployment_repo=EXCLUDED.deployment_repo""",

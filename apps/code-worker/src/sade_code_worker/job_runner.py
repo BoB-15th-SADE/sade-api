@@ -145,8 +145,9 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         reported = 55
         if isinstance(reader, GitHubSourceReader):
             link = deployment_sources.lookup(conn, payload["source_id"], payload["repo"])
-            if link is None:
-                snapshot = add_build_artifact(reader, snapshot, pinned_build=payload.get("build"),
+            if link is None or link[1] == snapshot.repo.lower():
+                snapshot = add_build_artifact(reader, snapshot, deployment_repo=link[1] if link else None,
+                                              pinned_build=payload.get("build"),
                                               workflow_artifacts=payload.get("workflow_artifacts"))
             else:
                 deployment_reader = None
