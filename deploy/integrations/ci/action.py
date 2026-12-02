@@ -56,6 +56,20 @@ def collect(env, directory):
     write_report(directory / REPORT, report)
 
 
+def stage(source, directory):
+    files = sorted(file for file in source.rglob("*") if file.is_file() and file.name in {REPORT, COMPILER})
+    size = sum(file.stat().st_size for file in files)
+    if not any(file.name == REPORT for file in files) or len(files) > 35 or size > 20 * 1024**2:
+        raise ValueError("Missing build reports or evidence exceeds the artifact reader limits")
+    for file in files:
+        relative = file.relative_to(source)
+        if not file.resolve().is_relative_to(source) or not re.fullmatch(r"[A-Za-z0-9_.\-/]+", relative.as_posix()):
+            raise ValueError("Invalid evidence path")
+        path = directory / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_report(path, read_json(file))
+
+
 def client(env):
     server = urlsplit(env["SERVER"])
     if (server.scheme != "https" or not server.hostname or server.username or server.password
@@ -140,7 +154,17 @@ def output(**values):
 def main():
     if sys.argv[1] == "collect":
         directory = Path(tempfile.mkdtemp(prefix="sade-ci-", dir=os.environ["RUNNER_TEMP"]))
-        collect(os.environ, directory)
+        source, build_plan = (os.environ.get(key) for key in ("EVIDENCE_DIRECTORY", "BUILD_PLAN"))
+        if source:
+            stage(Path(source).resolve(), directory)
+        elif build_plan:
+            from build import build
+
+            build(os.environ, directory, json.loads(build_plan))
+        else:
+            collect(os.environ, directory)
+        if not any(directory.rglob(REPORT)):
+            raise ValueError("No build evidence was collected")
         output(directory=directory)
     elif sys.argv[1] == "scan":
         scan_id = scan(os.environ, Path(os.environ["EVIDENCE_DIRECTORY"]))

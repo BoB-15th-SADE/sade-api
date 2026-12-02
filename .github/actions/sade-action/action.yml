@@ -1,5 +1,5 @@
 name: SADE CI evidence
-description: Collect evidence from an existing build and optionally verify its CodeScan.
+description: Collect evidence from a build or bundle and optionally verify its CodeScan.
 inputs:
   jar:
     description: Spring Boot JAR from the current build
@@ -10,10 +10,24 @@ inputs:
   build-id:
     description: Existing package build ID, defaults to the Actions run and attempt
   service:
-    description: Application name used by CodeScan
-    required: true
+    description: Application name used by CodeScan, required when collecting an existing build
   compiler-input:
     description: Optional sade-ci-input.json generated while compiling the supplied Spring Boot JAR
+  module:
+    description: Repository-relative module for a managed build
+    default: '.'
+  build-tool:
+    description: Build a selected module with auto, maven or npm. Leave empty for an existing build.
+  java-version:
+    description: Override the JDK selected from the Maven POM
+  node-version:
+    description: Node.js runtime for an npm build
+    default: '22'
+  evidence-directory:
+    description: Read-only staging directory containing reports from previous build jobs
+  publish:
+    description: Publish the final evidence artifact
+    default: 'true'
   server:
     description: SADE HTTPS base URL
   source-id:
@@ -27,13 +41,37 @@ outputs:
   artifact-id:
     description: GitHub Actions evidence artifact ID
     value: ${{ steps.upload.outputs.artifact-id }}
+  evidence-directory:
+    description: Directory containing only the generated evidence
+    value: ${{ steps.collect.outputs.directory }}
   scan-id:
     description: SADE scan ID after verification
     value: ${{ steps.scan.outputs.scan-id }}
 runs:
   using: composite
   steps:
+    - id: plan
+      if: inputs.build-tool != '' && inputs.evidence-directory == ''
+      shell: bash
+      env:
+        BUILD_TOOL: ${{ inputs.build-tool }}
+        MODULE: ${{ inputs.module }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/build.py"
+    - if: steps.plan.outputs.tool == 'maven'
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version || steps.plan.outputs.java }}
+        cache: maven
+        server-id: sade-packages
+        server-username: SADE_MAVEN_USERNAME
+        server-password: SADE_MAVEN_TOKEN
+    - if: steps.plan.outputs.tool == 'npm'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      if: inputs.evidence-directory == ''
       with:
         version: '0.12.6'
         enable-cache: false
@@ -46,10 +84,19 @@ runs:
         SERVICE: ${{ inputs.service }}
         BUILD_ID: ${{ inputs.build-id }}
         COMPILER_INPUT: ${{ inputs.compiler-input }}
+        BUILD_PLAN: ${{ steps.plan.outputs.plan }}
+        EVIDENCE_DIRECTORY: ${{ inputs.evidence-directory }}
+        SADE_MAVEN_USERNAME: ${{ env.SADE_MAVEN_USERNAME || github.actor }}
+        SADE_MAVEN_TOKEN: ${{ env.SADE_MAVEN_TOKEN || github.token }}
       run: |
-        uv run --frozen --no-dev --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker \
-          python "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py" collect
+        script="$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py"
+        if [[ -n "$EVIDENCE_DIRECTORY" ]]; then
+          python3 "$script" collect
+        else
+          uv run --frozen --no-dev --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python "$script" collect
+        fi
     - uses: actions/upload-artifact@v4
+      if: inputs.publish == 'true'
       id: upload
       with:
         name: sade-code-evidence
@@ -57,7 +104,7 @@ runs:
         if-no-files-found: error
         overwrite: true
     - id: scan
-      if: inputs.request-scan == 'true'
+      if: inputs.publish == 'true' && inputs.request-scan == 'true'
       shell: bash
       env:
         SERVER: ${{ inputs.server }}

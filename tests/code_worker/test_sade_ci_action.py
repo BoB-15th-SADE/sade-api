@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -73,3 +74,49 @@ def test_request_pins_uploaded_artifact_and_checks_result(tmp_path, action_env, 
                         "SOURCE_ID": "12345678-1234-1234-1234-123456789abc"}, directory) == "test-scan"
     assert calls[0][1]["commit"] == action_env["GITHUB_SHA"]
     assert calls[0][1]["workflow_artifacts"] == {"ci_id": 42, "release_key": "c" * 64}
+
+
+def test_actions_plan_detects_npm_from_the_selected_module(tmp_path, action_env):
+    from deploy.integrations.ci.build import plan
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "package.json").write_text('{"name":"orders"}')
+    (app / "package-lock.json").write_text("{}")
+    subprocess.run(["git", "add", "."], check=True)
+    result = plan(tmp_path, "app", "auto")
+    assert result["tool"] == "npm"
+    assert result["modules"] == ["app"]
+
+
+def test_actions_plan_respects_maven_reactor_and_java(tmp_path, action_env):
+    from deploy.integrations.ci.build import plan
+
+    (tmp_path / "pom.xml").write_text("""<project><artifactId>parent</artifactId><packaging>pom</packaging>
+      <version>${revision}</version><properties><java.version>25</java.version></properties>
+      <modules><module>shop</module></modules></project>""")
+    app = tmp_path / "shop"
+    src = app / "src/main/java"
+    src.mkdir(parents=True)
+    (src / "App.java").touch()
+    (app / "pom.xml").write_text("""<project><parent><artifactId>parent</artifactId></parent>
+      <build><plugins><plugin><groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>""")
+    subprocess.run(["git", "add", "."], check=True)
+    assert plan(tmp_path, ".", "auto") == {"tool": "maven", "modules": ["shop"], "java": 25, "flatten": True}
+
+
+def test_maven_profile_is_added_for_the_build_and_restored_on_failure(tmp_path, monkeypatch):
+    integration = Path(__file__).resolve().parents[2] / "deploy/integrations/spring"
+    monkeypatch.syspath_prepend(str(integration))
+    from maven_evidence import capture_profile
+
+    original = b'<project xmlns="http://maven.apache.org/POM/4.0.0"><artifactId>shop</artifactId></project>'
+    pom = tmp_path / "pom.xml"
+    pom.write_bytes(original)
+    with pytest.raises(RuntimeError):
+        with capture_profile(tmp_path, tmp_path, "sade-ci", True):
+            assert b"SadeCiSymbols" in pom.read_bytes()
+            assert b"sade-javac-plugin" in pom.read_bytes()
+            raise RuntimeError("failed compile")
+    assert pom.read_bytes() == original

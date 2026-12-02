@@ -9,6 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from ci_scan import load_inputs, policy, scan_request
@@ -152,7 +153,51 @@ def maven_runner(repository, module):
     return run
 
 
-def collect_maven(repository, name, service, revision, profile, flatten, output):
+@contextmanager
+def capture_profile(repository, module, profile, install_missing):
+    if not install_missing:
+        yield
+        return
+    path = module / "pom.xml"
+    original = path.read_bytes()
+    project = ET.fromstring(original)
+    parent_path, parent = path, project
+    seen = set()
+    while parent_path not in seen:
+        seen.add(parent_path)
+        if any(pom_value(item, "id") == profile for item in parent.findall("m:profiles/m:profile", NS)):
+            yield
+            return
+        relative = pom_value(parent, "parent/relativePath")
+        if parent.find("m:parent", NS) is None or relative == "":
+            break
+        parent_path = (parent_path.parent / (relative or "../pom.xml")).resolve()
+        if parent_path.is_dir():
+            parent_path /= "pom.xml"
+        if not parent_path.is_relative_to(repository) or not parent_path.is_file():
+            break
+        parent_id = pom_value(parent, "parent/artifactId")
+        parent = ET.parse(parent_path).getroot()
+        if pom_value(parent, "artifactId") != parent_id:
+            break
+    if profile != "sade-ci" or project.tag != f"{{{NS['m']}}}project":
+        raise ValueError("An automatic sade-ci profile requires a standard Maven POM")
+    profiles = project.find("m:profiles", NS)
+    if profiles is None:
+        profiles = ET.SubElement(project, f"{{{NS['m']}}}profiles")
+    template = ET.parse(Path(__file__).parent / "compiler/examples/maven-pom.xml").getroot()
+    for item in template.iter():
+        item.tag = f"{{{NS['m']}}}{item.tag}"
+    profiles.append(template)
+    ET.register_namespace("", NS["m"])
+    try:
+        path.write_bytes(ET.tostring(project, encoding="utf-8", xml_declaration=True))
+        yield
+    finally:
+        path.write_bytes(original)
+
+
+def collect_maven(repository, name, service, revision, profile, flatten, output, *, install_profile=False):
     module = (repository / name).resolve()
     if not module.is_relative_to(repository) or not (module / "pom.xml").is_file():
         raise ValueError("Select a Maven module in this repository")
@@ -183,8 +228,9 @@ def collect_maven(repository, name, service, revision, profile, flatten, output)
         report = work / "compiler-symbols.tsv"
         allowlist = work / "approved.tsv"
         allowlist.write_text(policy(approval, report))
-        run("-pl", selection, "-P" + profile, "clean", "package", "-Dmaven.test.skip=true",
-            f"-Dsade.source.root={module}", f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
+        with capture_profile(repository, module, profile, install_profile):
+            run("-pl", selection, "-P" + profile, "clean", "package", "-Dmaven.test.skip=true",
+                f"-Dsade.source.root={module}", f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
         if not report.is_file():
             raise ValueError("Maven did not produce a compiler report. Enable the SADE javac plugin in the Maven profile.")
 
