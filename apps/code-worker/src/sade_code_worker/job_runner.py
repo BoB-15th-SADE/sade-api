@@ -61,6 +61,16 @@ def upload_file(payload: dict) -> Path | None:
     return Path(os.environ.get("SADE_CODE_UPLOAD_DIR", "/var/lib/sade/code-uploads")) / f"{upload_id}.zip"
 
 
+def discard_upload(payload: dict) -> None:
+    """Delete an upload scan's zip once its job is done for good: a retry before that reads it again."""
+    try:
+        upload = upload_file(payload)
+    except PermanentScanError:
+        return
+    if upload is not None:
+        upload.unlink(missing_ok=True)
+
+
 def _set_detail(conn: psycopg.Connection, job_id: str, token: str, detail: dict) -> None:
     """What the source step found, for the progress screen: the scanned commit, files chosen and read so far, and
     after reading, the read method and the files that could not be read."""
@@ -83,6 +93,7 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         args=(stop, lost, job_id, token, stage, heartbeat_conn), daemon=True)
     heartbeat_thread.start()
     reported = 10
+    ended = False   # the job reached its last state (done or failed for good), so its upload is no longer needed
 
     def report(value: int, phase: str) -> None:
         nonlocal reported
@@ -133,8 +144,6 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                                   if payload.get("routing_declaration") is not None else {}))
         if isinstance(reader, (GitHubSourceReader, UploadSourceReader)):
             _set_detail(heartbeat_conn, job_id, token, {**detail, "fetch": snapshot.fetch})
-        if upload is not None:
-            upload.unlink(missing_ok=True)   # read into memory: the uploaded copy is not kept
         if payload.get("config"):
             # the external configuration repository (A8): same connection, its yml / properties at one commit
             from sade_code_worker.config_repository import attach_config_repository
@@ -190,6 +199,7 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                            result_ref=payload["scan_id"], write_result=write_result,
                            next_jobs=next_jobs):
             raise jobs.LostLease(job_id)
+        ended = True
     except jobs.LostLease:
         log.warning("lost lease for code scan %s", job_id)
     except Exception as exc:
@@ -213,8 +223,8 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                 current_payload = current[0] if current else payload
                 failed = build_failed_artifacts(payload["repo"], payload["scan_id"],
                                                  current_payload.get("commit"), detail)
-                jobs.finish(conn, job_id, token, status="failed", result_ref=payload["scan_id"],
-                            error=detail, write_result=lambda tx: publish(tx, job, failed))
+                ended = jobs.finish(conn, job_id, token, status="failed", result_ref=payload["scan_id"],
+                                    error=detail, write_result=lambda tx: publish(tx, job, failed))
             else:
                 jobs.retry_or_fail(conn, job_id, token, detail, retryable=True,
                                    delay_seconds=delay_seconds)
@@ -227,13 +237,20 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
             heartbeat_conn.close()
         if reader is not None and hasattr(reader, "close"):
             reader.close()
+        if ended:
+            discard_upload(payload)
+
+
+def exhausted(tx, job):
+    """A job whose every attempt was lost (for example to restarts) ends here as failed."""
+    if job["kind"] == "sensitive_classify":
+        mapping_jobs.lock_inputs(tx)
+        mapping_jobs.request(tx, parent_job_id=str(job["id"]))
+    elif job["kind"] == "code_scan":
+        discard_upload(job["payload"])
 
 
 def process_one(conn, *, rules=None, worker_id="code-worker", heartbeat_conn=None, reader_factory=GitHubSourceReader):
-    def exhausted(tx, job):
-        if job["kind"] == "sensitive_classify":
-            mapping_jobs.lock_inputs(tx)
-            mapping_jobs.request(tx, parent_job_id=str(job["id"]))
     job = jobs.claim(conn, ["code_scan", "sensitive_classify"], worker_id, on_exhausted=exhausted)
     if job is None:
         return None
