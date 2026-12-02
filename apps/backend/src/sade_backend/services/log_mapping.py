@@ -336,10 +336,22 @@ def _csv_access_lines() -> list[str]:
         '  ac_env = to_string(access_context.environment) ?? ""',
         '  ac_role = to_string(access_context.role) ?? ""',
         '  ac_col = to_string(access_context.source_ip_column) ?? ""',
-        '  ac_ip = to_string(get(row, [ac_col]) ?? null) ?? ""',
+        '  ac_ip = strip_whitespace(to_string(get(row, [ac_col]) ?? "") ?? "")',
         '  if access_context.verified_forwarded == true {',
-        '    ac_parts = split(ac_ip, ",")',
-        '    ac_ip = strip_whitespace!(ac_parts[0])',
+        '    ac_first = null',
+        '    ac_public = null',
+        '    for_each(split(ac_ip, ",")) -> |_i, value| {',
+        '      candidate = replace(strip_whitespace(value), r\'^(?i)::ffff:(\\d{1,3}(?:\\.\\d{1,3}){3})$\', "$$1")',
+        '      if is_ipv4(candidate) || is_ipv6(candidate) {',
+        '        if ac_first == null { ac_first = candidate }',
+        '        ac_private = false',
+        '        for_each([' + ", ".join(f'"{cidr}"' for cidr in INTERNAL_CIDRS) + ']) -> |_j, cidr| {',
+        '          if ip_cidr_contains(cidr, candidate) ?? false { ac_private = true }',
+        '        }',
+        '        if !ac_private { ac_public = candidate }',
+        '      }',
+        '    }',
+        '    ac_ip = to_string(ac_public ?? ac_first) ?? ""',
         '  }',
         '  ac_status = to_int(."http.response.status_code") ?? null',
         '  ac_service = to_string(."service.name") ?? ""',
@@ -356,9 +368,7 @@ def _csv_access_lines() -> list[str]:
         '      ac_up_col = to_string(access_context.upstream_status_column) ?? ""',
         '      ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null',
         '      ac_dest = to_string(."destination.address") ?? ""',
-        '      if ac_target != "" && ac_dest != "" {',
-        '        ."service.type" = "gateway"',
-        '        ."destination.address" = ac_target',
+        '      if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {',
         '        ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",',
         '          "target": true, "target_conflict": false, "no_upstream": false,',
         '          "upstream_status": ac_up, "source_ip": ac_ip, "csv_attested": true}',
@@ -390,8 +400,7 @@ def vrl(mapping_or_profiles: dict) -> str:
     lines += ["if length(compact(.)) <= 1 { abort }"]
     # The whole original row, columns the mapping does not use included: normalize puts it into content_hash, so
     # two requests that differ only there (response size, user agent) in the same second stay two rows.
-    lines += ['line_value = row', 'if is_object(access_context) { line_value = {"row": row, "access_context": access_context} }',
-              '."sade.line" = sha2(encode_json(line_value), variant: "SHA-256")']
+    lines += ['."sade.line" = sha2(encode_json(row), variant: "SHA-256")']
     lines += traceparent_lines("row", '."sade.traceparent"')
     lines += _csv_access_lines()
     lines += [

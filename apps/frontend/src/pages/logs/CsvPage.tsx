@@ -76,7 +76,7 @@ interface Sent extends Partial<CsvSent>, Partial<Pick<LinesSent, 'rows_unparsed'
 type AccessChoice = { environment: string; role: '' | 'gateway' | 'app'; sourceIpColumn: string;
   targetService: string; upstreamStatusColumn: string; verifiedForwarded: boolean };
 const emptyAccess = (): AccessChoice => ({ environment: '', role: '', sourceIpColumn: '', targetService: '', upstreamStatusColumn: '', verifiedForwarded: false });
-const forwardedColumn = (name: string) => /forwarded|header|xff|x.real.ip/i.test(name);
+const forwardedColumn = (name: string) => /forwarded|header|xff|xrealip/.test(name.toLowerCase().replace(/[^a-z0-9]/g, ''));
 
 function ruleText(t: T, r: Rule | null | undefined): ReactNode {
   if (!r || (r.kind === 'column' && !r.column)) return <span className="text-muted-foreground">{t('Not mapped')}</span>;
@@ -497,7 +497,7 @@ export function CsvPage() {
               </div>;
             })())}
             {files.some((file, index) => g.files.includes(file.name) && accessChoices[index]?.role === 'gateway') &&
-              <p className="mt-3 text-xs text-muted-foreground">{t('Confirm that every row in this gateway file targets the named app. Map destination.address and response status above.')}</p>}
+              <p className="mt-3 text-xs text-muted-foreground">{t('Only rows whose destination matches the named app are used as access evidence. Map destination.address and response status above; configure internal network ranges for accurate exposure results.')}</p>}
           </div>
           {error && <Note tone="danger">{error}</Note>}
           <Actions>
