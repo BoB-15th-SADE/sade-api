@@ -1371,6 +1371,34 @@ def test_11_route_makes_api_reachable_without_logs():
     assert nodes["svc:b"]["exposed"] is False and nodes["svc:c"]["exposed"] is False
 
 
+
+def test_11_another_repositorys_gateway_says_nothing_about_a_service_it_does_not_route_to():
+    """Two code scans: a gateway repository (gw routes /b to b; c has no route) and a repository with no gateway (n).
+    n is judged with no gateway material: no code_route basis and an unknown bypass, never "through the gateway"."""
+    def bundle(scan, nodes, edges, *code_apis):
+        return MappingInputs("r", code_inventory={**inventory(*code_apis), "scan": {"id": scan, "status": "completed", "issues": []}},
+                             code_flow={"scan": {"id": scan}, "nodes": nodes, "edges": edges})
+    shop = bundle("s1", {"gw": {"kind": "service", "name": "gw"}, "b": {"kind": "service", "name": "b"},
+                         "c": {"kind": "service", "name": "c"}},
+                  [route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})],
+                  code_api("b", "GET", "/b/items"), code_api("c", "GET", "/c/x"))
+    other = bundle("s2", {"n": {"kind": "service", "name": "n"}}, [], code_api("n", "POST", "/users"))
+    log_flow = {"sade.services": [], "sade.calls": [{"from": "clients", "to": "gw", "to_type": "service", "count": 3}],
+                "sade.clients": [{"to": "gw", "ips": ["203.0.113.9"], "count": 3}]}
+    inv, _ = run(code_bundles=(shop, other), log_inventory=logs(), log_flow=log_flow)
+    got = apis(inv)
+    assert exposure_of(got["n:POST:/users"]) == ("unknown", None, None, [])
+    # the gateway repository's own services keep their gateway judgement
+    assert exposure_of(got["b:GET:/b/items"]) == ("unknown", True, False, ["code_route"])
+    assert exposure_of(got["c:GET:/c/x"]) == ("unknown", False, False, ["code_route"])  # behind gw, no route to it
+
+
+def test_11_bypass_needs_a_gateway_in_front_and_direct_client_calls():
+    clients = [{"to": "gw", "ips": ["203.0.113.9"], "count": 3}, {"to": "b", "ips": ["203.0.113.9"], "count": 1}]
+    got, _ = exposure_run([route_edge({"kind": "segment_prefix", "path": "/b", "methods": ["GET"]})], clients=clients)
+    assert got["b:GET:/b/items"]["sade.gateway_bypass"] is True   # clients called b directly although gw fronts it
+    assert got["c:GET:/c/x"]["sade.gateway_bypass"] is False      # scanned with gw, never called directly
+
 @pytest.mark.parametrize(
     ("match", "rewrite", "reached"),
     [
