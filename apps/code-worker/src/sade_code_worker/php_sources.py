@@ -3,8 +3,8 @@
 Like node_sources, a phase of its own so the Spring and Node.js selections stay exactly as they were:
   1. composer.json files inside the scan root (not under vendor/);
   2. the *.php files of those projects, without dependencies, tests, caches, templates and migrations.
-Settings (.env, *.yaml) are already read by the Spring selection. Without any composer.json, the PHP files are
-read as one served file by file (scan/php/plain.py).
+Settings (.env, *.yaml) are already read by the Spring selection. Without any composer.json that requires a framework
+(none, or only libraries / tooling), all PHP files are read, as PHP served file by file (scan/php/plain.py).
 """
 
 import posixpath
@@ -25,13 +25,18 @@ def _within(path: str, scan_root: str | None) -> bool:
 
 def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bool | None]) -> list[dict]:
     """Read the PHP files of `paths` through `read` (same protocol as node_sources.plan); returns read issues."""
-    projects = []
+    projects, manifests = [], {}
     for path in sorted(paths):
         if PurePosixPath(path).name == "composer.json" and _within(path, scan_root) and not _excluded(path):
             text = read(path)
             if text is None:
                 return []
             projects.append(posixpath.dirname(path) or ".")
+            if isinstance(text, str):
+                manifests[path] = text
+    from sade_code_worker.scan.php import php_projects
+    if not any(project.frameworks or project.unsupported for project in php_projects(manifests, scan_root)):
+        projects = []       # Composer only for libraries or tooling: the analysis reads the PHP as served file by file
     if not projects:
         # PHP served file by file without a framework (scan/php/plain.py): read its files the same way
         for path in sorted(paths):
