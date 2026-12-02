@@ -367,3 +367,18 @@ def test_a_binder_list_is_read_as_spring_applies_it():
         fields, reasons = _bound("", body)
         assert fields == expected, body
         assert "init_binder_unresolved" not in reasons, body
+
+
+# ----- request data read by key: a headers object, a map read out of a map body -----
+def test_a_request_headers_object_is_read_by_key():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestHeader org.springframework.http.HttpHeaders headers) '
+                        '{ log.info(headers.getFirst("X-User-Email")); }')
+    assert {flow[0] for flow in flows} == {"X-User-Email"}
+    assert taint["status"] == "complete", taint
+
+
+def test_a_map_read_out_of_a_map_body_is_read_by_key():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Map<String, Object> body) { '
+                        'Map<String, String> user = (Map<String, String>) body.get("user"); log.info(user.get("email")); }')
+    assert {flow[0] for flow in flows} == {"email"}
+    assert taint["status"] == "complete", taint

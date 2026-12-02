@@ -55,7 +55,9 @@ _CONTAINERS = {"List", "Set", "Collection", "Iterable", "ArrayList", "LinkedList
 _MAPS = {"Map", "HashMap", "LinkedHashMap", "TreeMap", "SortedMap"}
 _BINDINGS = {"RequestBody", "RequestParam", "PathVariable", "RequestHeader", "CookieValue", "ModelAttribute"}
 # request data read by key: the parameter's type, and the methods that read one key
-_BAG_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^ServerRequest$|^(?:Multi|Linked)?(?:Value)?Map$")
+_BAG_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^ServerRequest$|^(?:Multi|Linked)?(?:Value)?Map$"
+                        r"|^HttpHeaders$")
+_MAP_TYPES = re.compile(r"^(?:Multi|Linked|Hash|Tree|Sorted)?(?:Value)?Map$|^HttpHeaders$")
 _REQUEST_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^Server(?:Http)?Request$|^ServerWebExchange$|^\w*RequestWrapper$")
 _BAG_READS = {"getParameter", "getHeader", "getAttribute", "get", "getFirst", "getOrDefault", "queryParam", "pathVariable",
               "param", "header", "firstHeader", "getHeaderValues", "getParameterValues", "getCookie"}
@@ -1569,6 +1571,16 @@ class _Review:
             return bool(arguments) and _Review.bag(arguments[0], frame)
         return node is not None and node.type == "identifier" and _text(node, frame.owner.source) in frame.bags
 
+    def keyed(self, node: Node | None, frame: _Frame) -> bool:
+        """A request value read under a literal key (body.get("user")), casts unwrapped."""
+        while node is not None and node.type in {"cast_expression", "parenthesized_expression"}:
+            node = node.child_by_field_name("value") if node.type == "cast_expression" else _first_expression(node)
+        if node is None or node.type != "method_invocation":
+            return False
+        arguments = invocation_arguments(node)
+        return (_text(node.child_by_field_name("name"), frame.owner.source) in _BAG_READS and bool(arguments)
+                and arguments[0].type == "string_literal" and self.bag(node.child_by_field_name("object"), frame))
+
     def publish(self, argument: Node, value: _Value, frame: _Frame, node: Node, depth: int) -> _Value:
         """publisher.publishEvent(event): Spring calls each @EventListener / @TransactionalEventListener method (and
         ApplicationListener.onApplicationEvent) of the scan whose parameter takes the event's type, now or later
@@ -1809,6 +1821,12 @@ class _Review:
                         if self.bag(child.child_by_field_name("value"), frame):
                             frame.bags = frame.bags | {_text(child.child_by_field_name("name"), source)}
                             continue                   # var exchange = request.exchange(): read by key in turn
+                        if self.keyed(child.child_by_field_name("value"), frame) and _MAP_TYPES.search(
+                                _simple(_text(statement.child_by_field_name("type"), source))):
+                            # Map<String, String> user = (Map<String, String>) body.get("user"): read by key in turn
+                            frame.bags = frame.bags | {_text(child.child_by_field_name("name"), source)}
+                        else:
+                            frame.bags = frame.bags - {_text(child.child_by_field_name("name"), source)}
                         value = self.expression(child.child_by_field_name("value"), frame, depth)
                         _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
