@@ -851,6 +851,8 @@ export interface components {
       commit: string | null;
       /** Db Access */
       db_access: components["schemas"]["DbAccess"][];
+      /** Deployment Registrations */
+      deployment_registrations?: components["schemas"]["DeploymentRegistration"][] | null;
       /** Environments */
       environments: ({
         [key: string]: "registered" | "not_registered" | "unconfirmed";
@@ -2104,6 +2106,35 @@ export interface components {
       /** Ids */
       ids: string[];
     };
+    /** DeploymentRegistration */
+    DeploymentRegistration: {
+      /** Artifact */
+      artifact: string;
+      /** Build Id */
+      build_id: string;
+      /** Build Path */
+      build_path?: string | null;
+      /** Deployment Version */
+      deployment_version: string;
+      /** Entry */
+      entry?: string | null;
+      /** Environment */
+      environment: string;
+      /** Implementation Sha256 */
+      implementation_sha256?: string | null;
+      /** Mode */
+      mode?: ("import" | "require") | null;
+      /** Observed At */
+      observed_at: string;
+      /** Package */
+      package?: string | null;
+      /** Sha256 */
+      sha256: string;
+      /** Symbol */
+      symbol?: string | null;
+      /** Version */
+      version?: string | null;
+    };
     /** DeploymentRepositoryInput */
     DeploymentRepositoryInput: {
       /** Deployment Repo */
@@ -2173,6 +2204,8 @@ export interface components {
       estimated: boolean;
       /** From Api */
       from_api: string | null;
+      /** Package Sites */
+      package_sites?: components["schemas"]["SourceLocation"][] | null;
       /** Request Labels */
       request_labels: string[];
       /** Response Labels */
@@ -4166,6 +4199,7 @@ export interface components {
       routing?: string | null;
       /** Scan Root */
       scan_root?: string | null;
+      workflow_artifacts?: components["schemas"]["WorkflowArtifacts"] | null;
     };
     /** ScanIssueView */
     ScanIssueView: {
@@ -5018,6 +5052,15 @@ export interface components {
       msg: string;
       /** Error Type */
       type: string;
+    };
+    /** WorkflowArtifacts */
+    WorkflowArtifacts: {
+      /** Ci Id */
+      ci_id: number;
+      /** Deploy Id */
+      deploy_id?: number | null;
+      /** Release Key */
+      release_key: string;
     };
   };
   responses: never;

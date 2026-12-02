@@ -643,6 +643,20 @@
             "title": "Db Access",
             "type": "array"
           },
+          "deployment_registrations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeploymentRegistration"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Registrations"
+          },
           "environments": {
             "anyOf": [
               {
@@ -4749,6 +4763,125 @@
         "title": "DeleteCodeInventoriesInput",
         "type": "object"
       },
+      "DeploymentRegistration": {
+        "properties": {
+          "artifact": {
+            "title": "Artifact",
+            "type": "string"
+          },
+          "build_id": {
+            "title": "Build Id",
+            "type": "string"
+          },
+          "build_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Path"
+          },
+          "deployment_version": {
+            "title": "Deployment Version",
+            "type": "string"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "implementation_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implementation Sha256"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "import",
+                  "require"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "string"
+          },
+          "package": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "environment",
+          "deployment_version",
+          "build_id",
+          "sha256",
+          "observed_at",
+          "artifact"
+        ],
+        "title": "DeploymentRegistration",
+        "type": "object"
+      },
       "DeploymentRepositoryInput": {
         "properties": {
           "deployment_repo": {
@@ -4894,6 +5027,20 @@
               }
             ],
             "title": "From Api"
+          },
+          "package_sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SourceLocation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sites"
           },
           "request_labels": {
             "items": {
@@ -11534,6 +11681,16 @@
               }
             ],
             "title": "Scan Root"
+          },
+          "workflow_artifacts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowArtifacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14357,6 +14514,38 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WorkflowArtifacts": {
+        "properties": {
+          "ci_id": {
+            "exclusiveMinimum": 0.0,
+            "title": "Ci Id",
+            "type": "integer"
+          },
+          "deploy_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploy Id"
+          },
+          "release_key": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Release Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ci_id",
+          "release_key"
+        ],
+        "title": "WorkflowArtifacts",
         "type": "object"
       }
     },

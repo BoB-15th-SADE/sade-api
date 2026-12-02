@@ -943,6 +943,7 @@
           "$ref": "#/$defs/api"
         },
         "conditional_call": {"type": "boolean"},
+        "package_implementation": {"const": true},
         "entry_origin": {
           "type": "object",
           "properties": {

@@ -773,7 +773,7 @@ class InventoryBuilder:
             **({"request_versions": request_versions} if request_versions else {}),
             **({"registration_chains": registration_chains} if registration_chains else {}),
             **{name: code[name] for name in ("owner_candidates", "first_change", "last_change",
-                                            "privacy_taint", "build_status", "environments")
+                                            "privacy_taint", "build_status", "environments", "deployment_registrations")
                if name in code},
             **({"library": self._observed_library_mapping(code["library"], entry.code)} if code.get("library") else {}),
             "access": code.get("access"),
