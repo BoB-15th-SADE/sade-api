@@ -864,3 +864,17 @@ def test_replace_with_a_function_gives_the_string_and_what_the_function_returns(
     assert _verdict(taints["/constant"]) == ("complete", [])
     # a pattern that is not a literal or a const regex: not known to be the string method
     assert taints["/unknown-pattern"]["status"] == "partial"
+
+
+def test_a_regex_literal_tests_or_matches_a_personal_value():
+    taints = _routes({
+        "/test": "  if (/^admin@/i.test(req.body.email)) console.info('admin');\n  console.log(HTML.test(req.body.note));",
+        "/exec": "  const m = /^(\\w+)@/.exec(req.body.email);\n  console.log(m);",
+        "/built": "  console.log(pattern().test(req.body.email));",
+    }, head="const HTML = /<html[\\s>]/i;\nfunction pattern() { return new RegExp(String(Date.now())); }\n")
+    # a boolean, not the value; exec gives parts of it
+    assert _verdict(taints["/test"]) == ("complete", [])
+    assert _verdict(taints["/exec"]) == ("complete", [("email", "log")])
+    assert [finding.get("fragment") for finding in taints["/exec"]["findings"]] == [True]
+    # a regex the scan did not see written: its method is not known
+    assert taints["/built"]["status"] == "partial"

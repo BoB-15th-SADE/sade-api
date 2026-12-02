@@ -603,6 +603,12 @@ class _Review:
             if isinstance(given, FuncV) and given.node is not None and given.node.type in FUNCTION_TYPES:
                 result = self.enter(given, [receiver], frame, node, direct=False)
                 return result | (receiver if method in ("filter", "find") else frozenset())
+        if method in ("test", "exec") and receiver_node is not None and len(args) == 1 and \
+                _regex(receiver_node, src) is not None:
+            if method == "test":                      # /<html[\s>]/i.test(s): a boolean
+                return frozenset()
+            return frozenset(replace(item, fragment=True) if isinstance(item, Trace) else item
+                             for item in self.flatten(carried, node, frame.file.rel))   # the match and its groups
         if method in ("replace", "replaceAll") and receiver_node is not None and len(args) == 2 and \
                 args[1].type in FUNCTION_LITERALS:
             groups = _pattern_groups(args[0], src)
@@ -1944,14 +1950,11 @@ def _root_name(node, src) -> str | None:
     return None
 
 
-def _pattern_groups(node, src) -> tuple | None:
-    """(capture groups, whether any is named) of a replace pattern: a string (none), a regex literal or a const set
-    to one in the file; None for anything else."""
-    if node is None:
-        return None
-    if node.type in ("string", "template_string") and string_value(node, src) is not None:
-        return 0, False
-    if node.type == "identifier":
+def _regex(node, src):
+    """The regex literal `node` is: itself, or the value of a const of the file set to one; else None."""
+    while node is not None and node.type in ("parenthesized_expression", "as_expression") and node.named_children:
+        node = node.named_children[0]
+    if node is not None and node.type == "identifier":
         root, name = node, text(node, src)
         while root.parent is not None:
             root = root.parent
@@ -1963,9 +1966,18 @@ def _pattern_groups(node, src) -> tuple | None:
         node = found[0].child_by_field_name("value")
         while node is not None and node.type in ("parenthesized_expression", "as_expression") and node.named_children:
             node = node.named_children[0]
-        if node is None:
-            return None
-    if node.type != "regex":
+    return node if node is not None and node.type == "regex" else None
+
+
+def _pattern_groups(node, src) -> tuple | None:
+    """(capture groups, whether any is named) of a replace pattern: a string (none), a regex literal or a const set
+    to one in the file; None for anything else."""
+    if node is None:
+        return None
+    if node.type in ("string", "template_string") and string_value(node, src) is not None:
+        return 0, False
+    node = _regex(node, src)
+    if node is None:
         return None
     pattern = node.child_by_field_name("pattern")
     body = text(pattern, src) if pattern is not None else ""
