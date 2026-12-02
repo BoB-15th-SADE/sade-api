@@ -1681,6 +1681,105 @@ def _catches_all(func: FuncV) -> bool:
     return any(decorator_parts(d, cls.file.src) == ("Catch", []) for d in decorators_of(cls.node))
 
 
+def _unconditional(node, types: set):
+    """Nodes of these types under `node` that are not inside a function or a choice (a ternary, && / || / ??, an
+    if): they are part of the value every time, not only on some condition."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type in types:
+            yield current
+            if current.type in FUNCTION_TYPES:
+                continue
+        if current is not node and current.type in FUNCTION_TYPES or current.type in ("ternary_expression",
+                                                                                      "if_statement"):
+            continue
+        if current.type == "binary_expression" and current.child_by_field_name("operator") is not None and \
+                current.child_by_field_name("operator").type in ("&&", "||", "??"):
+            continue
+        stack.extend(current.named_children)
+
+
+def _masks(function, src) -> list:
+    """[(key, "drop" | "fragment")] a format function (info) => { delete info.x; info.y = mask(info.y); ... } always
+    applies: statements of its own block up to the first one that is not a plain expression or declaration."""
+    params = [pattern for _, pattern, *_ in param_patterns(function)]
+    body = function.child_by_field_name("body")
+    if not params or params[0] is None or params[0].type != "identifier" or body is None or body.type != "statement_block":
+        return []
+    name, out = text(params[0], src), []
+    for statement in body.named_children:
+        if statement.type == "comment":
+            continue
+        if statement.type in ("lexical_declaration", "variable_declaration"):
+            continue
+        if statement.type != "expression_statement":
+            break                                   # an if, a loop, a return: what follows may not run
+        expression = statement.named_children[0] if statement.named_children else None
+        if expression is None:
+            continue
+        if expression.type == "unary_expression" and text(expression, src).lstrip().startswith("delete"):
+            key = _member_key(expression.child_by_field_name("argument"), name, src)
+            if key:
+                out.append(((key,), "drop"))
+        elif expression.type == "assignment_expression":
+            key = _member_key(expression.child_by_field_name("left"), name, src)
+            right = text(expression.child_by_field_name("right"), src)
+            if key:
+                out.append(((key,), "fragment" if re.search(r"(?<![\w$.])" + re.escape(name) + r"\s*(?:\.\s*"
+                                                            + re.escape(key) + r"\b|\[\s*['\"]" + re.escape(key)
+                                                            + r"['\"])", right) else "drop"))
+    return out
+
+
+def _member_key(node, name: str, src) -> str | None:
+    """`x` of info.x / info['x'] where info is `name`."""
+    if node is None or node.type not in ("member_expression", "subscript_expression"):
+        return None
+    base = node.child_by_field_name("object")
+    if base is None or base.type != "identifier" or text(base, src) != name:
+        return None
+    if node.type == "member_expression":
+        return text(node.child_by_field_name("property"), src)
+    index = node.child_by_field_name("index")
+    return string_value(index, src) if index is not None else None
+
+
+def _fixed(node) -> bool:
+    """A literal written once and never changed: it sits in a call's arguments (through enclosing object literals),
+    or is the value of a const whose every other use only reads it as a value (a member of an object literal, an
+    argument). Anything else (a let reassigned under a condition, a ternary arm, a returned value) is not."""
+    if node is None:
+        return False
+    current = node
+    while current.parent is not None and current.parent.type in ("pair", "object", "array", "parenthesized_expression",
+                                                                  "as_expression", "satisfies_expression"):
+        current = current.parent
+    parent = current.parent
+    if parent is None:
+        return False
+    if parent.type == "arguments":
+        return True
+    if parent.type != "variable_declarator" or parent.child_by_field_name("value") != current:
+        return False
+    declaration = parent.parent
+    name = parent.child_by_field_name("name")
+    if declaration is None or declaration.type != "lexical_declaration" or name is None or name.type != "identifier" \
+            or not any(child.type == "const" for child in declaration.children):
+        return False
+    root = declaration
+    while root.parent is not None:
+        root = root.parent
+    for use in _walk(root, {"identifier", "shorthand_property_identifier"}):
+        if use.text != name.text or use == name:
+            continue
+        holder = use.parent
+        if holder is None or use.type == "identifier" and not (
+                holder.type == "pair" and holder.child_by_field_name("value") == use or holder.type == "arguments"):
+            return False                            # paths.push(...), paths = [], paths.length = 0 ...
+    return True
+
+
 def _walk(node, types: set):
     stack = [node]
     while stack:
@@ -2427,13 +2526,17 @@ class NodePrivacy:
         return rules
 
     def _redact_paths(self, options, name) -> list:
+        """pino / Fastify `redact` paths, trusted only when written once and never changed: a literal in the logger
+        call, or a const bound to one and only read as a value (let paths = [...]; if (DEV) paths = []: not known)."""
         ev = self.tracer.ev
         if name not in options.props:
             return []
         value = ev.deref(ev.obj_get(options, name))
         if isinstance(value, ObjV) and "paths" in value.props:
+            if not _fixed(value.node):
+                return []
             value = ev.deref(ev.obj_get(value, "paths"))
-        if not isinstance(value, ArrV):
+        if not isinstance(value, ArrV) or not value.complete or not _fixed(value.node) or not _fixed(options.node):
             return []
         out = []
         for item in value.items:
@@ -2444,23 +2547,17 @@ class NodePrivacy:
         return out
 
     def _winston_masks(self, call) -> list:
-        """Keys a winston format function written in the createLogger options deletes (drop) or rewrites."""
+        """Keys a winston format function written in the createLogger options deletes (drop) or rewrites, when it
+        always does: a statement of the function's own block before any other kind of statement (an if, a loop, a
+        return), in a format not chosen by a condition (PROD ? mask() : json())."""
         out, src = [], call.file.src
         nodes = [arg for arg in call.args if arg is not None]
         for _ in range(2):                              # the options, and formats they name (one hop)
             more = []
             for start in nodes:
-                for function in _walk(start, set(FUNCTION_TYPES)):
-                    params = [pattern for _, pattern, *_ in param_patterns(function)]
-                    if not params or params[0] is None or params[0].type != "identifier":
-                        continue
-                    name = re.escape(text(params[0], src))
-                    body = text(function.child_by_field_name("body") or function, src)
-                    for key in re.findall(r"\bdelete\s+" + name + r"\s*(?:\.\s*([\w$]+)|\[\s*['\"]([\w$-]+)['\"]\s*\])", body):
-                        out.append(((key[0] or key[1],), "drop"))
-                    for key, right in re.findall(r"(?<![\w$.])" + name + r"\s*\.\s*([\w$]+)\s*=(?!=)\s*([^;\n]+)", body):
-                        out.append(((key,), "fragment" if re.search(name + r"\s*\.\s*" + re.escape(key) + r"\b", right) else "drop"))
-                for ident in _walk(start, {"identifier"}):
+                for function in _unconditional(start, set(FUNCTION_TYPES)):
+                    out += _masks(function, src)
+                for ident in _unconditional(start, {"identifier"}):
                     try:
                         found = self.tracer.ev.deref(self.tracer._value(ident, call.ctx))
                     except Exception:
