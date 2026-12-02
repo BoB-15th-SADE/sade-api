@@ -2409,6 +2409,23 @@ def database_systems(tracer, adapter, services: dict, files: dict[str, str], sit
     return out
 
 
+def fill_drizzle_systems(findings: list[dict], service: str, adapter, services: dict, files: dict[str, str],
+                         cache: dict) -> None:
+    """A drizzle database sink code_flow has no edge for (a call on the handle of db.transaction(tx => ...)) gets the
+    kind the service package's drizzle driver adapters name, when they name one; `cache` keeps it per service."""
+    for finding in findings:
+        sink = finding["sink"]
+        if sink.get("kind") != "database" or sink.get("system") or sink.get("repository") != "drizzle":
+            continue
+        if service not in cache:
+            from sade_code_worker.scan.node.databases import DatabaseFinder
+            directory = next((folder for folder, settings in services.items() if settings.name == service), ".")
+            kinds = DatabaseFinder(adapter, files, {}).drizzle_systems(directory, tuple(services))
+            cache[service] = next(iter(kinds)) if len(kinds) == 1 else None
+        if cache[service]:
+            sink["system"] = cache[service]   # shared with the scan-wide flow entry of the same finding
+
+
 def sink_sites(edges: list[dict], nodes: dict[str, dict], systems: dict | None = None) -> dict:
     """Call sites linked to a database or an outbound HTTP target, by (file, line), in the privacy sink shape.
     `systems`: the database kind of call sites without a known address (database_systems)."""

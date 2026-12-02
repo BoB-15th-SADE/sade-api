@@ -94,3 +94,31 @@ def test_only_drizzle_s_embedded_branch_is_postgresql_too():
     sink, = [finding["sink"] for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/users/lookup"
              for finding in api["code"]["privacy_taint"]["findings"] if finding["sink"]["kind"] == "database"]
     assert sink["system"] == "postgresql"
+
+
+def _transaction(fallback: str):
+    files = _files(fallback)
+    files["src/app.ts"] = files["src/app.ts"].replace(
+        "  return app;\n",
+        "  app.post('/users', async (req: any) => db.transaction(async (tx) => {\n"
+        "    await tx.insert(user).values({ email: req.body.email, name: 'x' });\n    return { ok: true };\n  }));\n"
+        "  return app;\n")
+    artifacts = scan_snapshot(SourceSnapshot("example/shop-api", "https://github.com/example/shop-api", "c" * 40, None,
+                                             files), "real")
+    sink, = [finding["sink"] for api in artifacts["code_inventory.json"]["apis"] if api["path"] == "/users"
+             for finding in api["code"]["privacy_taint"]["findings"] if finding["sink"]["kind"] == "database"]
+    return artifacts, sink
+
+
+def test_a_write_inside_a_drizzle_transaction_gets_the_package_s_one_kind():
+    artifacts, sink = _transaction(PGLITE)
+    assert (sink["repository"], sink["table"], sink["operation"], sink["system"]) == ("drizzle", "user", "write",
+                                                                                     "postgresql")
+    # code_flow has no database_access edge for the call on the transaction handle: the kind comes from the adapters
+    assert not any(edge["kind"] == "database_access" and edge["evidence"][0]["line"] == sink["line"]
+                   for edge in artifacts["code_flow.json"]["edges"])
+    flow, = [flow for flow in artifacts["code_flow.json"]["privacy_flows"]["flows"]
+             if flow["entry_api"]["path"] == "/users"]
+    assert flow["sink"]["system"] == "postgresql"
+    _, sink = _transaction(SQLITE)
+    assert "system" not in sink
