@@ -304,3 +304,51 @@ def test_a_request_map_read_under_a_built_key_is_partial():
     }''')
     assert taint["status"] == "partial", taint
     assert "request_map_unresolved" in taint["unresolved"], taint
+
+
+# @InitBinder field lists, as the Java trace reads them: form binding only, an unread list kept with a reason
+_FORM = 'class Form {\n    var email = ""\n    var phone = ""\n}\n'
+
+
+def _bound(binder, parameter="f: Form", extra=""):
+    taint, sinks = _scan(f'''    {binder}
+    @PostMapping("/x")
+    fun x({parameter}): String {{
+        log.info(f.email)
+        log.info(f.phone)
+        return "ok"
+    }}''', _FORM + extra)
+    return {s[0] for s in sinks if s[2] == "C.x"}, taint
+
+
+_BIND = '@InitBinder{names} fun bind(binder: org.springframework.web.bind.WebDataBinder) {{ {body} }}'
+
+
+@pytest.mark.parametrize("names, body, parameter, fields", [
+    ("", 'binder.setAllowedFields("email", "id")', "f: Form", {"email"}),
+    ("", 'binder.setDisallowedFields("phone")', "f: Form", {"email"}),
+    ('("other")', 'binder.setAllowedFields("email")', "f: Form", {"email", "phone"}),
+    ('("form")', 'binder.setAllowedFields("email")', "f: Form", {"email"}),
+    ("", 'binder.setAllowedFields("email")', "@RequestBody f: Form", {"email", "phone"}),
+])
+def test_a_binder_field_list_decides_the_form_sources(names, body, parameter, fields):
+    found, taint = _bound(_BIND.format(names=names, body=body), parameter)
+    assert found == fields, taint
+    assert "init_binder_unresolved" not in taint["unresolved"], taint
+
+
+def test_an_advice_binder_applies_to_the_controllers_it_takes():
+    advice = ('@org.springframework.web.bind.annotation.ControllerAdvice{scope}\nclass Binders {{\n'
+              '    @InitBinder fun bind(b: org.springframework.web.bind.WebDataBinder) {{ b.setAllowedFields("email") }}\n}}\n')
+    assert _bound("", extra=advice.format(scope=""))[0] == {"email"}
+    found, taint = _bound("", extra=advice.format(scope='(basePackages = ["other"])'))
+    assert found == {"email", "phone"}
+    assert "init_binder_unresolved" not in taint["unresolved"], taint
+
+
+@pytest.mark.parametrize("body", ['binder.setAllowedFields(*fields)', 'binder.setAllowedFields("e*")',
+                                  'binder.apply { setAllowedFields("email") }'])
+def test_a_binder_list_that_is_not_read_keeps_every_field_with_a_reason(body):
+    found, taint = _bound(_BIND.format(names="", body=body))
+    assert found == {"email", "phone"}, taint
+    assert "init_binder_unresolved" in taint["unresolved"], taint

@@ -301,3 +301,52 @@ def test_a_binding_error_shows_a_field_only_a_non_empty_value_can_fail():
                             "@jakarta.validation.constraints.NotBlank String phone; }", imports=_ADVICE_IMPORTS)
     assert ("email", ("email",), "log", "Errors.invalid") in flows
     assert not any(flow[0] == "phone" for flow in flows)
+
+
+# ----- @InitBinder field lists: form binding only, read or kept with a reason -----
+_FORM = "class Form { String email; String phone; }"
+_BINDER = "@InitBinder{names} void bind(org.springframework.web.bind.WebDataBinder binder) {{ {body} }}"
+_LOGS = "{ log.info(f.email); log.info(f.phone); }"
+
+
+def _bound(binder_names: str, body: str, parameter: str = "Form f", *types: str):
+    handler = _BINDER.format(names=binder_names, body=body) + f'\n@PostMapping("/x") void x({parameter}) ' + _LOGS
+    flows, taint = _app(handler, _FORM, *types)
+    return {flow[0] for flow in flows if flow[3] == "C.x"}, _reasons(taint)
+
+
+def test_an_allowed_field_list_keeps_only_those_form_fields():
+    fields, _ = _bound("", 'binder.setAllowedFields("email", "id");')
+    assert fields == {"email"}
+
+
+def test_a_disallowed_field_is_not_a_form_source():
+    fields, _ = _bound("", 'binder.setDisallowedFields("phone");')
+    assert fields == {"email"}
+
+
+def test_a_binder_named_for_another_attribute_does_not_apply():
+    assert _bound('("other")', 'binder.setAllowedFields("email");')[0] == {"email", "phone"}
+    assert _bound('("form")', 'binder.setAllowedFields("email");')[0] == {"email"}
+
+
+def test_a_request_body_ignores_the_binder_field_list():
+    fields, _ = _bound("", 'binder.setAllowedFields("email");', "@RequestBody Form f")
+    assert fields == {"email", "phone"}
+
+
+def test_an_advice_binder_applies_only_to_the_controllers_it_takes():
+    advice = ('@org.springframework.web.bind.annotation.ControllerAdvice{scope} class Binders {{ @InitBinder void '
+              'bind(org.springframework.web.bind.WebDataBinder b) {{ b.setAllowedFields("email"); }} }}')
+    handler = '@PostMapping("/x") void x(Form f) ' + _LOGS
+    flows, _ = _app(handler, _FORM, advice.format(scope=""))
+    assert {flow[0] for flow in flows} == {"email"}
+    flows, _ = _app(handler, _FORM, advice.format(scope='(basePackages = "other")'))
+    assert {flow[0] for flow in flows} == {"email", "phone"}
+
+
+def test_a_binder_list_that_is_not_read_keeps_every_field_with_a_reason():
+    for body in ('binder.setAllowedFields(FIELDS);', 'binder.setAllowedFields("e*");', 'configure(binder);'):
+        fields, reasons = _bound("", body)
+        assert fields == {"email", "phone"}, body
+        assert "init_binder_unresolved" in reasons, body

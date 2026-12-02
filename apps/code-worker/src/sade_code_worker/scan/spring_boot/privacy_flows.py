@@ -403,6 +403,60 @@ def _binding(annotations: list[tuple[str, str, int]]) -> tuple[str, str | None, 
     return None
 
 
+_BINDER_TYPES = {"WebDataBinder", "DataBinder", "WebExchangeDataBinder", "ServletRequestDataBinder",
+                 "ExtendedServletRequestDataBinder"}
+_BINDER_LISTS = {"setAllowedFields": "allowed", "setDisallowedFields": "disallowed",
+                 "allowedFields": "allowed", "disallowedFields": "disallowed"}
+_BINDER_LITERALS = r'\s*((?:"[^"\\]*"\s*,\s*)*"[^"\\]*")\s*,?\s*\)'
+_UNREAD = "?"                                     # an @InitBinder name list that is not read
+
+
+def _init_binder(clazz: JavaClass, method: JavaMethod) -> tuple[set[str] | str | None, dict[str, set[str]] | None]:
+    """An @InitBinder method: the model attribute names it is for (None: every one, _UNREAD: not read) and the field
+    lists it sets ({"allowed": .., "disallowed": ..}; None: not read, as a pattern, a list built in code or the
+    binder handed on)."""
+    raw = next(raw for name, raw, _ in method.annotations if name == "InitBinder")
+    inner = raw[raw.index("(") + 1:raw.rindex(")")] if "(" in raw and ")" in raw else ""
+    names: set[str] | str | None = set(_literal_strings(inner)) or None
+    if re.sub(r'"(?:\\.|[^"\\])*"|\bvalue\s*=|[\s{}\[\],]', "", inner):
+        names = _UNREAD                               # @InitBinder(SOME_CONSTANT)
+    binder = next((name for name, declared, _ in method.params if _simple(declared) in _BINDER_TYPES), None)
+    body = method.node.child_by_field_name("body") or next(
+        (item for item in method.node.named_children if item.type == "function_body"), None)
+    if binder is None or body is None:
+        return names, {}
+    written = re.sub(r"/\*.*?\*/|^\s*//.*$", "", clazz.source[body.start_byte:body.end_byte].decode(
+        "utf-8", "replace"), flags=re.S | re.M)
+    lists: dict[str, set[str]] = {}
+    read = 0
+    for use in re.finditer(rf"\b{re.escape(binder)}\b", written):
+        member = re.match(r"\s*\??\.\s*(\w+)", written[use.end():])
+        if member is None:
+            return names, None                        # the binder handed to other code
+        kind = _BINDER_LISTS.get(member.group(1))
+        if kind is None:
+            continue                                  # a validator, an editor, declarative binding: no field list
+        rest = written[use.end() + member.end():]
+        argument = re.match(r"\s*\(" + _BINDER_LITERALS, rest) if member.group(1).startswith("set") else \
+            re.match(r"\s*=\s*arrayOf\s*\(" + _BINDER_LITERALS, rest)
+        values = _literal_strings(argument.group(1)) if argument else []
+        if not values or any("*" in value for value in values):
+            return names, None                        # a pattern or a list built in code
+        lists[kind] = lists.get(kind, set()) | set(values)
+        read += 1
+    if read != len(re.findall(r"\b(?:set)?(?:[Aa]llowed|[Dd]isallowed)Fields\b", written)):
+        return names, None                            # a field list set some other way (apply { .. }, a helper)
+    return names, lists
+
+
+def _attribute_name(declared: str | None) -> str | None:
+    """Spring's default model attribute name for a parameter type (Member -> member, URLForm -> URLForm)."""
+    simple = _simple(declared)
+    if not simple or not re.fullmatch(r"[A-Za-z_]\w*", simple) or "<" in (declared or ""):
+        return None
+    return simple if len(simple) > 1 and simple[:2].isupper() else simple[0].lower() + simple[1:]
+
+
 class _Review:
     """One API handler: values, findings and what the model could not read."""
 
@@ -481,8 +535,56 @@ class _Review:
                 self.unresolved.add("request_type_unresolved")
                 continue
             if traces := self.dto_traces(dto, kind, owner.file, line, (), frozenset({dto.name})):
+                if kind == "ModelAttribute":       # form binding: @InitBinder field lists (a JSON body ignores them)
+                    traces = self.bound(owner, wire_name or _attribute_name(element), traces)
                 seeded[name] = tuple(traces)
         return seeded, frozenset(bags)
+
+    def bound(self, controller: JavaClass, attribute: str | None, traces: list[_Trace]) -> list[_Trace]:
+        """The request fields @InitBinder methods let Spring bind into the model attribute `attribute`: those of the
+        controller (and its superclasses) and of the @ControllerAdvice classes that take it. Several lists of one
+        kind are read the widest way (any allowed list keeps a field, a field is dropped only when every disallowed
+        list names it); a binder that is not read keeps every field, init_binder_unresolved."""
+        allowed, disallowed, unknown = [], [], False
+        classes, current, seen = [], controller, set()
+        while current is not None and (current.file, current.line) not in seen and len(seen) < _MAX_DTO_DEPTH:
+            seen.add((current.file, current.line))
+            classes.append((current, True))
+            current = self.resolve(current, current.superclass) if current.superclass else None
+        reachable = self.flows.reachable(self.module)
+        for clazz in self.flows.classes.values():
+            if clazz.module in reachable and any(name in _ADVICE_ANNOTATIONS for name, _, _ in clazz.annotations):
+                scope = _advice_scope(clazz, controller, self.flows.classes)
+                if scope is not False:
+                    classes.append((clazz, scope))
+        for clazz, scope in classes:
+            for methods in clazz.methods.values():
+                for method in methods:
+                    if not any(name == "InitBinder" for name, _, _ in method.annotations):
+                        continue
+                    names, lists = _init_binder(clazz, method)
+                    if lists == {} or isinstance(names, set) and attribute is not None and attribute not in names:
+                        continue                    # no field list, or a binder for another model attribute
+                    if lists is None or scope is None or names == _UNREAD or names is not None and attribute is None:
+                        unknown = True              # its lists, its advice scope or its names are not read
+                        continue
+                    if "allowed" in lists:
+                        allowed.append(lists["allowed"])
+                    if "disallowed" in lists:
+                        disallowed.append({value.lower() for value in lists["disallowed"]})
+        if unknown:
+            self.unresolved.add("init_binder_unresolved")
+            return traces
+        kept = []
+        for trace in traces:
+            label = ".".join(member.name for member in trace.path) or trace.field
+            if allowed and not any(label == value or label.startswith(value + ".") for values in allowed
+                                   for value in values):
+                continue
+            if disallowed and all(label.lower() in values for values in disallowed):
+                continue
+            kept.append(trace)
+        return kept
 
     def dto_fields(self, dto: JavaClass) -> list[tuple[JavaClass, str, str]]:
         """(declaring class, field, type), the superclass chain included as far as its source is read."""
@@ -2090,9 +2192,11 @@ def _advice_scope(advice: JavaClass, controller: JavaClass, classes: dict) -> bo
     inner = _annotation_inner(raw).strip()
     if not inner:
         return True
-    pairs = re.findall(r"(\w+)\s*=\s*(\{[^}]*\}|[^,]+)", inner) if re.match(r"\w+\s*=", inner) else [("value", inner)]
+    pairs = re.findall(r"(\w+)\s*=\s*(\{[^}]*\}|\[[^\]]*\]|[^,]+)", inner) if re.match(r"\w+\s*=", inner) \
+        else [("value", inner)]
     for key, value in pairs:
-        items = [item.strip() for item in value.strip().strip("{}").split(",") if item.strip()]
+        # Java {"a", "b"}, Kotlin ["a", "b"]
+        items = [item.strip() for item in value.strip().strip("{}[]").split(",") if item.strip()]
         if key in ("value", "basePackages"):
             if not all(re.fullmatch(r'"[\w.$]+"', item) for item in items):
                 return None
