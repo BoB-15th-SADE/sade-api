@@ -934,3 +934,56 @@ app.listen(3000);
                        ('/tenants/{tenant}/items', '/tenant')}
     files['app.js'] = script.replace('next();', "req.params.tenant = 'default'; next();")
     assert ('/items', '/tenant') in paths()
+
+
+def test_a_package_root_integration_folder_is_test_code_but_src_integration_is_source():
+    # nestjs/nest: integration/<app>/ next to the root package.json holds test apps, not part of the root service
+    test_app = _app("unused", "mongodb://test-db/t")
+    files = _nested(_app("root", "mongodb://main-db/m"), **{"integration/cats": {"app.js": test_app["app.js"]}})
+    files["src/integration/payments.js"] = ("const mongoose = require('mongoose');\n"
+                                            "const P = mongoose.model('Payment', new mongoose.Schema({n: String}));\n"
+                                            "const app = require('express')();\n"
+                                            "app.get('/payments', async (req, res) => res.json(await P.find()));\n")
+    files["app.js"] += "require('./src/integration/payments');\n"
+    edges = _database_edges(_scan(files))
+    assert edges == {("root", "main-db", "resolved")}
+
+
+def test_nest_sequelize_module_and_typeof_model_injection_reach_the_database():
+    files = {
+        "package.json": json.dumps({"name": "users", "dependencies": {
+            "@nestjs/core": "10", "@nestjs/common": "10", "@nestjs/sequelize": "10", "sequelize-typescript": "2"}}),
+        "src/main.ts": "import {NestFactory} from '@nestjs/core'; import {AppModule} from './app.module';\n"
+                       "NestFactory.create(AppModule).then(app => app.listen(3000));\n",
+        "src/app.module.ts": """import {Module} from '@nestjs/common';
+import {SequelizeModule} from '@nestjs/sequelize';
+import {UsersController} from './users.controller';
+import {UsersService} from './users.service';
+@Module({imports: [SequelizeModule.forRoot({dialect: 'mysql', host: '127.0.0.1', port: 3306, database: 'test'})],
+  controllers: [UsersController], providers: [UsersService]})
+export class AppModule {}
+""",
+        "src/user.model.ts": """import {Column, Model, Table} from 'sequelize-typescript';
+@Table export class User extends Model { @Column firstName: string; }
+""",
+        "src/users.service.ts": """import {Injectable} from '@nestjs/common';
+import {InjectModel} from '@nestjs/sequelize';
+import {User} from './user.model';
+@Injectable() export class UsersService {
+  constructor(@InjectModel(User) private readonly userModel: typeof User) {}
+  findAll() { return this.userModel.findAll(); }
+}
+""",
+        "src/users.controller.ts": """import {Controller, Get} from '@nestjs/common';
+import {UsersService} from './users.service';
+@Controller('users') export class UsersController {
+  constructor(private readonly users: UsersService) {}
+  @Get() findAll() { return this.users.findAll(); }
+}
+""",
+    }
+    flow = _scan(files)["code_flow.json"]
+    [edge] = [e for e in flow["edges"] if e["kind"] == "database_access"]
+    node = flow["nodes"][edge["to"]]
+    assert (node["system"], node["host"], node["port"], node["name"]) == ("mysql", "127.0.0.1", 3306, "test")
+    assert edge["database"]["operation"] == "read" and edge["entry_api"] == {"method": "GET", "path": "/users"}

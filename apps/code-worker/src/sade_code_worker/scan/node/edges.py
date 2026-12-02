@@ -153,7 +153,9 @@ def build_flows(adapter, starts, services, files, nodes, edges, issues, service_
                                    "detail": f"Partial or ambiguous {sink.library} datasource destination for {service}"})
                 for database in targets:
                     node = database.node
-                    identity = (directory, database.connection_id, node["system"], node["host"], node["port"], node["name"])
+                    # One node per connection and address: the same config line reached from two services
+                    # (a shared package) is one database.
+                    identity = (database.connection_id, node["system"], node["host"], node["port"], node["name"])
                     target = "database_" + sha256(repr(identity).encode()).hexdigest()[:24]
                     nodes.setdefault(target, node)
                     edges.append({**base, "to": target, "kind": "database_access", "resolution": resolution,
