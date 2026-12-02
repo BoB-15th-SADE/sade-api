@@ -407,3 +407,32 @@ def test_nested_request_keys_and_compound_names(body, found):
 def test_request_maps_in_loops_and_arrays(body, status, found, reasons):
     result = handler_taint(body)
     assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+@pytest.mark.parametrize("body, status, found, reasons", [
+    ("$x = ''; array_walk($list, function ($v) use (&$x, $request) { $x = $request->input('email'); }); "
+     "Log::info($x);", "complete", {("email", "log", False)}, []),
+    ("$x = ''; array_map(function ($v) use (&$x) { $x = $v; }, [$request->input('email')]); Log::info($x);",
+     "complete", {("email", "log", False)}, []),
+    ("$x = ''; $set = function () use (&$x, $request) { $x = $request->input('email'); }; $set(); Log::info($x);",
+     "complete", {("email", "log", False)}, []),
+    ("$f = fn($v) => trim($v); Log::info($f($request->input('email')));", "complete", {("email", "log", False)}, []),
+    ("$f = function ($v) { return $v; }; Log::info($f($request->input('phone')));", "complete",
+     {("phone", "log", False)}, []),
+    # a by-value capture is what the closure saw when it was made
+    ("$e = $request->input('email'); $f = function () use ($e) { Log::info($e); }; $e = 'n'; $f();", "complete",
+     {("email", "log", False)}, []),
+    ("$e = $request->input('email'); $f = function () use ($e) { return $e; }; Log::info(array_map(fn($v) => 1, [$e]));",
+     "complete", set(), []),
+    # closures given to code the scan does not read still run
+    ("DB::transaction(function () use ($request) { Log::info($request->input('email')); });", "complete",
+     {("email", "log", False)}, []),
+    ("dispatch(function () use ($request) { Log::info($request->input('phone')); });", "complete",
+     {("phone", "log", False)}, []),
+    ("User::where(function ($q) use ($request) {\n $q->where('email', $request->input('email'));\n })->first();",
+     "complete", {("email", "database", False)}, []),
+], ids=["array_walk-by-ref", "array_map-param-by-ref", "called-by-ref", "arrow-call", "closure-call", "by-value",
+        "array_map-returns", "transaction", "dispatch", "query-builder"])
+def test_closures_run_and_write_back(body, status, found, reasons):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)

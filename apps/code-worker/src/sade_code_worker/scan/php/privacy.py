@@ -49,6 +49,8 @@ STRING_KEEP = {"strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "uc
                "str_repeat", "wordwrap", "mb_convert_case", "mb_convert_encoding", "iconv", "explode", "str_split",
                "array_pop", "array_shift", "current", "reset", "end", "openssl_decrypt", "sodium_crypto_secretbox_open",
                "gzuncompress", "gzinflate", "bin2hex", "hex2bin", "strrev", "array_change_key_case", "array_fill_keys"}
+CALLBACKS = {"array_map", "array_walk", "array_walk_recursive", "array_filter", "usort", "uasort", "uksort",
+             "array_reduce"}
 FRAGMENT = {"substr", "mb_substr", "strstr", "stristr", "strrchr", "mb_strimwidth", "array_slice_one", "str_limit"}
 VALUE_TESTS = {"strlen", "mb_strlen", "str_contains", "str_starts_with", "str_ends_with", "strpos", "stripos",
                "strrpos", "in_array", "array_key_exists", "preg_match", "preg_match_all", "is_null", "is_string",
@@ -86,6 +88,23 @@ class Source:
     fragment: bool = False
 
 
+@dataclass(eq=False)
+class Closure:
+    """A closure value: where it was made, what it captured by value then, and the frame whose variables its
+    by-reference captures (use (&$x)) write to."""
+    node: Node
+    file: PhpFile
+    owner: PhpClass | None
+    env: dict
+    frame: "Frame"
+    via: list
+    types: dict
+
+    @property
+    def key(self) -> tuple:
+        return self.file.path, self.node.start_byte
+
+
 @dataclass
 class Value:
     """What an expression may hold: personal sources, known keys (arrays / objects) and, for a request object or a
@@ -97,6 +116,8 @@ class Value:
     request: str | None = None
     owner: str | None = None            # DTO / FormRequest class name (whose "name" field may be a person's)
     known: tuple[str, ...] | None = None     # keys a request map is known to hold (validation rules, DTO)
+    closures: tuple = ()                     # closures the value may be (called with $f(), passed as callbacks)
+    site: dict | None = None                 # a query / request builder handed to a closure by a sink call
 
     def merge(self, other: "Value") -> "Value":
         request, known = self.request, self.known
@@ -106,8 +127,9 @@ class Value:
         elif other.request is not None and request in MAP_KINDS and other.request in MAP_KINDS:
             # a map whose keys are not known may hold any key
             known = None if known is None or other.known is None else tuple(sorted(set(known) | set(other.known)))
+        closures = self.closures + tuple(c for c in other.closures if c.key not in {d.key for d in self.closures})
         result = Value(set(self.sources) | set(other.sources), dict(self.keys), request, self.owner or other.owner,
-                       known)
+                       known, closures, self.site or other.site)
         for key, value in other.keys.items():
             result.keys[key] = result.keys[key].merge(value) if key in result.keys else value
         return result
@@ -138,7 +160,8 @@ def join(states: list[dict]) -> dict:
 
 
 def signature(state: dict) -> dict:
-    return {name: (frozenset(value.all()), value.request, value.known, tuple(sorted(value.keys)))
+    return {name: (frozenset(value.all()), value.request, value.known, tuple(sorted(value.keys)),
+                   tuple(sorted(c.key for c in value.closures)))
             for name, value in state.items()}
 
 
@@ -185,7 +208,7 @@ class Trace:
     # ------------------------------------------------------------ analysis
 
     def function(self, owner: PhpClass | None, file: PhpFile, function: Node, env: dict[str, Value],
-                 via: list[dict], handler: bool, out: dict | None = None) -> Value:
+                 via: list[dict], handler: bool, out: dict | None = None, types: dict | None = None) -> Value:
         """Run a function body with `env` bound to its parameters; returns what it returns. `out` receives the
         variables as the function leaves them (closures' by-reference captures, an object's own $this)."""
         key = (file.path, function.start_byte)
@@ -194,7 +217,7 @@ class Trace:
                 self.unresolved.add("analysis_limit")
             return NONE
         self.stack.append(key)
-        types = self.privacy.calls.types(owner, file, function)
+        types = {**(types or {}), **self.privacy.calls.types(owner, file, function)}
         frame = Frame(self, owner, file, function, env, types, via, handler)
         result = frame.run()
         self.stack.pop()
@@ -578,7 +601,7 @@ class Frame:
         if kind == "object_creation_expression":
             return self.new(node)
         if kind in FUNCTIONS:
-            return NONE
+            return Value(closures=(Closure(node, file, self.owner, dict(self.env), self, self.via, self.types),))
         if kind == "throw_expression":
             if node.named_children and self.trace.expand(self.eval(node.named_children[0]), file, node):
                 self.trace.unresolved.add("thrown_value_unresolved")
@@ -735,6 +758,12 @@ class Frame:
             result = self._union_values(values) if position == 0 and kind == "static" else result
         if handled is not None:
             return result                         # a read of the request (or of a value read from it)
+        if kind == "object" and base.site is not None:
+            # $q->where('email', $email) inside a closure given to a database / HTTP call: part of that call
+            sources = self.carried(all_args, node)
+            self.run_passed(all_args, node, rest=base)
+            self.sink(base.site["kind"], node, sources, **{k: v for k, v in base.site.items() if k != "kind"})
+            return base
         # sinks: a log call, a response, the code_flow database / HTTP call at this site
         sources = self.carried(all_args, node) if not isinstance(
             privacy.calls.resolve(self.owner, file, node, self.types), tuple) else set()
@@ -756,14 +785,16 @@ class Frame:
         if site is not None:
             created = site.get("kind") == "database" and names[-1] in {"create", "forcecreate", "firstorcreate",
                                                                       "updateorcreate", "firstornew", "make"}
+            self.run_passed(all_args, node, rest=Value(site=dict(site)))   # where(function ($q) {…}), transaction
             self.sink(site.pop("kind"), node, sources, **site)
             return Value(set(sources)) if created else NONE     # the created model holds what it was given
         # application methods: arguments -> parameters, the return value back
         if kind == "static" and short in {"Str", "Arr", "Hash", "Crypt", "Log", "Http", "DB", "Cache", "Validator"} \
                 and not privacy.index.find(static):
+            passed = self.run_passed(all_args, node)       # DB::transaction(fn), Cache::remember(…, fn)
             if sources and not (short in {"Str", "Arr"}):
                 self.trace.unresolved.add("call_target_unresolved")
-            return result
+            return result.merge(passed)
         target = privacy.calls.resolve(self.owner, file, node, self.types)
         if isinstance(target, tuple):
             owner, method = target
@@ -772,13 +803,15 @@ class Frame:
                 env["$this"] = base                       # a DTO's own method reads its properties
             returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False)
             return returned
+        passed = self.run_passed(all_args, node)           # closures given to code the scan does not read
         if target == "framework":
             if sources and not privacy.calls._is(static or receiver, privacy.MODELS):
                 self.trace.unresolved.add("call_target_unresolved")
-            return Value(set(sources)) if privacy.calls._is(static or receiver, privacy.MODELS) else NONE
+            return Value(set(sources)).merge(passed) if privacy.calls._is(static or receiver, privacy.MODELS) \
+                else passed
         if sources:
             self.trace.unresolved.add("call_target_unresolved")
-        return NONE
+        return passed
 
     def _union_values(self, values: list[Value]) -> Value:
         result = Value()
@@ -794,15 +827,30 @@ class Frame:
 
     def function_call(self, node: Node) -> Value:
         file = self.file
-        name = file.text(node.child_by_field_name("function")).lstrip("\\")
+        function = node.child_by_field_name("function")
+        name = file.text(function).lstrip("\\")
         lname = name.lower()
         args = [value for _, value in arguments(file, node)]
+        if function is not None and function.type not in {"name", "qualified_name"}:    # $f(), ($this->f)()
+            target = self.eval(function)
+            values = [self.eval(arg) for arg in args]
+            if target.closures:
+                return self.invoke(target, values, node)
+            if self.carried(values, node):
+                self.trace.unresolved.add("call_target_unresolved")
+            return NONE
         if lname == "request":
             first = string_value(file, args[0]) if args else None
             if not args:
                 return Value(request="input")
             return self.trace.source(first, file, node) if first else self._unknown_key()
         values = [self.eval(arg) for arg in args]
+        if lname in CALLBACKS:
+            return self.callback(lname, args, values, node)
+        if lname in {"call_user_func", "call_user_func_array"} and values and values[0].closures:
+            if lname == "call_user_func":
+                return self.invoke(values[0], values[1:], node)
+            return self.invoke(values[0], [], node, rest=self.element(values[1], node) if len(values) > 1 else NONE)
         sources = self.carried(values, node)
         if lname in LOG_FUNCTIONS or lname in {"logger", "info"} and args:
             self.sink("log", node, sources, call=name)
@@ -819,39 +867,105 @@ class Frame:
         if lname in VALUE_TESTS or lname in ONE_WAY:
             return NONE
         if lname in FRAGMENT:
-            return Value(self.carried(values, node)).fragment()
+            return Value(sources).fragment()
         if lname in STRING_KEEP:
             merged = self._union_values(values)
             if lname == "json_decode" and merged.request:
                 return Value(request="map", known=merged.known, owner=merged.owner)
             return Value(self.trace.expand(merged, file, node), dict(merged.keys))
-        if lname in {"array_map", "array_walk", "array_filter", "usort", "array_reduce"}:
-            return self.callback(args, values, node)
+        passed = self.run_passed(values, node)            # closures given to a function the scan does not model
         if lname in {"app", "resolve", "now", "config", "env", "route", "url", "asset", "abort", "abort_if",
                      "abort_unless", "trans", "__", "collect", "event", "dispatch", "session", "auth", "cache"}:
             if sources and lname in {"collect"}:
                 return Value(set(sources))
             if sources and lname not in {"abort", "abort_if", "abort_unless", "trans", "__"}:
                 self.trace.unresolved.add("call_target_unresolved")
-            return NONE
+            return passed
         if sources:
             self.trace.unresolved.add("call_target_unresolved")
-        return NONE
+        return passed
 
-    def callback(self, args: list[Node], values: list[Value], node: Node) -> Value:
-        closures = [a for a in args if a.type in FUNCTIONS]
-        data = self._union_values([v for a, v in zip(args, values) if a.type not in FUNCTIONS])
-        if not closures:
-            if data.all():
-                self.trace.unresolved.add("call_target_unresolved")
-            return Value(data.all())
+    def invoke(self, fn: Value, args: list[Value], node: Node, rest: Value = NONE) -> Value:
+        """Run the closures a value may be with these arguments (`rest` for parameters past them). By-value captures
+        are what the closure saw when it was made; by-reference ones are read from and written back to the
+        variables of the function that made it."""
         result = Value()
-        for closure in closures:
-            env = dict(self.env)
-            for param in parameters(closure)[:1]:
-                env["$" + param_name(self.file, param)] = Value(data.all())
-            result = result.merge(self.trace.function(self.owner, self.file, closure, env, self.via, False))
-        return Value(result.all() | data.all())
+        for closure in fn.closures:
+            function, cfile = closure.node, closure.file
+            env: dict[str, Value] = {}
+            refs: list[str] = []
+            if function.type == "arrow_function":
+                env.update(closure.env)                   # an arrow function captures the whole scope by value
+            else:
+                if "$this" in closure.env:
+                    env["$this"] = closure.env["$this"]
+                use = next((c for c in function.named_children if c.type == "anonymous_function_use_clause"), None)
+                for child in use.named_children if use is not None else []:
+                    if child.type == "by_ref" and child.named_children:
+                        variable = cfile.text(child.named_children[0])
+                        env[variable] = closure.frame.env.get(variable, NONE)
+                        refs.append(variable)
+                    elif child.type == "variable_name":
+                        env[cfile.text(child)] = closure.env.get(cfile.text(child), NONE)
+            for position, param in enumerate(parameters(function)):
+                if param.type == "variadic_parameter":
+                    env["$" + param_name(cfile, param)] = self._union_values(args[position:]).merge(rest)
+                else:
+                    env["$" + param_name(cfile, param)] = args[position] if position < len(args) else rest
+            out: dict[str, Value] = {}
+            result = result.merge(self.trace.function(closure.owner, cfile, function, env, closure.via, False, out,
+                                                      closure.types))
+            for variable in refs:
+                if variable in out:
+                    closure.frame.env[variable] = closure.frame.env.get(variable, NONE).merge(out[variable])
+        return result
+
+    def run_passed(self, values: list[Value], node: Node, rest: Value | None = None) -> Value:
+        """Closures given to a call the scan does not model may run: each parameter gets the call's other values
+        (`rest` instead, when the caller knows what they receive). Returns what they return."""
+        functions = [v for v in values if v.closures]
+        if not functions:
+            return NONE
+        if rest is None:
+            rest = Value(self.carried([v for v in values if not v.closures], node))
+        result = Value()
+        for value in functions:
+            result = result.merge(self.invoke(value, [], node, rest=rest))
+        return result
+
+    def callback(self, lname: str, args: list[Node], values: list[Value], node: Node) -> Value:
+        """PHP's array functions that call a callback with each element."""
+        if lname == "array_map":
+            fn, data = (values[0] if values else NONE), values[1:]
+            named = args[0] if args else None
+        else:
+            fn, data = (values[1] if len(values) > 1 else NONE), values[:1]
+            named = args[1] if len(args) > 1 else None
+        items = [self.element(value, node) for value in data] or [NONE]
+        if fn.closures:
+            if lname == "array_reduce":
+                initial = values[2] if len(values) > 2 else NONE
+                returned = self.invoke(fn, [initial, items[0]], node)
+                returned = self.invoke(fn, [initial.merge(returned), items[0]], node).merge(initial)
+                return returned
+            if lname in {"usort", "uasort", "uksort"}:
+                self.invoke(fn, [items[0], items[0]], node)
+                return NONE
+            extra = [values[2]] if lname == "array_walk" and len(values) > 2 else []
+            returned = self.invoke(fn, items if lname == "array_map" else [items[0], NONE, *extra], node)
+            if lname == "array_map":
+                return Value(self.trace.expand(returned, self.file, node))
+            return data[0] if lname == "array_filter" and data else NONE
+        function = string_value(self.file, named) if named is not None else None
+        if function is not None and function.lower() in VALUE_TESTS | ONE_WAY:
+            return data[0] if lname == "array_filter" and data else NONE
+        if function is not None and function.lower() in STRING_KEEP | FRAGMENT:
+            merged = self._union_values(items)
+            return merged.fragment() if function.lower() in FRAGMENT else merged
+        found = self.carried(data, node)
+        if found and lname in {"array_map", "array_walk", "array_reduce"} and named is not None:
+            self.trace.unresolved.add("call_target_unresolved")
+        return Value(found) if lname in {"array_map", "array_filter", "array_reduce"} else NONE
 
     def new(self, node: Node) -> Value:
         values = self.args(node)
