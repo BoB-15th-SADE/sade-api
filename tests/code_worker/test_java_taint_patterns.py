@@ -382,3 +382,25 @@ def test_a_map_read_out_of_a_map_body_is_read_by_key():
                         'Map<String, String> user = (Map<String, String>) body.get("user"); log.info(user.get("email")); }')
     assert {flow[0] for flow in flows} == {"email"}
     assert taint["status"] == "complete", taint
+
+
+_EMAIL = ("email", ("email",), "log", "C.x")
+
+
+# ----- Jackson: an ignored field bound through an annotated setter -----
+_JACKSON = "import com.fasterxml.jackson.annotation.*;\n"
+
+
+def test_an_ignored_field_with_an_annotated_setter_is_still_a_request_field():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Hidden d) { log.info(d.getEmail()); }',
+                        'class Hidden { @JsonIgnore String email; String nick; '
+                        '@JsonProperty("email") public void setEmail(String e) { this.email = e; } '
+                        'public String getEmail() { return email; } }', imports=_JACKSON)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_an_ignored_field_without_an_annotated_accessor_is_not_a_request_field():
+    flows, _ = _app('@PostMapping("/x") void x(@RequestBody Hidden d) { log.info(d.email); log.info(d.nick); }',
+                    'class Hidden { @JsonIgnore String email; String nick; '
+                    'public void setEmail(String e) { this.email = e; } }', imports=_JACKSON)
+    assert _EMAIL not in flows

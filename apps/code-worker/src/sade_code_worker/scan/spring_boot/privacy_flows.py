@@ -324,6 +324,28 @@ def _jackson_access(owner: JavaClass, annotations: Collection[tuple[str, str, in
     return modes
 
 
+def _json_ignored(annotations: Collection[tuple[str, str, int]]) -> bool:
+    return any(name == "JsonIgnore" and not re.search(r"\bfalse\b", raw) for name, raw, _ in annotations)
+
+
+def _json_reincluded(owner: JavaClass, field: str) -> bool:
+    """Jackson drops a property one member ignores unless another member of it names it explicitly: an ignored field
+    with a @JsonProperty setter or getter is still bound through that setter (or read like one). A @JsonProperty
+    accessor of that bean name, or one that names the field, keeps the field; an accessor that is itself ignored
+    does not."""
+    for methods in owner.methods.values():
+        for method in methods:
+            explicit = [raw for name, raw, _ in method.annotations if name == "JsonProperty"]
+            if not explicit or _json_ignored(method.annotations):
+                continue
+            accessor = re.fullmatch(r"(?:get|is|set)([A-Z]\w*)", method.name)
+            bean = re.sub(r"^[A-Z]+", lambda match: match[0].lower(), accessor[1]) if accessor else None
+            named = {value for raw in explicit for value in _literal_strings(raw)}
+            if (bean == field or field in named) and len(method.params) <= 1:
+                return True
+    return False
+
+
 def _null_check(node: Node | None, nulls: frozenset[str], source: bytes) -> bool | None:
     """`request != null` on a parameter this call gave null: known false (and `== null` true)."""
     while node is not None and node.type == "parenthesized_expression":
@@ -689,8 +711,7 @@ class _Review:
             annotations = declaring.field_annotations.get(field, ())
             if kind == "RequestBody" and (
                     _jackson_access(declaring, annotations) == {"READ_ONLY"}
-                    or any(annotation == "JsonIgnore" and not re.search(r"\bfalse\b", raw)
-                           for annotation, raw, _ in annotations)):
+                    or _json_ignored(annotations) and not _json_reincluded(declaring, field)):
                 continue
             path = (*prefix, self.write_only_member(declaring, field))
             label = ".".join(member.name for member in path)
