@@ -93,7 +93,7 @@ jobs:
           path: ${{ runner.temp }}/sade-existing-build
       - id: existing
         if: inputs.build-artifact != ''
-        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@966a0b2ff1bf0324f4c4a3b080baf1efbf9d9a60
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
         with:
           publish: 'false'
           jar: ${{ inputs.jar && format('{0}/sade-existing-build/{1}', runner.temp, inputs.jar) || '' }}
@@ -102,7 +102,7 @@ jobs:
           service: ${{ inputs.service }}
       - id: build
         if: inputs.build-artifact == ''
-        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@966a0b2ff1bf0324f4c4a3b080baf1efbf9d9a60
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
         with:
           publish: 'false'
           module: ${{ inputs.module }}
@@ -136,7 +136,7 @@ jobs:
           name: ${{ needs.collect.outputs.evidence-artifact }}
           path: ${{ runner.temp }}/sade-collected-evidence
       - id: sade
-        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@966a0b2ff1bf0324f4c4a3b080baf1efbf9d9a60
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
         with:
           evidence-directory: ${{ runner.temp }}/sade-collected-evidence
           server: ${{ inputs.server }}
@@ -177,7 +177,7 @@ jobs:
           git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null
           [[ -f "$DEPLOY_SCRIPT" && ! -L "$DEPLOY_SCRIPT" ]]
       - id: ci
-        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
         with:
           module: ${{ inputs.module }}
           build-tool: maven
@@ -197,7 +197,7 @@ jobs:
         run: bash -- "$DEPLOY_SCRIPT"
       - name: Collect deployment evidence and verify CodeScan
         id: cd
-        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
         with:
           phase: cd
           ci-artifact-id: ${{ steps.ci.outputs.artifact-id }}
