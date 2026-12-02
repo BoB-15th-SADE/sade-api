@@ -44,6 +44,17 @@ def test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input
     assert bundle == original
 
 
+def test_an_api_whose_schema_leaves_fields_unread_is_not_listed_as_classified():
+    # dynamic property names are never enumerated, so "no sensitive field" cannot be said for this API
+    bundle = database_bundle()
+    bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema'] = {
+        'type': 'object', 'properties': {'id': {'type': 'string'}}, 'additionalProperties': True}
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['unresolved_declarations'] == 0
+    assert report['coverage']['classified_apis'] == []
+
+
 def test_an_api_with_a_field_of_unknown_type_is_not_listed_as_classified():
     bundle = database_bundle()
     bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema']['properties']['email'] = {'state': 'unresolved'}

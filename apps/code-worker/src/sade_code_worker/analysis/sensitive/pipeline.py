@@ -74,8 +74,16 @@ def _for_storage(bundle, report):
         "issue_codes": sorted({i["code"] for i in report["issues"]}),
         # APIs whose every declared field was classified: per API, so a gap elsewhere in the scan does not hide them
         "classified_apis": sorted(a["inventory_at"] for a in report.get("api_coverage", [])
-                                  if a.get("processed") and not a.get("unresolved_declarations"))}
+                                  if a.get("processed") and not a.get("unresolved_declarations")
+                                  and a["inventory_at"] not in _apis_with_issues(report["issues"]))}
     return payload
+
+
+def _apis_with_issues(issues):
+    """APIs an analysis issue names (`inventory_at`: a cycle, dynamic property names, a schema keyword the traversal
+    does not follow). Some of their fields were not enumerated, so they are not counted as fully classified. Scan
+    issues are not read here: a field they leave unknown is already an unresolved declaration."""
+    return {item["inventory_at"] for item in issues if item.get("inventory_at")}
 
 
 def after_code_scan(inventory, flow, openapi, *, inventory_id, rules, analysis_at, database_url=None, job_id=None):
