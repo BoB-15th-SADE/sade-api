@@ -303,8 +303,13 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
     from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, text, walk
 
     routes, problems = [], []
-    imported = {name for name in ("router", "coRouter")
-                if owner.imports.get(name, "").startswith("org.springframework.web.")}
+    spring_functions = {
+        "org.springframework.web.reactive.function.server.router",
+        "org.springframework.web.reactive.function.server.coRouter",
+        "org.springframework.web.servlet.function.router",
+    }
+    imported = {local_name for local_name, qualified_name in owner.imports.items()
+                if qualified_name in spring_functions}
     if "org.springframework.web.reactive.function.server" in owner.wildcard_imports:
         imported.update(name for name in ("router", "coRouter") if name not in owner.imports)
     if "org.springframework.web.servlet.function" in owner.wildcard_imports and "router" not in owner.imports:

@@ -253,6 +253,20 @@ class Handler { fun get(request: ServerRequest): ServerResponse = response }
     assert inventory["apis"] == []
 
 
+def test_kotlin_co_router_alias_uses_imported_spring_function():
+    path = "app/src/main/kotlin/demo/Routes.kt"
+    source = '''package demo
+import org.springframework.web.reactive.function.server.coRouter as routes
+class Routes(private val handler: Handler) {
+    fun routes() = routes { "/posts".nest { GET("", handler::all) } }
+}
+class Handler { fun all(request: ServerRequest): ServerResponse = response }
+'''
+    inventory = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40,
+                                             None, {path: source}), "scan")["code_inventory.json"]
+    assert {(api["method"], api["path"]) for api in inventory["apis"]} == {("GET", "/posts")}
+
+
 def test_kotlin_manually_registered_router_belongs_to_its_application():
     files = {
         "other/src/main/kotlin/other/Other.kt": "package other\n@SpringBootApplication class Other\n",
