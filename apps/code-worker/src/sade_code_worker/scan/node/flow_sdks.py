@@ -10,6 +10,45 @@ CONTENTFUL_READS = {
 }
 
 
+# Vendor SDKs whose API calls go to one fixed public host. "instance": a method chain on a client object
+# (new Stripe(key).checkout.sessions.create()); "function": an exported function call (createCheckout());
+# "factory": a chain on the result of a client factory (clerkClient().users.getUser()).
+SDK_HOSTS = {
+    "stripe": ("api.stripe.com", "instance", None),
+    "openai": ("api.openai.com", "instance", None),
+    "resend": ("api.resend.com", "instance", None),
+    "@lemonsqueezy/lemonsqueezy.js": ("api.lemonsqueezy.com", "function", None),
+    "@clerk/nextjs/server": ("api.clerk.com", "factory", "clerkClient"),
+    "@clerk/nextjs": ("api.clerk.com", "factory", "clerkClient"),
+    "@clerk/backend": ("api.clerk.com", "factory", "createClerkClient"),
+    "@clerk/clerk-sdk-node": ("api.clerk.com", "factory", "clerkClient"),
+}
+SDK_LOCAL = {"lemonSqueezySetup", "getAuthenticatedUser", "verifyToken", "authenticateRequest", "webhooks",
+             "constructEvent", "constructEventAsync", "generateTestHeaderString"}
+
+
+def sdk_host(root):
+    """Public host of a vendor SDK API call, or None for setup, local helpers and inner chain links. `root` is the
+    library root of the called function: new Stripe(k).customers.create -> ("stripe", ("()", "customers", "create"))."""
+    if not root or root[0] not in SDK_HOSTS:
+        return None
+    host, shape, factory = SDK_HOSTS[root[0]]
+    path = root[1]
+    names = [name for name in path if name not in ("()", "#", "static")]
+    if not names or any(name in SDK_LOCAL for name in names):
+        return None
+    if shape == "instance":
+        # a resource and a method after the client: stripe.customers.create(), not stripe.on()
+        made = next((i for i, part in enumerate(path) if part in ("()", "#")), None)
+        rest = path[made + 1:] if made is not None else ()
+        return host if len(rest) >= 2 and "()" not in rest else None
+    if shape == "function":
+        return host if path == (names[0],) else None
+    # clerkClient().users.getUser(); the older clerkClient object is used without a call
+    rest = path[2:] if path[:2] == (factory, "()") else path[1:] if path[:1] == (factory,) else None
+    return host if rest is not None and len(rest) >= 2 and "()" not in rest else None
+
+
 def direct_contentful_read(root):
     if not root or root[0] != "contentful":
         return False

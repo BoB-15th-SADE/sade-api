@@ -157,3 +157,30 @@ export async function GET(){ if (!(await signedIn())) return Response.json({}, {
     roles = {p: sorted(v for x in c["access"] if x["name"] == "role_check" for v in x.get("arguments") or [])
              for p, c in by_path.items()}
     assert roles["/a"] == ["admin"] and roles["/b"] == ["admin"]
+
+
+def test_vendor_sdk_calls_become_external_flows_but_setup_does_not():
+    result = scan({"package.json": package("web"),
+                   "lib/stripe.ts": """import Stripe from 'stripe';
+let stripe: Stripe | null = null;
+if (process.env.STRIPE_KEY) stripe = new Stripe(process.env.STRIPE_KEY);
+export const client = new Stripe('sk');
+export default stripe;""",
+                   "app/pay/route.ts": """import {client} from '../../lib/stripe';
+import {lemonSqueezySetup, createCheckout} from '@lemonsqueezy/lemonsqueezy.js';
+import {clerkClient} from '@clerk/nextjs/server';
+export async function POST(req){
+  lemonSqueezySetup({apiKey:'k'});
+  const session = await client.checkout.sessions.create({mode:'payment'});
+  await createCheckout('store', 'variant');
+  const user = await (await clerkClient()).users.getUser('u');
+  client.webhooks.constructEvent('b', 's', 'k');
+  return Response.json({id: session.id, email: user.id});
+}""",
+                   })
+    hosts = sorted({(n["host"], e["entry_api"]["method"]) for e in result["code_flow.json"]["edges"]
+                    if e["kind"] == "http_call" and e["to"]
+                    for n in [result["code_flow.json"]["nodes"][e["to"]]]})
+    assert hosts == [("api.clerk.com", "POST"), ("api.lemonsqueezy.com", "POST"), ("api.stripe.com", "POST")]
+    calls = [e for e in result["code_flow.json"]["edges"] if e["kind"] == "http_call"]
+    assert len(calls) == 3
