@@ -379,6 +379,37 @@ def test_sinks_see_the_values_at_their_own_point(body, found):
     assert (result["status"], sinks(result)) == ("complete", found)
 
 
+EMAIL = "$x = $request->input('email'); $f = $request->has('a'); "
+
+
+@pytest.mark.parametrize("body, found", [
+    # the right side of && || ??, a ternary arm and a match arm may not run: the old value may reach the sink
+    (EMAIL + "$f && ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f and ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f || ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$y = $request->input('page') ?? ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f ? ($x = 'masked') : null; Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$f ?: ($x = 'masked'); Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "match ($f) { true => ($x = 'masked'), default => null }; Log::info($x);", {("email", "log", False)}),
+    (EMAIL + "$y = match ($f) { ($x = 'masked') => 1, default => 2 }; Log::info($x);", {("email", "log", False)}),
+    # a value set in an arm that may run reaches the sink; c ?: b gives c
+    ("$x = 'n'; $request->has('a') ? ($x = $request->input('email')) : null; Log::info($x);",
+     {("email", "log", False)}),
+    ("Log::info($request->input('email') ?: 'none');", {("email", "log", False)}),
+    # guards: the left side and the subject always run, and every arm overwriting is an overwrite
+    (EMAIL + "($x = 'masked') && $f; Log::info($x);", set()),
+    (EMAIL + "$f ? ($x = 'a') : ($x = 'b'); Log::info($x);", set()),
+    (EMAIL + "match ($x = 'masked') { 1 => 1, default => 2 }; Log::info($x);", set()),
+    (EMAIL + "match ($f) { true => ($x = 'a'), default => ($x = 'b') }; Log::info($x);", set()),
+    (EMAIL + "$x = 'masked'; $f && Log::info($x);", set()),
+], ids=["and", "and-word", "or", "coalesce", "ternary-arm", "short-ternary", "match-arm", "match-condition",
+        "arm-sets", "short-ternary-value", "left-runs", "both-arms", "match-subject", "all-match-arms",
+        "overwritten-before-sink"])
+def test_conditional_expressions_may_not_run(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete", found)
+
+
 @pytest.mark.parametrize("body, found", [
     ("$u = $request->input('user'); Log::info($u['email']);", {("email", "log", False)}),
     ("Log::info($request->input('user')['email']);", {("email", "log", False)}),

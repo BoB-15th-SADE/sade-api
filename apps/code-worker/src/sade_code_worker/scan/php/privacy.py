@@ -14,8 +14,9 @@ propagation  assignment (also .=, array and object properties), string concatena
              on $this), objects of project classes by property (constructor, __get), static properties, closures
              (called, passed as callbacks or to code not read; by-reference captures written back), library value
              containers (collections, ArrayObject, Stringable: CONTAINERS) and what a receiver holds; statements run
-             in program order, so a sink sees the values at its own point (branches, loop heads and catch blocks
-             join what every path left); request fields under a key that is not personal are read by name
+             in program order, so a sink sees the values at its own point (branches, loop heads, catch blocks and
+             the parts of && || ?? ?: and match that may not run join what every path left); request fields
+             under a key that is not personal are read by name
 sinks        Log facade, logger() / info() helpers, PSR-3 / Monolog loggers, error_log / syslog; the handler's return
              value and response()/view()/JsonResponse/->json()/->render()/->getBody()->write()/echo; the database and
              HTTP calls of code_flow (same call sites)
@@ -42,6 +43,7 @@ MAX_FRAMES = 20000          # function bodies run for one API (calls in loops ru
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 LOOP_PASSES = 4
+SHORT_CIRCUIT = {"&&", "||", "and", "or", "??"}            # operators whose right side may not run
 # Library classes that hold the values they are given (collections, array objects, strings, dates): their methods
 # give the values back (CONTAINER_ELEMENT one element, CONTAINER_TESTS nothing, callbacks run with the elements).
 COLLECTION, STRINGABLE, DATE = "Illuminate\\Support\\Collection", "Illuminate\\Support\\Stringable", "Carbon\\Carbon"
@@ -657,21 +659,46 @@ class Frame:
                                [c for c in node.named_children if c.type not in {"string_content", "escape_sequence",
                                                                                  "string_value", "heredoc_body"}])
         if kind == "binary_expression":
-            operator = file.text(node.child_by_field_name("operator"))
-            both = self._union([node.child_by_field_name("left"), node.child_by_field_name("right")])
+            operator = file.text(node.child_by_field_name("operator")).lower()
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if operator in SHORT_CIRCUIT:                 # the right side may not run: both states meet after it
+                first = self.eval(left)
+                second, after = self.optional(right)
+                self.env = join([self.env, after])
+                both = first.merge(second)
+            else:
+                both = self._union([left, right])
             # comparisons and arithmetic give no personal value (their operands still run: calls, assignments)
             return both if operator in {".", "??", "+", "?:"} else NONE
         if kind == "conditional_expression":
-            if node.child_by_field_name("condition") is not None:
-                self.eval(node.child_by_field_name("condition"))
-            return self._union([node.child_by_field_name("body"), node.child_by_field_name("alternative")] if
-                               node.child_by_field_name("body") else node.named_children[1:])
+            # c ? a : b runs one arm; c ?: b gives c or runs b
+            value = self.eval(node.child_by_field_name("condition"))
+            body = node.child_by_field_name("body")
+            if body is not None:
+                value = NONE
+            outs = [] if body is not None else [self.env]
+            for arm in ([body] if body is not None else []) + [node.child_by_field_name("alternative")]:
+                result, after = self.optional(arm)
+                value = value.merge(result)
+                outs.append(after)
+            self.env = join(outs)
+            return value
         if kind == "match_expression":
-            self.eval(node.child_by_field_name("condition"))
+            self.eval(node.child_by_field_name("condition"))   # the subject always runs; each arm may not
             block = node.child_by_field_name("body")
-            return self._union([arm.child_by_field_name("return_expression") for arm in
-                                (block.named_children if block is not None else [])
-                                if arm.type in {"match_conditional_expression", "match_default_expression"}])
+            reach, outs, value = self.env, [], NONE
+            for arm in block.named_children if block is not None else []:
+                if arm.type not in {"match_conditional_expression", "match_default_expression"}:
+                    continue
+                conditions = arm.child_by_field_name("conditional_expressions")
+                for condition in conditions.named_children if conditions is not None else []:
+                    _, after = self.optional(condition, reach)
+                    reach = join([reach, after])
+                result, after = self.optional(arm.child_by_field_name("return_expression"), reach)
+                value = value.merge(result)
+                outs.append(after)
+            self.env = join(outs) if outs else reach
+            return value
         if kind == "array_creation_expression":
             result = Value()
             position: int | None = 0
@@ -726,6 +753,15 @@ class Frame:
                 self.trace.unresolved.add("thrown_value_unresolved")
             return NONE
         return self._union(node.named_children)
+
+    def optional(self, node: Node | None, base: dict | None = None) -> tuple[Value, dict]:
+        """An expression that may not run (the right side of && || ??, a ternary or match arm): it runs on a copy of
+        the variables, and the caller joins the state it leaves with the states of the other paths."""
+        saved = self.env
+        self.env = dict(saved if base is None else base)
+        value = self.eval(node)
+        after, self.env = self.env, saved
+        return value, after
 
     def _union(self, nodes) -> Value:
         result = Value()
