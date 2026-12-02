@@ -3,6 +3,7 @@ import type { AccessScope, ApiDetail, ApiImpact } from '../../api/types';
 import { SensitiveLabels } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { cn } from '@/lib/utils';
+import { groupTables } from '../../flow/api-view';
 
 type T = ReturnType<typeof useT>;
 type Step = ApiImpact['downstream'][number];
@@ -49,9 +50,9 @@ export function apiAnswers(api: ApiDetail, impact: ApiImpact, t: T): Answer[] {
     ? { question: t('How far does it go?'), answer: t('{n} APIs, up to {d} calls away: {chain}', { n: calls.length, d: depth, chain: longestChain(api.service, impact.downstream).join(' → ') }), tone: depth >= 2 ? 'warn' : 'plain' }
     : { question: t('How far does it go?'), answer: t('Calls no other API'), tone: 'plain' };
 
-  const tables = impact.tables;
+  const tables = groupTables(impact.tables, false);
   const unresolved = (impact.unresolved_databases ?? []).reduce((total, row) => total + row.count, 0);
-  const written = tables.filter(x => x.operation === 'write' || x.operation === 'read_write').length;
+  const written = tables.filter(x => x.operations.some(o => o === 'write' || o === 'read_write')).length;
   const tableLabels = unique(tables.flatMap(x => x.labels));
   const stores: Answer = tables.length || unresolved
     ? { question: t('What data does it reach?'), answer: [
