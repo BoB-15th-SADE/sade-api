@@ -375,3 +375,21 @@ def handler_taint(body: str, classes: str = "", **extra) -> dict:
 def test_sinks_see_the_values_at_their_own_point(body, found):
     result = handler_taint(body)
     assert (result["status"], sinks(result)) == ("complete", found)
+
+
+@pytest.mark.parametrize("body, found", [
+    ("$u = $request->input('user'); Log::info($u['email']);", {("email", "log", False)}),
+    ("Log::info($request->input('user')['email']);", {("email", "log", False)}),
+    ("$d = $request->all(); Log::info($d['profile']['phone']);", {("phone", "log", False)}),
+    ("foreach ($request->input('users') as $u) { Log::info($u['email']); }", {("email", "log", False)}),
+    ("Log::info($request->input('profile.phone'));", {("profile.phone", "log", False)}),
+    ("Log::info($request->header('X-User-Email'));", {("x-user-email", "log", False)}),
+    ("Log::info($request->headers->get('x-email'));", {("x-email", "log", False)}),
+    ("Log::info($request->input('userEmail'));", {("userEmail", "log", False)}),
+    # a key that is not personal, used whole, stays as before
+    ("Log::info($request->input('page')); $request->input('page')->format('Y');", set()),
+], ids=["variable", "inline", "map-path", "list", "dot-path", "header-compound", "bag-compound", "camel-compound",
+        "not-personal"])
+def test_nested_request_keys_and_compound_names(body, found):
+    result = handler_taint(body)
+    assert (result["status"], sinks(result)) == ("complete" if found else "not_analyzed", found)

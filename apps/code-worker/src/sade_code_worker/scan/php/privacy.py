@@ -37,6 +37,8 @@ MAX_DEPTH = 6
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 LOOP_PASSES = 4
+MAP_KINDS = {"map", "dto", "body", "input", "query"}
+REQUEST_RANK = {"input": 5, "map": 4, "dto": 3, "body": 3, "query": 3, "nested": 1}
 STRING_KEEP = {"strtolower", "strtoupper", "mb_strtolower", "mb_strtoupper", "ucfirst", "lcfirst", "ucwords", "trim",
                "ltrim", "rtrim", "sprintf", "vsprintf", "implode", "join", "json_encode", "json_decode", "serialize",
                "unserialize", "var_export", "print_r", "htmlspecialchars", "htmlentities", "strip_tags", "addslashes",
@@ -90,13 +92,22 @@ class Value:
     request map, where its keys come from (reading one is a source)."""
     sources: set = field(default_factory=set)
     keys: dict[str, "Value"] = field(default_factory=dict)
-    request: str | None = None          # "input" / "body" / "query" / "header" / "cookie" / "path" / "dto" / "map"
+    # "input" (the request) / "map" (its fields) / "dto" / "bag:<name>" (Symfony) / "nested" (a field under a key that
+    # is not personal: what is under it is read by name, e.g. $request->input('user')['email'])
+    request: str | None = None
     owner: str | None = None            # DTO / FormRequest class name (whose "name" field may be a person's)
     known: tuple[str, ...] | None = None     # keys a request map is known to hold (validation rules, DTO)
 
     def merge(self, other: "Value") -> "Value":
-        result = Value(set(self.sources) | set(other.sources), dict(self.keys), self.request or other.request,
-                       self.owner or other.owner, self.known if self.known is not None else other.known)
+        request, known = self.request, self.known
+        if other.request is not None and (request is None or REQUEST_RANK.get(other.request, 2) >
+                                          REQUEST_RANK.get(request, 2)):
+            request, known = other.request, other.known
+        elif other.request is not None and request in MAP_KINDS and other.request in MAP_KINDS:
+            # a map whose keys are not known may hold any key
+            known = None if known is None or other.known is None else tuple(sorted(set(known) | set(other.known)))
+        result = Value(set(self.sources) | set(other.sources), dict(self.keys), request, self.owner or other.owner,
+                       known)
         for key, value in other.keys.items():
             result.keys[key] = result.keys[key].merge(value) if key in result.keys else value
         return result
@@ -144,12 +155,15 @@ class Trace:
 
     # ------------------------------------------------------------ sources
 
-    def source(self, field_name: str | None, file: PhpFile, node: Node, owner: str | None = None) -> Value:
+    def source(self, field_name: str | None, file: PhpFile, node: Node, owner: str | None = None,
+               nested: bool = True) -> Value:
+        """A request field read by name. One whose name is not personal may still hold personal fields under it
+        (nested: $request->input('user')['email'])."""
         if not field_name:
             return NONE
         types = self.privacy.types_of(field_name, owner)
         if not types:
-            return NONE
+            return Value(request="nested") if nested else NONE
         self.sourced = True
         return Value({Source(field_name, file.path, file.line(node), tuple(sorted(types)))})
 
@@ -157,7 +171,7 @@ class Trace:
         """Every source a value carries, a request map's known personal keys too; a map with unknown keys makes the
         result partial."""
         found = value.all()
-        if value.request in {"map", "dto", "body", "input", "query"}:
+        if value.request in MAP_KINDS:
             if value.known is not None:
                 for key in value.known:
                     found |= self.source(key, file, node, value.owner).all()
@@ -385,6 +399,8 @@ class Frame:
 
     def element(self, collection: Value, node: Node) -> Value:
         """One element of an array, a collection or a request map."""
+        if collection.request == "nested":
+            return Value(request="nested")
         result = Value(set(collection.sources))
         for value in collection.keys.values():
             result = result.merge(value)
@@ -582,7 +598,11 @@ class Frame:
             if name is not None and name.type != "name":
                 self.trace.unresolved.add("dynamic_property_access")
         base = self.eval(base_node)
+        if node.type == "subscript_expression" and len(node.named_children) > 1 and key is None:
+            self.eval(node.named_children[1])             # the index expression runs too
         if base.request is not None and base.request not in {"bag"}:
+            if key is None and base.request == "nested":
+                return Value(request="nested")            # an element of a nested request list
             if key is None:
                 self.trace.sourced = True
                 self.trace.unresolved.add("request_map_unresolved")
@@ -644,7 +664,7 @@ class Frame:
                      "fullurl", "is", "routeis", "wantsjson", "expectsjson", "ajax", "accepts", "bearertoken",
                      "getmethod", "geturi", "getheaders", "getattribute", "getserverparams", "isformat"}:
             if lname == "bearertoken":
-                return self.trace.source("authorization", file, call)
+                return self.trace.source("authorization", file, call, nested=False)
             return NONE
         if lname in {"only"}:
             keys = [string_value(file, a) for a in (args if len(args) != 1 or args[0].type != "array_creation_expression"
@@ -688,6 +708,8 @@ class Frame:
             lname = name.lower()
             values = self.args(call)
             all_args.extend(values)
+            if result.request == "nested":
+                result = Value()                  # a request value under a key that is not personal
             handled = self.request_call(result, name, call) if result.request else None
             if handled is not None:
                 result = handled
@@ -850,7 +872,7 @@ class PhpPrivacy:
         from sade_common.sensitive import effective, name_key
         self.index, self.calls = index, calls
         self.name_key = name_key
-        self.rules = {key: frozenset(value) for key, value in effective(saved_rules).names.items()}
+        self.ruleset = effective(saved_rules)
         self.origin = "sade_common.sensitive" + (" + saved rules" if saved_rules else "")
         self.flows: list[dict] = []
         self.sites: dict[tuple, dict] = {}
@@ -873,10 +895,14 @@ class PhpPrivacy:
                     "target": (target.get("name") or target.get("host")) if target else None})
 
     def types_of(self, name: str, owner: str | None = None) -> frozenset:
-        key = self.name_key(name)
-        if key == "name" and not person_type(owner):
+        """Exact rule names, else compound ones (x-user-email, newEmail: sade_common.sensitive Ruleset.source_types,
+        as Node.js and Spring); a Laravel dot path (profile.phone, users.*.email) is typed by its last key."""
+        last = str(name).rsplit(".", 1)[-1] if "." in str(name) else str(name)
+        if not last or last == "*" or last.isdigit():
             return frozenset()
-        return self.rules.get(key, frozenset())
+        if self.name_key(last) == "name" and not person_type(owner):
+            return frozenset()
+        return self.ruleset.source_types(last)
 
     def sink_site(self, file: PhpFile, node: Node) -> dict | None:
         found = self.sites.get((file.path, file.line(node)))
@@ -912,7 +938,7 @@ class PhpPrivacy:
                 env[variable] = Value(request="dto", owner=kind.rsplit("\\", 1)[-1] if kind else None,
                                       known=tuple(properties) if properties is not None else None)
             elif "MapQueryParameter" in attributes or name in path_names:
-                env[variable] = trace.source(name, file, param)
+                env[variable] = trace.source(name, file, param, nested=False)
             elif framework == "slim" and position == 2:
                 env[variable] = Value(request="map", known=tuple(path_names))
         for reason in request_path:
