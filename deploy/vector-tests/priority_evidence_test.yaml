@@ -39,13 +39,14 @@ transforms:
       , \"127.0.0.0/8\", \"169.254.0.0/16\", \"fc00::/7\", \"fe80::/10\", \"::1/128\"\
       ]) -> |_j, cidr| {\n          if ip_cidr_contains(cidr, candidate) ?? false\
       \ { ac_private = true }\n        }\n        if !ac_private { ac_public = candidate\
-      \ }\n      }\n    }\n    ac_ip = to_string(ac_public ?? ac_first) ?? \"\"\n\
-      \  }\n  ac_status = to_int(.\"http.response.status_code\") ?? null\n  ac_service\
-      \ = to_string(.\"service.name\") ?? \"\"\n  ac_path = to_string(.\"url.path\"\
-      ) ?? \"\"\n  if ac_env != \"\" && ac_ip != \"\" && ac_status != null && ac_path\
-      \ != \"\" {\n    if ac_role == \"app\" && ac_service != \"\" {\n      ac_route\
-      \ = to_string(get(., [\"http.route\"]) ?? null) ?? \"\"\n      if ac_route ==\
-      \ \"\" { ac_route = ac_path }\n      ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')\n\
+      \ }\n      }\n    }\n    ac_pick = if ac_public != null { ac_public } else {\
+      \ ac_first }\n    ac_ip = string(ac_pick) ?? \"\"\n  }\n  ac_status = to_int(.\"\
+      http.response.status_code\") ?? null\n  ac_service = to_string(.\"service.name\"\
+      ) ?? \"\"\n  ac_path = to_string(.\"url.path\") ?? \"\"\n  if ac_env != \"\"\
+      \ && ac_ip != \"\" && ac_status != null && ac_path != \"\" {\n    if ac_role\
+      \ == \"app\" && ac_service != \"\" {\n      ac_route = to_string(get(., [\"\
+      http.route\"]) ?? null) ?? \"\"\n      if ac_route == \"\" { ac_route = ac_path\
+      \ }\n      ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')\n\
       \      .\"sade.access_event\" = {\"environment\": ac_env, \"service\": ac_service,\
       \ \"role\": \"app\",\n        \"route_matched\": ac_matched, \"route\": ac_route,\
       \ \"source_ip\": ac_ip, \"csv_attested\": true}\n    } else if ac_role == \"\
