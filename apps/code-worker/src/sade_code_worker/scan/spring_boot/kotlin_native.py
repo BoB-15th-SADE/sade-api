@@ -321,6 +321,63 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
     return written if written[:1].isupper() else None
 
 
+# what a logger factory gives: a property declared `= KotlinLogging.logger {}` is that library's logger
+_LOGGER_FACTORIES = {
+    "LoggerFactory.getLogger": "org.slf4j.Logger",
+    "org.slf4j.LoggerFactory.getLogger": "org.slf4j.Logger",
+    "LogManager.getLogger": "org.apache.logging.log4j.Logger",
+}
+KOTLIN_LOG_TYPES = {"mu.KLogger", "io.github.oshai.kotlinlogging.KLogger"}
+_LITERAL_TYPES = {"string_literal": "String", "multiline_string_literal": "String", "character_literal": "Character"}
+
+
+def property_type(member: Node, source: bytes, imports: dict[str, str]) -> str:
+    """The type a property declares, or the one its initializer shows (a literal, a logger factory)."""
+    var = child(member, "variable_declaration")
+    declared = child(var, "user_type", "nullable_type")
+    if declared is not None:
+        return type_name(declared, source)[0]
+    value = next((item for item in member.named_children
+                  if item is not var and item.type not in {"modifiers", "getter", "setter"}), None)
+    if value is None:
+        return "Object"
+    if value.type in _LITERAL_TYPES:
+        return _LITERAL_TYPES[value.type]
+    written = text(value, source)
+    if value.type == "number_literal":
+        return "Long" if written.endswith(("L", "l")) else "Integer"
+    if value.type == "float_literal":
+        return "Float" if written.endswith(("f", "F")) else "Double"
+    if value.type == "identifier" and written in {"true", "false"}:
+        return "Boolean"
+    if value.type == "call_expression":
+        factory = text(next(iter(value.named_children), None), source)
+        if factory == "KotlinLogging.logger" or factory.endswith(".KotlinLogging.logger"):
+            qualified = imports.get("KotlinLogging", factory.rsplit(".", 1)[0])
+            return qualified.rsplit(".", 1)[0] + ".KLogger" if "." in qualified else "Object"
+        return _LOGGER_FACTORIES.get(factory, "Object")
+    return "Object"
+
+
+def declared_property(owner: JavaClass, name: str) -> str | None:
+    """The type of a property `name` declared in owner's companion object or at the top of its file."""
+    scopes = []
+    body = child(owner.node, "class_body") if owner.kind != "kotlin_file" else None
+    for member in body.named_children if body else ():
+        if member.type == "companion_object":
+            scopes.append(child(member, "class_body"))
+    root = owner.node
+    while root is not None and root.parent is not None:
+        root = root.parent
+    scopes.append(root)
+    for scope in scopes:
+        for member in scope.named_children if scope else ():
+            if member.type == "property_declaration" and \
+                    text(child(child(member, "variable_declaration"), "identifier"), owner.source) == name:
+                return property_type(member, owner.source, owner.imports)
+    return None
+
+
 def annotation_arguments(raw: str, evaluate: Callable[[Node, bytes], str | None] | None = None
                          ) -> tuple[dict[str, list[str | None]], list[str | None]]:
     """Read Kotlin annotation arguments, including [] and Kotlin collection literals."""
@@ -643,15 +700,7 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                 var = child(member, "variable_declaration")
                 if var:
                     pname = text(child(var, "identifier"), source)
-                    ptype = type_name(child(var, "user_type", "nullable_type"), source)[0]
-                    if ptype == "Object":
-                        initializer = child(member, "call_expression")
-                        factory = text(next(iter(initializer.named_children), None), source) if initializer else ""
-                        ptype = {
-                            "LoggerFactory.getLogger": "org.slf4j.Logger",
-                            "org.slf4j.LoggerFactory.getLogger": "org.slf4j.Logger",
-                            "LogManager.getLogger": "org.apache.logging.log4j.Logger",
-                        }.get(factory, ptype)
+                    ptype = property_type(member, source, imports)
                     if pname:
                         clazz.fields[pname] = ptype
                         clazz.field_annotations[pname] = annotations(member, source)
