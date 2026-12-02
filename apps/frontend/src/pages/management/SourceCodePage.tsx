@@ -468,7 +468,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
-        <span>{issue.detail}</span>
+        <span>{issue.detail.split(/(?<=\.)\s+/).map(sentence => t(sentence)).join(' ')}</span>
       </Note>)}
       {config && !config.readable && <Note>{t('The configuration repository could not be read, so only the app settings were analyzed.')}</Note>}
       <AppliedScanOptions detail={detail.data} hasRoutes={hasRoutes} onClose={onClose} />

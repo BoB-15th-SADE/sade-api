@@ -457,10 +457,25 @@ describe('Management dashboard', () => {
     expect(names()).toHaveLength(4);
   });
 
-  it('shows an Actions permission warning once in scan details and keeps the source result available', async () => {
+  it.each([
+    {
+      lang: 'en', code: 'BUILD_ARTIFACT_UNAVAILABLE', kind: 'CI build', title: 'CI build evidence unavailable',
+      reason: 'GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+      expected: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+    },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+      expected: 'GitHub Actions의 배포 근거를 모두 불러오지 못했습니다. 아티팩트 목록을 조회하는 중 GitHub가 HTTP 403을 반환했습니다. SADE에 등록한 GitHub 토큰에 저장소 접근 권한과 Actions: Read 권한이 있는지 확인하세요.',
+    },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'No deployment evidence in this repository matched the scanned commit. Check that CD ran and uploaded the sade-deploy-evidence artifact.',
+      expected: '이 저장소에서 스캔한 커밋에 해당하는 배포 근거를 찾지 못했습니다. CD가 실행되어 sade-deploy-evidence 아티팩트를 업로드했는지 확인하세요.',
+    },
+  ] as const)('shows one artifact warning in $lang ($reason) and keeps the source result available', async ({ lang, code, kind, title, reason, expected }) => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
-    const issue = { code: 'BUILD_ARTIFACT_UNAVAILABLE', at: '/repo',
-      detail: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.' };
+    const issue = { code, at: '/repo', detail: `Could not load all GitHub Actions ${kind} evidence. ${reason}` };
     server.use(
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
       http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
@@ -478,14 +493,13 @@ describe('Management dashboard', () => {
         artifacts: [{ name: 'code_inventory', scan_status: 'partial' }], build_evidence: [],
       })),
     );
-    renderApp('/code');
-    fireEvent.click(await screen.findByRole('button', { name: 'done (100%)' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Scan details' });
+    renderApp('/code', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: /\(100%\)/ }));
+    const dialog = await screen.findByRole('dialog', { name: lang === 'ko' ? '스캔 상세' : 'Scan details' });
     const warning = await within(dialog).findByRole('alert');
-    expect(warning).toHaveTextContent('CI build evidence unavailable');
-    expect(warning).toHaveTextContent('HTTP 403');
-    expect(warning).toHaveTextContent('Actions: Read');
-    expect(within(dialog).getAllByText(issue.detail)).toHaveLength(1);
+    expect(warning).toHaveTextContent(title);
+    expect(warning).toHaveTextContent(expected);
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
     expect(within(dialog).getByRole('link', { name: 'code_inventory' }))
       .toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_inventory');
   });
