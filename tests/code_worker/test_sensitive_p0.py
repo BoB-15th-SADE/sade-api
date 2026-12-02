@@ -37,9 +37,20 @@ def test_optional_flow_diagnostic_does_not_discard_field_results_or_change_input
     assert report['status'] == 'partial'
     assert report['coverage']['apis_processed'] == 1
     assert report['coverage']['apis_unprocessed'] == 0
+    # the scan's flow gaps make the whole result partial, but this API's own fields were all classified
+    assert report['coverage']['classified_apis'] == ['/apis/0']
     assert any(p['labels'] for p in payload)
     assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' for i in report['issues'])
     assert bundle == original
+
+
+def test_an_api_with_a_field_of_unknown_type_is_not_listed_as_classified():
+    bundle = database_bundle()
+    bundle['inventory']['apis'][0]['fields']['responses'][0]['body']['content'][0]['schema']['properties']['email'] = {'state': 'unresolved'}
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    _for_storage(bundle, report)
+    assert report['coverage']['unresolved_declarations'] >= 1
+    assert report['coverage']['classified_apis'] == []
 
 
 def test_orphaned_generated_spec_issue_keeps_other_api_fields():

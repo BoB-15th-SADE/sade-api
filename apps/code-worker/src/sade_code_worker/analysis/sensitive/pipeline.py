@@ -71,7 +71,10 @@ def _for_storage(bundle, report):
         "apis_unprocessed": len(bundle["inventory"]["apis"]) - sum(a["processed"] for a in report.get("api_coverage", [])),
         "inspected_declarations": len(report["fields"]),
         "unresolved_declarations": sum(f["state"] == "unresolved" for f in report["fields"]),
-        "issue_codes": sorted({i["code"] for i in report["issues"]})}
+        "issue_codes": sorted({i["code"] for i in report["issues"]}),
+        # APIs whose every declared field was classified: per API, so a gap elsewhere in the scan does not hide them
+        "classified_apis": sorted(a["inventory_at"] for a in report.get("api_coverage", [])
+                                  if a.get("processed") and not a.get("unresolved_declarations"))}
     return payload
 
 
