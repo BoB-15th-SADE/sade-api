@@ -30,6 +30,7 @@ describe('Flows aggregate counts and deferred service highlights', () => {
     await waitFor(() => expect(value('Partner Access APIs')).toBe('2'));
     expect(value('External Access APIs')).toBe('3');
     expect(requests().filter(u => u.pathname === '/api/v1/apis')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Sensitive data' }));
     await waitFor(() => expect(metric('Sensitive APIs')).toBeEnabled());
     fireEvent.click(metric('Sensitive APIs'));
     await waitFor(() => expect(metric('Sensitive APIs')).toHaveAttribute('aria-pressed', 'true'));

@@ -33,7 +33,7 @@ const panel = () => within(screen.getByRole('complementary', { name: 'Details' }
 // The whole map lists the data types on its left once they have loaded; picking the open one again turns it off.
 const dataRail = () => within(screen.getByRole('navigation', { name: 'Sensitive data' }));
 const chooseData = async (option: string | RegExp) => {
-  const button = await waitFor(() => (option === 'Sensitive data: off' ? dataRail().getByRole('button', { pressed: true }) : dataRail().getByRole('button', { name: option })));
+  const button = await waitFor(() => dataRail().getByRole('button', { name: option }));
   fireEvent.click(button);
 };
 const summaryBar = async () => within(await screen.findByRole('list', { name: 'Summary' }));
@@ -66,8 +66,8 @@ describe('Flows page', () => {
     expect(screen.queryByRole('button', { name: 'Server' })).toBeNull();
     // Existing flow fixtures have stored Public marks for both nodes.
     expect(marks(nodeEl(GATEWAY))).toEqual({ sensitive: false, exposed: true });
-    expect(marks(nodeEl(USER))).toEqual({ sensitive: true, exposed: true });
-    expect(marks(nodeEl(PAYMENT))).toEqual({ sensitive: true, exposed: false });
+    expect(marks(nodeEl(USER))).toEqual({ sensitive: false, exposed: true });
+    expect(marks(nodeEl(PAYMENT))).toEqual({ sensitive: false, exposed: false });
     // No server boxes in the service view.
     expect(document.querySelector('[data-box]')).toBeNull();
   });
@@ -89,8 +89,7 @@ describe('Flows page', () => {
     expect(within(nodeEl(PAYMENT)).getByText('payment-service').style.fontSize).toBe('13px');
     const graphArea = within(document.querySelector<HTMLElement>('.react-flow')!);
     for (const text of ['Gateway Bypass', 'Exposed', /APIs$/, /^\?\d/, /^(Yes|No)$/]) expect(graphArea.queryByText(text)).toBeNull();
-    // The legend's line items: outside targets, width, a data type's flow. Nothing else.
-    expect([...document.querySelectorAll<HTMLElement>('[data-legend-line]')].map(e => e.dataset.legendLine)).toEqual(['external', 'width', 'attack', 'selection']);
+    expect([...document.querySelectorAll<HTMLElement>('[data-legend-line]')].map(e => e.dataset.legendLine)).toEqual(['external', 'width', 'selection']);
   });
 
   it('draws one right-angled line per pair, arrows both ways for a loop, counts only on hover', async () => {
@@ -106,6 +105,7 @@ describe('Flows page', () => {
     expect(loopPath.getAttribute('marker-end')).toBeTruthy();
     // No count until the mouse is on a line, a data type's flow included.
     expect(document.querySelector('[data-count]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Sensitive data' }));
     await chooseData(/^Card number/);
     fireEvent.click(await screen.findByRole('tab', { name: 'Service flow' }));
     await waitFor(() => expect(document.querySelector(`[data-id="${loop.id}"]`)).toBeTruthy());
@@ -315,7 +315,7 @@ describe('Flows page', () => {
   it.each(['code-only', 'logs-only', 'no-servers', 'large', 'scenario'] as const)('draws %s data by the same rules', async name => {
     chooseFlowDataset(name);
     const { nodes } = mockState.flow;
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     await waitFor(() => expect(drawn()).toHaveLength(nodes.length));
     for (const n of nodes) expect(marks(nodeEl(n.id))).toEqual({ sensitive: n.type === 'service' && n.sensitive, exposed: n.exposed });
     // Laying out runs on this thread in tests; the larger datasets take a few seconds.
@@ -452,7 +452,7 @@ describe('Flows summary', () => {
 
   it.each(['sample', 'scenario'] as const)('shows only the whole-run counts that can light the map (%s)', async dataset => {
     chooseFlowDataset(dataset);
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     const bar = await summaryBar();
     const status = await apiGet<StatusResponse>('/status');
     const all = { external: API_DETAILS.filter(a => a.access_scope === 'public' || a.access_scope === 'partner').length,
@@ -468,7 +468,7 @@ describe('Flows summary', () => {
     expect(screen.queryByText(/^Where requests from outside/)).toBeNull();
   }, 20_000);
   it('lights a row’s nodes and fades the rest; the same row, the canvas or a data flow clears it', async () => {
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     await waitFor(() => expect(drawn()).toHaveLength(12));
     const bar = await summaryBar();
     const row = (name: string) => bar.getByRole('button', { name: new RegExp(`^${name}`) });
@@ -516,7 +516,7 @@ describe('Flows summary', () => {
   });
 
   it('keeps one of a summary row and a picked node: picking either drops the other', async () => {
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     await waitFor(() => expect(nodeEl(ORDER)).toBeTruthy());
     const row = (await summaryBar()).getByRole('button', { name: /^Sensitive APIs/ });
     await waitFor(() => expect(row).toBeEnabled());
@@ -845,17 +845,34 @@ describe('Flow usability', () => {
     expect(panel().getByRole('heading', { level: 3 })).toHaveTextContent('api-gateway → payment-service');
   });
 
-  it('uses the normal highlight for a summary selection and red only for a data flow', async () => {
+  it('opens sensitive data on demand, keeps connection colours and returns to the service map', async () => {
+    const requests = recordRequests();
     renderApp('/flows');
     await waitFor(() => expect(nodeEl(ORDER)).toBeTruthy());
+    const toggle = screen.getByRole('button', { name: 'Sensitive data' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Sensitive data' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Sensitive APIs/ })).toBeNull();
+    expect(flowCalls(requests(), '/flow/data-flows')).toHaveLength(0);
+    const strokes = () => [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].map(edge => [edge.id, edge.style.stroke]).sort();
+    const originalStrokes = strokes();
+    expect(originalStrokes.length).toBeGreaterThan(0);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('tablist', { name: 'Data view' })).toBeNull();
     const sensitive = (await summaryBar()).getByRole('button', { name: /^Sensitive APIs/ });
     await waitFor(() => expect(sensitive).toBeEnabled());
     fireEvent.click(sensitive);
     await waitFor(() => expect(nodeEl(ORDER).style.borderColor).toBe('var(--primary)'));
     await chooseData(/^Card number/);
     fireEvent.click(await screen.findByRole('tab', { name: 'Service flow' }));
-    await waitFor(() => expect(nodeEl(ORDER).style.borderColor).toBe('var(--color-danger)'));
-    await chooseData('Sensitive data: off');
+    await waitFor(() => expect(nodeEl(ORDER).style.borderColor).toBe('var(--primary)'));
+    expect(strokes()).toEqual(originalStrokes);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('navigation', { name: 'Sensitive data' })).toBeNull();
+    expect(screen.queryByRole('tablist', { name: 'Data view' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Service map', selected: true })).toBeInTheDocument();
+    await waitFor(() => expect(nodeEl(PAYMENT)).toBeInTheDocument());
     fireEvent.click(nodeEl(PAYMENT));
     fireEvent.click(panel().getByRole('button', { name: 'View Outgoing connection with pay.example-pg.com:443' }));
     const line = drawnLines(buildView(FLOW_GRAPH)).find(l => l.source === PAYMENT && l.target === PG)!;
@@ -879,7 +896,7 @@ describe('Flow usability', () => {
   });
 
   it('keeps whole-run API counts when layers change and preserves node unresolved facts', async () => {
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     const bar = await summaryBar();
     await waitFor(() => expect(bar.getByRole('button', { name: /^Sensitive APIs/ })).toBeEnabled());
     const initial = bar.getAllByRole('button').map(b => b.querySelector('[data-count-of]')!.textContent);
@@ -990,7 +1007,7 @@ describe('Line counts and widths', () => {
 describe('Flows address', () => {
   it('reads defaults for unknown values and drops defaults when writing', () => {
     const p = readFlowParams(new URLSearchParams('dir=sideways&depth=9&layers=log,bogus&attack=yes&view=zone'));
-    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, externalsExpanded: false, isolatedExpanded: false, impact: false, mode: 'map' });
+    expect(p).toEqual({ direction: 'both', depth: 1, layers: ['log'], focus: null, api: null, trace: null, data: null, sensitiveOpen: false, externalsExpanded: false, isolatedExpanded: false, impact: false, mode: 'map' });
     const next = applyFlowChange(new URLSearchParams(''), { dir: 'both', depth: '1', focus: 'svc:a', trace: 'abc' });
     expect(next.toString()).toBe('focus=svc%3Aa&trace=abc');
   });

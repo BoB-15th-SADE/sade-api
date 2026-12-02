@@ -12,7 +12,7 @@ describe('Flow selection and metadata boundaries', () => {
   it('keeps the run total and clears dimming when matching API services leave the view', async () => {
     server.use(http.get('/api/v1/flow', ({ request }) => new URL(request.url).searchParams.has('layers')
       ? HttpResponse.json({ ...FLOW_GRAPH, nodes: FLOW_GRAPH.nodes.filter(n => n.type === 'clients'), edges: [], unresolved: [], truncated: false }) : undefined));
-    renderApp('/flows');
+    renderApp('/flows?sensitive=1');
     const sensitive = await screen.findByRole('button', { name: /^Sensitive APIs/ });
     await waitFor(() => expect(sensitive).toBeEnabled());
     const count = sensitive.querySelector('[data-count-of]')!.textContent;

@@ -29,7 +29,7 @@ export function DataPicker({ types, value, disabled, onChange }: {
   const t = useT();
   return (
     <Select value={value ?? 'off'} disabled={disabled || !types} onValueChange={v => onChange(v === 'off' ? null : v)}>
-      <SelectTrigger size="sm" aria-label={t('Sensitive data flow')} className={cn('min-w-[11rem] text-[14px]', value && 'border-danger text-danger')}>
+      <SelectTrigger size="sm" aria-label={t('Sensitive data flow')} className="min-w-[11rem] text-[14px]">
         <Icon name="shield" />
         <SelectValue />
       </SelectTrigger>
