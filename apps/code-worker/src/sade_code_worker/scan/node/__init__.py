@@ -21,7 +21,7 @@ from sade_code_worker.scan.node.settings import ServiceSettings, resolve_service
 from sade_code_worker.scan.spring_boot.analyzer import Analysis
 
 ENGINE_TIMEOUT_SECONDS = 600
-SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml)$|(?:^|/)\.env(?:\..+)?$")
+SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml|prisma)$|(?:^|/)\.env(?:\..+)?$")
 
 
 @dataclass

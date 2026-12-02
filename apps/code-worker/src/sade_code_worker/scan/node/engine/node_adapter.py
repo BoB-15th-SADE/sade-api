@@ -17,6 +17,7 @@ from .node_index import NodeIndex, text, line_of, string_value, module_export_na
 from .node_eval import Evaluator, Ctx, Const, ObjV, ArrV, FuncV, CallV, ExtV, package_name
 from .node_schema import NodeSchemas, unknown, sanitize
 from .node_handler import HandlerAnalyzer, HandlerFacts
+from .next_auth import auth_evidence
 from .node_express import ExpressBuilder, parse_doc, name_words, words_name
 from .node_nest import NestBuilder
 from .budget import DEFAULT_TIMEOUT_SECONDS
@@ -319,6 +320,18 @@ class NodeAdapter:
             except Exception as exc:
                 self._next_diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'message': 'Next.js middleware analysis failed: ' + type(exc).__name__})
         for op in ops:
+            handler = self.handler_funcs.get(op['id'])
+            scope = self.pages_flow_scopes.get((handler.file.rel, handler.node.id, op['method'])) if handler else None
+            functions = [(handler, scope[1] if scope else set()), (self.wrapper_funcs.get(op['id']), set()),
+                         (op.pop('_next_auth_middleware', None), set())]
+            self.ev.begin_unit()
+            try:
+                op['auth_evidence'], authorization = auth_evidence(self, ha, functions)
+                if authorization:
+                    op['access']['wrappers'].extend(authorization)
+            except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.
+                op['auth_evidence'] = {'mode': 'unknown', 'checks': [], 'conditions': [], 'declarations': []}
+                op['diagnostics'].append({'code': 'ANALYSIS_ERROR', 'message': 'Next.js authentication analysis: ' + type(exc).__name__})
             base = base_paths.get(op.pop('_next_pkg'))
             if base: self.apply_base_path(op, base)
         return ops
@@ -498,16 +511,32 @@ class NodeAdapter:
         def if_chain(n):
             cond = n.child_by_field_name('condition')
             pos, neg = cond_methods(text(cond, src))
+            # A returned middleware closure can capture the caller's method list.
+            condition = text(cond, src).strip().removeprefix('(').removesuffix(')').strip()
+            captured = re.fullmatch(r'!\s*([\w$]+)\.includes\(\s*' + mv + r'\s*\)', condition)
+            if captured:
+                name = captured.group(1)
+                binding = self.ix.lookup(v.file, cond, name)
+                value = v.env.get((v.file.rel, binding.node.id, name)) if binding else None
+                if isinstance(value, ArrV) and value.complete and all(
+                        isinstance(item, Const) and item.value in NEXT_METHODS for item in value.items):
+                    neg.update(item.value for item in value.items)
             cons = n.child_by_field_name('consequence')
             alt = n.child_by_field_name('alternative')
             if neg and not pos:
+                if '||' in condition or '&&' in condition and not all(
+                        re.fullmatch(mv + r'\s*!==?\s*' + lit, part.strip()) for part in condition.split('&&')):
+                    return False
                 last = cons
                 if cons is not None and cons.type == 'statement_block':
                     statements = [child for child in cons.named_children if child.type != 'comment']
                     last = statements[-1] if statements else None
                 if last is None or last.type not in ('return_statement', 'throw_statement'):
                     return False
-                if 'next_app_roots' in self.config and not re.search(r'\b405\b|METHOD_NOT_ALLOWED|MethodNotAllowed', text(cons, src)):
+                rejection = text(cons, src)
+                bad_method = re.fullmatch(mv + r'\s*!==?\s*' + lit, condition) and re.search(
+                    r'\.\s*status\s*\(\s*400\s*\)', text(last, src))
+                if 'next_app_roots' in self.config and not bad_method and not re.search(r'\b405\b|METHOD_NOT_ALLOWED|MethodNotAllowed', rejection):
                     return False
                 branches.append(cons)
                 for m in sorted(neg):
@@ -605,6 +634,10 @@ class NodeAdapter:
             return [op]
         try:
             methods, own, branches, notes = self.pages_dispatch(v)
+            if wrapper is not None:
+                allowed, _, _, _ = self.pages_dispatch(wrapper)
+                if allowed:
+                    methods = [m for m in methods if m in allowed] if methods else allowed
         except Exception as exc:          # dispatch reading is best effort: fall back to one methodless operation
             methods, own, branches, notes = [], {}, [], [{'code': 'ANALYSIS_ERROR', 'message': 'Method dispatch analysis failed: ' + type(exc).__name__}]
         out = []
@@ -639,6 +672,32 @@ class NodeAdapter:
         forwarded = ExpressBuilder.closure_target(self, fv)
         if forwarded is not None:
             return forwarded
+        # Larger middleware closures can still forward the request to one captured
+        # function. Keep the wrapper for its checks and the callback for its flows.
+        params = param_patterns(fv.node)
+        if params and params[0][1] is not None:
+            req = text(params[0][1], fv.file.src)
+            targets = {}
+            stack = list(fv.node.child_by_field_name('body').named_children)
+            while stack:
+                node = stack.pop()
+                if node.type in ('arrow_function', 'function_expression', 'function_declaration'):
+                    continue
+                stack.extend(node.named_children)
+                if node.type != 'call_expression':
+                    continue
+                fn = node.child_by_field_name('function')
+                args = self.ev.args_of(node)
+                if fn is None or fn.type != 'identifier' or not args or text(args[0], fv.file.src) != req:
+                    continue
+                name = text(fn, fv.file.src)
+                binding = self.ix.lookup(fv.file, fn, name)
+                if binding and binding.kind == 'param' and binding.node != fv.node:
+                    target = fv.env.get((binding.file.rel, binding.node.id, name))
+                    if isinstance(target, FuncV):
+                        targets[(target.file.rel, target.node.id)] = target
+            if len(targets) == 1:
+                return next(iter(targets.values()))
         # A handler with no request arguments can directly delegate to a captured callback.
         body = fv.node.child_by_field_name('body')
         if body is not None and body.type == 'call_expression' and not self.ev.args_of(body):
@@ -725,6 +784,12 @@ class NodeAdapter:
                     wf = HandlerFacts()
                     self.app_route_facts(wrapper, ha.frame_for(wrapper), wf, ha)
                     self.merge_wrapper_facts(facts, wrapper, wf)
+                    facts.body_schemas.extend(wf.body_schemas)
+                    for key, param in wf.params.items():
+                        facts.params.setdefault(key, param)
+                    for response in wf.responses:
+                        if response['status'].startswith('2') and response not in facts.responses:
+                            facts.responses.append(response)
             except Exception as exc:
                 facts.diagnostics.append({'code': 'ANALYSIS_ERROR', 'message': 'Handler analysis failed: ' + type(exc).__name__})
             op = self.next_op(f, m, path, route, wildcard, optional, sites[m], m, facts)
@@ -830,6 +895,13 @@ class NodeAdapter:
         wf = HandlerFacts()
         self.ev.begin_unit()
         self.app_route_facts(fn, ha.frame_for(fn), wf, ha)
+        for op in hit:
+            # Matching a single example value for a dynamic parameter does not establish
+            # that middleware guards every concrete URL of the operation.
+            if matchers is None or '{' not in op['path'] or any(
+                    rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path']))
+                    for rx in matchers):
+                op['_next_auth_middleware'] = fn
         errors = [r for r in wf.responses if re.fullmatch(r'[45]\d\d', r['status'])]
         if not errors: return        # a middleware that never rejects (i18n, headers) does not change the routes' contract
         label = 'middleware ' + f.rel
@@ -925,13 +997,23 @@ class NodeAdapter:
         op['handler_resolved'] = False
         return op
 
-    def app_route_facts(self, v, frame, facts, ha):
+    def app_route_facts(self, v, frame, facts, ha, seen=None):
         f = v.file
         src = f.src
         body = v.node.child_by_field_name('body')
         if body is None: return
+        seen = set() if seen is None else seen
+        key = (f.rel, v.node.id, tuple(sorted(frame.req)), tuple(
+            (arg_frame.file.rel, arg.start_byte) for arg, arg_frame in frame.subst.values()))
+        if key in seen or len(seen) >= 32 or frame.depth > 4: return
+        seen.add(key)
         req = next(iter(frame.req), None)
         body_vars, form_vars = set(), set()
+
+        def binding_id(n):
+            if n is None or n.type != 'identifier': return None
+            binding = self.ix.lookup(f, n, text(n, src))
+            return binding.node.id if binding else None
 
         def unwrap(n):
             while n is not None and n.type in ('await_expression', 'parenthesized_expression', 'as_expression', 'non_null_expression', 'satisfies_expression'):
@@ -950,21 +1032,31 @@ class NodeAdapter:
         stack = [body]
         while stack:
             n = stack.pop()
+            if n.type in ('arrow_function', 'function_expression', 'function_declaration'):
+                continue
             stack.extend(reversed(n.named_children))         # source order: declarations before their uses
             if n.type == 'variable_declarator':
-                kind = req_call(n.child_by_field_name('value'))
+                value = unwrap(n.child_by_field_name('value'))
+                kind = req_call(value)
+                if binding_id(value) in body_vars:
+                    kind = 'json'
                 pattern = n.child_by_field_name('name')
                 if kind == 'json' and pattern is not None:
-                    if pattern.type == 'identifier': body_vars.add(text(pattern, src))
+                    if pattern.type == 'identifier': body_vars.add(n.id)
                     else:
                         ev = f.evidence(n, 'request-json-destructuring')
                         for name, path, default, _ in pattern_names(pattern, src):
-                            if len(path) == 1 and path[0] != '...': ha.body_field(facts, name, {}, False, ev)
+                            if path and path[0] != '...': ha.body_field(facts, path[0], {}, False, ev)
                     ta = n.child_by_field_name('type')
                     if ta is not None: ha.body_schema(self.schemas.ts(ta, f), facts, f.evidence(n, 'ts-annotated-variable'), 'ts-annotated-variable')
                 elif kind == 'formData' and pattern is not None and pattern.type == 'identifier':
                     form_vars.add(text(pattern, src))
                     facts.__dict__['multipart'] = True
+            if n.type in ('member_expression', 'subscript_expression') and binding_id(n.child_by_field_name('object')) in body_vars:
+                prop = n.child_by_field_name('property')
+                field = text(prop, src) if prop is not None else string_value(n.child_by_field_name('index'), src)
+                if field:
+                    ha.body_field(facts, field, {}, False, f.evidence(n, 'request-json-field'))
             if n.type == 'call_expression':
                 fn = n.child_by_field_name('function')
                 ft = text(fn, src)
@@ -1004,12 +1096,37 @@ class NodeAdapter:
                             status = st or 'default'
                     ha.add_response(facts, status, 'application/json', ha.infer(args[0], frame), f.evidence(n, 'next-response-json'), ft, {})
                 elif re.search(r'\.(parse|safeParse|parseAsync|safeParseAsync|validate|validateAsync)$', ft) and args and \
-                        (re.search(r'\.json\(\)', text(args[0], src)) or text(unwrap(args[0]), src) in body_vars):
+                        (req_call(args[0]) == 'json' or binding_id(unwrap(args[0])) in body_vars):
                     obj = fn.child_by_field_name('object')
-                    val = self.ev.ev(obj, frame.ctx)
+                    val = self.ev.deref(self.ev.ev(obj, frame.ctx))
                     if isinstance(val, CallV) and self.schemas.library_of(val) in ('zod', 'joi', 'yup'):
                         s = self.schemas.strip_required_markers(self.schemas.chain_schema(val.node, val.ctx))
                         ha.body_schema(s, facts, f.evidence(n, 'validation'), 'validation')
+                elif fn is not None:
+                    forwarded = [i for i, arg in enumerate(args) if text(arg, src) in frame.req]
+                    parent = n.parent
+                    while parent is not None and parent.type in ('parenthesized_expression', 'await_expression', 'as_expression'):
+                        parent = parent.parent
+                    returned = (parent is not None and parent.type == 'return_statement') or n == body
+                    if (forwarded or returned) and frame.depth < 4:
+                        target = self.ev.deref(self.ev.ev(fn, frame.ctx))
+                        if isinstance(target, FuncV):
+                            sub = ha.frame_for(target)
+                            sub.req = {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
+                                       if p is not None and i in forwarded and p.type == 'identifier'}
+                            sub.depth = frame.depth + 1
+                            sub.parent = frame
+                            for i, p, *_ in param_patterns(target.node):
+                                if p is not None and p.type == 'identifier' and i < len(args):
+                                    sub.subst[text(p, target.file.src)] = (args[i], frame)
+                                    sub.ctx.env[(target.file.rel, target.node.id, text(p, target.file.src))] = self.ev.ev(args[i], frame.ctx)
+                            nested = HandlerFacts()
+                            self.app_route_facts(target, sub, nested, ha, seen)
+                            if forwarded:
+                                facts.params.update(nested.params)
+                                facts.body_fields.update(nested.body_fields)
+                                facts.body_schemas.extend(nested.body_schemas)
+                            if returned: facts.responses.extend(nested.responses)
             elif n.type == 'new_expression':
                 ct = text(n.child_by_field_name('constructor'), src)
                 if ct in ('Response', 'NextResponse'):
