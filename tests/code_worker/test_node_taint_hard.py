@@ -64,6 +64,14 @@ def test_nest_global_interceptor_logs_the_body_in_an_rxjs_operator():
     assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
 
 
+def test_nest_controller_field_written_then_read_by_another_method_reaches_the_response():
+    taint = _nest(CONTROLLER.replace("export class SignupController {\n",
+                                     "export class SignupController {\n  private last = '';\n"
+                                     "  peek() { return { who: this.last }; }\n").replace(
+        "BODY", "this.last = dto.email;\n    return this.peek();"))
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "response")]
+
+
 def test_nest_guard_in_source_hands_the_request_to_a_helper_that_logs():
     taint = _nest(CONTROLLER.replace("@Post()", "@Post()\n  @UseGuards(QuotaGuard)").replace(
         "import { Body, Controller, Post }", "import { Body, Controller, Post, UseGuards }").replace(

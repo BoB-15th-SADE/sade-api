@@ -627,3 +627,40 @@ def test_loop_bodies_are_read_until_the_values_stop_changing():
     # a value that keeps changing shape past the pass limit: followed as far as read, and partial
     assert taints["/growing"]["status"] == "partial" and "analysis_limit" in taints["/growing"]["unresolved"]
     assert _sinks(taints["/growing"]) == [("email", "log")]
+
+
+def test_writes_to_members_and_to_this_reach_the_object():
+    taints = _routes({
+        "/method": "  const u = { e: '', set(v: string) { this.e = v; } };\n  u.set(req.body.email);\n  console.log(u.e);",
+        "/nested": "  const o: any = { inner: {} };\n  o.inner.e = req.body.email;\n  console.log(o.inner.e);",
+        "/other": "  const o: any = { inner: {} };\n  o.inner.e = req.body.email;\n  console.log(o.inner.x, o.other);",
+        "/instance": "  const h = new Holder();\n  h.keep(req.body.phone);\n  console.log(h.read());",
+        "/unknown": "  make().e = req.body.email;",
+    }, head="class Holder { e = ''; keep(v: string) { this.e = v; } read() { return this.e; } }\n"
+            "function make(): any { return {}; }\n")
+    assert _verdict(taints["/method"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/nested"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/other"]) == ("complete", [])            # another member: not the email
+    assert _verdict(taints["/instance"]) == ("complete", [("phone", "log")])
+    # written to an object the trace cannot name: not followed, so partial
+    assert taints["/unknown"]["status"] == "partial" and "object_mutation_unresolved" in taints["/unknown"]["unresolved"]
+
+
+def test_closures_read_and_write_the_variables_of_their_scope():
+    taints = _routes({
+        "/arrow": "  let x = '';\n  const set = () => { x = req.body.email; };\n  set();\n  console.log(x);",
+        "/declared": "  let x = '';\n  function set() { x = req.body.phone; }\n  set();\n  console.log(x);",
+        "/read": "  let x = req.body.email;\n  const get = () => x;\n  console.log(get());",
+        "/handed": "  let x = '';\n  const set = () => { x = req.body.email; };\n  run(set);\n  console.log(x);",
+        "/shadowed": "  let x = '';\n  const set = (x: string) => { x = 'n'; };\n  set(req.body.email);\n  console.log(x);",
+        "/maybe-never": "  let x = req.body.email;\n  [1].forEach(() => { x = 'n'; });\n  console.log(x);",
+        "/again": "  let prev = '';\n  [1, 2].forEach(() => { console.log(prev); prev = req.body.email; });",
+    }, head="function run(f: () => void) { f(); }\n")
+    assert _verdict(taints["/arrow"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/declared"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/read"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/handed"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/shadowed"]) == ("complete", [])          # its own parameter, not the outer x
+    # a callback may run no times or many: the outer value is kept, and a later run sees an earlier run's write
+    assert _verdict(taints["/maybe-never"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/again"]) == ("complete", [("email", "log")])
