@@ -1,5 +1,7 @@
 """Common Spring patterns the Java privacy trace reads: each rule finds the flow (or drops the reason), and an
 unknown case of the same shape keeps its reason."""
+import pytest
+
 from tests.code_worker.test_taint_accuracy import POM, _flows, _scan, _taint
 
 _HEAD = """
@@ -478,6 +480,40 @@ def test_a_lambda_handed_on_from_a_local_may_run_there():
                         'Runnable r = () -> acc.add(d.email); exec.execute(r); log.info("{}", acc); } '
                         'private java.util.concurrent.Executor exec;', _DTO)
     assert _EMAIL in flows, taint
+
+
+_ASSIGNED = {
+    "if_else": 'Runnable task; if (d.nick != null) task = () -> log.info(d.email); '
+               'else task = () -> log.warn(d.email); task.run();',
+    "one_branch": 'Runnable task = null; if (d.nick != null) task = () -> log.info(d.email); task.run();',
+    "switch": 'Runnable task = () -> {}; switch (d.nick) { case "a": task = () -> log.info(d.email); break; '
+              'default: break; } task.run();',
+    "try": 'Runnable task = () -> {}; try { task = () -> log.info(d.email); Integer.parseInt(d.nick); } '
+           'catch (Exception e) { } task.run();',
+    "loop_then_call": 'Runnable task = () -> {}; for (int i = 0; i < 3; i++) { task = () -> log.info(d.email); } '
+                      'task.run();',
+    "loop_call_first": 'Runnable task = () -> {}; for (int i = 0; i < 3; i++) { task.run(); '
+                       'task = () -> log.info(d.email); }',
+    "block_local": 'Runnable task = () -> {}; if (d.nick != null) { String e = d.email; task = () -> log.info(e); } '
+                   'task.run();',
+    "stored_in_field": 'Runnable task; if (d.nick != null) task = () -> log.info(d.email); else task = () -> {}; '
+                       'this.held = task;',
+    "straight_to_field": 'this.held = () -> log.info(d.email);',
+}
+
+
+@pytest.mark.parametrize("body", _ASSIGNED.values(), ids=_ASSIGNED.keys())
+def test_a_lambda_assigned_to_a_local_runs_from_every_path_that_may_hold_it(body):
+    # each lambda a join may leave in the local runs where it is called; one stored where it is not followed (a
+    # field) runs there
+    flows, taint = _app(f'@PostMapping("/x") void x(@RequestBody Dto d) {{ {body} }} private Runnable held;', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_assigned_to_a_local_and_never_called_gives_no_flow():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Runnable task; '
+                        'task = () -> log.info(d.email); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
 
 
 def test_an_array_element_written_in_a_lambda_is_kept():

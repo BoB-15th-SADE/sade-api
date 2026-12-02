@@ -258,6 +258,17 @@ _MAX_DTO_DEPTH = 3                           # request objects inside request ob
 _UNKNOWN_MEMBER = _Member("*")               # an object built by a constructor the model does not read
 
 
+@dataclass(frozen=True)
+class _Held:
+    """One function a local may hold: a lambda or method reference, or None for another value (null, a parameter, a
+    call's result), which code reached through the local runs as before."""
+    function: Node | None
+    captured: tuple[tuple[str, _Value], ...] = ()   # the locals its body reads, as they were where it was made
+
+
+_OTHER = _Held(None)
+
+
 @dataclass
 class _Frame:
     owner: JavaClass
@@ -274,7 +285,8 @@ class _Frame:
     # enclosing try blocks of this method: each collects the state before every statement its body runs (what a
     # catch or finally block may start from when that statement throws); copies of the frame share the lists
     watch: tuple[list, ...] = ()
-    callables: dict[str, Node] = field(default_factory=dict)  # locals holding a lambda or method reference
+    # locals that may hold a lambda or method reference: each one a path may leave there (a join keeps them all)
+    callables: dict[str, tuple[_Held, ...]] = field(default_factory=dict)
 
     def branch(self) -> "_Frame":
         return replace(self, variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
@@ -285,13 +297,24 @@ def _created(frame: _Frame, name: str, value: Node | None) -> None:
         frame.created.add(name)
     else:
         frame.created.discard(name)
-    function = _function(value)
-    if function is not None:
-        frame.callables[name] = function           # Runnable r = () -> ..: its body runs where r is called
-    elif function is not None and function.type == "identifier" and _text_of(function, frame) in frame.callables:
-        frame.callables[name] = frame.callables[_text_of(function, frame)]
+    held = _held(frame, value)
+    if held:
+        frame.callables[name] = held               # Runnable r = () -> ..: its body runs where r is called
     else:
         frame.callables.pop(name, None)
+
+
+def _held(frame: _Frame, value: Node | None) -> tuple[_Held, ...]:
+    """The functions a value assigned to a local is: a lambda or method reference (with the locals its body reads),
+    or what another local holding one may hold (r2 = r); empty for any other value."""
+    function = _function(value)
+    if function is not None:
+        names = {_text_of(item, frame) for item in _walk(function) if item.type == "identifier"}
+        return (_Held(function, tuple((name, frame.variables[name]) for name in sorted(names)
+                                      if name in frame.variables)),)
+    if value is not None and value.type == "identifier":
+        return frame.callables.get(_text_of(value, frame), ())
+    return ()
 
 
 def _function(value: Node | None) -> Node | None:
@@ -1274,10 +1297,12 @@ class _Review:
         return ()
 
     def run_function(self, function: Node, arguments: list[_Value] | None, frame: _Frame, depth: int, *,
-                     again: bool, types: list[str | None] | tuple = ()) -> _Value:
+                     again: bool, types: list[str | None] | tuple = (),
+                     captured: tuple[tuple[str, _Value], ...] = ()) -> _Value:
         """A lambda run on a copy of the frame, each parameter given its argument (None: not known, nothing traced);
         what it assigns outside (list.add, an array element) is joined into the frame, which also stands for it not
-        having run. `again`: it may run any number of times, so it runs until that settles. Its result."""
+        having run. `again`: it may run any number of times, so it runs until that settles. `captured`: the locals
+        its body read where a local was given it (one of a block that has ended is still read). Its result."""
         source = frame.owner.source
         body = function.child_by_field_name("body")
         names = self.lambda_parameters(function, source)
@@ -1285,6 +1310,8 @@ class _Review:
             return ()
 
         def run(fork: _Frame) -> tuple[_Value, bool]:
+            for name, value in captured:
+                fork.variables[name] = self.merge(fork.variables.get(name, ()), value)
             for index, name in enumerate(names):
                 given = arguments[index] if arguments is not None and index < len(arguments) else ()
                 fork.variables[name] = tuple(trace.step(frame.owner, frame.method, function) for trace in given)
@@ -1301,19 +1328,57 @@ class _Review:
         self.join(frame, [fork])
         return result
 
-    def call_function(self, function: Node, values: list[_Value], frame: _Frame, holder: Node, depth: int) -> _Value:
+    def call_function(self, held: _Held, values: list[_Value], frame: _Frame, holder: Node, depth: int) -> _Value:
         """r.run() / f.apply(x) on a local holding a lambda or method reference: its body runs here, with these
         arguments (typed as the local's type arguments say: Function<String, R>, BiConsumer<K, V>)."""
+        function = held.function
         if function.type == "method_reference":
             return self.method_reference(function, self.merge(*values), None, frame, depth, len(values), values)
         if len(self.lambda_parameters(function, frame.owner.source)) != len(values):
             self.unresolved.add("call_target_unresolved")
-            return self.run_function(function, None, frame, depth, again=True)
+            return self.run_function(function, None, frame, depth, again=True, captured=held.captured)
         written = self.type_of(holder, frame) or ""
         arguments = jdk.type_arguments(written) if not written.startswith("static:") else []
         if _simple(written) in {"UnaryOperator", "BinaryOperator"} and arguments:
             arguments = arguments * 2
-        return self.run_function(function, values, frame, depth, again=False, types=arguments[:len(values)])
+        return self.run_function(function, values, frame, depth, again=False, types=arguments[:len(values)],
+                                 captured=held.captured)
+
+    def run_held(self, name: str, frame: _Frame, depth: int) -> _Value:
+        """A local that may hold a lambda handed on (executor.execute(r), return r, this.task = r) or used in a way
+        not followed: each lambda it may hold may run there, any number of times, with arguments not known."""
+        results = [frame.variables.get(name, ())]
+        for held in frame.callables[name]:
+            if held.function is None:
+                continue
+            if held.function.type == "method_reference":
+                results.append(self.method_reference(held.function, (), None, frame, depth, 1))
+            else:
+                results.append(self.run_function(held.function, None, frame, depth, again=True, captured=held.captured))
+        return self.merge(*results)
+
+    def join_callables(self, names: Collection[str], tables: list[dict[str, tuple[_Held, ...]]]
+                       ) -> dict[str, tuple[_Held, ...]]:
+        """The functions each local may hold after paths join: every one any path holds (what each read merged); a
+        path holding none for the local stands for another value (_OTHER), so code reached through it runs as
+        before as well."""
+        joined: dict[str, tuple[_Held, ...]] = {}
+        for name in names:
+            if not any(name in table for table in tables):
+                continue
+            found: dict[Node | None, _Held] = {}
+            for table in tables:
+                for held in table.get(name, (_OTHER,)):
+                    prior = found.get(held.function)
+                    if prior is not None and prior.captured != held.captured:
+                        merged = dict(prior.captured)
+                        for item, value in held.captured:
+                            merged[item] = self.merge(merged.get(item, ()), value)
+                        held = _Held(held.function, tuple(sorted(merged.items(), key=lambda pair: pair[0])))
+                    found[held.function] = held
+            if any(function is not None for function in found):
+                joined[name] = tuple(found.values())
+        return joined
 
     def method_reference(self, function: Node, elements: _Value, element: str | None, frame: _Frame, depth: int,
                          arity: int, arguments: list[_Value] | None = None) -> _Value:
@@ -1551,8 +1616,20 @@ class _Review:
                                          frozenset({dto.name})))
         if (receiver is not None and receiver.type == "identifier" and _text(receiver, owner.source) in frame.callables
                 and name not in _FUNCTION_DEFAULTS):
+            # each function a path may have left in the local runs here; another value it may hold (null, a
+            # parameter) is called as any other local is
+            local = _text(receiver, owner.source)
+            held = frame.callables[local]
             values = [self.expression(item, frame, depth) for item in arguments]
-            return self.call_function(frame.callables[_text(receiver, owner.source)], values, frame, receiver, depth)
+            result = self.merge(*(self.call_function(item, values, frame, receiver, depth)
+                                  for item in held if item.function is not None))
+            if all(item.function is not None for item in held):
+                return result
+            del frame.callables[local]
+            try:
+                return self.merge(result, self.call(node, frame, depth))
+            finally:
+                frame.callables[local] = held
         # the request handed whole to a method of the scan: that method reads it by key in turn
         handed = {index for index, item in enumerate(arguments)
                   if self.bag(item, frame)}
@@ -1760,12 +1837,7 @@ class _Review:
             if name in frame.bags:
                 self.unresolved.add("request_map_unresolved")   # the whole request map handed on: its keys are not read
             if name in frame.callables:
-                # a lambda held in a local, handed on (executor.execute(r), return r): it may run there, any number of
-                # times, with arguments not known
-                function = frame.callables[name]
-                if function.type == "method_reference":
-                    return self.method_reference(function, (), None, frame, depth, 1)
-                return self.run_function(function, None, frame, depth, again=True)
+                return self.run_held(name, frame, depth)
             value = frame.variables.get(name)
             return value if value is not None else _member(frame.receiver, name)
         if kind == "field_access":
@@ -1790,10 +1862,16 @@ class _Review:
             return ()
         if kind == "assignment_expression":
             right = node.child_by_field_name("right")
-            value = self.expression(right, frame, depth) if _function(right) is None else ()
             left = node.child_by_field_name("left")
             name = _text(left, source)
             operator = _text(node.child_by_field_name("operator"), source)
+            # a lambda given to a local runs where the local is called or handed on; given anywhere else (a field, an
+            # array element) it may run from there, so it runs here
+            local = left is not None and left.type == "identifier" and name in frame.variables and operator == "="
+            if local and _held(frame, right):
+                value = frame.variables.get(_text(right, source), ()) if right.type == "identifier" else ()
+            else:
+                value = self.expression(right, frame, depth)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
             if left is not None and left.type == "array_access":
@@ -1841,6 +1919,7 @@ class _Review:
                 self.expression(rhs, fork, depth)
                 frame.variables = {name: self.merge(value, fork.variables[name]) for name, value in frame.variables.items()}
                 frame.receiver = self.merge(frame.receiver, fork.receiver)
+                frame.callables = self.join_callables(frame.variables, [frame.callables, fork.callables])
                 frame.objects_invalidated |= fork.objects_invalidated
                 return ()
             right = self.expression(rhs, frame, depth)
@@ -1891,6 +1970,7 @@ class _Review:
             return returned, False
         frame.variables = {name: self.merge(*(fork.variables.get(name, ()) for fork in outcomes)) for name in frame.variables}
         frame.receiver = self.merge(*(fork.receiver for fork in outcomes))
+        frame.callables = self.join_callables(frame.variables, [fork.callables for fork in outcomes])
         return returned, True
 
     @staticmethod
@@ -1899,13 +1979,16 @@ class _Review:
         settled."""
         def shape(value: _Value) -> frozenset:
             return frozenset(replace(trace, via=()) for trace in value)
-        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver)
+        functions = {name: frozenset((held.function, frozenset((item, shape(value)) for item, value in held.captured))
+                                     for held in helds) for name, helds in frame.callables.items()}
+        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions
 
     def join(self, frame: _Frame, forks: list[_Frame]) -> None:
         """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
         for name in frame.variables:
             frame.variables[name] = self.merge(frame.variables[name], *(fork.variables.get(name, ()) for fork in forks))
         frame.receiver = self.merge(frame.receiver, *(fork.receiver for fork in forks))
+        frame.callables = self.join_callables(frame.variables, [frame.callables, *(fork.callables for fork in forks)])
         for fork in forks:
             frame.objects_invalidated |= fork.objects_invalidated
 
@@ -1954,11 +2037,14 @@ class _Review:
             return result, continues
         return self.repeat(frame, run)
 
-    def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value]]) -> _Frame:
-        """A copy of the frame holding what any of these states held (only the frame's own locals)."""
+    def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value, dict]]) -> _Frame:
+        """A copy of the frame holding what any of these states (locals, receiver, functions held) held (only the
+        frame's own locals)."""
         out = frame.branch()
-        out.variables = {name: self.merge(*(variables.get(name, ()) for variables, _ in states)) for name in frame.variables}
-        out.receiver = self.merge(*(receiver for _, receiver in states))
+        out.variables = {name: self.merge(*(variables.get(name, ()) for variables, _, _ in states))
+                         for name in frame.variables}
+        out.receiver = self.merge(*(receiver for _, receiver, _ in states))
+        out.callables = self.join_callables(frame.variables, [functions for _, _, functions in states])
         return out
 
     def try_statement(self, statement: Node, frame: _Frame, depth: int, response) -> tuple[_Value, bool]:
@@ -1967,7 +2053,7 @@ class _Review:
         the try goes on from there) and once more on any state an exception or a return leaves it with (its sinks
         count, its state does not go on)."""
         source = frame.owner.source
-        state = (dict(frame.variables), frame.receiver)
+        state = (dict(frame.variables), frame.receiver, dict(frame.callables))
         thrown: list = [state]
         body = frame.branch()
         body.watch = (*frame.watch, thrown)
@@ -1982,7 +2068,7 @@ class _Review:
         returned, continues = self.statements(statement.child_by_field_name("body"), body, depth, response=response)
         body.watch = frame.watch
         outcomes, forks = [body] if continues else [], [body]
-        left = [*thrown, *((fork.variables, fork.receiver) for fork in outcomes)]
+        left = [*thrown, *((fork.variables, fork.receiver, fork.callables) for fork in outcomes)]
         catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
         entry = self.joined(frame, thrown)
         for catch in catches:
@@ -1994,19 +2080,19 @@ class _Review:
             returned = self.merge(returned, result)
             if completes:
                 outcomes.append(fork)
-                left.append((fork.variables, fork.receiver))
+                left.append((fork.variables, fork.receiver, fork.callables))
         final = next((child for child in statement.named_children if child.type == "finally_clause"), None)
         block = next((child for child in final.named_children if child.type == "block"), None) if final else None
         normal = None
         if outcomes:
-            after = self.joined(frame, [(fork.variables, fork.receiver) for fork in outcomes])
+            after = self.joined(frame, [(fork.variables, fork.receiver, fork.callables) for fork in outcomes])
             normal = self.settled(after)
             if block is not None:
                 result, completes = self.statements(block, after, depth, response=response)
                 returned = self.merge(returned, result)
                 outcomes = outcomes if completes else []
                 forks.append(after)
-            frame.variables, frame.receiver = after.variables, after.receiver
+            frame.variables, frame.receiver, frame.callables = after.variables, after.receiver, after.callables
         abrupt = self.joined(frame, left) if block is not None else None
         if abrupt is not None and self.settled(abrupt) != normal:
             result, _ = self.statements(block, abrupt, depth, response=response)
@@ -2044,7 +2130,7 @@ class _Review:
                 break
             kind = statement.type
             if frame.watch and kind not in {"line_comment", "block_comment", "empty_statement"}:
-                state = (dict(frame.variables), frame.receiver)
+                state = (dict(frame.variables), frame.receiver, dict(frame.callables))
                 for states in frame.watch:
                     states.append(state)              # this statement may throw before it changes anything
             if kind == "local_variable_declaration":
@@ -2060,7 +2146,11 @@ class _Review:
                         else:
                             frame.bags = frame.bags - {_text(child.child_by_field_name("name"), source)}
                         initial = child.child_by_field_name("value")
-                        value = self.expression(initial, frame, depth) if _function(initial) is None else ()
+                        if _held(frame, initial):
+                            value = (frame.variables.get(_text(initial, source), ())
+                                     if initial.type == "identifier" else ())
+                        else:
+                            value = self.expression(initial, frame, depth)
                         _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
