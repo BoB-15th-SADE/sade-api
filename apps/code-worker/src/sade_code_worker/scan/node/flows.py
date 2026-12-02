@@ -657,8 +657,15 @@ class FlowTracer:
                     compiled, proof = binding
                     previous = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
                     if not isinstance(previous, FuncV) or previous.file.rel != compiled.file.rel or previous.node != compiled.node:
-                        # The selected TS project can resolve the import to a different workspace file.
-                        # An identical static FuncV keeps its captured receiver and argument environment.
+                        # A compile-time alias or moduleSuffixes setting may differ from runtime resolution.
+                        if isinstance(previous, FuncV) and previous.node is not None:
+                            conditional = True
+                            self.result.issues.append({
+                                "code": "CALL_TARGET_SEVERAL", "at": "/edges",
+                                "detail": f"Call at {fv.file.rel}:{line_of(call)} resolves in source to "
+                                          f"{previous.file.rel}:{line_of(previous.node)} and in TypeScript to "
+                                          f"{compiled.file.rel}:{line_of(compiled.node)}. Runtime target unverified.",
+                            })
                         value, compiler_proof = compiled, proof
                 for indicator in (() if compiler_proof else self._health_indicators(fn, call, value, ctx)):
                     self.result.graph_edges.add((self.function_id(fv, service), self.function_id(indicator, service),

@@ -61,13 +61,18 @@ def _source_node(file, row, kinds):
 
 
 class CompilerCalls:
-    def __init__(self, adapter, services, reports):
+    def __init__(self, adapter, services, reports, flow_issues):
         self.rows = {}
         self.applied = {}
         for directory, settings in services.items():
             receipt = reports.get(settings.name)
             if not receipt or receipt["workspace"] != directory or adapter.ix.package_of(receipt["tsconfig"]["file"]) != directory:
                 continue
+            if receipt.get("truncated") is True:
+                flow_issues.append({"code": "TYPESCRIPT_EVIDENCE_TRUNCATED", "at": "/call_graph",
+                                    "detail": f"TypeScript call evidence for {settings.name} "
+                                              f"({receipt['tsconfig']['file']}) reached the CI report limit. "
+                                              "Only the retained records are available."})
             for row in receipt["calls"]:
                 if not isinstance(row, dict) or row.get("kind") != "implementation":
                     continue

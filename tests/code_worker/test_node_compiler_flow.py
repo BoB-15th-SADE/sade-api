@@ -41,7 +41,7 @@ def fixture():
             "typescript_evidence": receipt}
 
 
-def scan(report=None, *, trusted=True, files_extra=None, only_host=None):
+def scan_flow(report=None, *, trusted=True, files_extra=None):
     files = {"package.json": '{"name":"catalog","dependencies":{"fastify":"5"}}', "server.ts": SERVICE,
              "catalog.native.ts": TARGET, "tsconfig.json": CONFIG}
     files.update(files_extra or {})
@@ -53,6 +53,11 @@ def scan(report=None, *, trusted=True, files_extra=None, only_host=None):
     flow = artifacts["code_flow.json"]
     validate_bundle({"inventory": artifacts["code_inventory.json"], "flow": flow,
                      "openapi": {"catalog": artifacts["OpenAPI/catalog.json"]}})
+    return flow
+
+
+def scan(report=None, *, trusted=True, files_extra=None, only_host=None):
+    flow = scan_flow(report, trusted=trusted, files_extra=files_extra)
     return ([e["entry_api"]["path"] for e in flow["edges"] if e.get("entry_api") and e["kind"] == "http_call"
              and (only_host is None or flow["nodes"].get(e["to"], {}).get("host") == only_host)],
             [p for e in flow["call_graph"]["edges"] for p in e.get("compiler_evidence", [])])
@@ -67,13 +72,29 @@ def test_compiler_fills_only_the_verified_source_call():
     assert proofs[0]["call"]["line"] == 3
 
 
-def test_selected_direct_implementation_replaces_a_different_static_resolution():
+def test_conflicting_static_resolution_keeps_compiler_flow_conditional():
     files = {"catalog.ts": TARGET.replace("catalog.example", "default.example")}
     assert scan(files_extra=files, only_host="default.example")[0] == ["/entries"]
     assert scan(fixture(), files_extra=files, only_host="default.example")[0] == []
     routes, proofs = scan(fixture(), files_extra=files, only_host="catalog.example")
     assert routes == ["/entries"]
     assert proofs[0]["implementation"]["file"] == "catalog.native.ts"
+    flow = scan_flow(fixture(), files_extra=files)
+    edge, = [e for e in flow["edges"] if e.get("entry_api") and e["kind"] == "http_call"]
+    assert edge.get("conditional_call") is True
+    assert any(i["code"] == "CALL_TARGET_SEVERAL" and "catalog.native.ts" in i["detail"]
+               and "catalog.ts" in i["detail"] for i in flow["scan"]["issues"])
+
+
+def test_truncated_receipt_reports_partial_coverage_only_for_its_verified_workspace():
+    report = fixture()
+    report["typescript_evidence"]["truncated"] = True
+    flow = scan_flow(report)
+    assert any(edge.get("entry_api") for edge in flow["edges"])
+    issues = [i for i in flow["scan"]["issues"] if i["code"] == "TYPESCRIPT_EVIDENCE_TRUNCATED"]
+    assert len(issues) == 1 and "catalog" in issues[0]["detail"]
+    report["typescript_evidence"]["workspace"] = "wrong"
+    assert not any(i["code"] == "TYPESCRIPT_EVIDENCE_TRUNCATED" for i in scan_flow(report)["scan"]["issues"])
 
 
 @pytest.mark.parametrize(("section", "key", "value"), [

@@ -116,7 +116,7 @@ def analyze_node(files: dict[str, str], compose: ComposeIndex, *, scan_root: str
     with _engine(files, services, next_apps, dependency_data) as (adapter, report, applications, controllers):
         if compiler_reports:
             from sade_code_worker.scan.node.compiler import CompilerCalls
-            adapter.compiler_calls = CompilerCalls(adapter, services, compiler_reports)
+            adapter.compiler_calls = CompilerCalls(adapter, services, compiler_reports, flow_issues)
         return _analyze(files, packages, supported, services, adapter, report, applications, controllers,
                         inventory_issues, flow_issues, sensitive_rules, deployment_databases)
 

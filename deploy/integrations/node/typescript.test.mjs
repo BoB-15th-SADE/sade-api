@@ -88,4 +88,22 @@ test('project compiler records the selected overload, implementation, declaratio
   assert.equal(byExpression.has('alias(false)'), false);
   assert.equal(existsSync(join(root, 'apps/server/index.js')), false);
   assert.equal(readdirSync(join(root, 'apps/server')).some(name => name.endsWith('.tsbuildinfo')), false);
+
+  // These interface calls have a declaration in the checkout but no unique implementation.
+  // An implementation near the end of traversal must survive either receipt limit.
+  for (const [count, method] of [[1000, 'run'], [900, '작업'.repeat(125)]]) {
+    write('apps/server/index.ts', [
+      `interface Adapter { ${method}(): void }`, 'declare const adapter: Adapter;',
+      `adapter.${method}();\n`.repeat(count),
+      'function lastHandler() { return 7; }', 'lastHandler();',
+    ].join('\n'));
+    write('apps/server/other.js', '');
+    const crowded = compilerEvidence({root, workspace: 'apps/server', project: 'apps/server/tsconfig.json',
+      repo: 'fixture/mono', commit: 'a'.repeat(40)});
+    assert.ok(crowded.truncated);
+    if (count === 1000) assert.equal(crowded.calls.length, 1000);
+    else assert.ok(crowded.calls.length < count);
+    assert.ok(Buffer.byteLength(JSON.stringify(crowded)) <= 1_000_000);
+    assert.equal(crowded.calls.filter(row => row.implementation?.name === 'lastHandler').length, 1);
+  }
 });

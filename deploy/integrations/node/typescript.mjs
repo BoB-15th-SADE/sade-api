@@ -218,14 +218,18 @@ function collect(session, root, workDir, config, repo, commit) {
     typescript_version: session.version, tsconfig: { file: slash(relative(root, config)), sha256: hash(readFileSync(config)) },
     calls: [], truncated: false };
   let size = Buffer.byteLength(JSON.stringify(report));
+  // Keep declaration evidence in spare space. A later implementation can reclaim it.
+  const supplementary = [];
+  let implementationsFull = false;
+  const fits = bytes => report.calls.length + supplementary.length < 1000 && size + bytes <= 1_000_000;
   for (const source of session.files(workDir)) {
-    if (report.truncated) break;
+    if (implementationsFull) break;
     if (source.isDeclarationFile || !inside(workDir, source.fileName) || program.isSourceFileFromExternalLibrary(source)) continue;
     const file = getFile(source);
     if (!file || file.workspace !== report.workspace) continue;
     const errors = session.diagnostics(source);
     function visit(node) {
-      if (report.truncated) return;
+      if (implementationsFull) return;
       if (ts.isCallExpression(node)) record(node);
       node.forEachChild(visit);
     }
@@ -247,12 +251,25 @@ function collect(session, root, workDir, config, repo, commit) {
         column_utf16: character + (file.bom && line === 0 ? 1 : 0),
         signature: session.signatureText(signature, node).slice(0, 512), kind, declaration: declared,
         ...(implementation && { implementation }) };
-      size += Buffer.byteLength(JSON.stringify(item)) + 1;
-      if (report.calls.length >= 1000 || size > 1_000_000) { report.truncated = true; return; }
-      report.calls.push(item);
+      const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (implementation) {
+        while (!fits(bytes) && supplementary.length) {
+          size -= supplementary.pop().bytes;
+          report.truncated = true;
+        }
+      }
+      if (!fits(bytes)) {
+        report.truncated = true;
+        implementationsFull = Boolean(implementation);
+        return;
+      }
+      size += bytes;
+      if (implementation) report.calls.push(item);
+      else supplementary.push({item, bytes});
     }
     visit(source);
   }
+  report.calls.push(...supplementary.map(row => row.item));
   return report;
 }
 
