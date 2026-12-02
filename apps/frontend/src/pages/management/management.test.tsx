@@ -343,7 +343,7 @@ describe('Management dashboard', () => {
       ], next_cursor: null })),
       http.post('/api/v1/sources/code/current/ci-workflow', async ({ request }) => {
         expect(await request.json()).toEqual({ repo: 'acme/app', branch: 'dev' });
-        return HttpResponse.json({ yaml, action_yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-ci.yml',
+        return HttpResponse.json({ yaml, action_yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-cicd.yml',
           modules: [{ path: 'orders', java: 25, needs_maven_profile: true }], profile_url: 'https://github.com/acme/sade/pom.xml' });
       }),
     );
@@ -357,7 +357,7 @@ describe('Management dashboard', () => {
     expect(await dialog.findByRole('textbox', { name: 'CI workflow YAML' })).toHaveValue(yaml);
     expect(dialog.getByText('orders (JDK 25)')).toBeInTheDocument();
     expect(dialog.getByRole('textbox', { name: 'Existing CI Action step' })).toHaveValue(action_yaml);
-    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-ci.yml');
+    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-cicd.yml');
   });
 
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {

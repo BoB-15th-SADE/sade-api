@@ -60,7 +60,7 @@ def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
     assert "connection-secret" not in response.text
     plan = response.json()
     assert plan["commit"] == "a" * 40
-    assert plan["path"] == ".github/workflows/sade-ci.yml"
+    assert plan["path"] == ".github/workflows/sade-cicd.yml"
     assert plan["modules"] == [
         {"path": "catalog", "java": 25, "needs_maven_profile": False},
         {"path": "orders", "java": 25, "needs_maven_profile": True},
@@ -73,6 +73,17 @@ def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
     assert len(job["uses"].split("@")[-1]) == 40
     assert job["with"]["build-tool"] == "maven"
     assert job["secrets"]["SADE_CODE_SCAN_API_TOKEN"] == "${{ secrets.SADE_CODE_SCAN_API_TOKEN }}"
+    assert "SADE_DEPLOY_SCRIPT == ''" in job["if"]
+    deployment = workflow["jobs"]["cicd"]
+    assert "SADE_DEPLOY_SCRIPT != ''" in deployment["if"]
+    _, ci, deploy, cd = deployment["steps"]
+    assert ci["id"] == "ci"
+    assert ci["with"]["request-scan"] == "false"
+    assert deploy["id"] == "deploy"
+    assert cd["uses"].endswith("@58ec8dbe39312f1675b01a6873eb139eb0478285")
+    assert cd["with"]["phase"] == "cd"
+    assert cd["with"]["ci-artifact-id"] == "${{ steps.ci.outputs.artifact-id }}"
+    assert cd["with"]["jar"] == "${{ steps.deploy.outputs.jar }}"
     step, = yaml.safe_load(plan["action_yaml"])
     assert step["uses"].startswith("BoB-15th-SADE/sade-api/.github/actions/sade-action@")
     assert step["with"]["jar"] == "target/app.jar"
@@ -90,6 +101,7 @@ def test_node_npm_workflow_uses_the_same_public_interfaces(monkeypatch):
     plan = response.json()
     workflow = yaml.safe_load(plan["yaml"])
     assert workflow["jobs"]["sade"]["with"]["build-tool"] == "npm"
+    assert "cicd" not in workflow["jobs"]
     step, = yaml.safe_load(plan["action_yaml"])
     assert step["with"]["artifact-file"] == "dist/app.tgz"
 

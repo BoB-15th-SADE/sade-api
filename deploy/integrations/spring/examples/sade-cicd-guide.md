@@ -2,11 +2,27 @@
 
 ## YAML 한 파일로 시작하기
 
-SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를 선택해 내려받은 YAML을 앱 저장소의 `.github/workflows/sade-ci.yml`에 추가합니다. [정적 예제](sade-ci.yml)를 사용하는 경우 `branches: [main]`을 대상 브랜치로 바꿉니다.
+SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를 선택해 내려받은 YAML을 앱 저장소의 `.github/workflows/sade-cicd.yml`에 추가합니다. [정적 예제](sade-cicd.yml)를 사용하는 경우 `branches: [main]`을 대상 브랜치로 바꿉니다.
 
 공용 워크플로는 푸시한 SHA를 체크아웃합니다. Spring Boot Maven은 POM에서 모듈과 JDK를 확인하고, 필요한 경우 러너에서 `sade-ci` 프로필을 준비합니다. npm은 `package-lock.json`으로 설치한 뒤 프로젝트의 빌드 스크립트와 패키징을 실행합니다. 대상이 모호하면 같은 YAML의 `with`에 `module: cart`나 `build-tool: maven`을 지정합니다. JDK와 Node.js 버전은 각각 `java-version`과 `node-version`으로 바꿀 수 있습니다.
 
-워크플로는 모듈별 보고서를 `sade-code-evidence` 하나로 올리고, 같은 커밋과 아티팩트 ID로 스캔을 한 번 요청합니다. 기본 Maven 전체 모듈 수집은 최대 17개와 압축 해제 기준 20 MiB 이내입니다.
+워크플로는 모듈별 보고서를 `sade-code-evidence` 하나로 올립니다. 기본 Maven 전체 모듈 수집은 최대 17개와 압축 해제 기준 20 MiB 이내입니다. 생성된 Maven YAML에서 빌드와 배포를 한 번에 연결하려면 아래 배포 설정을 추가합니다.
+
+## 같은 YAML에서 Maven 빌드와 배포 이어서 실행하기
+
+`SADE_DEPLOY_SCRIPT`에 저장소에 있는 회사 배포 스크립트 경로를 등록합니다. CI가 같은 러너에서 만든 JAR을 그 스크립트가 배포합니다. 스크립트는 배포 완료와 준비 상태를 확인한 뒤 `$GITHUB_OUTPUT`에 **실행 중인 컨테이너에서 확보한 JAR 경로**를 `jar`, **내부 Actuator 주소**를 `mappings-url`로 남깁니다. 인증이 필요하면 `SADE_MAPPINGS_AUTHORIZATION`을 이후 단계에 전달합니다.
+
+같은 실행에서 CI 근거를 먼저 업로드하고, 배포 성공 뒤 그 아티팩트 ID로 CD 근거를 연결해 **스캔을 한 번** 요청합니다. `SADE_DEPLOY_SCRIPT`가 비어 있으면 CI 빌드와 스캔을 실행합니다.
+
+| Variable | 값 |
+|---|---|
+| `SADE_DEPLOY_SCRIPT` | 저장소에 커밋된 배포 스크립트 경로 |
+| `SADE_CICD_MODULE` | 배포할 Maven 모듈 경로. 루트 단일 프로젝트는 `.` |
+| `SADE_SERVICE` | CodeScan의 서비스 이름 |
+| `SADE_DEPLOY_RUNNER` | 배포 대상과 SADE에 접근할 러너 라벨 |
+| `SADE_DEPLOY_ENVIRONMENT` | 배포 승인에 쓰는 GitHub Environment 이름. 기본값은 `staging` |
+
+재사용 워크플로를 직접 호출하는 경우 같은 값을 `deploy-script`, `module`, `service`, `deploy-runner`, `deployment-environment` 입력으로 전달할 수 있습니다. npm은 생성 YAML에서 CI를 실행하고, 배포 근거는 기존 배포 Job에 아래 CD 단계를 붙여 보냅니다.
 
 ## 기존 빌드에 Action 추가하기
 
@@ -54,7 +70,7 @@ Actions의 `sade-code-evidence`에는 빌드 보고서와, 수집된 경우 컴�
 회사 배포 Job이 성공한 뒤 `sade-action`을 `phase: cd`로 호출합니다. 자동 재스캔을 사용하려면 CI에서 반환된 `artifact-id`를 CD에 전달합니다. 재사용 워크플로를 호출했다면 `needs.<CI-Job>.outputs.artifact-id`로 받을 수 있습니다. 별도 실행에서는 릴리스 메타데이터에 앱 커밋, CI 아티팩트 ID, 빌드 ID를 전달합니다.
 
 ```yaml
-- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@<CD가-포함된-커밋-SHA>
+- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
   with:
     phase: cd
     ci-artifact-id: ${{ needs.ci.outputs.artifact-id }}

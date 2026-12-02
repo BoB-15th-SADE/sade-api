@@ -1,4 +1,4 @@
-name: SADE CI evidence and CodeScan
+name: SADE CI/CD evidence and CodeScan
 
 on:
   workflow_call:
@@ -47,6 +47,16 @@ on:
       request-scan:
         type: boolean
         default: true
+      deploy-script:
+        description: Optional tracked Spring Boot deployment script that emits jar and mappings-url
+        type: string
+      deploy-runner:
+        description: Runner label for the build, deployment and CD scan
+        type: string
+      deployment-environment:
+        description: GitHub environment and SADE environment for deployment
+        type: string
+        default: staging
     secrets:
       SADE_CODE_SCAN_API_TOKEN:
         description: Token for the SADE scan API
@@ -54,9 +64,11 @@ on:
         description: Optional token to read the SADE Maven package
     outputs:
       artifact-id:
-        value: ${{ jobs.publish.outputs.artifact-id }}
+        value: ${{ jobs.cicd.outputs.artifact-id || jobs.publish.outputs.artifact-id }}
+      deployment-artifact-id:
+        value: ${{ jobs.cicd.outputs.deployment-artifact-id }}
       scan-id:
-        value: ${{ jobs.publish.outputs.scan-id }}
+        value: ${{ jobs.cicd.outputs.scan-id || jobs.publish.outputs.scan-id }}
 
 permissions:
   contents: read
@@ -64,6 +76,7 @@ permissions:
 
 jobs:
   collect:
+    if: inputs.deploy-script == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -125,6 +138,73 @@ jobs:
         uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@966a0b2ff1bf0324f4c4a3b080baf1efbf9d9a60
         with:
           evidence-directory: ${{ runner.temp }}/sade-collected-evidence
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+          request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
+        env:
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+
+  cicd:
+    if: inputs.deploy-script != ''
+    runs-on: ${{ inputs.deploy-runner || inputs.scan-runner }}
+    environment: ${{ inputs.deployment-environment }}
+    timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.ci.outputs.artifact-id }}
+      deployment-artifact-id: ${{ steps.cd.outputs.artifact-id }}
+      scan-id: ${{ steps.cd.outputs.scan-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the deployment inputs
+        shell: bash
+        env:
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          BUILD_TOOL: ${{ inputs.build-tool }}
+          PREVIOUS_BUILD: ${{ inputs.build-artifact }}
+          SADE_SERVICE: ${{ inputs.service }}
+        run: |
+          set -euo pipefail
+          : "${SADE_SERVICE:?Set service to the CodeScan service name}"
+          if [[ "$BUILD_TOOL" != auto && "$BUILD_TOOL" != maven ]] || [[ -n "$PREVIOUS_BUILD" ]]; then
+            echo 'The deployment script requires a managed Spring Boot Maven build' >&2
+            exit 1
+          fi
+          git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null
+          [[ -f "$DEPLOY_SCRIPT" && ! -L "$DEPLOY_SCRIPT" ]]
+      - id: ci
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
+        with:
+          module: ${{ inputs.module }}
+          build-tool: maven
+          java-version: ${{ inputs.java-version }}
+          request-scan: 'false'
+        env:
+          SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
+          SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
+      - name: Deploy the CI build
+        id: deploy
+        shell: bash
+        env:
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          SADE_MODULE: ${{ inputs.module }}
+          SADE_SERVICE: ${{ inputs.service }}
+          SADE_EVIDENCE_DIRECTORY: ${{ steps.ci.outputs.evidence-directory }}
+        run: bash -- "$DEPLOY_SCRIPT"
+      - name: Collect deployment evidence and verify CodeScan
+        id: cd
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
+        with:
+          phase: cd
+          ci-artifact-id: ${{ steps.ci.outputs.artifact-id }}
+          jar: ${{ steps.deploy.outputs.jar }}
+          mappings-url: ${{ steps.deploy.outputs.mappings-url }}
+          service: ${{ inputs.service }}
+          environment: ${{ inputs.deployment-environment }}
+          deployment-version: ${{ github.sha }}
           server: ${{ inputs.server }}
           source-id: ${{ inputs.source-id }}
           ca-cert: ${{ inputs.ca-cert }}

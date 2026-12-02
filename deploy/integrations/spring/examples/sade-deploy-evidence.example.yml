@@ -1,0 +1,18 @@
+# Append this step after a successful rollout. The deployment job must depend on the CI job named ci.
+- name: Collect deployment evidence and verify the SADE scan
+  uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
+  with:
+    phase: cd
+    ci-artifact-id: ${{ needs.ci.outputs.artifact-id }}
+    container: ${{ steps.deploy.outputs.container }}
+    ci-release: release
+    ci-build-id: ${{ steps.release.outputs.build-id }}
+    release-image: ${{ steps.deploy.outputs.image-ref }}
+    environment: staging
+    deployment-version: ${{ github.sha }}
+    config-revision: ${{ steps.deploy.outputs.config-revision }}
+    server: ${{ vars.SADE_URL }}
+    source-id: ${{ vars.SADE_SOURCE_ID }}
+    ca-cert: ${{ vars.SADE_CA_CERT }}
+  env:
+    SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
