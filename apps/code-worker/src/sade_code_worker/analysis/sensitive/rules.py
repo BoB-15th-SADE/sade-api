@@ -278,6 +278,7 @@ def classify(declaration, cfg, analysis_date):
             add(kind, reasons, rule)
             if contextual and not reasons:
                 uncertain = uncertain or uncertain_context(f, kind, rule['names'])
+    approved = False
     for rule in rulebook.user_rules(cfg):
         kind = rule["type"]
         if kind not in cfg["enabled_types"] or not rule.get("enabled", True) or not in_scope(rule):
@@ -291,6 +292,7 @@ def classify(declaration, cfg, analysis_date):
         else:
             reasons = ["APPROVED_FIELD_BINDING" if rule["mode"] == "path" else "KEY_MATCH"]
         add(kind, reasons, rule)
+        approved = approved or bool(reasons)
     for kind, match in matches.items():
         exception = next((e for e in cfg["exceptions"] if e["type"] == kind and in_scope(e)
                           and e["expires"] >= analysis_date.isoformat()), None)
@@ -301,7 +303,9 @@ def classify(declaration, cfg, analysis_date):
         match["reasons"] = sorted(set(match["reasons"]))
         match["rule_refs"] = sorted(set(match["rule_refs"]))
         result["matches"].append(match)
-    if declaration.unresolved:
+    # A rule a person saved for this field name or path decides it even when the field's own declaration could not be
+    # read (an unknown value type): the person has said what the field is. Built-in names alone stay unresolved there.
+    if declaration.unresolved and not approved:
         result["state"] = "unresolved"
     elif matches:
         result["state"] = "excluded" if all(m["excluded"] for m in matches.values()) else "detected"

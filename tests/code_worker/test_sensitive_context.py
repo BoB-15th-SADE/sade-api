@@ -134,6 +134,34 @@ def test_configured_names_bindings_exceptions_and_enabled_types_remain_authorita
     assert len(TYPES) == 19
 
 
+def saved(*custom_rules):
+    """The code-worker config a Data Types save makes from the screen's custom rules."""
+    from sade_common.sensitive import code_worker_config
+    from sade_code_worker.analysis.sensitive.types import TYPES as ALL
+    cfg, _ = code_worker_config({"enabled_types": list(ALL), "custom_rules": [
+        {"pattern": None, "enabled": True, **rule} for rule in custom_rules]})
+    return cfg
+
+
+@pytest.mark.parametrize('tokens, rule, label', [
+    (('email',), {'type_id': 'email', 'mode': 'field', 'names': ['email']}, 'email'),          # also a built-in name
+    (('buyer_phone',), {'type_id': 'phone', 'mode': 'field', 'names': ['buyer_phone']}, 'phone'),
+    (('data', 0, 'email'), {'type_id': 'email', 'mode': 'field', 'names': ['email']}, 'email'),
+])
+def test_a_saved_rule_decides_a_field_whose_type_could_not_be_read(tokens, rule, label):
+    # A person added this name (for example from the AI's missed-field suggestions): the field is labeled even though
+    # its declared value type is unknown, so the label reaches the inventory and Flows after reclassification.
+    assert decision(tokens, schema={}, unresolved=True)['state'] == 'unresolved'
+    result = decision(tokens, schema={}, unresolved=True, cfg=saved(rule))
+    assert result['state'] == 'detected' and labels(result) == {label}
+
+
+def test_a_saved_rule_for_another_name_leaves_an_unread_field_unresolved():
+    result = decision(('email',), schema={}, unresolved=True,
+                      cfg=saved({'type_id': 'phone', 'mode': 'field', 'names': ['buyer_phone']}))
+    assert result['state'] == 'unresolved' and not labels(result)
+
+
 def test_context_decisions_keep_source_paths_and_reach_mapper_without_business_names():
     bundle = sample_bundle()
     bundle['inventory'].setdefault('$defs', {})['Shared'] = {'type': 'object',
