@@ -26,6 +26,9 @@ FILTERS = {"SaReactorFilter", "SaServletFilter"}
 CHECKS = {"checkLogin", "checkRole", "checkRoleOr", "checkRoleAnd", "checkPermission", "checkPermissionOr",
           "checkPermissionAnd", "checkSafe", "checkActiveTimeout"}
 LIST_FACTORIES = {"asList", "of", "newArrayList", "toList", "singletonList"}
+# setBeforeAuth callbacks that only set response headers (CORS, security headers) decide nothing
+BEFORE_AUTH_CALLS = {"getResponse", "getRequest", "setHeader", "addHeader", "setServer", "getMethod", "getHeader",
+                     "getRequestPath", "getUrl", "equals", "equalsIgnoreCase"}
 
 
 @dataclass
@@ -118,16 +121,23 @@ class SaTokenRules:
         known = not conditional
         for call in _following(node):
             name, args = _name(call, clazz.source), _arguments(call)
-            if name in {"addInclude", "setIncludeList"}:
-                include = _extend(include, self._list(clazz, method, args, name == "setIncludeList"))
-            elif name in {"addExclude", "setExcludeList"}:
-                exclude = _extend(exclude, self._list(clazz, method, args, name == "setExcludeList"))
+            # addInclude / addExclude append; setIncludeList / setExcludeList replace the list
+            if name == "addInclude":
+                include = _extend(include, self._list(clazz, method, args, False))
+            elif name == "setIncludeList":
+                include = self._list(clazz, method, args, True)
+            elif name == "addExclude":
+                exclude = _extend(exclude, self._list(clazz, method, args, False))
+                exclude_line = call.start_point.row + 1
+            elif name == "setExcludeList":
+                exclude = self._list(clazz, method, args, True)
                 exclude_line = call.start_point.row + 1
             elif name == "setAuth":
                 rules = self._auth(clazz, args)
-            elif name == "setBeforeAuth" and any(_name(n, clazz.source) in CHECKS for n in _walk(call)
-                                                 if n.type == "method_invocation"):
-                known = False        # a check that runs before the include and exclude lists
+            elif name == "setBeforeAuth" and any(_name(n, clazz.source) not in BEFORE_AUTH_CALLS
+                                                 for arg in args for n in _walk(arg) if n.type == "method_invocation"):
+                known = False        # it runs before the include and exclude lists, for every request: a call
+                                     # other than setting response headers may reject requests
         return SaTokenGate(kind, clazz, clazz.file, node.start_point.row + 1,
                            tuple(include) if include is not None else None,
                            tuple(exclude) if exclude is not None else None, exclude_line, rules, known)

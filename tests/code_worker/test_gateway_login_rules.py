@@ -196,3 +196,13 @@ def test_actuator_paths_on_the_gateway_exclude_list_are_open():
     env = auth[("edge", "GET", "/actuator/env")]
     assert env["mode"] == "anonymous"
     assert env["declarations"][0]["values"] == ["/actuator/**"]
+
+
+def test_set_list_replaces_and_unread_before_auth_stops_the_reading():
+    replaced = SA_FILTER.replace('.addInclude("/**")', '.addInclude("/**").addExclude("/shop/**")')
+    auth = _scan(_mall(**{"edge/src/main/java/edge/SaTokenConfig.java": replaced}))
+    assert _mode(auth[("shop", "GET", "/orders")]) == "required"     # setExcludeList dropped /shop/**
+    headers = SA_FILTER.replace(".setAuth(", ".setBeforeAuth(obj -> SaHolder.getResponse().setHeader(\"X-A\", \"1\"))\n.setAuth(")
+    assert _mode(_scan(_mall(**{"edge/src/main/java/edge/SaTokenConfig.java": headers}))[("shop", "GET", "/public/info")]) == "anonymous"
+    helper = SA_FILTER.replace(".setAuth(", ".setBeforeAuth(obj -> TokenGuard.verify())\n.setAuth(")
+    assert _mode(_scan(_mall(**{"edge/src/main/java/edge/SaTokenConfig.java": helper}))[("shop", "GET", "/public/info")]) == "unknown"
