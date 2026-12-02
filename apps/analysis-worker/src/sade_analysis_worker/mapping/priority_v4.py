@@ -3,9 +3,7 @@
 from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime
-from functools import cache
-
-from sade_common.sensitive import builtin
+from sade_common.sensitive import default_impacts
 
 RULE_VERSION = "api-priority-v4"
 
@@ -32,17 +30,9 @@ MATRIX = {
 }
 
 
-@cache
-def type_impacts():
-    # SADE defaults. Classifier severity and the company-specific type name are not impact ratings.
-    high = {"rrn", "foreign_id", "driver_license", "passport"}
-    result = {"credential": "high"}
-    for spec in builtin()["types"]:
-        if spec["category"] == "credential" or spec["id"] in high:
-            result[spec["id"]] = "high"
-        elif spec["category"] in ("personal", "financial"):
-            result[spec["id"]] = "medium"
-    return result
+def type_impacts(overrides=None):
+    """Data impact per type: SADE defaults, with the levels saved on the Data Types screen on top."""
+    return {**default_impacts(), **(overrides or {})}
 
 
 def evaluate_priority_v4(facts, *, o_rules=None):
@@ -86,7 +76,7 @@ def evaluate_priority_v4(facts, *, o_rules=None):
     return result
 
 
-def link_decision_reasons(result, typed, observed_responses):
+def link_decision_reasons(result, typed, observed_responses, impacts=None):
     """Pin the actual contributors for each decision, separately from the full evidence ledger."""
     assessment = result["assessment"]
     evidence = result["evidence"]
@@ -101,7 +91,8 @@ def link_decision_reasons(result, typed, observed_responses):
     writes = selected("API_LINKED_DB_MUTATION")
     taints = selected("VERIFIED_SENSITIVE_DB_VALUE_FLOW")
     impact = assessment["impact"]
-    data = [e for e in typed if type_impacts().get(e["type_id"]) == impact]
+    impacts = impacts or type_impacts()
+    data = [e for e in typed if impacts.get(e["type_id"]) == impact]
     if taints:
         linked_ids = {i for reason in result["reasons"] if reason["code"] == "VERIFIED_SENSITIVE_DB_VALUE_FLOW"
                       for i in reason["evidence_ids"]}
@@ -174,10 +165,11 @@ def index_api_edges(inputs, names):
     return by_api
 
 
-def static_relations(entry, by_api, classified, field_evidence, add, missing, *, bounded_negative=False):
+def static_relations(entry, by_api, classified, field_evidence, add, missing, *, bounded_negative=False, impacts=None):
     """A value-flow promotion requires one typed request field and its exact attributed DB write site."""
     from .priority import _location_ok
 
+    impacts = impacts or type_impacts()
     destinations = set()
     any_write = linked = False
     complete = bool(entry.codes)
@@ -238,7 +230,7 @@ def static_relations(entry, by_api, classified, field_evidence, add, missing, *,
             source_ids = request_fields.get(src.get("field"), {})
             labels = source_ids.keys() & set(src.get("types") or [])
             for label in sorted(labels):
-                if type_impacts().get(label) == "medium":
+                if impacts.get(label) == "medium":
                     linked = True
                     add("W", True, "code", "inference", ref.inputs.code_input_ref or "code:" + str(scan_id),
                         f"/apis/{ref.index}/code/privacy_taint/findings/{index}", "VERIFIED_SENSITIVE_DB_VALUE_FLOW",

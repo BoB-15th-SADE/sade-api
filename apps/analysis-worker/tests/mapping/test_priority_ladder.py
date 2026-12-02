@@ -9,11 +9,11 @@ from .test_rules import inventory, logs, spec
 
 
 def mapped(*, auth="unknown", method="GET", data="unknown", scope=None, write=None,
-           direction="request", location="body", taint=False, log=None, uploads=()):
+           direction="request", location="body", taint=False, log=None, uploads=(), impacts=None):
     declarations = {"unknown": [], "anon": [declaration()], "required": [
         declaration("PreAuthorize", ["isAuthenticated()"])]}
     api = declared_api(method, declarations[auth])
-    inputs = dict(settings_version=1, spec_uploads=uploads)
+    inputs = dict(settings_version=1, spec_uploads=uploads, data_impacts=impacts or {})
     if write is not None:
         edges = [{"kind":"database_access", "from":"s", "to":None, "resolution":"unresolved",
             "database":{"operation":"write"}, "entry_api":{"method":method, "path":"/items"},
@@ -66,6 +66,21 @@ def test_source_to_ladder(inputs,grade,rule):
     if inputs.get("data")=="email" and inputs.get("write"):
         assert out["assessment"]["data_level"] == "medium"
         assert out["assessment"]["impact"] == ("high" if inputs.get("taint") else "medium")
+
+
+def test_saved_data_impact_overrides_the_default():
+    medium = mapped(scope="public", data="email", auth="required")
+    assert medium["assessment"]["impact"] == "medium"
+    high = mapped(scope="public", data="email", auth="required", impacts={"email": "high"})
+    assert high["assessment"]["impact"] == high["assessment"]["data_level"] == "high"
+    assert high["grade"] < medium["grade"]
+    # low: still detected and listed as the data basis, but it raises no impact by itself
+    low = mapped(scope="public", data="email", auth="required", impacts={"email": "low"})
+    assert low["assessment"]["impact"] == "low" and low["assessment"]["data_level"] == "none"
+    assert "sensitive_type_policy_unknown" not in low["missing_inputs"]
+    basis = next(r for r in low["reasons"] if r["code"] == "LADDER_DATA_BASIS")["evidence_ids"]
+    assert any(e["id"] in basis and e["type_id"] == "email" for e in low["evidence"])
+    assert mapped(scope="public", data="rrn", auth="required", impacts={"email": "low"})["assessment"]["impact"] == "high"
 
 
 def versioned(row, http, count, last=None):
