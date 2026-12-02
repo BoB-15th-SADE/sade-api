@@ -106,31 +106,22 @@ def _location_ok(value):
         and type(value.get("line")) is int and value["line"] >= 1)
 
 
-# Issues on an API that say nothing about who may call it: its types, fields and responses, the commit history.
+# Scan issues that say nothing about who may call an API: types, fields and responses, the commit and its history,
+# the service name. Any other issue, wherever it points, may hide a guard (an unread plugin, middleware, security file or
+# route wrapper; a wrapper issue shared by many APIs is reported on the first of them only).
 NOT_ACCESS_ISSUES = frozenset({
     "TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED", "RESPONSE_STATUS_UNRESOLVED",
     "RESPONSE_HEADERS_UNRESOLVED", "EXCEPTION_RESPONSE_UNRESOLVED", "REQUEST_BODY_UNRESOLVED", "PARAMETERS_PARTIAL",
-    "PATH_PARAMETER_UNMATCHED", "COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "PLAIN_PHP_MAPPING"})
-# Issues for a whole scan that may decide who calls every API of it (a guard that could not be read).
-ACCESS_ISSUES = frozenset({"ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "SECURITY_UNRESOLVED"})
+    "PATH_PARAMETER_UNMATCHED", "COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
+    "PLAIN_PHP_MAPPING"})
 
 
 def access_unread(ref) -> bool:
-    """Whether something the scan could not read may open this API to anonymous callers.
+    """Whether the scan left something unread that may decide who calls its APIs: any issue outside NOT_ACCESS_ISSUES.
 
-    Judged per API, not per scan: an issue on this API (other than its types and responses), or a scan-wide issue
-    about access. A scan-wide issue about anything else (a file that did not parse, an unsupported framework) means
-    APIs may be missing from the scan; it does not make the evidence of the APIs it found unreliable.
-    """
-    own = f"/apis/{ref.index}"
-    for issue in ((ref.inputs.code_inventory or {}).get("scan") or {}).get("issues") or []:
-        at = str(issue.get("at") or "")
-        if at == own or at.startswith(own + "/"):
-            if issue.get("code") not in NOT_ACCESS_ISSUES:
-                return True
-        elif not at.startswith("/apis/") and issue.get("code") in ACCESS_ISSUES:
-            return True
-    return False
+    Only "anyone may call it" waits on this. Protection found on the API itself is used whatever else is unread."""
+    issues = ((ref.inputs.code_inventory or {}).get("scan") or {}).get("issues") or []
+    return any(issue.get("code") not in NOT_ACCESS_ISSUES for issue in issues)
 
 
 def code_anonymous(ref):

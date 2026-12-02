@@ -1,5 +1,6 @@
 """Code Scan declaration analysis and dev-v2 staging boundaries."""
 import copy
+import re
 from collections import Counter
 from datetime import datetime
 
@@ -10,7 +11,7 @@ from .extraction import extract
 from .rules import classify, validate_config, safe_key
 from .mapping import mapping_payload
 
-ENGINE_VERSION = "sade-code-sensitive-1.0.10"
+ENGINE_VERSION = "sade-code-sensitive-1.0.11"
 
 
 def analyze(bundle, rules, analysis_at, *, on_progress=None):
@@ -65,6 +66,7 @@ def _for_storage(bundle, report):
         report["status"] = "partial"
     # Conservative scope: an issue that cannot be assigned to one API affects
     # the whole target. Empty labels never imply complete inspection.
+    unread = _apis_with_issues(report["issues"], len(bundle["inventory"]["apis"]))
     report["coverage"] = {"status": report["status"],
         "apis_total": len(bundle["inventory"]["apis"]),
         "apis_processed": sum(a["processed"] for a in report.get("api_coverage", [])),
@@ -75,15 +77,46 @@ def _for_storage(bundle, report):
         # APIs whose every declared field was classified: per API, so a gap elsewhere in the scan does not hide them
         "classified_apis": sorted(a["inventory_at"] for a in report.get("api_coverage", [])
                                   if a.get("processed") and not a.get("unresolved_declarations")
-                                  and a["inventory_at"] not in _apis_with_issues(report["issues"]))}
+                                  and a["inventory_at"] not in unread)}
     return payload
 
 
-def _apis_with_issues(issues):
-    """APIs an analysis issue names (`inventory_at`: a cycle, dynamic property names, a schema keyword the traversal
-    does not follow). Some of their fields were not enumerated, so they are not counted as fully classified. Scan
-    issues are not read here: a field they leave unknown is already an unresolved declaration."""
-    return {item["inventory_at"] for item in issues if item.get("inventory_at")}
+# Issues that leave every field of an API known: the commit and its history, the service name, who may call it, a
+# media type or status code whose body was still read.
+FIELDS_KNOWN = frozenset({"COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
+                          "ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
+                          "RESPONSE_STATUS_UNRESOLVED", "PLAIN_PHP_MAPPING"})
+# Scan-wide issues about the fields of every API (a global response interceptor, a shared response helper).
+FIELDS_SCAN_WIDE = frozenset({"TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "REQUEST_BODY_UNRESOLVED",
+                              "PARAMETERS_PARTIAL", "RESPONSE_HEADERS_UNRESOLVED", "EXCEPTION_RESPONSE_UNRESOLVED"})
+_SHARED = re.compile(r"\(applies to \d+ APIs: ([^)]*)\)")
+
+
+def _apis_with_issues(issues, apis_total):
+    """Inventory API pointers whose fields an issue may have left unread, so they are not counted as fully classified.
+
+    An issue names its API by `inventory_at` (analysis) or by a pointer under /apis/N (scan and mapping). A scan
+    issue one wrapper shares is reported on its first API and lists the others in its detail (all of them when the
+    list is cut short). A scan-wide issue about fields counts for every API."""
+    every = {f"/apis/{i}" for i in range(apis_total)}
+    named = set()
+    for item in issues:
+        if item.get("inventory_at"):
+            named.add(item["inventory_at"])
+            continue
+        if item.get("artifact", "code_inventory.json") != "code_inventory.json" or item.get("code") in FIELDS_KNOWN:
+            continue
+        at = str(item.get("at") or "")
+        if at.startswith("/apis/"):
+            named.add("/".join(at.split("/")[:3]))
+            shared = _SHARED.search(str(item.get("detail") or ""))
+            if shared:
+                if "…" in shared.group(1):
+                    return every
+                named.update("/" + part.strip().lstrip("/") for part in shared.group(1).split(","))
+        elif item.get("code") in FIELDS_SCAN_WIDE:
+            return every
+    return named
 
 
 def after_code_scan(inventory, flow, openapi, *, inventory_id, rules, analysis_at, database_url=None, job_id=None):
