@@ -122,7 +122,10 @@
   "EAST",
   "WEST",
   "FIXED_SIDE",
-  "FIXED_POS"
+  "FIXED_POS",
+  "Next.js",
+  "App Router",
+  "Pages Router"
  ],
  "exact": {
   "Enter the service name to set its profiles.": "이 모듈의 프로필을 지정하려면 서비스명을 입력하세요.",
