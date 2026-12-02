@@ -34,6 +34,7 @@ from sade_code_worker.scan.php.source import (CALLS, FUNCTIONS, Index, PhpClass,
 from sade_code_worker.scan.spring_boot.privacy_flows import person_type
 
 MAX_DEPTH = 6
+MAX_FRAMES = 20000          # function bodies run for one API (calls in loops run again on each pass)
 MAX_FINDINGS = 32
 MAX_SCAN_FLOWS = 2000
 LOOP_PASSES = 4
@@ -209,6 +210,7 @@ class Trace:
         self.depth = 0
         self.stack: list[tuple] = []
         self.statics: dict[tuple, Value] = {}     # static properties (self::$cache) written during this API
+        self.frames = 0
 
     # ------------------------------------------------------------ sources
 
@@ -246,10 +248,11 @@ class Trace:
         """Run a function body with `env` bound to its parameters; returns what it returns. `out` receives the
         variables as the function leaves them (closures' by-reference captures, an object's own $this)."""
         key = (file.path, function.start_byte)
-        if key in self.stack or len(self.stack) > MAX_DEPTH:
-            if len(self.stack) > MAX_DEPTH:
+        if key in self.stack or len(self.stack) > MAX_DEPTH or self.frames >= MAX_FRAMES:
+            if len(self.stack) > MAX_DEPTH or self.frames >= MAX_FRAMES:
                 self.unresolved.add("analysis_limit")
             return NONE
+        self.frames += 1
         self.stack.append(key)
         types = {**(types or {}), **self.privacy.calls.types(owner, file, function)}
         frame = Frame(self, owner, file, function, env, types, via, handler)
@@ -660,7 +663,10 @@ class Frame:
             return self._union([node.child_by_field_name("body"), node.child_by_field_name("alternative")] if
                                node.child_by_field_name("body") else node.named_children[1:])
         if kind == "match_expression":
-            return self._union([arm.named_children[-1] for arm in walk(node)
+            self.eval(node.child_by_field_name("condition"))
+            block = node.child_by_field_name("body")
+            return self._union([arm.child_by_field_name("return_expression") for arm in
+                                (block.named_children if block is not None else [])
                                 if arm.type in {"match_conditional_expression", "match_default_expression"}])
         if kind == "array_creation_expression":
             result = Value()
@@ -909,7 +915,7 @@ class Frame:
             privacy.calls.resolve(self.owner, file, node, self.types), tuple) else set()
         # what the object the call is made on holds goes with it ($user->save(), an unknown library method); the
         # handler's own $this is not given to the framework methods it inherits
-        held = set() if kind == "static" or file.text(root) == "$this" and len(calls) == 1 else before.all()
+        held = set() if kind == "static" or file.text(root) == "$this" else before.all()
         names = [n.lower() for n, _ in calls]
         receiver = privacy.calls.receiver(file, root, self.types, self.owner) if kind == "object" else static
         if (kind == "static" and short == "Log" and names[-1] in LOG_LEVELS) or \
@@ -929,7 +935,8 @@ class Frame:
             created = site.get("kind") == "database" and names[-1] in {"create", "forcecreate", "firstorcreate",
                                                                       "updateorcreate", "firstornew", "make"}
             self.run_passed(all_args, node, rest=Value(site=dict(site)))   # where(function ($q) {…}), transaction
-            self.sink(site.pop("kind"), node, sources | held, **site)
+            # $user->save(): the object itself is written; $user->posts()->create(…) writes only its arguments
+            self.sink(site.pop("kind"), node, sources | held if len(calls) == 1 else sources, **site)
             return Value(set(sources)) if created else NONE     # the created model holds what it was given
         # application methods: arguments -> parameters, the return value back
         if kind == "static" and short in {"Str", "Arr", "Hash", "Crypt", "Log", "Http", "DB", "Cache", "Validator"} \
