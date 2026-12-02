@@ -125,8 +125,8 @@ def test_api_history_reads_javascript_route_declarations():
     artifacts = scan_snapshot(SourceSnapshot("acme/x", "https://github.com/acme/x", "b" * 40, None, files), "scan-h",
                               history_reader=Reader())
     code = {api["path"]: api["code"] for api in artifacts["code_inventory.json"]["apis"]}
-    assert code["/a"]["first_change"]["author_login"] == "alice"
-    assert code["/b"]["first_change"]["author_login"] == "bob"
+    assert code["/a"]["last_change"]["author_login"] == "alice"
+    assert code["/b"]["last_change"]["author_login"] == "bob"
 
 
 def _express(routes, deps=None, extra=None):

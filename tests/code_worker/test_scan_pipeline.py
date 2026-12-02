@@ -136,30 +136,62 @@ def test_api_provenance_uses_codeowners_and_only_handler_changes():
         {"handle": "@alice", "source_file": ".github/CODEOWNERS",
          "pattern": "/app/src/main/java/", "line": 2},
     ]
-    assert code["first_change"] == {
-        "author_login": "creator", "commit": "a" * 40, "at": "2024-01-01T00:00:00Z"}
+    assert code["first_change"] is None
     assert code["last_change"] == {
         "author_login": "latest", "commit": "c" * 40, "at": "2024-03-01T00:00:00Z"}
 
 
-def test_api_provenance_is_unknown_without_complete_history():
+def test_api_last_change_reads_history_only_down_to_the_newest_change():
     path = "app/src/main/java/shop/Controller.java"
-    source = '@RestController class Controller { @GetMapping("/pay") String pay() { return "ok"; } }'
+    versions = [f'@RestController class Controller {{ @GetMapping("/pay") String pay() {{ return "{n}"; }} }}'
+                for n in range(30)]
+    commits = [{"sha": f"{n:040x}", "parents": [{"sha": f"{n - 1:040x}"}] if n else [],
+                "author": {"login": f"dev{n}"}, "commit": {"author": {"date": f"2024-01-{n + 1:02d}T00:00:00Z"}}}
+               for n in reversed(range(30))]
 
-    class LimitedReader:
+    class CountingReader:
+        def __init__(self):
+            self.reads = []
+
         def list_file_commits(self, repo, commit, file):
-            return [{"sha": "a" * 40, "parents": [], "author": {"login": "alice"},
-                     "commit": {"author": {"date": "2024-01-01T00:00:00Z"}}}], False
+            return commits, True
 
         def read_file_at_commit(self, repo, file, commit):
-            return source
+            self.reads.append(commit)
+            return versions[int(commit, 16)]
 
-    snapshot = SourceSnapshot("acme/shop", "https://github.com/acme/shop", "a" * 40,
-                              None, {path: source})
-    code = scan_snapshot(snapshot, "limited", history_reader=LimitedReader())[
-        "code_inventory.json"]["apis"][0]["code"]
-    assert code["owner_candidates"] == []
-    assert code["first_change"] is None
+    reader = CountingReader()
+    snapshot = SourceSnapshot("acme/shop", "https://github.com/acme/shop", f"{29:040x}", None, {path: versions[29]})
+    code = scan_snapshot(snapshot, "newest-first", history_reader=reader)["code_inventory.json"]["apis"][0]["code"]
+    assert code["last_change"]["author_login"] == "dev29"
+    assert reader.reads == [f"{28:040x}"]   # the newest version is the snapshot itself; only its parent is fetched
+
+
+def test_api_history_asks_for_a_commit_status_once_per_file():
+    path = "app/src/main/java/shop/Controller.java"
+    source = ('@RestController class Controller { '
+              '@GetMapping("/one") String one() { return "one"; } '
+              '@GetMapping("/two") String two() { return "two"; } }')
+
+    class RenamedReader:
+        statuses = 0
+
+        def list_file_commits(self, repo, commit, file):
+            return [{"sha": "b" * 40, "parents": [{"sha": "a" * 40}], "author": {"login": "mover"},
+                     "commit": {"author": {"date": "2024-02-01T00:00:00Z"}}}], True
+
+        def read_file_at_commit(self, repo, file, commit):
+            return None
+
+        def file_status_at_commit(self, repo, file, commit):
+            self.statuses += 1
+            return "renamed"
+
+    reader = RenamedReader()
+    snapshot = SourceSnapshot("acme/shop", "https://github.com/acme/shop", "b" * 40, None, {path: source})
+    apis = scan_snapshot(snapshot, "status-once", history_reader=reader)["code_inventory.json"]["apis"]
+    assert len(apis) == 2 and all(api["code"]["last_change"] is None for api in apis)
+    assert reader.statuses == 1
 
 
 def test_api_provenance_does_not_call_a_file_rename_api_creation():
@@ -186,7 +218,7 @@ def test_api_provenance_does_not_call_a_file_rename_api_creation():
     assert code["last_change"] is None
 
 
-def test_api_first_change_is_when_mapping_was_added_to_existing_method():
+def test_api_last_change_is_when_mapping_was_added_to_existing_method():
     path = "app/src/main/java/shop/Controller.java"
     before = '@RestController class Controller { String pay() { return "ok"; } }'
     after = before.replace('String pay()', '@GetMapping("/pay") String pay()')
@@ -207,7 +239,7 @@ def test_api_first_change_is_when_mapping_was_added_to_existing_method():
                               None, {path: after})
     code = scan_snapshot(snapshot, "mapping-added", history_reader=MappingReader())[
         "code_inventory.json"]["apis"][0]["code"]
-    assert code["first_change"]["author_login"] == "mapper"
+    assert code["last_change"]["author_login"] == "mapper"
 
 
 def test_api_history_shares_git_fetches_for_handlers_in_one_file():
@@ -259,11 +291,10 @@ def test_api_history_survives_handler_parameter_type_change():
                               None, {path: new})
     code = scan_snapshot(snapshot, "type-change", history_reader=SignatureReader())[
         "code_inventory.json"]["apis"][0]["code"]
-    assert code["first_change"]["author_login"] == "creator"
     assert code["last_change"]["author_login"] == "editor"
 
 
-def test_api_first_change_tracks_current_route_after_path_change():
+def test_api_last_change_tracks_current_route_after_path_change():
     path = "app/src/main/java/shop/Controller.java"
     old = '@RestController class Controller { @GetMapping("/old") String pay() { return "ok"; } }'
     new = old.replace('/old', '/pay')
@@ -284,7 +315,7 @@ def test_api_first_change_tracks_current_route_after_path_change():
                               None, {path: new})
     code = scan_snapshot(snapshot, "route-change", history_reader=RouteReader())[
         "code_inventory.json"]["apis"][0]["code"]
-    assert code["first_change"]["author_login"] == "route_editor"
+    assert code["last_change"]["author_login"] == "route_editor"
 
 
 def test_api_last_change_is_unknown_after_ambiguous_merge():
@@ -867,6 +898,6 @@ def test_a_history_rate_limit_does_not_fail_the_scan():
         "app/src/main/java/shop/Controller.java": source, "app/src/main/java/shop/Other.java": other})
     inventory = scan_snapshot(snapshot, "rate-limited", history_reader=RateLimitedReader())["code_inventory.json"]
     assert len(inventory["apis"]) == 2
-    assert all(api["code"]["first_change"] is None for api in inventory["apis"])
+    assert all(api["code"]["last_change"] is None for api in inventory["apis"])
     assert [i["code"] for i in inventory["scan"]["issues"]].count("API_HISTORY_UNAVAILABLE") == 1
     assert RateLimitedReader.calls == 1
