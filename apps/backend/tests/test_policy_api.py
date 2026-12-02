@@ -27,6 +27,36 @@ def test_rule_test_endpoint():
     assert too_long.status_code == 422
 
 
+@pytest.mark.parametrize("before, impacts, mapping", [
+    ({}, {"email": "high"}, True),
+    ({"impacts": {"email": "high"}}, {"email": "high"}, False),
+])
+def test_impact_change_without_classification_queues_mapping(monkeypatch, before, impacts, mapping):
+    from contextlib import contextmanager
+    calls, saved = [], {}
+
+    @contextmanager
+    def connection():
+        yield object()
+
+    def save(conn, base, payload):
+        saved.update(payload)
+        return base + 1, payload
+
+    monkeypatch.setattr(policy_api.db, "connection", connection)
+    monkeypatch.setattr(policy_api.recompute, "lock_inputs", lambda conn: None)
+    monkeypatch.setattr(policy_api.engine, "current_rules", lambda conn: (1, {**policy_engine.DEFAULT_RULES, **before}))
+    monkeypatch.setattr(policy_api.engine, "save_rules", save)
+    monkeypatch.setattr(policy_api.recompute, "request_classify", lambda conn: [])
+    monkeypatch.setattr(policy_api.recompute, "request_mapping", lambda conn: calls.append("mapping") or "job-1")
+    monkeypatch.setattr(policy_api.logs, "apply_saved_sources", lambda: None)
+    res = TestClient(app).put("/api/v1/rules/sensitive", json={
+        "base_version": 1, "enabled_types": policy_engine.TYPE_IDS, "custom_rules": [], "impacts": impacts})
+    assert res.status_code == (202 if mapping else 200), res.text
+    assert saved["impacts"] == {"email": "high"} and calls == (["mapping"] if mapping else [])
+    assert next(t for t in res.json()["types"] if t["id"] == "email")["impact"] == "high"
+
+
 def test_policy_validate_endpoint():
     c = TestClient(app)
     good = c.post("/api/v1/policies/validate", json={"yaml": policy_engine.CATALOG["inv-shadow-api"].yaml})
@@ -121,6 +151,12 @@ def test_data_types_read_save_and_conflict(client, rules_restored):
     bad = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2,
                      "custom_rules": [{"type_id": "email", "mode": "value", "pattern": "(a+)+$"}]})
     assert bad.status_code == 422 and bad.json()["errors"][0]["loc"] == ["body", "custom_rules", 0, "pattern"]
+    rated = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2, "impacts": {"email": "high"}})
+    assert rated.status_code in (200, 202), rated.text
+    reread = {t["id"]: t for t in client.get("/api/v1/rules/sensitive").json()["types"]}
+    assert reread["email"]["impact"] == "high" and reread["name"]["impact"] == "medium"
+    unknown = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 3, "impacts": {"nope": "low"}})
+    assert unknown.status_code == 422 and unknown.json()["errors"][0]["loc"] == ["body", "impacts", "nope"]
 
 
 @pytest.fixture

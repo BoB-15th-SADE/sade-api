@@ -10977,7 +10977,7 @@
       },
       "RulesSaved": {
         "additionalProperties": false,
-        "description": "PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each\nrepository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`.",
+        "description": "PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each\nrepository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is\nnone and the impacts changed, `mapping` is queued directly.",
         "properties": {
           "applies_to": {
             "items": {
@@ -12507,6 +12507,18 @@
             "maxItems": 100,
             "title": "Enabled Types",
             "type": "array"
+          },
+          "impacts": {
+            "additionalProperties": {
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "title": "Impacts",
+            "type": "object"
           }
         },
         "required": [
@@ -12532,12 +12544,30 @@
             "title": "Category",
             "type": "string"
           },
+          "default_impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Default Impact",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "impact": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Impact",
             "type": "string"
           },
           "label": {
@@ -12558,7 +12588,9 @@
           "category",
           "enabled",
           "builtin",
-          "rules"
+          "rules",
+          "impact",
+          "default_impact"
         ],
         "title": "SensitiveType",
         "type": "object"
@@ -19639,7 +19671,7 @@
         ]
       },
       "put": {
-        "description": "Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.\n\nIn the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping\nreads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).",
+        "description": "Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must\nbe current.\n\nIn the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping\nreads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).\nEach finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)\na change of impacts queues `mapping` itself (also 202).",
         "operationId": "put_sensitive_rules_api_v1_rules_sensitive_put",
         "requestBody": {
           "content": {

@@ -414,10 +414,13 @@ export interface paths {
     get: operations["get_sensitive_rules_api_v1_rules_sensitive_get"];
     /**
      * Put Sensitive Rules
-     * @description Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+     * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+     * be current.
      *
      * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
      * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+     * Each finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)
+     * a change of impacts queues `mapping` itself (also 202).
      */
     put: operations["put_sensitive_rules_api_v1_rules_sensitive_put"];
   };
@@ -4014,7 +4017,8 @@ export interface components {
     /**
      * RulesSaved
      * @description PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each
-     * repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`.
+     * repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is
+     * none and the impacts changed, `mapping` is queued directly.
      */
     RulesSaved: {
       /** Applies To */
@@ -4447,6 +4451,10 @@ export interface components {
       custom_rules?: components["schemas"]["CustomRuleIn"][];
       /** Enabled Types */
       enabled_types: string[];
+      /** Impacts */
+      impacts?: {
+        [key: string]: "high" | "medium" | "low";
+      };
     };
     /** SensitiveType */
     SensitiveType: {
@@ -4457,10 +4465,20 @@ export interface components {
        * @enum {string}
        */
       category: "personal" | "financial" | "credential";
+      /**
+       * Default Impact
+       * @enum {string}
+       */
+      default_impact: "high" | "medium" | "low";
       /** Enabled */
       enabled: boolean;
       /** Id */
       id: string;
+      /**
+       * Impact
+       * @enum {string}
+       */
+      impact: "high" | "medium" | "low";
       /** Label */
       label: string;
       /** Rules */
@@ -7188,10 +7206,13 @@ export interface operations {
   };
   /**
    * Put Sensitive Rules
-   * @description Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+   * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+   * be current.
    *
    * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
    * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+   * Each finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)
+   * a change of impacts queues `mapping` itself (also 202).
    */
   put_sensitive_rules_api_v1_rules_sensitive_put: {
     requestBody: {
