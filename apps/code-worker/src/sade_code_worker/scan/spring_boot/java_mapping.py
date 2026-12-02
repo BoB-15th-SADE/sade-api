@@ -44,23 +44,33 @@ class JavaSymbols:
 
     def __init__(self, classes: dict[tuple[str, str], "JavaClass"]):
         self.expressions: dict[tuple[str, str], tuple[Node, JavaClass]] = {}
-        self.kotlin_values: dict[tuple[str, str, str], str] = {}
+        self.kotlin_expressions: dict[tuple[str | None, str], dict[str, tuple[Node, JavaClass]]] = {}
         for clazz in classes.values():
-            if clazz.kind == "kotlin_file" and clazz.node:
+            if clazz.language == "kotlin" and clazz.node:
                 from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
                 from sade_code_worker.scan.spring_boot.kotlin_native import text as kotlin_text
-                for property_node in clazz.node.named_children:
-                    if property_node.type != "property_declaration":
-                        continue
-                    variable = kotlin_child(property_node, "variable_declaration")
-                    name = kotlin_text(kotlin_child(variable, "identifier"), clazz.source)
-                    value = kotlin_child(property_node, "string_literal")
-                    if name and value:
-                        try:
-                            self.kotlin_values[(clazz.module, clazz.package, name)] = json.loads(
-                                kotlin_text(value, clazz.source))
-                        except (ValueError, json.JSONDecodeError):
-                            pass
+                is_file = clazz.kind == "kotlin_file"
+                scope = "" if is_file else clazz.qualified_name
+                body = clazz.node if is_file else kotlin_child(clazz.node, "class_body", "enum_class_body")
+                companion = kotlin_child(body, "companion_object")
+                companion_name = kotlin_text(kotlin_child(companion, "identifier"), clazz.source) or "Companion"
+                for group in (body, kotlin_child(companion, "class_body")):
+                    for prop in _children(group, "property_declaration") if group else ():
+                        modifiers = kotlin_text(kotlin_child(prop, "modifiers"), clazz.source).split()
+                        if "const" not in modifiers:
+                            continue
+                        variable = kotlin_child(prop, "variable_declaration")
+                        name = kotlin_text(kotlin_child(variable, "identifier"), clazz.source)
+                        value = next((part for part in prop.named_children if part.type not in {
+                            "modifiers", "variable_declaration"}), None)
+                        if not name or value is None:
+                            continue
+                        scopes = [scope] if group == body else [scope, f"{scope}.{companion_name}"]
+                        for declaring_scope in scopes:
+                            full_name = ".".join(filter(None, (clazz.package, declaring_scope, name)))
+                            private_file = clazz.file if is_file and "private" in modifiers else None
+                            key = (private_file, full_name)
+                            self.kotlin_expressions.setdefault(key, {})[clazz.module] = (value, clazz)
                 continue
             body = clazz.node.child_by_field_name("body") if clazz.node else None
             for field_node in body.named_children if body else []:
@@ -131,29 +141,79 @@ class JavaSymbols:
         initializer, declaring_class = self.expressions[matches[0]]
         return self.value(initializer, declaring_class.source, declaring_class, active | {matches[0]})
 
+    def kotlin_value(self, node: Node, source: bytes, owner: "JavaClass",
+                     active: frozenset[tuple[str, str]] = frozenset()) -> str | None:
+        written = _text(node, source)
+        if node.type in {"string_literal", "multiline_string_literal"}:
+            multiline = node.type == "multiline_string_literal"
+            value = written[3:-3] if multiline else written[1:-1]
+            pattern = r'\$\{([^}]*)\}|\$([A-Za-z_]\w*)'
+            if not multiline:
+                pattern = r'\\.|' + pattern
+            pieces = []
+            offset = 0
+            for match in re.finditer(pattern, value):
+                pieces.append(value[offset:match.start()])
+                name = match.group(1) or match.group(2)
+                if name is not None:
+                    resolved = self._kotlin_constant(name, owner, active)
+                    if resolved is None:
+                        return None
+                    pieces.append(resolved if multiline else json.dumps(resolved, ensure_ascii=False)[1:-1])
+                else:
+                    pieces.append("$" if match.group() == r"\$" else match.group())
+                offset = match.end()
+            pieces.append(value[offset:])
+            result = "".join(pieces)
+            try:
+                return result if multiline else json.loads(f'"{result}"')
+            except ValueError:
+                return None
+        if node.type == "binary_expression" and _text(node.child_by_field_name("operator"), source) == "+":
+            operands = [self.kotlin_value(part, source, owner, active) for part in node.named_children]
+            return "".join(operands) if len(operands) == 2 and None not in operands else None
+        if node.type == "parenthesized_expression" and node.named_children:
+            return self.kotlin_value(node.named_children[0], source, owner, active)
+        if node.type in {"identifier", "navigation_expression"} and re.fullmatch(r"\w+(?:\.\w+)*", written):
+            return self._kotlin_constant(written, owner, active)
+        return None
+
+    def _kotlin_constant(self, name: str, owner: "JavaClass", active: frozenset[tuple[str, str]]) -> str | None:
+        candidates = []
+        scope = owner.qualified_name if owner.kind != "kotlin_file" else ""
+        while scope:
+            candidates.append((None, ".".join(filter(None, (owner.package, scope, name)))))
+            scope = scope.rpartition(".")[0]
+        package_name = ".".join(filter(None, (owner.package, name)))
+        candidates.extend(((owner.file, package_name), (owner.file, name)))
+        head, _, tail = name.partition(".")
+        if head in owner.imports:
+            candidates.append((None, ".".join(filter(None, (owner.imports[head], tail)))))
+        candidates.append((None, package_name))
+        candidates.extend((None, f"{package}.{name}") for package in owner.wildcard_imports)
+        candidates.append((None, name))
+        for candidate in candidates:
+            definitions = self.kotlin_expressions.get(candidate, {})
+            definition = definitions.get(owner.module)
+            if definition is None and len(definitions) == 1:
+                definition = next(iter(definitions.values()))
+            if definition:
+                node, declaring_class = definition
+                key = (declaring_class.file, candidate[1])
+                if key not in active:
+                    return self.kotlin_value(node, declaring_class.source, declaring_class, active | {key})
+                return None
+        return None
+
 
 def _mapping_paths(raw: str, constants: JavaSymbols | None = None,
                    owner: "JavaClass | None" = None) -> list[str | None]:
     if owner and owner.language == "kotlin":
         from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
-        named, positional = annotation_arguments(raw)
+        symbols = constants if constants else JavaSymbols({})
+        named, positional = annotation_arguments(raw, lambda node, source: symbols.kotlin_value(node, source, owner))
         selected = next((named[key] for key in ("path", "value", "url") if key in named), positional)
-        if not selected:
-            return [""]
-        result = []
-        for path in selected:
-            if path is not None and constants:
-                def replace_constant(match: re.Match[str]) -> str:
-                    name = match.group(1) or match.group(2)
-                    matches = [literal for (module, package, key), literal in constants.kotlin_values.items()
-                               if key == name and package == owner.package and
-                               (module == owner.module or sum(1 for m, p, k in constants.kotlin_values
-                                                              if p == package and k == name) == 1)]
-                    return matches[0] if len(matches) == 1 else match.group(0)
-                path = re.sub(r"\$([A-Za-z_]\w*)|\$\{([A-Za-z_]\w*)\}", replace_constant, path)
-            if path not in result:
-                result.append(path)
-        return result
+        return list(dict.fromkeys(selected)) if selected else [""]
     source = (raw + " class X {}").encode()
     root = _PARSER.parse(source).root_node
     annotation = next((node for node in _walk(root) if node.type in {"annotation", "marker_annotation"}), None)
@@ -1265,7 +1325,88 @@ def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str |
     return result
 
 
+def _kotlin_response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict]:
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, expression_body, receiver_type, return_expressions
+
+    source_body = method.node if method.node.type == "lambda_literal" else child(method.node, "function_body")
+    expressions = list(return_expressions(source_body)) if source_body else []
+    inferred = (method.returns == "void" and expression_body(source_body) is not None
+                and not any(token.type == ":" for token in method.node.children))
+    response_entity = method.returns.startswith("ResponseEntity<") or method.returns == "ResponseEntity"
+    declared_type = method.returns
+    if response_entity:
+        declared_type = method.returns[len("ResponseEntity<"):-1] if method.returns.startswith("ResponseEntity<") else None
+    produces = _media_types(method, clazz, "produces") or [None]
+
+    def value_type(node: Node) -> str | None:
+        if node.type == "number_literal":
+            value = _text(node, clazz.source).lower()
+            if value.endswith("l"):
+                return "Long"
+            if value.endswith("f"):
+                return "Float"
+            return "Double" if "." in value or ("e" in value and not value.startswith(("0x", "0b"))) else "Integer"
+        if _text(node, clazz.source) in {"true", "false"}:
+            return "Boolean"
+        literal = {"string_literal": "String", "multiline_string_literal": "String", "character_literal": "Character"}
+        return literal.get(node.type) or receiver_type(clazz, method, node, classes)
+
+    def body(type_name: str | None) -> dict:
+        if type_name == "void":
+            return {"state": "absent"}
+        if not type_name:
+            return {"state": "unresolved"}
+        return {"content": [{"media_type": media_type, "schema": _schema(
+            type_name, classes, clazz.module, definitions, owner=clazz)} for media_type in produces]}
+
+    results = []
+    if response_entity or inferred:
+        factories = {"ok": "200", "created": "201", "accepted": "202", "noContent": "204",
+                     "badRequest": "400", "unauthorized": "401", "forbidden": "403",
+                     "notFound": "404", "unprocessableEntity": "422", "internalServerError": "500"}
+        for expression in expressions:
+            terminal = next(calls(expression, clazz.source), None)
+            if not terminal or terminal.node != expression:
+                continue
+            factory = terminal
+            while factory.receiver is not None and factory.receiver.type == "call_expression":
+                receiver = next(calls(factory.receiver, clazz.source), None)
+                if receiver is None or receiver.node != factory.receiver:
+                    break
+                factory = receiver
+            receiver_name = _text(factory.receiver, clazz.source)
+            if clazz.imports.get(receiver_name, receiver_name).rsplit(".", 1)[-1] != "ResponseEntity":
+                continue
+            if factory.name == "status" and len(factory.arguments) == 1:
+                value = _text(factory.arguments[0], clazz.source).rsplit(".", 1)[-1]
+                status = value if value.isdecimal() and 100 <= int(value) <= 599 else _HTTP_STATUS_NAMES.get(value)
+            elif factory.name in factories:
+                status = factories[factory.name]
+            else:
+                continue
+            response_type = declared_type if response_entity else None
+            if terminal.name == "build":
+                response_type = "void"
+            elif terminal.name in {"body", "ok"} and terminal.arguments and response_type in {None, "Object", "*", "ResponseEntity"}:
+                response_type = value_type(terminal.arguments[0])
+            results.append({"status_code": status, "headers": [], "body": body(response_type)})
+        if results:
+            if len(results) < len(expressions):
+                results.append({"status_code": None, "headers": None, "body": {"state": "unresolved"}})
+            return [item for index, item in enumerate(results) if item not in results[:index]]
+
+    if inferred:
+        known_types = {value_type(expression) for expression in expressions}
+        declared_type = next(iter(known_types)) if len(known_types) == 1 else None
+    declared_status, declared, has_reason = _declared_response_status(method, clazz)
+    return [{"status_code": None if response_entity else declared_status if declared else "200",
+             "headers": None if response_entity else [],
+             "body": {"state": "unresolved"} if has_reason else body(declared_type)}]
+
+
 def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict] | None:
+    if clazz.language == "kotlin":
+        return _kotlin_response(method, clazz, classes, definitions)
     type_name = method.returns
     if not type_name:
         return None
@@ -1276,40 +1417,6 @@ def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: 
     body = {"state": "absent"} if type_name == "void" else {"content": [
         {"media_type": media_type, "schema": _schema(type_name, classes, clazz.module, definitions, owner=clazz)}
         for media_type in (produces or [None])]}
-    if clazz.language == "kotlin":
-        from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
-        from sade_code_worker.scan.spring_boot.kotlin_native import child as kotlin_child
-        from sade_code_worker.scan.spring_boot.kotlin_native import text as kotlin_text
-        source_body = (method.node if method.node.type == "lambda_literal" else
-                       kotlin_child(method.node, "function_body"))
-        if response_entity and source_body:
-            statuses = []
-            factory_status = {"ok": "200", "created": "201", "accepted": "202", "noContent": "204",
-                              "badRequest": "400", "unauthorized": "401", "forbidden": "403",
-                              "notFound": "404", "unprocessableEntity": "422",
-                              "internalServerError": "500"}
-            for call in kotlin_calls(source_body, clazz.source):
-                receiver = kotlin_text(call.receiver, clazz.source)
-                if not receiver.startswith("ResponseEntity"):
-                    continue
-                if call.name in factory_status:
-                    statuses.append(factory_status[call.name])
-                elif call.name == "status" and len(call.arguments) == 1:
-                    raw = kotlin_text(call.arguments[0], clazz.source)
-                    name = raw.rsplit(".", 1)[-1]
-                    if name.isdigit():
-                        statuses.append(name if 100 <= int(name) <= 599 else None)
-                    else:
-                        statuses.append(_HTTP_STATUS_NAMES.get(name))
-            if statuses:
-                no_body = type_name == "void" or any(call.name == "build" for call in kotlin_calls(source_body, clazz.source))
-                return [{"status_code": status, "headers": [],
-                         "body": {"state": "absent"} if no_body else body}
-                        for status in dict.fromkeys(statuses)]
-        declared_status, declared, has_reason = _declared_response_status(method, clazz)
-        return [{"status_code": None if response_entity else declared_status if declared else "200",
-                 "headers": None if response_entity else [],
-                 "body": {"state": "unresolved"} if has_reason else body}]
     if response_entity:
         source_body = method.node.child_by_field_name("body")
         returns = [node for node in _walk(source_body) if node.type == "return_statement"] if source_body else []

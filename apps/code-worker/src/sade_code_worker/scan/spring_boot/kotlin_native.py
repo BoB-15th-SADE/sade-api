@@ -7,7 +7,7 @@ Java source is generated; Kotlin body visitors can inspect every expression.
 import re
 import json
 from pathlib import PurePosixPath
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Language, Node, Parser
@@ -194,6 +194,47 @@ def calls(body: Node, source: bytes) -> Iterator[KotlinCall]:
             name_node.start_byte, name_node.start_point.row + 1)
 
 
+def expression_body(body: Node | None) -> Node | None:
+    return next(iter(body.named_children), None) if body and body.child_count and body.children[0].type == "=" else None
+
+
+def return_expressions(body: Node) -> Iterator[Node]:
+    def branches(node: Node) -> Iterator[Node]:
+        if node.type == "if_expression":
+            condition = node.child_by_field_name("condition")
+            for branch in node.named_children:
+                if branch != condition:
+                    yield from branches(branch)
+        elif node.type == "when_expression":
+            for entry in node.named_children:
+                if entry.type == "when_entry" and entry.named_children:
+                    yield from branches(entry.named_children[-1])
+        elif node.type == "try_expression":
+            for branch in node.named_children:
+                value = branch if branch.type == "block" else None
+                if branch.type == "catch_block":
+                    value = child(branch, "block")
+                if value:
+                    yield from branches(value)
+        elif node.type in {"block", "parenthesized_expression", "return_expression"}:
+            if node.named_children:
+                yield from branches(node.named_children[-1])
+        else:
+            yield node
+
+    if expression := expression_body(body):
+        yield from branches(expression)
+        return
+    pending = [body]
+    while pending:
+        node = pending.pop()
+        if node.type == "return_expression":
+            if node.children[0].type == "return":
+                yield from branches(node)
+        elif node.type not in {"function_declaration", "anonymous_function"}:
+            pending.extend(reversed(node.named_children))
+
+
 def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
                   classes: dict | None = None, _seen: frozenset[tuple[str, int, int, int]] = frozenset()) -> str | None:
     if receiver is None:
@@ -280,7 +321,8 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
     return written if written[:1].isupper() else None
 
 
-def annotation_arguments(raw: str) -> tuple[dict[str, list[str | None]], list[str | None]]:
+def annotation_arguments(raw: str, evaluate: Callable[[Node, bytes], str | None] | None = None
+                         ) -> tuple[dict[str, list[str | None]], list[str | None]]:
     """Read Kotlin annotation arguments, including [] and Kotlin collection literals."""
     source = ("public " + raw + "\nclass AnnotationTarget {}").encode()
     root = _PARSER.parse(source).root_node
@@ -307,6 +349,9 @@ def annotation_arguments(raw: str) -> tuple[dict[str, list[str | None]], list[st
             values = [value]
         extracted = []
         for member in values:
+            if evaluate:
+                extracted.append(evaluate(member, source))
+                continue
             written = text(member, source)
             if member.type == "string_literal":
                 try:

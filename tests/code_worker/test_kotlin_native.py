@@ -636,6 +636,118 @@ def test_kotlin_response_entity_status_is_read_from_native_call():
     assert [item["status_code"] for item in api["fields"]["responses"]] == ["201"]
 
 
+def test_kotlin_mapping_resolves_constant_paths_and_reports_unreadable_paths():
+    files = {
+        "app/src/main/kotlin/demo/routes/Paths.kt": '''package demo.routes
+const val READ_PATH = "/read"
+
+object Paths {
+    const val OTHER = "/other" + "/item"
+}
+''',
+        "app/src/main/kotlin/demo/Controller.kt": '''package demo
+import demo.routes.READ_PATH as READ
+import demo.routes.Paths
+
+@RestController
+@RequestMapping(Controller.BASE)
+class Controller {
+    companion object {
+        const val BASE = "/base"
+        const val LOCAL = "/local"
+    }
+
+    @GetMapping(path = [READ, LOCAL, Paths.OTHER])
+    fun known(): String = "ok"
+
+    @GetMapping(UNRESOLVED)
+    fun unknown(): String = "ok"
+
+    @GetMapping("$LOCAL/template")
+    fun template(): String = "ok"
+}
+''',
+    }
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             files), "scan")
+    inventory = artifacts["code_inventory.json"]
+    assert {api["path"] for api in inventory["apis"]} == {
+        "/base/read", "/base/local", "/base/other/item", "/base/local/template", None,
+    }
+    assert any(issue["code"] == "API_MAPPING_UNRESOLVED" and issue["at"].endswith("/path")
+               for issue in inventory["scan"]["issues"])
+
+
+def test_kotlin_mapping_keeps_private_top_level_constants_in_their_file():
+    files = {
+        f"app/src/main/kotlin/demo/{name}.kt": f'''package demo
+private const val PATH = "/{path}"
+
+@RestController
+class {name} {{
+    @GetMapping(PATH)
+    fun get(): String = "ok"
+}}
+'''
+        for name, path in (("One", "one"), ("Two", "two"))
+    }
+    inventory = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             files), "scan")["code_inventory.json"]
+    assert {api["path"] for api in inventory["apis"]} == {"/one", "/two"}
+
+
+def test_kotlin_infers_expression_response_body_and_keeps_unknown_body_unresolved():
+    path = "app/src/main/kotlin/demo/Controller.kt"
+    source = '''package demo
+data class ClaimStatus(val status: String)
+
+@RestController
+class Controller {
+    @GetMapping("/claim")
+    fun claim() = ClaimStatus("ready")
+
+    @GetMapping("/unknown")
+    fun unknown() = externalCall()
+
+    @GetMapping("/empty")
+    fun empty() {}
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             {path: source}), "scan")
+    bodies = {api["path"]: api["fields"]["responses"][0]["body"]
+              for api in artifacts["code_inventory.json"]["apis"]}
+    assert "content" in bodies["/claim"]
+    assert bodies["/unknown"] == {"state": "unresolved"}
+    assert bodies["/empty"] == {"state": "absent"}
+
+
+def test_kotlin_response_entity_build_applies_only_to_its_return():
+    path = "app/src/main/kotlin/demo/Controller.kt"
+    source = '''package demo
+@RestController
+class Controller {
+    @GetMapping("/redirect")
+    fun redirect(found: Boolean): ResponseEntity<String> {
+        if (found) return ResponseEntity.status(302).build()
+        return ResponseEntity.status(404).body("Missing")
+    }
+
+    @GetMapping("/conditional")
+    fun conditional(found: Boolean): ResponseEntity<String> =
+        if (found) ResponseEntity.noContent().build() else ResponseEntity.ok("Found")
+}
+'''
+    artifacts = scan_snapshot(SourceSnapshot("demo/app", "https://example.test/demo/app", None, None,
+                                             {path: source}), "scan")
+    bodies = {api["path"]: {response["status_code"]: response["body"] for response in api["fields"]["responses"]}
+              for api in artifacts["code_inventory.json"]["apis"]}
+    assert bodies["/redirect"]["302"] == {"state": "absent"}
+    assert "content" in bodies["/redirect"]["404"]
+    assert bodies["/conditional"]["204"] == {"state": "absent"}
+    assert "content" in bodies["/conditional"]["200"]
+
+
 def test_kotlin_entity_manager_persist_reports_jpa_edge():
     files = {
         "app/src/main/resources/application.properties": "spring.datasource.url=jdbc:h2:mem:shop\n",
