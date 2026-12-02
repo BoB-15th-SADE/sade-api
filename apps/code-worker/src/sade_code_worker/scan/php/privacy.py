@@ -156,6 +156,10 @@ class Value:
             result.keys[key] = result.keys[key].merge(value) if key in result.keys else value
         return result
 
+    def copy(self) -> "Value":
+        return Value(set(self.sources), dict(self.keys), self.request, self.owner, self.known, self.closures, self.site,
+                     self.cls)
+
     def fragment(self) -> "Value":
         return Value({Source(s.field, s.file, s.line, s.types, True) for s in self.all()})
 
@@ -185,6 +189,13 @@ def signature(state: dict) -> dict:
     return {name: (frozenset(value.all()), value.request, value.known, tuple(sorted(value.keys)),
                    tuple(sorted(c.key for c in value.closures)))
             for name, value in state.items()}
+
+
+def literal_key(file: PhpFile, node: Node | None) -> str | None:
+    """An array key written as a literal: a string or an integer."""
+    if node is not None and node.type == "integer":
+        return file.text(node)
+    return string_value(file, node)
 
 
 class Trace:
@@ -526,11 +537,14 @@ class Frame:
         while target.type in {"subscript_expression", "member_access_expression"}:
             if target.type == "subscript_expression":
                 index = target.named_children[1] if len(target.named_children) > 1 else None
-                path.insert(0, string_value(self.file, index) if index is not None else None)
+                path.insert(0, literal_key(self.file, index) if index is not None else None)
                 target = target.named_children[0]
             else:
                 path.insert(0, self.file.text(target.child_by_field_name("name")))
                 target = target.child_by_field_name("object")
+        if target.type in {"list_literal", "array_creation_expression"} and not path:
+            self.destructure(target, value)
+            return
         if target.type in {"list_literal", "array_creation_expression"}:
             for child in walk(target):
                 if child.type == "variable_name":
@@ -540,8 +554,7 @@ class Frame:
         if not path:
             self.env[name] = value
             return
-        current = self.env.get(name, Value())
-        holder = current = Value(set(current.sources), dict(current.keys), current.request, current.owner, current.known)
+        holder = current = self.env.get(name, NONE).copy()
         self.env[name] = holder
         for position, key in enumerate(path):
             if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it
@@ -550,10 +563,48 @@ class Frame:
             if position == len(path) - 1:
                 current.keys[key] = value
             else:
-                child = current.keys.get(key, Value())
-                child = Value(set(child.sources), dict(child.keys))
+                child = current.keys.get(key, NONE).copy()
                 current.keys[key] = child
                 current = child
+
+    def destructure(self, pattern: Node, value: Value) -> None:
+        """[$a, $b] = …, ['k' => $a] = …, list(, $b) = …: each target gets the element at its key or position."""
+        position, key_node, groups = 0, None, []
+        for child in pattern.children:
+            if child.type == ",":
+                position += 1
+                continue
+            if child.type == "=>":
+                key_node = groups.pop()[1] if groups else None
+                continue
+            if not child.is_named:
+                continue
+            if key_node is not None:
+                groups.append((literal_key(self.file, key_node) or None, child))
+                key_node = None
+            else:
+                groups.append((str(position), child))
+        for key, target in groups:
+            if target.type == "array_element_initializer":   # [$a, $b] written as an array literal
+                inner = target.named_children
+                if len(inner) == 2:
+                    key, target = literal_key(self.file, inner[0]), inner[1]
+                elif inner:
+                    target = inner[0]
+            if target.type == "by_ref" and target.named_children:
+                target = target.named_children[0]
+            element = self.member_of(value, key, target)
+            if target.type in {"list_literal", "array_creation_expression"}:
+                self.destructure(target, element)
+            else:
+                self.store(target, element)
+
+    def member_of(self, base: Value, key: str | None, node: Node) -> Value:
+        if base.request is not None and base.request not in {"bag"}:
+            if key is None:
+                return self._unknown_key() if base.request != "nested" else Value(request="nested")
+            return self.trace.source(key, self.file, node, base.owner)
+        return self.lookup(base, key, node)
 
     def eval(self, node: Node | None) -> Value:
         if node is None:
@@ -589,6 +640,7 @@ class Frame:
                                 if arm.type in {"match_conditional_expression", "match_default_expression"}])
         if kind == "array_creation_expression":
             result = Value()
+            position: int | None = 0
             for element in node.named_children:
                 children = element.named_children
                 if not children:
@@ -596,16 +648,25 @@ class Frame:
                 if children[0].type == "variadic_unpacking":
                     result = result.merge(self.eval(children[0].named_children[0]) if children[0].named_children
                                           else NONE)
+                    position = None                       # later positions are not known
                 elif len(children) == 2:
-                    key = string_value(file, children[0])
+                    key = literal_key(file, children[0])
                     value = self.eval(children[1])
                     if key is not None:
-                        result.keys[key] = result.keys.get(key, NONE).merge(value)
-                    else:
+                        result.keys[key] = value
+                        if key.isdigit() and position is not None:
+                            position = max(position, int(key) + 1)
+                    else:                                 # a computed key: the key may be personal too
+                        result.sources |= self.trace.expand(self.eval(children[0]), file, children[0])
                         result.sources |= self.trace.expand(value, file, children[1])
                 else:
                     value = self.eval(children[0])
-                    result.sources |= self.trace.expand(value, file, children[0])
+                    if position is not None:              # [$a, $b]: positions 0, 1 … keep each value apart
+                        result.keys[str(position)] = Value(self.trace.expand(value, file, children[0])) \
+                            if value.request in MAP_KINDS else value
+                        position += 1
+                    else:
+                        result.sources |= self.trace.expand(value, file, children[0])
             return result
         if kind in {"subscript_expression", "member_access_expression", "nullsafe_member_access_expression"}:
             return self.member(node)
@@ -641,7 +702,7 @@ class Frame:
         file = self.file
         if node.type == "subscript_expression":
             base_node = node.named_children[0]
-            key = string_value(file, node.named_children[1]) if len(node.named_children) > 1 else None
+            key = literal_key(file, node.named_children[1]) if len(node.named_children) > 1 else None
         else:
             base_node = node.child_by_field_name("object")
             name = node.child_by_field_name("name")
@@ -662,11 +723,25 @@ class Frame:
                     "query", "request", "headers", "cookies", "files", "attributes"}:
                 return Value(request="bag:" + key)                 # Symfony $request->query …
             return self.trace.source(key, file, node, base.owner)
-        if key is not None and key in base.keys:
-            return base.keys[key]
-        if key is None and base.keys:
+        return self.lookup(base, key, node)
+
+    def lookup(self, base: Value, key: str | None, node: Node) -> Value:
+        """One key or property of an array / object that is not the request. Values whose place is not known (the
+        array's own sources: $a[] = …, an object built by library code) may be under any key."""
+        loose = Value(set(base.sources)) if base.sources else NONE
+        if key is None:
             return Value(base.all())
-        return Value(base.all()) if not base.keys else NONE
+        if key in base.keys:
+            return base.keys[key].merge(loose) if base.sources else base.keys[key]
+        magic = self.trace.privacy.index.method(base.cls, "__get") if base.cls else None
+        if magic is not None:                     # a magic property: run __get on this object
+            owner, method = magic
+            env = {"$this": base}
+            for param in parameters(method)[:1]:
+                env["$" + param_name(owner.file, param)] = NONE
+            return self.trace.function(owner, owner.file, method, env, [*self.via, self.file.site(node)],
+                                       False).merge(loose)
+        return loose
 
     # ------------------------------------------------------------ calls
 
@@ -841,9 +916,13 @@ class Frame:
         if isinstance(target, tuple):
             owner, method = target
             env = self.bind(method, owner.file, all_args[:len(arguments(file, calls[0][1]))])
-            if kind == "object" and not base.empty():
+            if kind == "object":
                 env["$this"] = base                       # a DTO's own method reads its properties
-            returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False)
+            out: dict[str, Value] = {}
+            returned = self.trace.function(owner, owner.file, method, env, [*self.via, file.site(calls[0][1])], False,
+                                           out)
+            if kind == "object" and root.type == "variable_name" and "$this" in out:
+                self.env[file.text(root)] = out["$this"]  # what the method set on the object ($box->set($email))
             return returned
         passed = self.run_passed(all_args, node)           # closures given to code the scan does not read
         sources |= held
@@ -1063,12 +1142,28 @@ class Frame:
             merged = self._union_values(values)
             return Value(set(merged.sources), dict(merged.keys), merged.request, merged.owner, merged.known,
                          cls=holder)
-        cls = self.trace.privacy.index.find(self.file.resolve(name))
-        if cls is not None and "__construct" in cls.methods:
-            env = self.bind(cls.methods["__construct"], cls.file, values)
-            self.trace.function(cls, cls.file, cls.methods["__construct"], env, [*self.via, self.file.site(node)],
-                                False)
-        return Value(set(sources))                        # an object built from personal values holds them
+        index = self.trace.privacy.index
+        cls = index.find(self.file.resolve(name))
+        if cls is None:
+            return Value(set(sources), cls=self.file.resolve(name))   # a library object holds what it is given
+        # a class of the project: its properties as its constructor sets them (promoted or assigned)
+        obj = Value(cls=cls.fqcn)
+        lineage = index.lineage(cls.fqcn)
+        found = index.method(cls.fqcn, "__construct")
+        if found is not None:
+            owner, constructor = found
+            env = self.bind(constructor, owner.file, values)
+            for param in parameters(constructor):
+                if param.type == "property_promotion_parameter":
+                    obj.keys[param_name(owner.file, param)] = env.get("$" + param_name(owner.file, param), NONE)
+            env["$this"] = obj
+            out: dict[str, Value] = {}
+            self.trace.function(owner, owner.file, constructor, env, [*self.via, self.file.site(node)], False, out)
+            obj = out.get("$this", obj)
+            obj.cls = cls.fqcn
+        elif lineage[-1] not in index.classes:            # a library parent's constructor may keep them
+            obj.sources |= sources
+        return obj
 
 
 class PhpPrivacy:

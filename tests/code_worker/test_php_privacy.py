@@ -344,7 +344,9 @@ class C { public function __construct(private Known $known) {}
 def handler_taint(body: str, classes: str = "", **extra) -> dict:
     artifacts = laravel("Route::post('/t', [C::class, 'run']);",
                         f"{classes}\nclass C {{ public function run(Request $request) {{ {body} }} }}", **extra)
-    return taint(artifacts, "POST", "/api/t")
+    result = taint(artifacts, "POST", "/api/t")
+    assert "handler_body_unresolved" not in result["unresolved"]       # the evaluator read the whole body
+    return result
 
 
 @pytest.mark.parametrize("body, found", [
@@ -462,3 +464,31 @@ def test_closures_run_and_write_back(body, status, found, reasons):
 def test_methods_of_objects_that_hold_personal_values(body, status, found, reasons):
     result = handler_taint(body)
     assert (result["status"], sinks(result), result["unresolved"]) == (status, found, reasons)
+
+
+OBJECTS = """
+class Pair { public function __construct(public $email, public $phone) {} public function id() { return 1; } }
+class Wrap { public function __construct(private $e) {} public function __get($n) { return $n === 'id' ? 1 : null; } }
+class Magic { private $d; public function __construct($d) { $this->d = $d; } public function __get($n) { return $this->d[$n]; } }
+class Box { private $v; public function set($v) { $this->v = $v; } public function get() { return $this->v; } }
+"""
+
+
+@pytest.mark.parametrize("body, found", [
+    ("$p = new Pair($request->input('email'), $request->input('phone')); Log::info($p->phone);",
+     {("phone", "log", False)}),
+    ("Log::info((new Pair($request->input('email'), 'x'))->id());", set()),
+    ("$w = new Wrap($request->input('email')); Log::info($w->id);", set()),
+    ("$w = new Magic(['email' => $request->input('email')]); Log::info($w->email);", {("email", "log", False)}),
+    ("$b = new Box(); $b->set($request->input('email')); Log::info($b->get());", {("email", "log", False)}),
+    ("[$a, $b] = [$request->input('email'), 'x']; Log::info($b);", set()),
+    ("[$a, $b] = [$request->input('email'), 'x']; Log::info($a);", {("email", "log", False)}),
+    ("['email' => $e] = $request->all(); Log::info($e);", {("email", "log", False)}),
+    ("[, $p] = [$request->input('email'), $request->input('phone')]; Log::info($p);", {("phone", "log", False)}),
+    ("$l = [$request->input('email'), 'x']; Log::info($l[1]);", set()),
+], ids=["promoted-property", "method", "magic-get-constant", "magic-get-array", "setter", "destructure-other",
+        "destructure-same", "destructure-request", "destructure-hole", "list-index"])
+def test_objects_and_arrays_keep_values_apart(body, found):
+    result = handler_taint(body, OBJECTS)
+    assert (result["status"], sinks(result)) == ("complete", found)
+    assert result["unresolved"] == []
