@@ -2,8 +2,9 @@
 // or written to, which mail or HTTP client sends it, which logger call writes it. The API details page and the Flows
 // "Goes to" column both name sinks here, so the two read the same.
 // A label is an English template with values (`text`, `vars`), put through t() where it shows. `key` is the same in
-// every language, so grouping does not depend on the screen language. `sentence` says the same as a sentence about
+// every language, so grouping does not depend on the screen language. `sentence` says the same as a short line about
 // the value ({field} plus the same vars), for the API details page, where the field is not in a column of its own.
+// Korean lines end in a noun ("email로 DB user 테이블 조회"); {ro} and {eul} are the particles after the field.
 import type { PrivacySink, PrivacyTrace } from '../../api/types';
 import type { T, Vars } from '../../i18n/i18n';
 
@@ -47,39 +48,61 @@ export function sinkLabel(sink: PrivacySink): SinkLabel {
     const table = clean(sink.table);
     const read = READS.has((clean(sink.operation) ?? '').toLowerCase());
     if (table) {
-      return read ? named({ text: 'Read from {db} table {table}', vars: { db, table } }, { text: 'Reads {db} table {table} using {field}' }, guessed)
-        : named({ text: 'Write to {db} table {table}', vars: { db, table } }, { text: 'Writes {field} to {db} table {table}' }, guessed);
+      return read ? named({ text: 'Read from {db} table {table}', vars: { db, table } }, { text: 'Look up {db} table {table} by {field}' }, guessed)
+        : named({ text: 'Write to {db} table {table}', vars: { db, table } }, { text: 'Store {field} in {db} table {table}' }, guessed);
     }
-    return read ? named({ text: 'Read from {db}', vars: { db } }, { text: 'Reads {db} using {field}' }, guessed)
-      : named({ text: 'Write to {db}', vars: { db } }, { text: 'Writes {field} to {db}' }, guessed);
+    return read ? named({ text: 'Read from {db}', vars: { db } }, { text: 'Look up {db} by {field}' }, guessed)
+      : named({ text: 'Write to {db}', vars: { db } }, { text: 'Store {field} in {db}' }, guessed);
   }
   if (sink.kind === 'http') {
     const method = clean(sink.method)?.toUpperCase() ?? null;
     const library = clean(sink.library);
     if (method === 'SMTP' || (library && MAIL_LIBRARIES.has(library))) {
       const detail = [method === 'SMTP' ? 'SMTP' : null, library].filter(Boolean).join(', ');
-      return detail ? named({ text: 'Email sent ({detail})', vars: { detail } }, { text: '{field} is used to send email ({detail})' }, guessed)
-        : named({ text: 'Email sent' }, { text: '{field} is used to send email' }, guessed);
+      return detail ? named({ text: 'Email sent ({detail})', vars: { detail } }, { text: 'Send email with {field} ({detail})' }, guessed)
+        : named({ text: 'Email sent' }, { text: 'Send email with {field}' }, guessed);
     }
     const detail = [method, clean(sink.target) ?? library].filter(Boolean).join(' ');
-    return detail ? named({ text: 'Outbound HTTP call ({detail})', vars: { detail } }, { text: 'Sends {field} outside ({detail})' }, guessed)
-      : named({ text: 'Outbound HTTP call' }, { text: 'Sends {field} outside' }, guessed);
+    return detail ? named({ text: 'Outbound HTTP call ({detail})', vars: { detail } }, { text: 'Send {field} outside ({detail})' }, guessed)
+      : named({ text: 'Outbound HTTP call' }, { text: 'Send {field} outside' }, guessed);
   }
   if (sink.kind === 'log') {
     // this.log?.info -> this.log.info: the logger as read, without optional chaining marks.
     const call = clean(sink.call)?.replace(/\?\./g, '.');
-    return call ? named({ text: 'Log ({call})', vars: { call } }, { text: '{field} is written to the log ({call})' }, guessed)
-      : named({ text: 'Log message' }, { text: '{field} is written to the log' }, guessed);
+    return call ? named({ text: 'Log ({call})', vars: { call } }, { text: 'Write {field} to the log ({call})' }, guessed)
+      : named({ text: 'Log message' }, { text: 'Write {field} to the log' }, guessed);
   }
-  if (sink.kind === 'response') return named({ text: 'API response' }, { text: '{field} is returned in the API response' }, guessed);
+  if (sink.kind === 'response') return named({ text: 'API response' }, { text: 'Return {field} in the response' }, guessed);
   // A kind this screen does not know yet: the kind as sent.
   return named({ text: String(sink.kind) }, { text: '{field} → {label}' }, guessed);
 }
 
 export const sinkText = (t: T, sink: SinkLabel) => t(sink.text, sink.vars);
-// "email 값을 Redis에 저장해요": what happens to the field's value, as one sentence.
-export const flowSentence = (t: T, field: string, sink: SinkLabel) =>
-  t(sink.sentence, { ...sink.vars, field, label: sinkText(t, sink) });
+
+// Korean particles after a field name, from its last sound: 로/으로 ({ro}) and 을/를 ({eul}). A Hangul syllable says
+// it by its final consonant (none or ㄹ: 로). A Latin name only when its ending is read one way: a final l, n or m
+// (email 이메일, token 토큰, num 넘), a silent e after them (mobile 모바일, phone 폰, name 네임), a vowel or y
+// (data, photo, key), or -er / -or (number, color). Anything else (userId 아이디? 아이드?, address, ip) is not
+// guessed: null, and the line says "{field} 값으로 / 값을", which is right after any name.
+export function particles(field: string): { ro: string; eul: string } | null {
+  const last = field.trim().at(-1) ?? '';
+  const code = last.charCodeAt(0) - 0xac00;
+  if (code >= 0 && code <= 11171) {
+    const final = code % 28;
+    return { ro: final === 0 || final === 8 ? '로' : '으로', eul: final === 0 ? '를' : '을' };
+  }
+  const name = field.trim().toLowerCase();
+  if (/(l|le)$/.test(name)) return { ro: '로', eul: '을' };
+  if (/[aeiou](n|m)$|(n|m)e$|[^aeiou]n$/.test(name)) return { ro: '으로', eul: '을' };
+  if (/([aiouy]|er|or)$/.test(name)) return { ro: '로', eul: '를' };
+  return null;
+}
+
+// "email을 Redis에 저장": what happens to the field's value, as one short line.
+export const flowSentence = (t: T, field: string, sink: SinkLabel) => {
+  const { ro, eul } = particles(field) ?? { ro: ' 값으로', eul: ' 값을' };
+  return t(sink.sentence, { ...sink.vars, field, ro, eul, label: sinkText(t, sink) });
+};
 export const placeOf = (file: string, line: number | null | undefined) => (line ? `${file}:${line}` : file);
 
 // One line per (source field, sink kind, sink label): every code place the value reaches it, without repeats.

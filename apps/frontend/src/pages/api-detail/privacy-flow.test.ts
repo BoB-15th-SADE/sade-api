@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PrivacySink, PrivacyTrace } from '../../api/types';
 import { localize, type Lang } from '../../i18n/i18n';
-import { engineOf, flowSentence, groupFlows, sinkLabel, sinkText } from './privacy-flow';
+import { engineOf, flowSentence, groupFlows, particles, sinkLabel, sinkText } from './privacy-flow';
 
 const tr = (lang: Lang) => (en: string, vars?: Record<string, string | number>) => localize(lang, en, vars);
 const say = (lang: Lang, sink: PrivacySink) => sinkText(tr(lang), sinkLabel(sink));
@@ -64,23 +64,23 @@ describe('sinkLabel', () => {
 describe('flowSentence', () => {
   it.each([
     [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user' },
-      'email 값으로 DB user 테이블에서 조회해요', 'Reads DB table user using email'],
-    [{ kind: 'database', operation: 'read', repository: 'redis' }, 'email 값으로 Redis에서 조회해요', 'Reads Redis using email'],
+      'email로 DB user 테이블 조회', 'Look up DB table user by email'],
+    [{ kind: 'database', operation: 'read', repository: 'redis' }, 'email로 Redis 조회', 'Look up Redis by email'],
     [{ kind: 'database', operation: 'write', repository: 'pg', table: 'orders' },
-      'email 값을 PostgreSQL orders 테이블에 저장해요', 'Writes email to PostgreSQL table orders'],
-    [{ kind: 'database', operation: 'write', repository: 'ioredis' }, 'email 값을 Redis에 저장해요', 'Writes email to Redis'],
+      'email을 PostgreSQL orders 테이블에 저장', 'Store email in PostgreSQL table orders'],
+    [{ kind: 'database', operation: 'write', repository: 'ioredis' }, 'email을 Redis에 저장', 'Store email in Redis'],
     [{ kind: 'database', operation: 'read', repository: 'drizzle', table: 'user', system: 'postgresql' },
-      'email 값으로 PostgreSQL user 테이블에서 조회해요', 'Reads PostgreSQL table user using email'],
-    [{ kind: 'database', operation: 'write', repository: 'redis', system: 'redis' }, 'email 값을 Redis에 저장해요', 'Writes email to Redis'],
+      'email로 PostgreSQL user 테이블 조회', 'Look up PostgreSQL table user by email'],
+    [{ kind: 'database', operation: 'write', repository: 'redis', system: 'redis' }, 'email을 Redis에 저장', 'Store email in Redis'],
     [{ kind: 'http', method: 'SMTP', call: 'sendMail', library: 'nodemailer' },
-      'email 값이 메일 발송에 쓰여요 (SMTP, nodemailer)', 'email is used to send email (SMTP, nodemailer)'],
-    [{ kind: 'http', method: 'SMTP' }, 'email 값이 메일 발송에 쓰여요 (SMTP)', 'email is used to send email (SMTP)'],
+      'email로 메일 전송 (SMTP, nodemailer)', 'Send email with email (SMTP, nodemailer)'],
+    [{ kind: 'http', method: 'SMTP' }, 'email로 메일 전송 (SMTP)', 'Send email with email (SMTP)'],
     [{ kind: 'http', method: 'POST', target: 'api.example.com' },
-      'email 값을 외부로 보내요 (POST api.example.com)', 'Sends email outside (POST api.example.com)'],
-    [{ kind: 'http' }, 'email 값을 외부로 보내요', 'Sends email outside'],
-    [{ kind: 'log', call: 'this.log?.info' }, 'email 값이 로그에 남아요 (this.log.info)', 'email is written to the log (this.log.info)'],
-    [{ kind: 'log' }, 'email 값이 로그에 남아요', 'email is written to the log'],
-    [{ kind: 'response' }, 'email 값이 API 응답으로 나가요', 'email is returned in the API response'],
+      'email을 외부로 전송 (POST api.example.com)', 'Send email outside (POST api.example.com)'],
+    [{ kind: 'http' }, 'email을 외부로 전송', 'Send email outside'],
+    [{ kind: 'log', call: 'this.log?.info' }, 'email을 로그에 기록 (this.log.info)', 'Write email to the log (this.log.info)'],
+    [{ kind: 'log' }, 'email을 로그에 기록', 'Write email to the log'],
+    [{ kind: 'response' }, 'email을 응답으로 반환', 'Return email in the response'],
     // A kind this screen does not know yet.
     [{ kind: 'queue' }, 'email 값 → queue', 'email → queue'],
   ] as const)('says %o', (sink, ko, en) => {
@@ -88,10 +88,28 @@ describe('flowSentence', () => {
     expect(sentence('en', { ...at, ...sink } as PrivacySink)).toBe(en);
   });
 
-  it('puts Korean particles after Korean words only, whatever the field', () => {
-    // A field ending in a consonant sound or a vowel reads the same: the particle follows 값.
-    expect(sentence('ko', { ...at, kind: 'database', operation: 'write', repository: 'redis' }, 'phone')).toBe('phone 값을 Redis에 저장해요');
-    expect(sentence('ko', { ...at, kind: 'response' }, 'name')).toBe('name 값이 API 응답으로 나가요');
+  it.each([
+    // Hangul: the final consonant decides (none or ㄹ: 로; none: 를).
+    ['이메일', '로', '을'], ['전화번호', '로', '를'], ['주소', '로', '를'], ['계좌번호', '로', '를'], ['생년월일', '로', '을'],
+    ['휴대폰', '으로', '을'],
+    // Latin endings read one way.
+    ['email', '로', '을'], ['phone', '으로', '을'], ['name', '으로', '을'], ['x_token', '으로', '을'], ['mobile', '로', '을'],
+    ['phoneNumber', '로', '를'], ['data', '로', '를'], ['user.key', '로', '를'], ['SSN', '으로', '을'],
+  ])('puts %s before its particles', (field, ro, eul) => {
+    expect(particles(field)).toEqual({ ro, eul });
+  });
+
+  it.each(['userId', 'address', 'ip', 'password', 'address2', 'items[]'])('does not guess the sound of %s and says 값', field => {
+    expect(particles(field)).toBeNull();
+    const store = { ...at, kind: 'database', operation: 'write', repository: 'redis' } as const;
+    expect(sentence('ko', store, field)).toBe(`${field} 값을 Redis에 저장`);
+    expect(sentence('ko', { ...store, operation: 'read' }, field)).toBe(`${field} 값으로 Redis 조회`);
+  });
+
+  it('chooses the particles from the field, not the sink', () => {
+    expect(sentence('ko', { ...at, kind: 'log' }, 'phone')).toBe('phone을 로그에 기록');
+    expect(sentence('ko', { ...at, kind: 'http', method: 'SMTP' }, '주소')).toBe('주소로 메일 전송 (SMTP)');
+    expect(sentence('ko', { ...at, kind: 'response' }, '전화번호')).toBe('전화번호를 응답으로 반환');
   });
 });
 

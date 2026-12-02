@@ -253,10 +253,9 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
                 <li key={key}>
                   <span>{flowSentence(t, field, label)}</span>
                   {label.guessed && <span className="ml-2 text-muted-foreground">{t('Guessed')}</span>}
-                  {rest.length > 0 && <span className="ml-2 text-muted-foreground">{t('{count} code places', { count: rest.length + 1 })}</span>}
                   {rest.length > 0 ? (
                     <details className="font-mono text-xs text-muted-foreground">
-                      <summary className="cursor-pointer">{first}</summary>
+                      <summary className="cursor-pointer">{t('{place} and {n} more', { place: first, n: rest.length })}</summary>
                       <ul className="m-0 list-none p-0 pl-3">{rest.map(place => <li key={place}>{place}</li>)}</ul>
                     </details>
                   ) : <div className="font-mono text-xs text-muted-foreground">{first}</div>}
