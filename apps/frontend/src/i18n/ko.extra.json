@@ -967,6 +967,8 @@
   "Parameter": "파라미터",
   "{n} differences": "차이 {n}개",
   "No services to compare": "비교할 서비스 없음",
+  "Suggested merges are available for uploaded specifications.": "업로드한 명세에 합칠 만한 서비스가 있습니다.",
+  "View merge suggestion for {service}": "{service} 합치기 제안 보기",
   "A service appears here when it has both an uploaded specification and one generated from code under the same service name.": "같은 서비스 이름으로 업로드한 명세와 코드에서 생성한 명세가 모두 있으면 여기에 표시됩니다.",
   "Different": "다름",
   "Matching": "일치",

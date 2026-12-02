@@ -695,6 +695,26 @@ describe('Management dashboard', () => {
     expect(within(dialog).getByText('coupon')).toBeInTheDocument();
   });
 
+  it('opens an uploaded spec with a merge suggestion when there is no comparison pair', async () => {
+    const metadata = { scan_id: null, created_at: '2026-11-08T00:00:00Z',
+      info: { title: 'Orders', version: '1' }, openapi: '3.1.0', operation_count: 4, base_url: null };
+    server.use(
+      http.get('/api/v1/specs', () => HttpResponse.json({ items: [
+        { ...metadata, spec_id: 'upload', service: 'orders-openapi', source: 'upload', repo: null },
+        { ...metadata, spec_id: 'code', service: 'orders', source: 'generated', repo: { name: 'shop' } },
+      ], next_cursor: null })),
+      http.get('/api/v1/services', () => HttpResponse.json({ items: [{ service: 'orders-openapi',
+        alias_suggestions: [{ service: 'orders', display: 'orders', shared_apis: 3, spec_apis: 4, examples: [] }],
+      }], next_cursor: null })),
+      http.get('/api/v1/settings', () => HttpResponse.json({ version: 1, service_aliases: [] })),
+    );
+    renderApp('/specs?tab=compare');
+    const open = await screen.findByRole('button', { name: 'View merge suggestion for orders-openapi' }, { timeout: 1000 });
+    fireEvent.click(open);
+    expect(await screen.findByRole('dialog', { name: 'Specification details' })).toBeInTheDocument();
+    expect(screen.getByText('Suggested merges')).toBeInTheDocument();
+  });
+
   it('suggests a service name from the file and uploads its original bytes with an edited name', async () => {
     const raw = '{ "openapi":"3.1.0", "info":{"title":"Payments API","version":"1"}, "paths":{} }\n';
     const file = new File([raw], 'payment.json', { type: 'application/json' });
