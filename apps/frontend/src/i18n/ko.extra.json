@@ -2148,6 +2148,7 @@
   "Detect {type}": "{type} 탐지 사용",
   "User rules": "사용자 규칙",
   "Use rule for {type}": "{type} 규칙 사용",
+  "Data impact {type}": "{type} 영향도",
   "No user rules yet": "아직 사용자 규칙이 없습니다",
   "Add a rule to catch field names or values the built-in types miss.": "기본 유형이 놓치는 필드 이름이나 값은 규칙을 추가해 잡습니다.",
   "{count} ranges": "대역 {count}개",

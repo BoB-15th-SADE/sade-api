@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { RulesAppliedSection } from '../policy/RulesApplied';
-import { usePolicyGet, usePolicyWrite, type SensitiveRules, type SensitiveType } from '../../api/policy';
+import { usePolicyGet, usePolicyWrite, type DataImpact, type SensitiveRules, type SensitiveType } from '../../api/policy';
 import { PageHead } from '../../layout/Shell';
 import { Icon } from '../../components/Icon';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
@@ -13,15 +13,18 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Note } from './shared';
 import type { EditTarget } from '../policy/DataTypeEditors';
-import { canEdit, enabledTypes, putBody, userRules } from '../policy/rules';
-import { Check, Switch, WriteError } from '../policy/ui';
+import { canEdit, enabledTypes, putBody, savedImpacts, userRules } from '../policy/rules';
+import { Check, Switch, WriteError, control } from '../policy/ui';
+import { cn } from '@/lib/utils';
 import { SampleBadge } from '../policy/sample';
 import { PadRows, Pager, pageRows, usePaged } from '../policy/Pager';
 
 // Table headers stay English in both languages (Policy screens); one row height so pages keep one height.
-const TYPE_HEADS = ['Data Type', 'Category', 'Field Rules', 'Value Rules', 'Status', 'Actions'];
+const TYPE_HEADS = ['Data Type', 'Category', 'Field Rules', 'Value Rules', 'Impact', 'Status', 'Actions'];
 const RULE_HEADS = ['Data Type', 'Match By', 'Rule', 'Status', 'Actions'];
-const HEAD_KO: Record<string, string> = { 'Data Type': '유형', Category: '분류', 'Field Rules': '이름 규칙', 'Value Rules': '값 규칙', Status: '사용', Actions: '', 'Match By': '기준', Rule: '규칙' };
+const HEAD_KO: Record<string, string> = { 'Data Type': '유형', Category: '분류', 'Field Rules': '이름 규칙', 'Value Rules': '값 규칙', Impact: '영향도', Status: '사용', Actions: '', 'Match By': '기준', Rule: '규칙' };
+// How much a type raises an API's priority. Low: still detected, but it does not raise the priority by itself.
+const IMPACTS: [DataImpact, string][] = [['high', 'High impact'], ['medium', 'Medium impact'], ['low', 'Low impact']];
 const ROW = 'h-12';
 const ROW_PX = 48;
 
@@ -54,6 +57,12 @@ export function DataTypesPage() {
 
   const toggleType = (id: string, on: boolean) => snapshot &&
     save.mutate(putBody(snapshot, { enabled_types: on ? [...enabledTypes(snapshot), id] : enabledTypes(snapshot).filter(x => x !== id) }));
+  const changeImpact = (item: SensitiveType, level: DataImpact) => {
+    if (!snapshot) return;
+    const impacts = { ...savedImpacts(snapshot), [item.id]: level };
+    if (level === item.default_impact) delete impacts[item.id];
+    save.mutate(putBody(snapshot, { impacts }));
+  };
   const changeRule = (ruleId: string, change: 'toggle' | 'delete') => snapshot &&
     save.mutate(putBody(snapshot, { custom_rules: custom.flatMap(({ id, ...r }) => id !== ruleId ? [r] : change === 'delete' ? [] : [{ ...r, enabled: !r.enabled }]) }));
 
@@ -88,8 +97,13 @@ export function DataTypesPage() {
                 {editable ? <>
                   <TableCell><Check on={has(item, 'field')} label={t('Field rules') + ' ' + item.label} /></TableCell>
                   <TableCell><Check on={has(item, 'value')} label={t('Value rules') + ' ' + item.label} /></TableCell>
-                  <TableCell><Switch checked={item.enabled !== false} disabled={save.isPending} label={t('Detect {type}', { type: item.label })} onChange={on => toggleType(item.id, on)} /></TableCell>
-                </> : ['field', 'value', 'status'].map(key => <TableCell key={key} title={pending} className="text-muted-foreground">—</TableCell>)}
+                </> : ['field', 'value'].map(key => <TableCell key={key} title={pending} className="text-muted-foreground">—</TableCell>)}
+                {item.impact ? <TableCell><select className={cn(control, 'h-8 w-auto py-0')} aria-label={t('Data impact {type}', { type: item.label })} title={pending}
+                  value={item.impact} disabled={!editable || save.isPending} onChange={e => changeImpact(item, e.target.value as DataImpact)}>
+                  {IMPACTS.map(([level, text]) => <option key={level} value={level}>{t(text)}</option>)}
+                </select></TableCell> : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
+                {editable ? <TableCell><Switch checked={item.enabled !== false} disabled={save.isPending} label={t('Detect {type}', { type: item.label })} onChange={on => toggleType(item.id, on)} /></TableCell>
+                  : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
                 <TableCell><Button variant="ghost" size="icon" disabled={!editable} aria-label={t('Add rule') + ' ' + item.label} title={pending ?? t('Add rule')} onClick={() => setEditing({ typeId: item.id })}><Icon name="plus" /></Button></TableCell>
               </TableRow>)}
               <PadRows count={typePages.size - typePages.rows.length} cols={TYPE_HEADS.length} className={ROW} /></>}</TableBody>
