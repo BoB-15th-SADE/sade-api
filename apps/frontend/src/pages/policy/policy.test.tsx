@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { server } from '../../test/setup';
-import { recordRequests, renderApp } from '../../test/render';
+import { choose, recordRequests, renderApp } from '../../test/render';
 
 const bodies = () => {
   const sent: { method: string; path: string; body: unknown }[] = [];
@@ -37,7 +37,7 @@ describe('Data Types', () => {
     expect(rowsOnPage()).toBe(10);
     expect(screen.getAllByRole('table')[0]!.querySelectorAll('tbody tr[data-pad]')).toHaveLength(1);
     const heads = [...screen.getAllByRole('table')[0]!.querySelectorAll('thead th')].map(th => th.textContent);
-    expect(heads).toEqual(['유형', '분류', '이름 규칙', '값 규칙', '사용', '']);
+    expect(heads).toEqual(['유형', '분류', '이름 규칙', '값 규칙', '영향도', '사용', '']);
   });
 
   it('pages the types, changes the page size and goes back to page 1 on a filter', async () => {
@@ -66,6 +66,19 @@ describe('Data Types', () => {
     expect(put.enabled_types).not.toContain('phone');
     expect(put.enabled_types).toHaveLength(18);
     expect(put.custom_rules).toEqual([{ type_id: 'email', mode: 'field', names: ['cust_eml', 'receiver_email'], pattern: null, enabled: true }]);
+  });
+
+  it('saves a changed data impact with the other rules', async () => {
+    const sent = bodies();
+    renderApp('/datatypes');
+    expect(await screen.findByRole('combobox', { name: 'Data impact EMAIL' })).toHaveTextContent('Medium impact');
+    expect(screen.getByRole('combobox', { name: 'Data impact PASSPORT' })).toHaveTextContent('High impact');
+    await choose('Data impact EMAIL', /^High impact/);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Data impact EMAIL' })).toHaveTextContent('High impact'));
+    const put = sent.find(s => s.method === 'PUT')!.body as { impacts: Record<string, string>; enabled_types: string[]; custom_rules: unknown[] };
+    expect(put.impacts).toEqual({ email: 'high' });
+    expect(put.enabled_types).toHaveLength(19);
+    expect(put.custom_rules).toHaveLength(1);
   });
 
   it('tests a sample without saving it, then saves a value rule', { timeout: 20_000 }, async () => {

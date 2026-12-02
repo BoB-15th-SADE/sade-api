@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 import psycopg
-from sade_common import mapping_jobs
+from sade_common import mapping_jobs, sensitive
 from sade_common.api_owners import automatic_assignment
 
 from .model import Json, OriginAddress
@@ -48,6 +48,18 @@ def read_settings(conn: psycopg.Connection) -> tuple[Json, int | None]:
     if row is None:
         return dict(DEFAULT_SETTINGS), None
     return {**DEFAULT_SETTINGS, **row[1]}, row[0]
+
+
+def read_data_impacts(conn: psycopg.Connection) -> tuple[Json, int | None]:
+    """(data impact levels saved on the Data Types screen, ops.sensitive_rules version). Empty and None when the
+    table or its rows are missing; types not listed keep the default impact."""
+    with conn.transaction():
+        if conn.execute("SELECT to_regclass('ops.sensitive_rules')").fetchone()[0] is None:
+            return {}, None
+        row = conn.execute("SELECT version, payload FROM ops.sensitive_rules ORDER BY version DESC LIMIT 1").fetchone()
+    if row is None:
+        return {}, None
+    return sensitive.impact_overrides(row[1]), row[0]
 
 
 def inventory_row(run_id: str, api: Json) -> tuple[Any, ...]:

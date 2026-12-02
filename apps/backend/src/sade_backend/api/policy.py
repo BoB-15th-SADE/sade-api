@@ -85,19 +85,27 @@ def get_sensitive_rules() -> dict[str, Any]:
 @router.put("/rules/sensitive", response_model=RulesSaved,
             responses={202: {"model": RulesSaved}, **problems.responses(409, 422)})
 def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str, Any]:
-    """Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+    """Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+    be current.
 
     In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
     reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+    Each finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)
+    a change of impacts queues `mapping` itself (also 202).
     """
     try:
-        payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules])
+        payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules], body.impacts)
     except engine.InputError as e:
         raise _invalid(e) from None
     try:
         with db.connection() as conn:
+            # The mapping holds this lock and then reads the rules; taking it first keeps the order the same.
+            recompute.lock_inputs(conn)
+            _, before = engine.current_rules(conn)
             saved = engine.catalog(*engine.save_rules(conn, body.base_version, payload))
             queued = recompute.request_classify(conn)
+            remapping = (not queued and sensitive.impact_overrides(before) != sensitive.impact_overrides(payload)
+                         and recompute.request_mapping(conn))
     except settings_service.VersionConflict as e:
         raise _conflict(e) from None
     # CSV uploads read the saved rules on each upload. Syslog and Kafka run them as VRL in their mapping transforms,
@@ -107,7 +115,7 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
         logs.apply_saved_sources()
     except Exception:  # noqa: BLE001  the rules are saved either way
         log.exception("could not rewrite the stream transforms after saving Data Types rules")
-    if queued:
+    if queued or remapping:
         response.status_code = 202
     return {**saved, "jobs": queued}
 

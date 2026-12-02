@@ -6,7 +6,9 @@ import { useLang } from '../i18n/i18n';
 
 export type RuleMode = 'field' | 'value';
 export interface SensitiveRule { id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean; builtin: boolean }
-export interface SensitiveType { id: string; label: string; category: string; enabled?: boolean; builtin?: boolean; rules?: SensitiveRule[] }
+// Data impact of a type for API priority: impact is what priority uses, default_impact the built-in level.
+export type DataImpact = 'high' | 'medium' | 'low';
+export interface SensitiveType { id: string; label: string; category: string; enabled?: boolean; builtin?: boolean; rules?: SensitiveRule[]; impact?: DataImpact; default_impact?: DataImpact }
 // The backend on dev-v2 still answers read_only: true without version or rules; the editor stays off then.
 // Where saved rules reach: csv_upload and the streams read them; code_scan still uses only the built-in rules.
 export const RULE_ENGINES = ['csv_upload', 'syslog', 'kafka', 'code_scan'] as const;
@@ -23,7 +25,7 @@ export interface RulesApplied {
   skipped: { rule: string; engines: RuleEngine[]; reason: string }[];
 }
 export interface CustomRule { type_id: string; mode: RuleMode; names: string[]; pattern: string | null; enabled: boolean }
-export interface SensitiveRulesPut { base_version: number; enabled_types: string[]; custom_rules: CustomRule[] }
+export interface SensitiveRulesPut { base_version: number; enabled_types: string[]; custom_rules: CustomRule[]; impacts: Record<string, DataImpact> }
 export interface RuleTest { mode: RuleMode; names?: string[]; pattern?: string; sample: string }
 export interface RuleTestResult { matched: boolean; matches: string[] }
 

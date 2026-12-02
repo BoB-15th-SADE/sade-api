@@ -236,6 +236,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     if inputs.settings_version is not None and (type(inputs.settings_version) is not int or inputs.settings_version < 1):
         raise ValueError("Invalid priority settings snapshot version")
 
+    impact_of = type_impacts(inputs.data_impacts)
     window = (inputs.log_inventory or {}).get("sade.window") or {"from": None, "to": None}
     signals, context = dict.fromkeys(SIGNALS), dict.fromkeys(CONTEXT)
     evidence, reasons, input_refs, versions, missing = [], [], set(), set(), []
@@ -361,7 +362,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             ref_id = "staging.sensitive_result:" + str(entry.spec.upload.analysis["result_id"]) if (entry.spec.upload.analysis or {}).get("result_id") else "spec_sensitive:" + (entry.spec.upload.input_ref or entry.spec.upload.service)
             add("S", False, "spec", "declaration", ref_id, None, "COMPLETED_SENSITIVE_CLASSIFICATION_NEGATIVE")
     db_write, value_flow, dependency_count = static_relations(entry, api_edges, classified, field_evidence, add, missing,
-        bounded_negative=ladder)
+        bounded_negative=ladder, impacts=impact_of)
     mismatch = api["sade.mismatch"]
     ambiguous = any(flag for _, flag in entry.priority_logs)
     official_scope = [upload for upload in inputs.spec_uploads if exposure.names.group(upload.service) == entry.group]
@@ -575,7 +576,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             missing.append("environment_or_route_ambiguous")
         typed = scoped
     labels = {e["type_id"] for e in typed}
-    impacts = {type_impacts().get(label, "unknown") for label in labels}
+    impacts = {impact_of.get(label, "unknown") for label in labels}
     coverage_ok = bool(classification_complete) and all(classification_complete) and len(entry.codes) <= 1
     for environments, ref_id, pointer in partial_inspections:
         if environment is None or environment in environments or None in environments:
@@ -587,7 +588,9 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         impact = "high"
     elif "medium" in impacts:
         impact = "medium"
-    elif coverage_ok and (signals["S"] is False or ladder and signals["S"] is None and
+    # A type rated low on the Data Types screen is still detected, but counts like a completed negative
+    # classification: with full coverage and nothing rated higher, the API is low impact.
+    elif coverage_ok and (signals["S"] is False or impacts == {"low"} or ladder and signals["S"] is None and
                           any(e["code"] == "COMPLETED_SENSITIVE_CLASSIFICATION_NEGATIVE" for e in evidence)):
         impact = "low"
     else:
@@ -674,7 +677,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         data_level = ("high" if "high" in impacts or scoped_credential else "medium" if "medium" in impacts
                       else "none" if impact == "low" else "unknown")
         a.update(data_level=data_level, sensitive_write=value_flow or None)
-        data_ids = [e["id"] for e in typed if type_impacts().get(e["type_id"]) == impact]
+        data_ids = [e["id"] for e in typed if impact_of.get(e["type_id"]) == impact]
         if value_flow:
             data_ids.extend(i for r in reasons if r["code"] == "VERIFIED_SENSITIVE_DB_VALUE_FLOW" for i in r["evidence_ids"])
         if scoped_credential:
@@ -732,5 +735,5 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         return evaluate_priority_v5(result)
     result = evaluate_priority_v4(result, o_rules=sorted(set(o_rules)))
     from .priority_v4 import link_decision_reasons
-    link_decision_reasons(result, typed, [e for e in observed_responses if same_environment(e)])
+    link_decision_reasons(result, typed, [e for e in observed_responses if same_environment(e)], impact_of)
     return result

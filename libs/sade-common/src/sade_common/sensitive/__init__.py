@@ -532,6 +532,55 @@ def type_ids() -> list[str]:
     return [t["id"] for t in builtin()["types"]]
 
 
+# ---- data impact (API priority) -----------------------------------------------------------------------------------
+
+IMPACTS = ("high", "medium", "low")
+_HIGH_TYPES = frozenset({"rrn", "foreign_id", "driver_license", "passport"})
+
+
+@lru_cache(maxsize=1)
+def _default_impacts() -> tuple[tuple[str, str], ...]:
+    # Classifier sensitivity and the type label are not impact ratings.
+    result = {"credential": "high"}
+    for t in builtin()["types"]:
+        if t["category"] == "credential" or t["id"] in _HIGH_TYPES:
+            result[t["id"]] = "high"
+        elif t["category"] in ("personal", "financial"):
+            result[t["id"]] = "medium"
+    return tuple(result.items())
+
+
+def default_impacts() -> dict[str, str]:
+    """Data impact of each type for API priority when Data Types sets none. A type left out is unknown."""
+    return dict(_default_impacts())
+
+
+def impact_overrides(payload: dict | None, *, strict: bool = False) -> dict[str, str]:
+    """The `impacts` of a saved Data Types payload: {built-in type id: high|medium|low}, only types people changed.
+
+    A payload without `impacts` has none. strict (saving): an unknown type id or level raises ValueError. Otherwise
+    those entries are left out, as effective() leaves out rules of unknown types.
+    """
+    value = payload.get("impacts") if isinstance(payload, dict) else None
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        if strict:
+            raise ValueError("impacts must map data type ids to high, medium or low")
+        return {}
+    known, out = set(type_ids()), {}
+    for type_id, level in value.items():
+        if type_id not in known:
+            if strict:
+                raise ValueError(f"unknown data type: {type_id}")
+        elif level not in IMPACTS:
+            if strict:
+                raise ValueError(f"impact of {type_id} must be high, medium or low")
+        else:
+            out[type_id] = level
+    return out
+
+
 # ---- shared cases ------------------------------------------------------------------------------------------------
 
 ENGINES = ("code", "log_upload", "stream")

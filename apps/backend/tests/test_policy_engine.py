@@ -107,6 +107,24 @@ def test_clean_rules_refuses(enabled, rules, loc):
     assert e.value.loc == loc
 
 
+def test_impacts_keep_only_changes_and_reach_the_catalog():
+    payload = engine.clean_rules(engine.TYPE_IDS, [], {"email": "high", "rrn": "high", "name": "low"})
+    assert payload["impacts"] == {"name": "low", "email": "high"}  # rrn is high by default
+    types = {t["id"]: t for t in engine.catalog(2, payload)["types"]}
+    assert types["email"]["impact"] == "high" and types["email"]["default_impact"] == "medium"
+    assert types["name"]["impact"] == "low" and types["rrn"]["impact"] == types["rrn"]["default_impact"] == "high"
+    assert "impacts" not in engine.clean_rules(engine.TYPE_IDS, [], {"email": "medium"})
+    old = engine.catalog(1, engine.DEFAULT_RULES)  # a payload saved before impacts
+    assert all(t["impact"] == t["default_impact"] for t in old["types"])
+
+
+@pytest.mark.parametrize("impacts", [{"nope": "high"}, {"email": "critical"}])
+def test_clean_rules_refuses_impacts(impacts):
+    with pytest.raises(engine.InputError) as e:
+        engine.clean_rules(["email"], [], impacts)
+    assert e.value.loc == ["body", "impacts", next(iter(impacts))]
+
+
 def test_rule_test_field_names_are_compared_like_log_detection():
     assert engine.rule_test("field", ["cust_eml"], None, '{"a": {"CustEml": "x"}, "b": 1}') == {"matched": True, "matches": ["CustEml"]}
     assert engine.rule_test("field", ["cust-eml"], None, "CUST_EML") == {"matched": True, "matches": ["CUST_EML"]}

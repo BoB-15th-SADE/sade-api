@@ -173,6 +173,7 @@ def test_folder_entry_publish_uses_same_run_local_spool(monkeypatch):
     source = inputs(client())
     loaded = SimpleNamespace(inputs=source, count_calls_by_path=None, used={"log": {}}, log_window=None)
     monkeypatch.setattr(entry, "read_settings", lambda conn: (source.settings, 1))
+    monkeypatch.setattr(entry, "read_data_impacts", lambda conn: ({}, None))
     monkeypatch.setattr(entry, "read_folder", lambda *a, **kw: loaded)
     flushed = []
 
