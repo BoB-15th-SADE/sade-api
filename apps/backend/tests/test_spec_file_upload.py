@@ -1,7 +1,32 @@
+import asyncio
 import hashlib
+import io
 import json
 from uuid import UUID, uuid4
+import pytest
+from fastapi import HTTPException, UploadFile
 from psycopg.types.json import Jsonb
+from sade_backend.code_sources import _parse_spec_bytes, upload_spec_file
+
+
+@pytest.mark.parametrize("filename", ["api.yaml", "api.yml"])
+def test_spec_upload_rejects_yaml_with_format_guidance(filename):
+    file = UploadFile(file=io.BytesIO(b"openapi: 3.1.0"), filename=filename)
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(upload_spec_file(file, service="api"))
+    assert error.value.status_code == 422
+    assert error.value.detail == "YAML is not supported. Upload OpenAPI JSON (.json)."
+
+
+@pytest.mark.parametrize(("raw", "detail"), [
+    (b"{not json", "Invalid OpenAPI JSON."),
+    (b"\xff", "OpenAPI JSON must be UTF-8 encoded."),
+])
+def test_spec_parser_distinguishes_json_format_and_encoding_errors(raw, detail):
+    with pytest.raises(HTTPException) as error:
+        _parse_spec_bytes(raw)
+    assert error.value.status_code == 422
+    assert error.value.detail == detail
 
 
 def test_file_upload_preserves_exact_bytes_and_reuses_logical_id(client, conn):

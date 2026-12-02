@@ -134,8 +134,8 @@ function ImportResultRow({ item }: { item: DirectoryResult }) {
   const status = item.status === 'queued' ? job.data?.status ?? 'queued' : item.status;
   return <div className="grid gap-1 border-b border-line py-2 text-sm last:border-0">
     <div className="flex justify-between gap-3"><span>{item.filename} → <strong>{item.service}</strong></span><span>{t(status)}</span></div>
-    {item.error && <span className="text-danger">{item.error}</span>}
-    {job.data?.error && <span className="text-danger">{job.data.error}</span>}
+    {item.error && <span className="text-danger">{t(item.error)}</span>}
+    {job.data?.error && <span className="text-danger">{t(job.data.error)}</span>}
     {job.error && <ErrorState error={job.error} what="conversion job" flush />}
   </div>;
 }
@@ -173,6 +173,12 @@ function Upload({ serviceName = '', logicalSpecId, existingSpecs, onClose, onUpl
   function choose(files: FileList | null) {
     setFile(null); setFileItems([]); setFileError('');
     const chosen = Array.from(files ?? []);
+    if (chosen.some(item => !/\.json$/i.test(item.name))) {
+      setFileError(t(chosen.some(item => /\.ya?ml$/i.test(item.name))
+        ? 'YAML is not supported. Upload OpenAPI JSON (.json).'
+        : 'Choose an OpenAPI .json file'));
+      return;
+    }
     if (chosen.some(item => item.size > 2 * 1024 * 1024)) {
       setFileError(t('OpenAPI file must be 2 MiB or smaller.'));
       return;
@@ -241,7 +247,7 @@ function Upload({ serviceName = '', logicalSpecId, existingSpecs, onClose, onUpl
       </button>)}
     </div>}
     {method === 'file' ? <UploadZone key="file" label={t(serviceName ? 'OpenAPI JSON file' : 'OpenAPI JSON files')}
-      accept=".json" multiple={!serviceName} disabled={uploadingFiles} icon={FileJson}
+      accept=".json" validateBatchInHandler multiple={!serviceName} disabled={uploadingFiles} icon={FileJson}
       selectedName={file?.name ?? (fileItems.length ? t('{n} files selected', { n: fileItems.length }) : undefined)}
       detail={file ? uploadSize(file.size) : undefined}
       onChange={e => choose(e.target.files)} required /> :

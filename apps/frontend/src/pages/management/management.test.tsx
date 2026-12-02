@@ -725,6 +725,39 @@ describe('Management dashboard', () => {
     expect(await screen.findByText('File upload results')).toBeInTheDocument();
   });
 
+  it.each([
+    ['en', 'YAML is not supported. Upload OpenAPI JSON (.json).'],
+    ['ko', 'YAML은 지원하지 않습니다. OpenAPI JSON(.json)을 올려 주세요.'],
+  ] as const)('explains unsupported YAML in %s', async (lang, message) => {
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
+    renderApp('/specs', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: lang === 'en' ? 'Add specification' : '명세 추가' }));
+    fireEvent.change(screen.getByLabelText(lang === 'en' ? 'OpenAPI JSON files' : 'OpenAPI JSON 파일'), {
+      target: { files: [new File(['openapi: 3.1.0'], 'api.yaml')] },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: lang === 'en' ? 'Upload' : '업로드' })).toBeDisabled();
+  });
+
+  it.each([
+    ['en', 'Invalid OpenAPI JSON.'],
+    ['ko', 'OpenAPI JSON 형식이 올바르지 않습니다.'],
+  ] as const)('shows the JSON format error in %s', async (lang, message) => {
+    server.use(http.get('/api/v1/specs', () => HttpResponse.json({ items: [], next_cursor: null })));
+    const originalFetch = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) =>
+      new URL(String(url)).pathname === '/api/v1/specs/files'
+        ? Promise.resolve(HttpResponse.json({ detail: 'Invalid OpenAPI JSON.' }, { status: 422 }))
+        : originalFetch(url, init));
+    renderApp('/specs', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: lang === 'en' ? 'Add specification' : '명세 추가' }));
+    fireEvent.change(screen.getByLabelText(lang === 'en' ? 'OpenAPI JSON files' : 'OpenAPI JSON 파일'), {
+      target: { files: [new File(['{not json'], 'api.json')] },
+    });
+    fireEvent.submit(screen.getByRole('button', { name: lang === 'en' ? 'Upload' : '업로드' }).closest('form')!);
+    expect(await screen.findByText(message, {}, { timeout: 1000 })).toBeInTheDocument();
+  });
+
   it('uploads selected files with editable unique service names and reports each result', async () => {
     const orders = new File(['{"openapi":"3.1.0"}'], 'orders.json', { type: 'application/json' });
     const payments = new File(['{"openapi":"3.1.0"}'], 'payments.json', { type: 'application/json' });
