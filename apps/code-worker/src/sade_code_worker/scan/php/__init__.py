@@ -120,7 +120,7 @@ def _database(env: dict) -> dict | None:
     port = env.get("DB_PORT", (None, None))[0]
     name = env.get("DB_DATABASE", (None, None))[0] or None
     sources = [env[key][1] for key in ("DB_CONNECTION", "DB_HOST", "DB_PORT", "DB_DATABASE") if key in env]
-    return _node(system, host, int(port) if port and port.isdigit() else None,
+    return _node(system, host, int(port) if port and port.isdecimal() else None,
                  name.rsplit("/", 1)[-1] if system == "sqlite" and name else name, sources)
 
 
@@ -168,7 +168,7 @@ def _named_database(index: Index, directory: str, connection: str, env: dict) ->
         return None
     database = name[0].rsplit("/", 1)[-1] if system == "sqlite" and name[0] else name[0]
     return _node(system, None if system == "sqlite" else host[0],
-                 int(port[0]) if port[0] and port[0].isdigit() else None, database, [host[1] or name[1], driver[1]])
+                 int(port[0]) if port[0] and port[0].isdecimal() else None, database, [host[1] or name[1], driver[1]])
 
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
@@ -187,10 +187,11 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
         if any(project.unsupported for project in projects):
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)
         # PHP served file by file (scan/php/plain.py): no Composer project, or Composer projects without a framework
-        # (an app that only takes libraries from Composer). Those are read only under a web root the scan finds;
-        # without one they are tooling (a phpstan composer.json), not an application, and no PHP APIs are listed.
+        # (an app that only takes libraries from Composer). Files inside those projects are read only under a web
+        # root the scan finds; without one they are tooling (a phpstan composer.json), not an application.
         from sade_code_worker.scan.php.plain import plain_routes
-        services, found, issues = plain_routes(files, compose, scan_root, require_root=bool(projects))
+        services, found, issues = plain_routes(files, compose, scan_root,
+                                               composer_dirs=tuple(project.directory for project in projects))
         inventory_issues.extend(issues)
         if not found:
             return Analysis([], {}, {}, [], inventory_issues, flow_issues)
