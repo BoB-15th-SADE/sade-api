@@ -79,17 +79,19 @@ def test_unreadable_rule_stops_the_decision_for_later_rules():
 
 
 def test_no_security_configuration_makes_no_claim():
-    assert set(_auth(None).values()) == {None}    # @PreAuthorize alone: method security is not turned on
+    auth = _auth(None)
+    assert auth.pop(("GET", "/public/admin")) == "unknown"  # the annotation alone never establishes method security
+    assert set(auth.values()) == {None}
 
 
 def test_method_security_annotation_without_enable_is_not_claimed():
     open_chain = LAMBDA_CHAIN.replace("@EnableMethodSecurity ", "")
-    assert _auth(open_chain)[("GET", "/public/admin")] is None
+    assert _auth(open_chain)[("GET", "/public/admin")] == "unknown"
     secured = LAMBDA_CHAIN.replace("@EnableMethodSecurity", "@EnableMethodSecurity(securedEnabled = false)")
     controller = """package shop;
 @RestController class ShopController { @Secured("ROLE_A") @GetMapping("/public/x") String x() { return ""; } }
 """
-    assert _auth(secured, controller)[("GET", "/public/x")] is None
+    assert _auth(secured, controller)[("GET", "/public/x")] == "unknown"
 
 
 def test_web_ignoring_and_legacy_adapter():
@@ -443,6 +445,37 @@ def test_post_authorize_keeps_the_api_required():
     assert _auth(LAMBDA_CHAIN, controller)[("GET", "/public/report")] == "required"
 
 
+@pytest.mark.parametrize(("class_rule", "method_rule", "expected"), [
+    ('@PreAuthorize("hasRole(\'ADMIN\')")', '@PreAuthorize("permitAll()")', "anonymous"),
+    ('@RolesAllowed("ADMIN")', '@PermitAll', "anonymous"),
+    ('@PreAuthorize("hasRole(\'ADMIN\')")', '@PermitAll', "required"),
+    ('@PostAuthorize("hasRole(\'ADMIN\')")', '@PreAuthorize("permitAll()")', "required"),
+])
+def test_method_security_override_applies_only_within_one_check(class_rule, method_rule, expected):
+    chain = LAMBDA_CHAIN.replace("@EnableMethodSecurity", "@EnableMethodSecurity(jsr250Enabled = true)")
+    controller = f'''package shop;
+@RestController {class_rule} class ShopController {{
+  {method_rule} @GetMapping("/public/report") String report() {{ return ""; }}
+}}'''
+    assert _auth(chain, controller)[("GET", "/public/report")] == expected
+
+
+def test_unresolved_method_security_survives_inventory_mapping():
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+
+    files = {"src/main/java/shop/ShopController.java": CONTROLLER,
+             "src/main/java/shop/ShopApplication.java": "package shop; @SpringBootApplication class ShopApplication {}",
+             "src/main/java/shop/SecurityConfig.java": "package shop;\n" + LAMBDA_CHAIN.replace("@EnableMethodSecurity ", "")}
+    artifacts = scan_snapshot(SourceSnapshot("example/shop", "https://github.com/example/shop", "a" * 40, None, files),
+                              "security-rules")
+    validate_artifacts(artifacts)
+    code = artifacts["code_inventory.json"]
+    inventory, _ = build_results(MappingInputs("security-rules", code_inventory=code))
+    api = next(api for api in inventory["sade.apis"] if api["sade.path_template"] == "/public/admin")
+    assert api["sade.code"]["access"][0]["name"] == "PreAuthorize"
+    assert api["sade.access"]["auth"]["code"] == "unknown"
+
+
 def test_servlet_path_setting_stops_url_rules():
     files = {"src/main/java/shop/ShopController.java": CONTROLLER,
              "src/main/java/shop/ShopApplication.java": "package shop; @SpringBootApplication class ShopApplication {}",
@@ -468,7 +501,7 @@ def test_method_security_expressions_are_read():
 }
 """
     auth = _auth(chain, controller)
-    assert auth[("GET", "/public/a")] is None          # an expression that is not read
+    assert auth[("GET", "/public/a")] == "unknown"     # an expression that is not read
     assert auth[("GET", "/public/b")] == "anonymous"   # lets everyone in; the URL rule is permitAll
     assert auth[("GET", "/public/c")] == "anonymous"
     assert auth[("GET", "/public/d")] == "required"

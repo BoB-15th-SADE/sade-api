@@ -446,6 +446,12 @@
        }
       ]
      },
+     "auth_evidence": {
+      "mode": "unknown",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
      "privacy_taint": {
       "status": "not_analyzed",
       "findings": [],
