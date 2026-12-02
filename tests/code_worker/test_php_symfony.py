@@ -125,6 +125,25 @@ def test_missing_or_unread_loaders_are_reported():
     assert any("@AcmeBundle" in d for d in details) and any("routes.php" in d for d in details)
 
 
+@pytest.mark.parametrize("routes, files", [
+    ("api:\n    resource: ../src/Api/\n    type: attribute\n", {}),                  # a folder with no file
+    ("admin:\n    resource: routes/admin.yaml\n", {}),                                # a YAML file not in the scan
+    ("controllers:\n    resource: routing.controllers\n", {"lib/C.php": "<?php\nclass C {}\n"}),  # no class under src/
+])
+def test_imports_that_match_no_file_are_reported(routes, files):
+    artifacts = scan({"config/routes.yaml": routes, **files})
+    assert keys(artifacts) == set()
+    assert any("matches no file" in i["detail"] for i in issues(artifacts, "APPLICATION_SCAN_UNRESOLVED"))
+
+
+def test_imports_that_match_files_are_not_reported():
+    artifacts = controller("class C { #[Route('/a', methods: ['GET'])] public function a() {} }",
+                           ROUTES + "more:\n    resource: routes/more.yaml\n",
+                           **{"config/routes/more.yaml": "b:\n    path: /b\n    controller: App\\Controller\\C::a\n"})
+    assert keys(artifacts) == {("GET", "/a"), ("*", "/b")}
+    assert not any("matches no file" in i["detail"] for i in issues(artifacts, "APPLICATION_SCAN_UNRESOLVED"))
+
+
 def test_is_granted_access():
     artifacts = controller("#[IsGranted('ROLE_USER')]\nclass C {\n"
                            "#[Route('/a', methods: ['GET'])] #[IsGranted('ROLE_ADMIN')] public function a() {}\n"

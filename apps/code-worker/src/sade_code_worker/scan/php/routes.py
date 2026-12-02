@@ -580,8 +580,11 @@ class Symfony:
         if resource == "routing.controllers":
             # Symfony 7.1+: the controller services, i.e. the classes under src/ (services.yaml App\ resource)
             source = posixpath.normpath(posixpath.join(self.project, "src"))
-            for cls in [c for c in self.index.classes.values() if c.file.path.startswith(source + "/")]:
+            classes = [c for c in self.index.classes.values() if c.file.path.startswith(source + "/")]
+            for cls in classes:
                 self._controller(cls, prefix, condition)
+            if not classes:
+                self._import_empty(path, resource, site, condition)
             return
         target = posixpath.normpath(posixpath.join(posixpath.dirname(path), resource))
         if resource.startswith("@") or kind not in {None, "attribute", "annotation", "yaml"}:
@@ -591,12 +594,27 @@ class Symfony:
                                               f"read; its routes are not listed"})
             return
         if target.endswith((".yaml", ".yml")):
-            self._yaml(target, condition, prefix)
+            if target in self.files:
+                self._yaml(target, condition, prefix)
+            else:
+                self._import_empty(path, resource, site, condition)
             return
+        matched = False
         for file_path, file in sorted(self.index.files.items()):
             if file_path == target or file_path.startswith(target.rstrip("/") + "/"):
+                matched = True
                 for cls in [c for c in self.index.classes.values() if c.file is file]:
                     self._controller(cls, prefix, condition)
+        if not matched:
+            self._import_empty(path, resource, site, condition)
+
+    def _import_empty(self, path: str, resource: str, site: dict, condition: str | None) -> None:
+        """An import whose resource matches no file the scan read (a glob, a missing folder): its routes are not
+        listed, and the scan says so instead of reporting no APIs without a reason."""
+        if condition is None:
+            self.issues.append({"code": "APPLICATION_SCAN_UNRESOLVED", "at": "/apis",
+                                "detail": f"Route import {resource} at {path}:{site['line']} matches no file the scan "
+                                          f"read; its routes are not listed"})
 
     @staticmethod
     def _attributes(file: PhpFile, node: Node, wanted: tuple[str, ...]) -> list[Node]:

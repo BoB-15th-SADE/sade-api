@@ -133,6 +133,19 @@ def _compose_roots(files: dict[str, str], compose: ComposeIndex) -> list[Site]:
     return list(chosen.values())
 
 
+def _dockerfile_roots(files: dict[str, str]) -> set[str]:
+    """Folders any Dockerfile copies into a web server root (its own folder for `COPY . /var/www/html`), with or
+    without a Compose file that builds it."""
+    roots = set()
+    for path, text in files.items():
+        if not re.fullmatch(r"(?:.*/)?Dockerfile(?:\.[\w.-]+)?", path):
+            continue
+        for match in re.finditer(r"^\s*(?:COPY|ADD)\s+(?:--\S+\s+)*(\S+)\s+(\S+)\s*$", text, re.M | re.I):
+            if match.group(2).rstrip("/") in DOCROOTS:
+                roots.add(posixpath.normpath(posixpath.join(posixpath.dirname(path), match.group(1))))
+    return roots
+
+
 def _fallback_root(path: str) -> str:
     parts = PurePosixPath(path).parts[:-1]
     for index in range(len(parts) - 1, -1, -1):
@@ -465,21 +478,31 @@ def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
     return result
 
 
-def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None):
-    """(services by document root, [(document root, Route)], issues) for PHP files outside any Composer project."""
+def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None, *, require_root: bool = False):
+    """(services by document root, [(document root, Route)], issues) for PHP files outside any Composer project.
+    require_root: only files under a document root Compose / a Dockerfile names or a web root folder (public, www, ...),
+    not the top-folder fallback; for Composer projects without a framework, which may be tooling, not a served app."""
     php = {path: text for path, text in files.items() if path.endswith(".php")
            and (not scan_root or path.startswith(scan_root.rstrip("/") + "/"))}
     if not php:
         return {}, [], []
     sites = {site.directory: site for site in _compose_roots(files, compose)}
+    docker_roots = sorted(_dockerfile_roots(files), key=len, reverse=True) if require_root else []
     roots: dict[str, Site] = {}
     for path in php:
         root = next((directory for directory in sorted(sites, key=len, reverse=True)
                      if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
+        if root is None and require_root:
+            root = next((directory for directory in docker_roots
+                         if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
+            if root is None and PurePosixPath(_fallback_root(path)).name.lower() in ROOT_NAMES:
+                root = _fallback_root(path)
+            if root is None:
+                continue
         if root is None:
             root = _fallback_root(path)
-            if root not in sites:
-                sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
+        if root not in sites:
+            sites[root] = Site(root, PurePosixPath(root).name if root != "." else "php-app", None)
         roots[path] = sites[root]
     included = _included(php)
     logins = Logins(php)
@@ -487,7 +510,7 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
     found: list[tuple[str, Route]] = []
     issues: list[dict] = []
     databases: dict[str, dict | None] = {}
-    for path in sorted(php):
+    for path in sorted(roots):
         site = roots[path]
         relative = posixpath.relpath(path, site.directory) if site.directory != "." else path
         folders = {part.lower() for part in PurePosixPath(relative).parts[:-1]}
@@ -502,7 +525,8 @@ def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | 
             services[site.directory] = ServiceSettings(site.directory, name, site.name_source, site.compose,
                                                        dict(site.env))
             if site.directory not in databases:
-                databases[site.directory] = _database({p: t for p, t in php.items() if roots[p] is site}, site, compose)
+                databases[site.directory] = _database({p: t for p, t in php.items() if roots.get(p) is site}, site,
+                                                      compose)
         methods = ["GET"]
         if re.search(r"\$_(POST|FILES)\b", text) or POST_CHECK.search(text) or "php://input" in text:
             methods.append("POST")
