@@ -40,7 +40,8 @@ def sdk_host(root):
     if shape == "instance":
         # a resource and a method after the client: stripe.customers.create(), not stripe.on()
         made = next((i for i, part in enumerate(path) if part in ("()", "#")), None)
-        rest = path[made + 1:] if made is not None else ()
+        # without a constructor mark the receiver was typed as the client (`stripe: Stripe | null`)
+        rest = path[made + 1:] if made is not None else path
         return host if len(rest) >= 2 and "()" not in rest else None
     if shape == "function":
         return host if path == (names[0],) else None

@@ -165,8 +165,8 @@ def test_vendor_sdk_calls_become_external_flows_but_setup_does_not():
 let stripe: Stripe | null = null;
 if (process.env.STRIPE_KEY) stripe = new Stripe(process.env.STRIPE_KEY);
 export const client = new Stripe('sk');
-export default stripe;""",
-                   "app/pay/route.ts": """import {client} from '../../lib/stripe';
+export { stripe };""",
+                   "app/pay/route.ts": """import {client, stripe} from '../../lib/stripe';
 import {lemonSqueezySetup, createCheckout} from '@lemonsqueezy/lemonsqueezy.js';
 import {clerkClient} from '@clerk/nextjs/server';
 export async function POST(req){
@@ -175,6 +175,7 @@ export async function POST(req){
   await createCheckout('store', 'variant');
   const user = await (await clerkClient()).users.getUser('u');
   client.webhooks.constructEvent('b', 's', 'k');
+  if (stripe) await stripe.customers.create({email: 'x'});
   return Response.json({id: session.id, email: user.id});
 }""",
                    })
@@ -183,4 +184,4 @@ export async function POST(req){
                     for n in [result["code_flow.json"]["nodes"][e["to"]]]})
     assert hosts == [("api.clerk.com", "POST"), ("api.lemonsqueezy.com", "POST"), ("api.stripe.com", "POST")]
     calls = [e for e in result["code_flow.json"]["edges"] if e["kind"] == "http_call"]
-    assert len(calls) == 3
+    assert len(calls) == 4
