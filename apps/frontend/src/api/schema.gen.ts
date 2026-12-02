@@ -415,12 +415,14 @@ export interface paths {
     /**
      * Put Sensitive Rules
      * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
-     * be current.
+     * be current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.
      *
-     * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
+     * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
+     * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
      * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
-     * Each finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)
-     * a change of impacts queues `mapping` itself (also 202).
+     * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
+     * there is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes
+     * nothing queues nothing.
      */
     put: operations["put_sensitive_rules_api_v1_rules_sensitive_put"];
   };
@@ -4451,10 +4453,13 @@ export interface components {
       custom_rules?: components["schemas"]["CustomRuleIn"][];
       /** Enabled Types */
       enabled_types: string[];
-      /** Impacts */
-      impacts?: {
+      /**
+       * Impacts
+       * @description Data impact per type id. Left out keeps the stored impacts; {} resets to defaults.
+       */
+      impacts?: ({
         [key: string]: "high" | "medium" | "low";
-      };
+      }) | null;
     };
     /** SensitiveType */
     SensitiveType: {
@@ -7207,12 +7212,14 @@ export interface operations {
   /**
    * Put Sensitive Rules
    * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
-   * be current.
+   * be current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.
    *
-   * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
+   * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
+   * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
    * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
-   * Each finished classification queues `mapping`, which recomputes priorities. With nothing to classify (logs only)
-   * a change of impacts queues `mapping` itself (also 202).
+   * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
+   * there is nothing to classify (logs only), `mapping` is queued directly (also 202). A save that changes
+   * nothing queues nothing.
    */
   put_sensitive_rules_api_v1_rules_sensitive_put: {
     requestBody: {

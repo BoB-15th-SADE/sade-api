@@ -108,8 +108,10 @@ class SensitiveRulesPut(Model):
     base_version: int = Field(ge=1)
     enabled_types: list[str] = Field(max_length=100)
     custom_rules: list[CustomRuleIn] = Field(default_factory=list, max_length=MAX_CUSTOM_RULES)
-    # {type id: level} for types whose data impact differs from default_impact; the whole map is replaced
-    impacts: dict[str, Impact] = Field(default_factory=dict)
+    # {type id: level} for types whose data impact differs from default_impact. Given, the whole map is replaced
+    # ({} resets every type to its default); left out (null), the stored impacts are kept.
+    impacts: dict[str, Impact] | None = Field(
+        default=None, description="Data impact per type id. Left out keeps the stored impacts; {} resets to defaults.")
 
 
 class RuleTestIn(Model):
