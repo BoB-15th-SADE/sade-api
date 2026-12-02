@@ -603,6 +603,11 @@ class _Review:
             if isinstance(given, FuncV) and given.node is not None and given.node.type in FUNCTION_TYPES:
                 result = self.enter(given, [receiver], frame, node, direct=False)
                 return result | (receiver if method in ("filter", "find") else frozenset())
+        if method in ("replace", "replaceAll") and receiver_node is not None and len(args) == 2 and \
+                args[1].type in FUNCTION_LITERALS:
+            groups = _pattern_groups(args[0], src)
+            if groups is not None:                     # text.replace(/{{(\w+)}}/g, (all, name) => vars[name])
+                return self.replaced_with(args[1], groups, receiver, node, frame)
         if receiver and receiver_node is not None and _at_split(receiver_node, src) is not None and (
                 method == "pop" and not args or method == "at" and len(args) == 1 and
                 re.fullmatch(r"-\s*1|1", text(args[0], src).strip())):
@@ -742,6 +747,18 @@ class _Review:
             return self.flatten(carried, node, frame.file.rel)  # parseInt(phone), new Date(birthday), new Error(email)
         self.unresolved.add("call_target_unresolved")
         return frozenset()
+
+    def replaced_with(self, function, groups: tuple, receiver: frozenset, node, frame) -> frozenset:
+        """String.prototype.replace / replaceAll with a function: it runs for each match with (match, ...groups,
+        offset, whole string[, named groups]) and what it returns goes in place of the match. The match and the
+        groups are parts of the string, the offset a number; the result is the string and what the function
+        returned."""
+        whole = self.flatten(receiver, node, frame.file.rel)
+        part = frozenset(replace(item, fragment=True) if isinstance(item, Trace) else item for item in whole)
+        count, named = groups
+        values = [part] * (count + 1) + [frozenset(), whole] + ([part] if named else [])
+        returned = self.callback(function, frozenset(), frame, values=values)
+        return whole | self.flatten(returned, node, frame.file.rel)
 
     # ---------- what passes through a replacer or a logger's redaction ----------
     def keyed(self, values: frozenset, node, file) -> list:
@@ -1925,6 +1942,50 @@ def _root_name(node, src) -> str | None:
         else:
             return None
     return None
+
+
+def _pattern_groups(node, src) -> tuple | None:
+    """(capture groups, whether any is named) of a replace pattern: a string (none), a regex literal or a const set
+    to one in the file; None for anything else."""
+    if node is None:
+        return None
+    if node.type in ("string", "template_string") and string_value(node, src) is not None:
+        return 0, False
+    if node.type == "identifier":
+        root, name = node, text(node, src)
+        while root.parent is not None:
+            root = root.parent
+        found = [declarator for declarator in _walk(root, {"variable_declarator"})
+                 if text(declarator.child_by_field_name("name"), src) == name]
+        if len(found) != 1 or found[0].parent is None or \
+                not any(child.type == "const" for child in found[0].parent.children):
+            return None
+        node = found[0].child_by_field_name("value")
+        while node is not None and node.type in ("parenthesized_expression", "as_expression") and node.named_children:
+            node = node.named_children[0]
+        if node is None:
+            return None
+    if node.type != "regex":
+        return None
+    pattern = node.child_by_field_name("pattern")
+    body = text(pattern, src) if pattern is not None else ""
+    count, named, escaped, in_class = 0, False, False, False
+    for index, char in enumerate(body):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "[":
+            in_class = True
+        elif char == "]":
+            in_class = False
+        elif char == "(" and not in_class:
+            rest = body[index + 1:index + 4]
+            if not rest.startswith("?"):
+                count += 1
+            elif rest.startswith("?<") and rest[2:3] not in ("=", "!"):
+                count, named = count + 1, True
+    return count, named
 
 
 def _domain_only(values: frozenset) -> frozenset:

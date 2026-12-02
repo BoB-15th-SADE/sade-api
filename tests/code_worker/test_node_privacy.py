@@ -840,3 +840,27 @@ def test_the_domain_after_the_at_sign_is_not_the_email():
     assert _verdict(taints["/other-type"]) == ("complete", [("phone", "log")])
     assert _verdict(taints["/other-string"]) == ("complete", [("email", "log")])
     assert _verdict(taints["/reassigned"]) == ("complete", [("email", "log")])
+
+
+def test_replace_with_a_function_gives_the_string_and_what_the_function_returns():
+    taints = _routes({
+        "/returned": "  console.log('hi {x}'.replace(/\\{x\\}/g, () => req.body.email));",
+        "/template": "  const vars: Record<string, string> = { mail: req.body.email, nick: 'n' };\n"
+                     "  console.log(render('to {{mail}}', vars));",
+        "/written": "  let seen = '';\n  'x'.replace('x', () => { seen = req.body.phone; return ''; });\n  console.log(seen);",
+        "/receiver": "  console.log(req.body.email.replace(/@/g, () => ' at '));",
+        "/constant": "  console.log('a-b'.replace('-', (m) => m + 'x'), 'q'.replace(VAR, () => 'z'));",
+        "/unknown-pattern": "  console.log('x'.replace(pattern(), () => req.body.email));",
+    }, head="const VAR = /\\{\\{\\s*([A-Za-z]+)\\s*\\}\\}/g;\n"
+            "function render(text: string, vars: Record<string, string>) {\n"
+            "  return text.replace(VAR, (all, name: string) => { const v = vars[name]; return v === undefined ? all : v; });\n}\n"
+            "function pattern() { return new RegExp('x'); }\n")
+    # the function's result takes the match's place; a template filled from an object holding an email has it
+    assert _verdict(taints["/returned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/template"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/written"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/receiver"]) == ("complete", [("email", "log")])
+    # a constant replacement on a string that is not personal: nothing, and nothing unknown
+    assert _verdict(taints["/constant"]) == ("complete", [])
+    # a pattern that is not a literal or a const regex: not known to be the string method
+    assert taints["/unknown-pattern"]["status"] == "partial"
