@@ -64,6 +64,14 @@ def test_nest_global_interceptor_logs_the_body_in_an_rxjs_operator():
     assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
 
 
+def test_nest_controller_field_written_then_read_by_another_method_reaches_the_response():
+    taint = _nest(CONTROLLER.replace("export class SignupController {\n",
+                                     "export class SignupController {\n  private last = '';\n"
+                                     "  peek() { return { who: this.last }; }\n").replace(
+        "BODY", "this.last = dto.email;\n    return this.peek();"))
+    assert taint["status"] == "complete" and _sinks(taint) == [("email", "response")]
+
+
 def test_nest_guard_in_source_hands_the_request_to_a_helper_that_logs():
     taint = _nest(CONTROLLER.replace("@Post()", "@Post()\n  @UseGuards(QuotaGuard)").replace(
         "import { Body, Controller, Post }", "import { Body, Controller, Post, UseGuards }").replace(
@@ -299,6 +307,38 @@ def test_winston_format_that_deletes_a_key_drops_it():
                    "  logger.info('signup', { email: req.body.email, password: req.body.password }); res.end(); });\n",
                    {"winston": "3"})
     assert taint["status"] == "complete" and _sinks(taint) == [("email", "log")]
+
+
+def test_redaction_applied_only_on_some_condition_keeps_the_value():
+    pino_paths = _typed("import pino from 'pino';\n"
+                        "let paths: string[] = ['email'];\nif (process.env.DEV) { paths = []; }\n"
+                        "const logger = pino({ redact: paths });\n"
+                        "app.post('/x', (req: { body: Signup }, res) => { logger.info({ email: req.body.email }); res.end(); });\n",
+                        {"pino": "9"})
+    pino_choice = _typed("import pino from 'pino';\n"
+                         "const logger = pino({ redact: process.env.PROD === '1' ? ['email'] : [] });\n"
+                         "app.post('/x', (req: { body: Signup }, res) => { logger.info({ email: req.body.email }); res.end(); });\n",
+                         {"pino": "9"})
+    pino_fixed = _typed("import pino from 'pino';\nconst paths = ['email'];\nconst logger = pino({ redact: paths });\n"
+                        "app.post('/x', (req: { body: Signup }, res) => {\n"
+                        "  logger.info({ email: req.body.email, phone: req.body.phone }); res.end(); });\n", {"pino": "9"})
+    winston_if = _typed("import winston from 'winston';\n"
+                        "const logger = winston.createLogger({ format: winston.format((info) => {\n"
+                        "  if (process.env.PROD === '1') { delete info.email; }\n  return info;\n})() });\n"
+                        "app.post('/x', (req: { body: Signup }, res) => { logger.info({ email: req.body.email }); res.end(); });\n",
+                        {"winston": "3"})
+    winston_choice = _typed("import winston from 'winston';\n"
+                            "const strip = winston.format((info) => { delete info.email; return info; });\n"
+                            "const logger = winston.createLogger({ format: process.env.PROD ? strip() : winston.format.json() });\n"
+                            "app.post('/x', (req: { body: Signup }, res) => { logger.info({ email: req.body.email }); res.end(); });\n",
+                            {"winston": "3"})
+    # the redaction may not apply: the value is kept
+    assert pino_paths["status"] == "complete" and _sinks(pino_paths) == [("email", "log")]
+    assert pino_choice["status"] == "complete" and _sinks(pino_choice) == [("email", "log")]
+    assert winston_if["status"] == "complete" and _sinks(winston_if) == [("email", "log")]
+    assert winston_choice["status"] == "complete" and _sinks(winston_choice) == [("email", "log")]
+    # a const list only read as a value always applies
+    assert pino_fixed["status"] == "complete" and _sinks(pino_fixed) == [("phone", "log")]
 
 
 def test_nest_guard_built_by_a_factory_is_read():

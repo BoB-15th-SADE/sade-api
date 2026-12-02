@@ -553,3 +553,328 @@ def test_a_request_part_kept_under_a_key_is_not_read_through_another_key():
         "  const { who } = box;\n  console.log(who);\n  res.end();\n});\n"))
     # `who` is a literal: the untyped body under `data` is not what it holds, so nothing personal is read
     assert taints[("POST", "/x")]["status"] == "not_analyzed"
+
+
+PROFILE = "interface Profile { email: string; password: string; phone: string; note: string }\n"
+
+
+def _routes(routes: dict, head: str = "", deps=None) -> dict:
+    """One POST route per entry, its body typed Profile; {path: privacy_taint}."""
+    source = PROFILE + head + "".join(
+        f"app.post('{path}', (req: {{ body: Profile }}, res) => {{\n{body}\n  res.end();\n}});\n"
+        for path, body in routes.items())
+    taints, _ = _taint(_express(source, deps))
+    return {path: taints[("POST", path)] for path in routes}
+
+
+def _verdict(taint) -> tuple:
+    return taint["status"], _sinks(taint)
+
+
+def test_branches_join_the_values_each_path_leaves():
+    taints = _routes({
+        "/kept": "  let x = req.body.email;\n  if (req.body.note) { x = 'safe'; }\n  console.log(x);",
+        "/either": "  let x = '';\n  if (req.body.note) { x = req.body.email; } else { x = 'n'; }\n  console.log(x);",
+        "/both": "  let x = req.body.email;\n  if (req.body.note) x = 'a'; else x = 'b';\n  console.log(x);",
+        "/returned": "  let x = 'n';\n  if (req.body.note) { x = req.body.email; return; }\n  console.log(x);",
+        "/case": "  let x = req.body.email;\n  switch (req.body.note) { case 'a': x = 'n'; break; default: break; }\n  console.log(x);",
+        "/arms": "  let x = req.body.email;\n  req.body.note ? (x = 'a') : (x = req.body.phone);\n  console.log(x);",
+        "/added": "  let s = '';\n  s += req.body.email;\n  console.log(s);",
+    })
+    # a branch that is not taken keeps the earlier value
+    assert _verdict(taints["/kept"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/either"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/case"]) == ("complete", [("email", "log")])
+    # every path overwrites it, or the path that set it returned before the log
+    assert _verdict(taints["/both"]) == ("complete", [])
+    assert _verdict(taints["/returned"]) == ("complete", [])
+    assert _verdict(taints["/arms"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/added"]) == ("complete", [("email", "log")])
+
+
+def test_catch_starts_from_any_state_the_try_block_went_through():
+    taints = _routes({
+        "/before": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'safe'; } catch (e) { console.log(x); }",
+        "/during": "  let x = '';\n  try { x = req.body.email; JSON.parse(x); x = ''; } catch (e) { console.log(x); }",
+        "/finally": "  let x = '';\n  try { JSON.parse(req.body.note); } finally { x = req.body.email; }\n  console.log(x);",
+        "/after": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'safe'; } catch (e) { return; }\n  console.log(x);",
+    })
+    assert _verdict(taints["/before"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/during"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/finally"]) == ("complete", [("email", "log")])
+    # the catch returns: only a try block that ran to its end reaches the log, and it overwrote the value
+    assert _verdict(taints["/after"]) == ("complete", [])
+
+
+def test_loop_bodies_are_read_until_the_values_stop_changing():
+    taints = _routes({
+        "/two-steps": "  let prev = ''; let cur = '';\n"
+                      "  for (const i of [1, 2, 3]) { console.log(prev); prev = cur; cur = req.body.email; }",
+        "/while": "  let prev = '';\n  let i = 0;\n  while (i < 3) { console.log(prev); prev = req.body.email; i++; }",
+        "/for": "  let prev = '';\n  for (let i = 0; i < 3; i++) { console.log(prev); prev = req.body.phone; }",
+        "/do": "  let prev = '';\n  do { console.log(prev); prev = req.body.email; } while (req.body.note);",
+        "/labelled": "  let x = '';\n  outer: for (const a of [1]) { for (const b of [2]) { x = req.body.email; break outer; }"
+                     " x = 'n'; }\n  console.log(x);",
+        "/maybe-never": "  let x = req.body.email;\n  for (const a of [1]) { x = 'n'; }\n  console.log(x);",
+        "/growing": "  let o: any = {};\n  for (const a of [1, 2]) { o = { inner: o, e: req.body.email }; }\n  console.log(o);",
+    })
+    assert _verdict(taints["/two-steps"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/while"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/for"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/do"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/labelled"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/maybe-never"]) == ("complete", [("email", "log")])
+    # a value that keeps changing shape past the pass limit: followed as far as read, and partial
+    assert taints["/growing"]["status"] == "partial" and "analysis_limit" in taints["/growing"]["unresolved"]
+    assert _sinks(taints["/growing"]) == [("email", "log")]
+
+
+def test_writes_to_members_and_to_this_reach_the_object():
+    taints = _routes({
+        "/method": "  const u = { e: '', set(v: string) { this.e = v; } };\n  u.set(req.body.email);\n  console.log(u.e);",
+        "/nested": "  const o: any = { inner: {} };\n  o.inner.e = req.body.email;\n  console.log(o.inner.e);",
+        "/other": "  const o: any = { inner: {} };\n  o.inner.e = req.body.email;\n  console.log(o.inner.x, o.other);",
+        "/instance": "  const h = new Holder();\n  h.keep(req.body.phone);\n  console.log(h.read());",
+        "/unknown": "  make().e = req.body.email;",
+    }, head="class Holder { e = ''; keep(v: string) { this.e = v; } read() { return this.e; } }\n"
+            "function make(): any { return {}; }\n")
+    assert _verdict(taints["/method"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/nested"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/other"]) == ("complete", [])            # another member: not the email
+    assert _verdict(taints["/instance"]) == ("complete", [("phone", "log")])
+    # written to an object the trace cannot name: not followed, so partial
+    assert taints["/unknown"]["status"] == "partial" and "object_mutation_unresolved" in taints["/unknown"]["unresolved"]
+
+
+def test_closures_read_and_write_the_variables_of_their_scope():
+    taints = _routes({
+        "/arrow": "  let x = '';\n  const set = () => { x = req.body.email; };\n  set();\n  console.log(x);",
+        "/declared": "  let x = '';\n  function set() { x = req.body.phone; }\n  set();\n  console.log(x);",
+        "/read": "  let x = req.body.email;\n  const get = () => x;\n  console.log(get());",
+        "/handed": "  let x = '';\n  const set = () => { x = req.body.email; };\n  run(set);\n  console.log(x);",
+        "/shadowed": "  let x = '';\n  const set = (x: string) => { x = 'n'; };\n  set(req.body.email);\n  console.log(x);",
+        "/maybe-never": "  let x = req.body.email;\n  [1].forEach(() => { x = 'n'; });\n  console.log(x);",
+        "/again": "  let prev = '';\n  [1, 2].forEach(() => { console.log(prev); prev = req.body.email; });",
+    }, head="function run(f: () => void) { f(); }\n")
+    assert _verdict(taints["/arrow"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/declared"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/read"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/handed"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/shadowed"]) == ("complete", [])          # its own parameter, not the outer x
+    # a callback may run no times or many: the outer value is kept, and a later run sees an earlier run's write
+    assert _verdict(taints["/maybe-never"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/again"]) == ("complete", [("email", "log")])
+
+
+def test_getters_of_an_object_literal_give_what_they_return():
+    taints = _routes({
+        "/getter": "  const o = { get v() { return req.body.email; } };\n  console.log(o.v);",
+        "/later": "  let x = '';\n  const o = { get v() { return x; } };\n  x = req.body.phone;\n  console.log(o.v);",
+        "/this": "  const o = { e: req.body.email, get v() { return this.e; } };\n  console.log(JSON.stringify(o));",
+        "/constant": "  const o = { get v() { return 'n'; }, e: req.body.note };\n  console.log(o.v);",
+        "/method": "  const o = { m() { return req.body.email; } };\n  console.log(o.m());",
+        "/itself": "  const o = { get v(): any { return o.v; } };\n  console.log(o.v, req.body.email);",
+    })
+    assert _verdict(taints["/getter"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/later"]) == ("complete", [("phone", "log")])     # read when o.v is read
+    assert _verdict(taints["/this"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/constant"]) == ("complete", [])
+    assert _verdict(taints["/method"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/itself"]) == ("complete", [("email", "log")])   # read once, not without end
+
+
+def test_array_literal_elements_keep_their_members():
+    taints = _routes({
+        "/destructured": "  [req.body].forEach(({ email }) => console.log(email));",
+        "/mapped": "  console.log([req.body].map(b => b.note));",
+        "/whole": "  console.log([req.body]);",
+        "/element": "  const list = [{ e: req.body.email, n: req.body.note }];\n  console.log(list[0].n);",
+        "/joined": "  console.log([req.body.email, req.body.phone].join(','));",
+    })
+    # only the member read reaches the log, not every personal member of the body
+    assert _verdict(taints["/destructured"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/mapped"]) == ("complete", [])
+    assert _verdict(taints["/element"]) == ("complete", [])
+    assert _verdict(taints["/whole"]) == ("complete", [("email", "log"), ("password", "log"), ("phone", "log")])
+    assert _verdict(taints["/joined"]) == ("complete", [("email", "log"), ("phone", "log")])
+
+
+def test_literal_argument_names_the_member_a_helper_reads():
+    taints = _routes({
+        "/header": "  const h = (k: string) => { const v = req.headers[k]; return Array.isArray(v) ? v[0] : v; };\n"
+                   "  console.log(h('x-trace-id'), req.body.note);",
+        "/closure": "  const pick = (k: string) => req.body[k];\n  console.log(pick('email'));",
+        "/module": "  console.log(field(req.body, 'phone'), relay(req.body, 'note'));",
+        "/twice": "  const pick = (k: string) => req.body[k];\n  console.log(pick('note'));\n  console.log(pick('password'));",
+        "/unknown": "  const pick = (k: string) => req.body[k];\n  console.log(pick(String(req.query.k)));",
+        "/reassigned": "  const pick = (k: string) => { if (req.query.raw) k = String(req.query.k); return req.body[k]; };\n"
+                       "  console.log(pick('note'));",
+    }, head="function field(o: any, k: string) { return o[k]; }\n"
+            "function relay(o: any, k: string) { return field(o, k); }\n")
+    # the key is the literal the caller passed: that member only, no dynamic read
+    assert _verdict(taints["/header"]) == ("complete", [])
+    assert _verdict(taints["/closure"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/module"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/twice"]) == ("complete", [("password", "log")])
+    # a key not known, or a parameter written inside the function, is still a dynamic read of every member
+    every = [("email", "log"), ("password", "log"), ("phone", "log")]
+    assert _verdict(taints["/unknown"]) == ("partial", every)
+    assert _verdict(taints["/reassigned"]) == ("partial", every)
+    assert taints["/reassigned"]["unresolved"] == ["dynamic_property_access"]
+
+
+def test_dynamic_read_of_an_object_the_trace_built_is_every_member_it_holds():
+    taints = _routes({
+        "/built": "  const vars: Record<string, string> = { mail: req.body.email, nick: 'n' };\n"
+                  "  const name = String(req.query.k);\n  console.log(vars[name]);",
+        "/array": "  const list = [req.body.phone, 'x'];\n  console.log(list[Number(req.query.i)]);",
+        "/body": "  console.log(req.body[String(req.query.k)]);",
+        "/holds-body": "  const vars = { mail: req.body.email, all: req.body };\n  console.log(vars[String(req.query.k)]);",
+        "/written": "  const vars: Record<string, string> = { mail: req.body.email };\n"
+                    "  vars[String(req.query.k)] = 'x';\n  console.log(vars[String(req.query.j)]);",
+        "/write-taint": "  const vars: Record<string, string> = {};\n  vars[String(req.query.k)] = req.body.email;\n"
+                        "  console.log(vars.nick);",
+    })
+    # the union of the members the trace put there: sound, no unknown left
+    assert _verdict(taints["/built"]) == ("complete", [("email", "log")])
+    # a request part, an object holding one, a personal value itself (a list of them) or an object written under an
+    # unknown key is still a dynamic read
+    assert _verdict(taints["/array"]) == ("partial", [("phone", "log")])
+    every = [("email", "log"), ("password", "log"), ("phone", "log")]
+    assert _verdict(taints["/body"]) == ("partial", every)
+    assert _verdict(taints["/holds-body"]) == ("partial", every)
+    assert _verdict(taints["/written"]) == ("partial", [("email", "log")])
+    assert taints["/written"]["unresolved"] == ["dynamic_property_access"]
+    assert taints["/write-taint"]["status"] == "partial"
+
+
+def test_code_after_finally_continues_only_from_blocks_that_completed():
+    taints = _routes({
+        "/overwritten": "  let x = req.body.email;\n  try { x = 'n'; } finally { console.info('done'); }\n  console.log(x);",
+        "/assigned": "  let x = '';\n  try { x = req.body.email; } finally { console.info('done'); }\n  console.log(x);",
+        "/in-finally": "  let x = req.body.email;\n  try { x = 'n'; JSON.parse(req.body.note); } finally { console.log(x); }",
+        "/caught": "  let x = req.body.email;\n  try { x = 'n'; JSON.parse(req.body.note); } catch (e) { x = req.body.phone; }"
+                   " finally { console.info('done'); }\n  console.log(x);",
+        "/rethrown": "  let x = req.body.email;\n  try { JSON.parse(req.body.note); x = 'n'; } catch (e) { throw e; }"
+                     " finally { x = x + ''; }\n  console.log(x);",
+    })
+    # a throw out of the try does not reach the code after finally; finally itself runs from any state
+    assert _verdict(taints["/overwritten"]) == ("complete", [])
+    assert _verdict(taints["/assigned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/in-finally"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/caught"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/rethrown"]) == ("complete", [])
+
+
+def test_do_while_leaves_from_its_condition_not_from_before_the_loop():
+    taints = _routes({
+        "/overwritten": "  let x = req.body.email;\n  do { x = 'n'; } while (Math.random() > 0.5);\n  console.log(x);",
+        "/assigned": "  let x = '';\n  do { x = req.body.email; } while (Math.random() > 0.5);\n  console.log(x);",
+        "/later-pass": "  let prev = ''; let cur = '';\n"
+                       "  do { console.log(prev); prev = cur; cur = req.body.email; } while (Math.random() > 0.5);",
+        "/broken": "  let x = req.body.email;\n  do { if (req.body.note) break; x = 'n'; } while (Math.random() > 0.5);\n"
+                   "  console.log(x);",
+        "/continued": "  let x = req.body.email;\n  do { if (req.body.note) continue; x = 'n'; } while (Math.random() > 0.5);\n"
+                      "  console.log(x);",
+    })
+    # the body always runs once: the value before the loop is gone unless a break or continue skips the write
+    assert _verdict(taints["/overwritten"]) == ("complete", [])
+    assert _verdict(taints["/assigned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/later-pass"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/broken"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/continued"]) == ("complete", [("email", "log")])
+
+
+def test_writes_to_a_parameter_object_reach_the_callers_argument():
+    taints = _routes({
+        "/local": "  const o = { e: '' };\n  fill(o, req.body.email);\n  console.log(o.e);",
+        "/member": "  const o = { inner: { e: '' } };\n  fill(o.inner, req.body.email);\n  console.log(o.inner.e);",
+        "/relayed": "  const o = { e: '' };\n  relay(o, req.body.email);\n  console.log(o.e);",
+        "/method": "  const o = { e: '' };\n  store.fill(o, req.body.phone);\n  console.log(o);",
+        "/other": "  const a = { e: '' }; const b = { e: '' };\n  fill(a, req.body.email);\n  console.log(b.e);",
+        "/literal": "  fill({ e: '' }, req.body.email);\n  console.log('x');",
+        "/masked": "  const rows = [{ email: req.body.email }];\n  rows.forEach(r => { r.email = r.email.slice(0, 2); });\n"
+                   "  console.log(rows);",
+        "/result": "  fill(make(), req.body.email);\n  console.log('x');",
+        "/rebound": "  const o = { e: '' };\n  swap(o, req.body.email);\n  console.log(o.e);",
+        "/element": "  const rows = [{ e: '' }];\n  rows.forEach(r => { r.e = req.body.email; });\n  console.log(rows);",
+    }, head="function fill(t: any, v: string) { t.e = v; }\n"
+            "function relay(t: any, v: string) { fill(t, v); }\n"
+            "function make() { return {}; }\n"
+            "function swap(t: any, v: string) { t.e = v; t = {}; }\n"
+            "const store = { fill(t: any, v: string) { t.e = v; } };\n")
+    # the argument object is the parameter's: what the callee writes to it is the caller's object's
+    assert _verdict(taints["/local"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/member"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/relayed"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/method"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/other"]) == ("complete", [])
+    assert _verdict(taints["/literal"]) == ("complete", [])
+    assert _verdict(taints["/masked"]) == ("complete", [("email", "log")])
+    # an object that is not a local, a parameter also assigned, an element written by a callback: not followed
+    for path in ("/result", "/rebound", "/element"):
+        assert taints[path]["status"] == "partial" and taints[path]["unresolved"] == ["object_mutation_unresolved"], path
+
+
+def test_the_domain_after_the_at_sign_is_not_the_email():
+    taints = _routes({
+        "/const": "  const e = req.body.email;\n  const at = e.lastIndexOf('@');\n  console.log(e.slice(at + 1).toLowerCase());",
+        "/inline": "  const e = req.body.email;\n"
+                   "  console.log(e.substring(e.indexOf('@') + 1), e.split('@')[1], e.split('@').pop());",
+        "/helper": "  console.log(domainOf(req.body.email), (req.body.email as string).split('@').at(-1));",
+        "/local-part": "  const e = req.body.email;\n  console.log(e.split('@')[0]);",
+        "/before-at": "  const e = req.body.email;\n  console.log(e.slice(0, e.indexOf('@')));",
+        "/whole": "  console.log(domainOf(req.body.email), req.body.email);",
+        "/other-type": "  console.log(req.body.phone.split('@')[1]);",
+        "/other-string": "  const e = req.body.email;\n  const at = req.body.note.indexOf('@');\n  console.log(e.slice(at + 1));",
+        "/reassigned": "  let e = req.body.note;\n  const at = e.indexOf('@');\n  e = req.body.email;\n  console.log(e.slice(at + 1));",
+    }, head="function domainOf(to: string) {\n  const at = to.lastIndexOf('@');\n"
+            "  return at === -1 ? '' : to.slice(at + 1).toLowerCase();\n}\n")
+    assert _verdict(taints["/const"]) == ("complete", [])
+    assert _verdict(taints["/inline"]) == ("complete", [])
+    assert _verdict(taints["/helper"]) == ("complete", [])
+    # the local part, the whole address, another type, a position of another string: still flowing
+    assert _verdict(taints["/local-part"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/before-at"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/whole"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/other-type"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/other-string"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/reassigned"]) == ("complete", [("email", "log")])
+
+
+def test_replace_with_a_function_gives_the_string_and_what_the_function_returns():
+    taints = _routes({
+        "/returned": "  console.log('hi {x}'.replace(/\\{x\\}/g, () => req.body.email));",
+        "/template": "  const vars: Record<string, string> = { mail: req.body.email, nick: 'n' };\n"
+                     "  console.log(render('to {{mail}}', vars));",
+        "/written": "  let seen = '';\n  'x'.replace('x', () => { seen = req.body.phone; return ''; });\n  console.log(seen);",
+        "/receiver": "  console.log(req.body.email.replace(/@/g, () => ' at '));",
+        "/constant": "  console.log('a-b'.replace('-', (m) => m + 'x'), 'q'.replace(VAR, () => 'z'));",
+        "/unknown-pattern": "  console.log('x'.replace(pattern(), () => req.body.email));",
+    }, head="const VAR = /\\{\\{\\s*([A-Za-z]+)\\s*\\}\\}/g;\n"
+            "function render(text: string, vars: Record<string, string>) {\n"
+            "  return text.replace(VAR, (all, name: string) => { const v = vars[name]; return v === undefined ? all : v; });\n}\n"
+            "function pattern() { return new RegExp('x'); }\n")
+    # the function's result takes the match's place; a template filled from an object holding an email has it
+    assert _verdict(taints["/returned"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/template"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/written"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/receiver"]) == ("complete", [("email", "log")])
+    # a constant replacement on a string that is not personal: nothing, and nothing unknown
+    assert _verdict(taints["/constant"]) == ("complete", [])
+    # a pattern that is not a literal or a const regex: not known to be the string method
+    assert taints["/unknown-pattern"]["status"] == "partial"
+
+
+def test_a_regex_literal_tests_or_matches_a_personal_value():
+    taints = _routes({
+        "/test": "  if (/^admin@/i.test(req.body.email)) console.info('admin');\n  console.log(HTML.test(req.body.note));",
+        "/exec": "  const m = /^(\\w+)@/.exec(req.body.email);\n  console.log(m);",
+        "/built": "  console.log(pattern().test(req.body.email));",
+    }, head="const HTML = /<html[\\s>]/i;\nfunction pattern() { return new RegExp(String(Date.now())); }\n")
+    # a boolean, not the value; exec gives parts of it
+    assert _verdict(taints["/test"]) == ("complete", [])
+    assert _verdict(taints["/exec"]) == ("complete", [("email", "log")])
+    assert [finding.get("fragment") for finding in taints["/exec"]["findings"]] == [True]
+    # a regex the scan did not see written: its method is not known
+    assert taints["/built"]["status"] == "partial"
