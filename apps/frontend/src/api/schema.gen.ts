@@ -559,7 +559,7 @@ export interface paths {
   "/api/v1/sources/code/{source_id}/ci-workflow": {
     /**
      * Generate Ci Workflow
-     * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+     * @description Generate CI integration examples for the selected GitHub.com branch.
      */
     post: operations["generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post"];
   };
@@ -1635,6 +1635,8 @@ export interface components {
     };
     /** CiWorkflowView */
     CiWorkflowView: {
+      /** Action Yaml */
+      action_yaml: string;
       /** Commit */
       commit: string;
       /** Modules */
@@ -8065,7 +8067,7 @@ export interface operations {
   };
   /**
    * Generate Ci Workflow
-   * @description Generate a downloadable workflow from Maven files in the selected GitHub.com branch.
+   * @description Generate CI integration examples for the selected GitHub.com branch.
    */
   generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post: {
     parameters: {

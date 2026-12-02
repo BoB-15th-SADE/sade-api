@@ -16,13 +16,13 @@ For Node.js services, use the [Node evidence action and runtime registration col
 
 After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.
 
-### Spring Boot GitHub Actions
+### GitHub Actions onboarding
 
-In **Source code**, select one GitHub.com repository and branch and choose **Generate CI workflow**. Download the YAML to `.github/workflows/sade-code-evidence.yml` in that repository. SADE reads the branch's Maven reactor at a single commit, detects Spring Boot Java JAR modules and sets the build JDK from their POMs where available. The generated workflow calls the published evidence action at a full commit SHA on each push to that branch. It bundles the module reports as `sade-code-evidence` for CodeScan to read. Use a source connection with `Actions: Read` to read the artifact when you scan the built commit.
+In **Source Code → Generate CI workflow**, choose the GitHub.com repository and branch. It provides a step for the existing build job and a downloadable `.github/workflows/sade-ci.yml`. Both call the same pinned `sade-action`. The reusable workflow selects a supported Spring Boot Maven or npm project, builds the exact pushed commit, uploads `sade-code-evidence` and requests a CodeScan. When Maven compilation needs a `sade-ci` profile, the Action prepares it on the runner. See the [caller example](spring/examples/sade-ci.yml) and [integration guide](spring/examples/CI%EA%B0%80%EC%9D%B4%EB%93%9C.md).
 
-The preview identifies modules that need the Maven profile below. The generated workflow uses JDK 21 as the minimum and accepts the repository variable `SADE_JAVA_VERSION` when Maven requires a different build JDK. The bundling mode supports up to 17 modules within the reader's 20 MiB artifact limit. Keep the existing workflow in repositories configured with `.github/sade-build-index.yml`.
+Use `module` to select a project when detection is ambiguous. The Maven bundle includes up to 17 modules within the 20 MiB artifact limit. Repositories using `.github/sade-build-index.yml` already have a separate workflow for reusing build evidence. For generated integrations, set `SADE_CI_TOOL_REF` to a full commit SHA containing both `.github/actions/sade-action/action.yml` and `.github/workflows/sade-ci.yml` to override the default release.
 
-Set the backend environment variable `SADE_CI_TOOL_REF` to a full commit SHA in `BoB-15th-SADE/sade-api` to change the action version in newly generated YAML. Existing workflows keep their original action pin until you update it.
+### Spring Boot evidence action
 
 Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
 

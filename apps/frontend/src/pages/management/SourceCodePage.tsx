@@ -381,23 +381,22 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
 }
 
 function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
-  const t = useT(), missing = workflow.modules.filter(module => module.needs_maven_profile);
+  const t = useT();
   return <>
     <div className="flex flex-wrap gap-2">
       {workflow.modules.map(module => <Tag key={module.path} tone="neutral">{module.path} (JDK {module.java})</Tag>)}
     </div>
-    {!!missing.length && <Note>
-      {t('Add or update the SADE profile in the Maven POM before running CI.')} {' '}
-      <Download href={workflow.profile_url} name="maven-pom.xml" /> {' '}
-      <span className="font-mono">({missing.map(module => module.path).join(', ')})</span>
-    </Note>}
     <Field label="CI workflow YAML">
       <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
     </Field>
     <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
     <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
     <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
-      download="sade-code-evidence.yml">{t('Download YAML')}</a></Button></div>
+      download={workflow.path.split('/').at(-1)}>{t('Download YAML')}</a></Button></div>
+    <Field label="Existing CI Action step">
+      <textarea className="min-h-40 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.action_yaml} />
+    </Field>
+    <Note>{t('Add this step after the existing build and substitute the artifact path and service name.')}</Note>
   </>;
 }
 

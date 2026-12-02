@@ -1,0 +1,21 @@
+name: SADE CodeScan
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  sade:
+    uses: BoB-15th-SADE/sade-api/.github/workflows/sade-ci.yml@1eaf946e2437bbaeaf4ccd93851fc2afb053620f
+    with:
+      server: ${{ vars.SADE_URL }}
+      source-id: ${{ vars.SADE_SOURCE_ID }}
+      scan-runner: ${{ vars.SADE_SCAN_RUNNER || 'ubuntu-latest' }}
+      ca-cert: ${{ vars.SADE_CA_CERT }}
+    secrets:
+      SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+      SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN }}

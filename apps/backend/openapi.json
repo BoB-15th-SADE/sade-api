@@ -3151,6 +3151,10 @@
       },
       "CiWorkflowView": {
         "properties": {
+          "action_yaml": {
+            "title": "Action Yaml",
+            "type": "string"
+          },
           "commit": {
             "title": "Commit",
             "type": "string"
@@ -3180,7 +3184,8 @@
           "path",
           "profile_url",
           "modules",
-          "yaml"
+          "yaml",
+          "action_yaml"
         ],
         "title": "CiWorkflowView",
         "type": "object"
@@ -21247,7 +21252,7 @@
     },
     "/api/v1/sources/code/{source_id}/ci-workflow": {
       "post": {
-        "description": "Generate a downloadable workflow from Maven files in the selected GitHub.com branch.",
+        "description": "Generate CI integration examples for the selected GitHub.com branch.",
         "operationId": "generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post",
         "parameters": [
           {

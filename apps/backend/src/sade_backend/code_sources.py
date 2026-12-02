@@ -288,7 +288,7 @@ def _repository_access(conn, source_id: UUID, repo: str) -> tuple[str, str]:
 
 @code_router.post("/{source_id}/ci-workflow", response_model=CiWorkflowView)
 def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
-    """Generate a downloadable workflow from Maven files in the selected GitHub.com branch."""
+    """Generate CI integration examples for the selected GitHub.com branch."""
     _check_repository(body.repo, body.branch)
     if set(body.repo.split("/")) & {".", ".."}:
         raise HTTPException(422, "repo must be owner/name")
@@ -299,7 +299,7 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
         raise HTTPException(422, "CI workflow generation requires a GitHub.com connection.")
     action_sha = os.environ.get("SADE_CI_TOOL_REF") or ci_workflow.DEFAULT_ACTION_SHA
     if not re.fullmatch(r"[0-9a-f]{40}", action_sha):
-        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE action commit SHA.")
+        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE integration release commit SHA.")
 
     prefix = f"/repos/{body.repo}"
     branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
@@ -308,7 +308,7 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
         raise HTTPException(502, "GitHub returned an invalid branch commit.")
     tree = _github_get(api, token, f"{prefix}/git/trees/{commit}", {"recursive": "1"})
     if tree.get("truncated"):
-        raise HTTPException(422, "GitHub truncated the repository tree. The Maven reactor could not be verified.")
+        raise HTTPException(422, "GitHub truncated the repository tree. The build layout could not be verified.")
     paths = {entry["path"] for entry in tree.get("tree", []) if entry.get("mode") in {"100644", "100755"}}
     if ".github/sade-build-index.yml" in paths:
         raise HTTPException(409, "This branch uses .github/sade-build-index.yml. Keep using its indexed SADE workflow.")

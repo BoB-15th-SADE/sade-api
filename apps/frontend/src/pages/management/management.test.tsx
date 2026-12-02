@@ -333,6 +333,7 @@ describe('Management dashboard', () => {
   it('generates a downloadable CI workflow for the selected repository branch', async () => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const yaml = 'name: SADE CodeScan build evidence\n';
+    const action_yaml = '- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@v1\n';
     server.use(
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
       http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
@@ -342,7 +343,7 @@ describe('Management dashboard', () => {
       ], next_cursor: null })),
       http.post('/api/v1/sources/code/current/ci-workflow', async ({ request }) => {
         expect(await request.json()).toEqual({ repo: 'acme/app', branch: 'dev' });
-        return HttpResponse.json({ yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-code-evidence.yml',
+        return HttpResponse.json({ yaml, action_yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-ci.yml',
           modules: [{ path: 'orders', java: 25, needs_maven_profile: true }], profile_url: 'https://github.com/acme/sade/pom.xml' });
       }),
     );
@@ -355,8 +356,8 @@ describe('Management dashboard', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Generate CI workflow' }));
     expect(await dialog.findByRole('textbox', { name: 'CI workflow YAML' })).toHaveValue(yaml);
     expect(dialog.getByText('orders (JDK 25)')).toBeInTheDocument();
-    expect(dialog.getByRole('link', { name: 'maven-pom.xml' })).toBeInTheDocument();
-    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-code-evidence.yml');
+    expect(dialog.getByRole('textbox', { name: 'Existing CI Action step' })).toHaveValue(action_yaml);
+    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-ci.yml');
   });
 
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {
