@@ -16,7 +16,7 @@ import httpx
 from openapi_spec_validator import validate as validate_openapi
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sade_backend.management_models import (CiWorkflowView, CodeInventoriesView, ConnectionsView, RepositoriesView,
     ProfilePreviewView, RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
 
@@ -69,9 +69,20 @@ class ScanConfigInput(BaseModel):
 
 
 class WorkflowArtifacts(BaseModel):
-    ci_id: int = Field(gt=0)
+    model_config = ConfigDict(json_schema_extra={"oneOf": [
+        {"required": [field], "properties": {field: {"type": "integer"}}}
+        for field in ("ci_id", "ci_index_id")
+    ]})
+    ci_id: int | None = Field(default=None, gt=0)
+    ci_index_id: int | None = Field(default=None, gt=0)
     deploy_id: int | None = Field(default=None, gt=0)
     release_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def _one_ci_artifact(self):
+        if (self.ci_id is None) == (self.ci_index_id is None):
+            raise ValueError("Provide exactly one of ci_id or ci_index_id")
+        return self
 
 
 class ScanInput(BaseModel):
@@ -492,8 +503,9 @@ def create_scan(source_id: UUID, body: ScanInput):
             if not body.commit or body.config or body.build or body.profiles or body.routing or body.scan_root:
                 raise HTTPException(422, "Workflow evidence requires a commit-pinned repository scan")
             artifacts = body.workflow_artifacts
+            ci_identity = artifacts.ci_id if artifacts.ci_id is not None else {"ci_index_id": artifacts.ci_index_id}
             scan_id = str(uuid5(NAMESPACE_URL, json.dumps([str(source_id), body.repo.lower(), body.branch, body.commit,
-                artifacts.ci_id, artifacts.deploy_id, artifacts.release_key])))
+                ci_identity, artifacts.deploy_id, artifacts.release_key])))
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (scan_id,))
             existing = conn.execute("SELECT id FROM ops.jobs WHERE dedupe_key=%s AND kind='code_scan' LIMIT 1",
                                     (f"code_scan:{scan_id}",)).fetchone()

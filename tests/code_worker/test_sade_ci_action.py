@@ -33,6 +33,41 @@ def test_keeps_the_exact_jar_and_its_revision(tmp_path, action_env):
     assert hashlib.sha256(jar.read_bytes()).hexdigest() == digest
 
 
+@pytest.mark.parametrize("after_packing", ["original", "tampered_jar", "invalid_destination"])
+def test_indexed_deploy_restores_only_the_verified_ci_jar(tmp_path, action_env, after_packing):
+    from deploy.integrations.ci import action
+
+    jar = tmp_path / "cart/target/cart.jar"
+    jar.parent.mkdir(parents=True)
+    jar.write_bytes(b"CI Cart JAR")
+    digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+    reports = tmp_path / "reports/cart"
+    reports.mkdir(parents=True)
+    commit = action_env["GITHUB_SHA"]
+    action.write_report(reports / action.REPORT, {"build": {"revision": commit, "sha256": digest}})
+    action.write_report(reports / action.COMPILER, {"build": {
+        "module": "cart", "commit": commit, "artifact_sha256": digest}})
+    bundle = tmp_path / "release"
+    env = {**action_env, "MODULE": "cart", "JAR": str(jar), "RELEASE_DIRECTORY": str(bundle),
+           "EVIDENCE_DIRECTORY": str(reports.parent)}
+
+    action.release(env, restore=False)
+    jar.unlink()
+    if after_packing == "tampered_jar":
+        (bundle / "app.jar").write_bytes(b"different JAR")
+        with pytest.raises(ValueError, match="does not match"):
+            action.release(env, restore=True)
+        assert not jar.exists()
+    elif after_packing == "invalid_destination":
+        action.write_report(bundle / "sade-release.json", {"jar_path": "product/target/cart.jar"})
+        with pytest.raises(ValueError, match="inside its build module"):
+            action.release(env, restore=True)
+        assert not (tmp_path / "product").exists()
+    else:
+        action.release(env, restore=True)
+        assert hashlib.sha256(jar.read_bytes()).hexdigest() == digest
+
+
 def test_creates_node_evidence_from_the_existing_package(tmp_path, action_env):
     from deploy.integrations.ci.action import collect
 
@@ -78,7 +113,8 @@ def test_request_pins_uploaded_artifact_and_checks_result(tmp_path, action_env, 
 
 
 @pytest.mark.parametrize("outcome", ["match", "different", "missing_routes"])
-def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, action_env, monkeypatch, outcome):
+@pytest.mark.parametrize("indexed", [False, True])
+def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, action_env, monkeypatch, outcome, indexed):
     from deploy.integrations.ci import action
 
     directory = tmp_path / "deployment"
@@ -87,6 +123,8 @@ def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, act
            "SADE_ENVIRONMENT": "staging", "SADE_VERSION": "1.0", "CI_ARTIFACT_ID": "42",
            "ARTIFACT_ID": "43", "ARTIFACT_DIGEST": "c" * 64,
            "SOURCE_ID": "12345678-1234-1234-1234-123456789abc"}
+    if indexed:
+        env["CI_INDEX_ID"] = env.pop("CI_ARTIFACT_ID")
     routes = tmp_path / "routes.json"
     routes.write_text(json.dumps({
         "identity": ["example/app", action_env["GITHUB_SHA"], "orders", "12-1", "staging", "1.0"],
@@ -120,7 +158,48 @@ def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, act
             action.scan(env, directory)
     payload = calls[0][1]
     assert payload["commit"] == action_env["GITHUB_SHA"]
-    assert payload["workflow_artifacts"] == {"ci_id": 42, "deploy_id": 43, "release_key": "c" * 64}
+    assert payload["workflow_artifacts"] == {
+        "ci_index_id" if indexed else "ci_id": 42, "deploy_id": 43, "release_key": "c" * 64,
+    }
+
+
+@pytest.mark.parametrize(("available", "allow_partial", "succeeds"), [
+    (["cart", "product"], False, True), (["cart"], False, False),
+    (["cart"], True, True), ([], True, False),
+])
+def test_scan_pins_the_index_and_requires_verified_modules(tmp_path, action_env, monkeypatch,
+                                                      available, allow_partial, succeeds):
+    from deploy.integrations.ci import action
+
+    directory = tmp_path / "index"
+    directory.mkdir()
+    (directory / "sade-build-index.json").write_text(json.dumps({
+        "schema_version": 2, "modules": [{"module": "cart"}, {"module": "product"}],
+    }))
+    calls = []
+    env = {**action_env, "CI_INDEX_ID": "42", "CI_INDEX_DIGEST": "c" * 64,
+           "SADE_ALLOW_PARTIAL": str(allow_partial).lower(), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+           "SOURCE_ID": "12345678-1234-1234-1234-123456789abc"}
+
+    def request(path, body=None):
+        calls.append((path, body))
+        if body:
+            return {"job_id": "test-job", "scan_id": "test-scan"}
+        if path.endswith("/test-job"):
+            return {"status": "done"}
+        return {"repo": {"commit": env["GITHUB_SHA"]}, "build_evidence": [
+            {"module": module, "file": f".sade-ci/modules/{module}/sade-build-evidence.json",
+             "build_inputs_match": "match", "revision_match": "different" if module == "product" else "match"}
+            for module in available
+        ]}
+
+    monkeypatch.setattr(action, "client", lambda env: request)
+    if succeeds:
+        assert action.scan(env, directory) == "test-scan"
+    else:
+        with pytest.raises(ValueError, match="verify indexed build evidence"):
+            action.scan(env, directory)
+    assert calls[0][1]["workflow_artifacts"] == {"ci_index_id": 42, "release_key": "c" * 64}
 
 
 def test_cd_names_node_evidence_for_the_app_commit_in_a_separate_repository(tmp_path, action_env):
@@ -291,6 +370,7 @@ def test_partial_maven_collection_only_keeps_complete_successes(tmp_path, action
         if module == "cart" or not successful:
             raise subprocess.CalledProcessError(1, ["mvn", "package"])
         report.write_text("{}")
+        return repository / module / "app.jar", module, report.with_name("sade-ci-input.json")
 
     monkeypatch.setattr(maven_evidence, "collect_maven", collect)
     directory, summary = tmp_path / "evidence", tmp_path / "summary"

@@ -26,6 +26,29 @@ SADE의 **Source Code → Generate CI workflow**에서 저장소와 브랜치를
 
 재사용 워크플로를 직접 호출하는 경우 같은 값을 `deploy-script`, `module`, `service`, `deploy-runner`, `deployment-environment` 입력으로 전달할 수 있습니다. npm은 생성 YAML에서 CI를 실행하고, 배포 근거는 기존 배포 Job에 아래 CD 단계를 붙여 보냅니다.
 
+## 멀티 모듈 Maven에서 빌드 근거 재사용하기
+
+공용 워크플로의 `maven-index-tool-ref`에 워크플로를 호출한 것과 같은 SADE 커밋 SHA를 지정합니다. 첫 실행에는 Maven 서비스 모듈을 모두 빌드합니다. 다음 실행부터는 같은 브랜치에서 모듈·공용 입력·도구 버전이 일치하는 근거를 재사용하고, 적합한 아티팩트가 없거나 만료된 모듈만 빌드합니다.
+
+재사용 여부는 Git에 기록된 빌드 입력과 워크플로 설정으로 판단합니다. 외부 Maven 의존성 버전은 고정하세요.
+
+```yaml
+sade:
+  uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@<SADE_COMMIT_SHA>
+  permissions:
+    actions: read
+    contents: read
+    packages: read
+  with:
+    maven-index-tool-ref: '<SADE_COMMIT_SHA>'
+    server: ${{ vars.SADE_URL }}
+    source-id: ${{ vars.SADE_SOURCE_ID }}
+  secrets:
+    SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+```
+
+배포를 연결하려면 `module`, `service`, `deploy-script`, `deploy-runner`도 지정합니다. 대상 모듈을 새로 빌드하면 배포 러너가 같은 JAR을 검증해 복원한 뒤 배포 스크립트를 실행합니다. 대상 모듈이 다른 실행의 근거를 재사용하면 빌드 근거로 스캔합니다. 기존 CD Job에서 Action을 호출할 때는 이 워크플로의 `ci-index-id` 출력을 `phase: cd`와 함께 전달할 수 있습니다.
+
 ## 기존 빌드에 Action 추가하기
 
 빌드 Job의 `steps:` 아래에서 산출물이 만들어진 직후 호출합니다. 아래 예제는 같은 컴파일에서 만든 실행 JAR과 `sade-ci-input.json`을 넘깁니다. 빌드에서 컴파일러 기록을 생성하지 않는 경우에는 `compiler-input` 줄을 빼면 JAR 근거를 수집합니다.

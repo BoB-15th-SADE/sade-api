@@ -50,13 +50,14 @@ def build(env, directory, build_plan):
         modules = build_plan["modules"]
         allow_partial = env.get("SADE_ALLOW_PARTIAL") == "true"
         failures = []
+        jar = None
         for module in modules:
             with tempfile.TemporaryDirectory(prefix="sade-module-", dir=directory.parent) as temporary:
                 report = Path(temporary) / "sade-build-evidence.json"
                 compiler = report.with_name("sade-ci-input.json")
                 try:
-                    collect_maven(root, module, env.get("SERVICE", ""), env["GITHUB_SHA"], "sade-ci",
-                                  build_plan["flatten"], report, install_profile=True)
+                    jar, _, _ = collect_maven(root, module, env.get("SERVICE", ""), env["GITHUB_SHA"], "sade-ci",
+                                              build_plan["flatten"], report, install_profile=True)
                     if not report.is_file() or not compiler.is_file():
                         raise ValueError("The module did not produce both JAR and compiler evidence")
                 except (OSError, ValueError, subprocess.CalledProcessError) as exc:
@@ -80,7 +81,7 @@ def build(env, directory, build_plan):
                     print(f"- {module}: {reason}. See the Maven output in the collection step.", file=summary)
             if not succeeded:
                 raise ValueError("No Maven modules produced build evidence")
-        return
+        return jar if len(modules) == 1 else None
 
     from action import collect
 

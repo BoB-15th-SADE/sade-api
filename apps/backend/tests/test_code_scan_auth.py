@@ -1,6 +1,7 @@
+import json
 from contextlib import nullcontext
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi.testclient import TestClient
 
@@ -138,3 +139,37 @@ def test_only_empty_configuration_enables_local_unauthenticated_mode(monkeypatch
     monkeypatch.setenv("SADE_CODE_SCAN_API_TOKEN", "typo")
     assert client.get(f"{CODE}/scans/scan-1/artifacts/code_flow").status_code == 503
     assert client.get(f"/api/v1/jobs/{CODE_JOB}").status_code == 503
+
+
+def test_workflow_scan_accepts_either_ci_artifact_type_and_preserves_legacy_scan_id(monkeypatch):
+    monkeypatch.setenv("SADE_CODE_SCAN_API_TOKEN", TOKEN)
+    monkeypatch.setattr(db, "connect", lambda: nullcontext(FakeConnection()))
+    monkeypatch.setattr(code_sources, "_repository_access", lambda *args: ("https://github.com/acme", ""))
+    enqueued = []
+
+    def enqueue(conn, kind, payload, **options):
+        enqueued.append((payload, options["dedupe_key"]))
+        return CODE_JOB
+
+    monkeypatch.setattr(code_sources.jobs, "enqueue", enqueue)
+    client = TestClient(app, base_url="https://sade.test")
+    source_id = uuid4()
+    scan_url = f"{CODE}/{source_id}/scans"
+    commit, release_key = "a" * 40, "b" * 64
+    body = {"repo": "acme/app", "branch": "main", "commit": commit}
+    deployment = {"deploy_id": 8, "release_key": release_key}
+
+    for invalid in (deployment, {**deployment, "ci_id": 7, "ci_index_id": 7}, {**deployment, "ci_index_id": 0}):
+        assert client.post(scan_url, json={**body, "workflow_artifacts": invalid}, headers=AUTH).status_code == 422
+
+    legacy, indexed = ({**deployment, field: 7} for field in ("ci_id", "ci_index_id"))
+    first = client.post(scan_url, json={**body, "workflow_artifacts": legacy}, headers=AUTH)
+    second = client.post(scan_url, json={**body, "workflow_artifacts": indexed}, headers=AUTH)
+    assert first.status_code == second.status_code == 202
+    legacy_id = str(uuid5(NAMESPACE_URL, json.dumps([str(source_id), "acme/app", "main", commit, 7, 8, release_key])))
+    assert first.json()["scan_id"] == legacy_id
+    assert (indexed_id := second.json()["scan_id"]) != legacy_id
+    assert [(payload["workflow_artifacts"], key) for payload, key in enqueued] == [
+        (legacy, f"code_scan:{legacy_id}"), (indexed, f"code_scan:{indexed_id}")]
+    unpinned = client.post(scan_url, json={"repo": "acme/app", "branch": "main", "workflow_artifacts": indexed}, headers=AUTH)
+    assert unpinned.status_code == 422

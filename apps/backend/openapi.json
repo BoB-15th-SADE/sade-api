@@ -14625,11 +14625,52 @@
         "type": "object"
       },
       "WorkflowArtifacts": {
+        "oneOf": [
+          {
+            "properties": {
+              "ci_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ci_id"
+            ]
+          },
+          {
+            "properties": {
+              "ci_index_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ci_index_id"
+            ]
+          }
+        ],
         "properties": {
           "ci_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Ci Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Id"
+          },
+          "ci_index_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Index Id"
           },
           "deploy_id": {
             "anyOf": [
@@ -14650,7 +14691,6 @@
           }
         },
         "required": [
-          "ci_id",
           "release_key"
         ],
         "title": "WorkflowArtifacts",

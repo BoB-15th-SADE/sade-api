@@ -1,15 +1,17 @@
 """Collect CI or CD evidence and verify the scan of the uploaded artifacts."""
 
+import hashlib
 import json
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, Request, build_opener
@@ -20,6 +22,7 @@ from node.workflow import NoRedirect, prepare, read_json
 
 REPORT = "sade-build-evidence.json"
 COMPILER = "sade-ci-input.json"
+INDEX = "sade-build-index.json"
 FILE_LIMIT = 4 * 1024**2
 
 
@@ -140,16 +143,25 @@ def client(env):
 
 def scan(env, directory):
     request = client(env)
-    digest = env["ARTIFACT_DIGEST"].removeprefix("sha256:")
-    if not re.fullmatch(r"[a-f0-9]{64}", digest) or not re.fullmatch(r"[1-9][0-9]*", env["ARTIFACT_ID"]):
-        raise ValueError("A published evidence artifact ID and SHA-256 digest are required")
     repo, commit, branch = source_identity(env)
-    artifacts = {"ci_id": int(env["ARTIFACT_ID"]), "release_key": digest}
     deployment = env.get("PHASE") == "cd"
+    index_id = env.get("CI_INDEX_ID", "")
+    artifact_id = env.get("ARTIFACT_ID", "")
+    digest = env.get("ARTIFACT_DIGEST", "")
+    if index_id and not deployment:
+        artifact_id, digest = index_id, env.get("CI_INDEX_DIGEST", "")
+    digest = digest.removeprefix("sha256:")
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or not re.fullmatch(r"[1-9][0-9]*", artifact_id):
+        raise ValueError("A published evidence artifact ID and SHA-256 digest are required")
+    ci_id = artifact_id
+    artifacts = {"release_key": digest}
     if deployment:
-        if not re.fullmatch(r"[1-9][0-9]*", env.get("CI_ARTIFACT_ID", "")):
-            raise ValueError("A deployment scan requires the CI evidence artifact ID")
-        artifacts.update(ci_id=int(env["CI_ARTIFACT_ID"]), deploy_id=int(env["ARTIFACT_ID"]))
+        bundle_id = env.get("CI_ARTIFACT_ID", "")
+        ci_id = index_id or bundle_id
+        if (index_id and bundle_id) or not re.fullmatch(r"[1-9][0-9]*", ci_id):
+            raise ValueError("A deployment scan requires one CI evidence artifact ID or CI index ID")
+        artifacts["deploy_id"] = int(artifact_id)
+    artifacts["ci_index_id" if index_id else "ci_id"] = int(ci_id)
     result = request(f"/api/v1/sources/code/{uuid.UUID(env['SOURCE_ID'])}/scans", {
         "repo": repo, "branch": branch, "commit": commit, "workflow_artifacts": artifacts,
     })
@@ -181,6 +193,19 @@ def scan(env, directory):
             raise ValueError(f"SADE did not verify the deployment evidence for {expected['service']}")
         return scan_id
 
+    if index_id:
+        modules = {row["module"] for row in read_json(directory / INDEX)["modules"]}
+        verified = {item["module"] for item in inventory.get("build_evidence", [])
+                    if item.get("module") in modules and item.get("build_inputs_match") == "match"
+                    and item.get("file") == f".sade-ci/modules/{item['module']}/{REPORT}"}
+        missing = modules - verified
+        if not verified or (missing and env.get("SADE_ALLOW_PARTIAL") != "true"):
+            raise ValueError("SADE did not verify indexed build evidence for: " + ", ".join(sorted(missing)))
+        if missing:
+            with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+                print("Missing verified indexed build evidence for: " + ", ".join(sorted(missing)), file=summary)
+        return scan_id
+
     matches = {(row["service"], row["build"]["sha256"]) for row in inventory.get("build_evidence", [])
                if row.get("revision_match") == "match"}
     for file in directory.rglob(REPORT):
@@ -207,8 +232,56 @@ def output(**values):
             print(f"{key}={value}", file=stream)
 
 
+def release(env, *, restore):
+    workspace = Path.cwd().resolve()
+    bundle = Path(env["RELEASE_DIRECTORY"])
+    module = PurePosixPath(env["MODULE"])
+    if not module.parts or module.is_absolute() or ".." in module.parts:
+        raise ValueError("Set MODULE to a repository-relative Maven module")
+    metadata = bundle / "sade-release.json"
+    if restore:
+        relative = read_json(metadata)["jar_path"]
+        jar = bundle / "app.jar"
+        evidence = bundle / "evidence" / module
+    else:
+        jar = Path(env["JAR"]).resolve()
+        relative = jar.relative_to(workspace).as_posix()
+        evidence = Path(env["EVIDENCE_DIRECTORY"]) / module
+    if not isinstance(relative, str):
+        raise ValueError("Set jar_path to a repository-relative JAR path")
+    parts = relative.split("/")
+    target = workspace / relative
+    module_root = (workspace / module).resolve()
+    if (any(not re.fullmatch(r"[A-Za-z0-9_.-]+", part) or part in {".", ".."} for part in parts)
+            or target.suffix != ".jar" or not module_root.is_relative_to(workspace)
+            or not target.resolve().is_relative_to(module_root)
+            or not PurePosixPath(relative).is_relative_to(module)):
+        raise ValueError("The release JAR must be inside its build module")
+    receipt = read_json(evidence / COMPILER)["build"]
+    build_report = read_json(evidence / REPORT)["build"]
+    commit = env["GITHUB_SHA"]
+    with jar.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if (receipt["module"] != str(module) or receipt["commit"] != commit or build_report["revision"] != commit
+            or receipt["artifact_sha256"] != digest or build_report["sha256"] != digest):
+        raise ValueError("The release JAR does not match this module's CI build evidence")
+    if restore:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(jar, target)
+    else:
+        target_reports = bundle / "evidence" / module
+        target_reports.mkdir(parents=True)
+        for name in (REPORT, COMPILER):
+            shutil.copyfile(evidence / name, target_reports / name)
+        shutil.copyfile(jar, bundle / "app.jar")
+        write_report(metadata, {"jar_path": relative})
+
+
 def main():
-    if sys.argv[1] == "collect":
+    command = sys.argv[1]
+    if command in {"pack-release", "restore-release"}:
+        release(os.environ, restore=command == "restore-release")
+    elif command == "collect":
         phase = os.environ.get("PHASE", "ci")
         if phase not in {"ci", "cd"}:
             raise ValueError("Set phase to ci or cd")
@@ -218,18 +291,19 @@ def main():
             output(directory=directory, **{"artifact-name": name})
             return
         source, build_plan = (os.environ.get(key) for key in ("EVIDENCE_DIRECTORY", "BUILD_PLAN"))
+        jar = None
         if source:
             stage(Path(source).resolve(), directory)
         elif build_plan:
             from build import build
 
-            build(os.environ, directory, json.loads(build_plan))
+            jar = build(os.environ, directory, json.loads(build_plan))
         else:
             collect(os.environ, directory)
         if not any(directory.rglob(REPORT)):
             raise ValueError("No build evidence was collected")
-        output(directory=directory)
-    elif sys.argv[1] == "scan":
+        output(directory=directory, jar=jar or "")
+    elif command == "scan":
         scan_id = scan(os.environ, Path(os.environ["EVIDENCE_DIRECTORY"]))
         output(**{"scan-id": scan_id})
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:

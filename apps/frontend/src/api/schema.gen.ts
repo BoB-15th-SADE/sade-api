@@ -4,6 +4,11 @@
  */
 
 
+/** OneOf type helpers */
+type Without<T, U> = { [P in Exclude<keyof T, keyof U>]?: never };
+type XOR<T, U> = (T | U) extends object ? (Without<T, U> & U) | (Without<U, T> & T) : T | U;
+type OneOf<T extends any[]> = T extends [infer Only] ? Only : T extends [infer A, infer B, ...infer Rest] ? OneOf<[XOR<A, B>, ...Rest]> : never;
+
 export interface paths {
   "/api/logs/analyze": {
     /** Analyze */
@@ -5095,14 +5100,20 @@ export interface components {
       type: string;
     };
     /** WorkflowArtifacts */
-    WorkflowArtifacts: {
+    WorkflowArtifacts: ({
       /** Ci Id */
-      ci_id: number;
+      ci_id?: number | null;
+      /** Ci Index Id */
+      ci_index_id?: number | null;
       /** Deploy Id */
       deploy_id?: number | null;
       /** Release Key */
       release_key: string;
-    };
+    }) & OneOf<[{
+      ci_id: number;
+    }, {
+      ci_index_id: number;
+    }]>;
   };
   responses: never;
   parameters: never;
