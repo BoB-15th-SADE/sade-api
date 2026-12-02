@@ -1,4 +1,6 @@
-# Append this step after a successful rollout. The deployment job must depend on the CI job named ci.
+# Add this CD step to your existing CI/CD workflow after the deployment succeeds.
+# This example uses `needs: ci` on the deployment job to access the CI evidence artifact ID.
+# If your CI job has a different ID, update `needs` and `needs.ci.outputs.artifact-id`.
 - name: Collect deployment evidence and verify the SADE scan
   uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
   with:
