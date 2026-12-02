@@ -119,11 +119,11 @@ describe('API details', () => {
     const lines = within(evidence).getAllByRole('listitem').filter(li => li.parentElement?.parentElement === evidence);
     expect(lines).toHaveLength(2);
     // One line per place, the repeated one counted, its first code line shown and the rest folded.
-    expect(lines[0]).toHaveTextContent('emailContact→ Redis 저장2곳');
+    expect(lines[0]).toHaveTextContent('emailContact 값을 Redis에 저장해요코드 2곳');
     expect(within(lines[0]!).getByText('src/OrderCache.java:12').tagName).toBe('SUMMARY');
     expect(lines[0]!.querySelector('details')).not.toHaveAttribute('open');
     expect(lines[0]).toHaveTextContent('src/OrderCache.java:30');
-    expect(lines[1]).toHaveTextContent('emailContact→ 로그 (log.info)');
+    expect(lines[1]).toHaveTextContent('emailContact 값이 로그에 남아요 (log.info)');
     expect(lines[1]).toHaveTextContent('src/OrderService.java:61');
     expect(lines[1]!.querySelector('details')).toBeNull();
     expect(evidence).toHaveTextContent('일부 값의 전달 경로는 추가 확인이 필요해요.');

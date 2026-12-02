@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PriorityManagement } from './priority';
 import { codeFileUrl } from './code-link';
 import { AccessScopeEvidenceList, AuthEvidence } from './evidence';
-import { groupFlows, sinkText } from './privacy-flow';
+import { flowSentence, groupFlows } from './privacy-flow';
 
 export type DetailTab = 'overview' | 'fields' | 'manage';
 // Each tab answers one question. Summary: what is this API and is it a concern now. Fields: what data it carries.
@@ -251,10 +251,9 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               {groupFlows(code.privacy_taint.findings).map(({ key, field, label, places: [first, ...rest] }) => (
                 <li key={key}>
-                  <span className={mono}>{field}</span>
-                  <span className="ml-2">→ {sinkText(t, label)}</span>
+                  <span>{flowSentence(t, field, label)}</span>
                   {label.guessed && <span className="ml-2 text-muted-foreground">{t('Guessed')}</span>}
-                  {rest.length > 0 && <span className="ml-2 text-muted-foreground">{t('{count} places', { count: rest.length + 1 })}</span>}
+                  {rest.length > 0 && <span className="ml-2 text-muted-foreground">{t('{count} code places', { count: rest.length + 1 })}</span>}
                   {rest.length > 0 ? (
                     <details className="font-mono text-xs text-muted-foreground">
                       <summary className="cursor-pointer">{first}</summary>

@@ -2,11 +2,12 @@
 // or written to, which mail or HTTP client sends it, which logger call writes it. The API details page and the Flows
 // "Goes to" column both name sinks here, so the two read the same.
 // A label is an English template with values (`text`, `vars`), put through t() where it shows. `key` is the same in
-// every language, so grouping does not depend on the screen language.
+// every language, so grouping does not depend on the screen language. `sentence` says the same as a sentence about
+// the value ({field} plus the same vars), for the API details page, where the field is not in a column of its own.
 import type { PrivacySink, PrivacyTrace } from '../../api/types';
 import type { T, Vars } from '../../i18n/i18n';
 
-export interface SinkLabel { text: string; vars?: Vars; key: string; guessed: boolean }
+export interface SinkLabel { text: string; vars?: Vars; sentence: string; key: string; guessed: boolean }
 
 // Clients that belong to one database engine, so the sink itself names it. An ORM or query builder (drizzle,
 // prisma, typeorm, sequelize, knex, a JPA repository ...) can sit on any engine: it reads as "DB".
@@ -29,8 +30,9 @@ export function engineOf(repository: string | null | undefined): string | null {
   return name ? ENGINES[name] ?? null : null;
 }
 
-const named = ({ text, vars }: { text: string; vars?: Vars }, guessed: boolean): SinkLabel =>
-  ({ text, vars, guessed, key: `${text}|${JSON.stringify(vars ?? {})}|${guessed}` });
+// The short label, then the sentence, both as `text:` so scripts/check-ko.mjs finds them.
+const named = ({ text, vars }: { text: string; vars?: Vars }, sentence: { text: string }, guessed: boolean): SinkLabel =>
+  ({ text, vars, sentence: sentence.text, guessed, key: `${text}|${JSON.stringify(vars ?? {})}|${guessed}` });
 
 export function sinkLabel(sink: PrivacySink): SinkLabel {
   const guessed = !!sink.guessed;
@@ -42,32 +44,39 @@ export function sinkLabel(sink: PrivacySink): SinkLabel {
     const table = clean(sink.table);
     const read = READS.has((clean(sink.operation) ?? '').toLowerCase());
     if (table) {
-      return read ? named({ text: 'Read from {db} table {table}', vars: { db, table } }, guessed)
-        : named({ text: 'Write to {db} table {table}', vars: { db, table } }, guessed);
+      return read ? named({ text: 'Read from {db} table {table}', vars: { db, table } }, { text: 'Reads {db} table {table} using {field}' }, guessed)
+        : named({ text: 'Write to {db} table {table}', vars: { db, table } }, { text: 'Writes {field} to {db} table {table}' }, guessed);
     }
-    return read ? named({ text: 'Read from {db}', vars: { db } }, guessed) : named({ text: 'Write to {db}', vars: { db } }, guessed);
+    return read ? named({ text: 'Read from {db}', vars: { db } }, { text: 'Reads {db} using {field}' }, guessed)
+      : named({ text: 'Write to {db}', vars: { db } }, { text: 'Writes {field} to {db}' }, guessed);
   }
   if (sink.kind === 'http') {
     const method = clean(sink.method)?.toUpperCase() ?? null;
     const library = clean(sink.library);
     if (method === 'SMTP' || (library && MAIL_LIBRARIES.has(library))) {
       const detail = [method === 'SMTP' ? 'SMTP' : null, library].filter(Boolean).join(', ');
-      return detail ? named({ text: 'Email sent ({detail})', vars: { detail } }, guessed) : named({ text: 'Email sent' }, guessed);
+      return detail ? named({ text: 'Email sent ({detail})', vars: { detail } }, { text: '{field} is used to send email ({detail})' }, guessed)
+        : named({ text: 'Email sent' }, { text: '{field} is used to send email' }, guessed);
     }
     const detail = [method, clean(sink.target) ?? library].filter(Boolean).join(' ');
-    return detail ? named({ text: 'Outbound HTTP call ({detail})', vars: { detail } }, guessed) : named({ text: 'Outbound HTTP call' }, guessed);
+    return detail ? named({ text: 'Outbound HTTP call ({detail})', vars: { detail } }, { text: 'Sends {field} outside ({detail})' }, guessed)
+      : named({ text: 'Outbound HTTP call' }, { text: 'Sends {field} outside' }, guessed);
   }
   if (sink.kind === 'log') {
     // this.log?.info -> this.log.info: the logger as read, without optional chaining marks.
     const call = clean(sink.call)?.replace(/\?\./g, '.');
-    return call ? named({ text: 'Log ({call})', vars: { call } }, guessed) : named({ text: 'Log message' }, guessed);
+    return call ? named({ text: 'Log ({call})', vars: { call } }, { text: '{field} is written to the log ({call})' }, guessed)
+      : named({ text: 'Log message' }, { text: '{field} is written to the log' }, guessed);
   }
-  if (sink.kind === 'response') return named({ text: 'API response' }, guessed);
+  if (sink.kind === 'response') return named({ text: 'API response' }, { text: '{field} is returned in the API response' }, guessed);
   // A kind this screen does not know yet: the kind as sent.
-  return named({ text: String(sink.kind) }, guessed);
+  return named({ text: String(sink.kind) }, { text: '{field} → {label}' }, guessed);
 }
 
 export const sinkText = (t: T, sink: SinkLabel) => t(sink.text, sink.vars);
+// "email 값을 Redis에 저장해요": what happens to the field's value, as one sentence.
+export const flowSentence = (t: T, field: string, sink: SinkLabel) =>
+  t(sink.sentence, { ...sink.vars, field, label: sinkText(t, sink) });
 export const placeOf = (file: string, line: number | null | undefined) => (line ? `${file}:${line}` : file);
 
 // One line per (source field, sink kind, sink label): every code place the value reaches it, without repeats.
