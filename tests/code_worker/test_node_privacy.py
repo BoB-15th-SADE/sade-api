@@ -721,3 +721,28 @@ def test_literal_argument_names_the_member_a_helper_reads():
     assert _verdict(taints["/unknown"]) == ("partial", every)
     assert _verdict(taints["/reassigned"]) == ("partial", every)
     assert taints["/reassigned"]["unresolved"] == ["dynamic_property_access"]
+
+
+def test_dynamic_read_of_an_object_the_trace_built_is_every_member_it_holds():
+    taints = _routes({
+        "/built": "  const vars: Record<string, string> = { mail: req.body.email, nick: 'n' };\n"
+                  "  const name = String(req.query.k);\n  console.log(vars[name]);",
+        "/array": "  const list = [req.body.phone, 'x'];\n  console.log(list[Number(req.query.i)]);",
+        "/body": "  console.log(req.body[String(req.query.k)]);",
+        "/holds-body": "  const vars = { mail: req.body.email, all: req.body };\n  console.log(vars[String(req.query.k)]);",
+        "/written": "  const vars: Record<string, string> = { mail: req.body.email };\n"
+                    "  vars[String(req.query.k)] = 'x';\n  console.log(vars[String(req.query.j)]);",
+        "/write-taint": "  const vars: Record<string, string> = {};\n  vars[String(req.query.k)] = req.body.email;\n"
+                        "  console.log(vars.nick);",
+    })
+    # the union of the members the trace put there: sound, no unknown left
+    assert _verdict(taints["/built"]) == ("complete", [("email", "log")])
+    # a request part, an object holding one, a personal value itself (a list of them) or an object written under an
+    # unknown key is still a dynamic read
+    assert _verdict(taints["/array"]) == ("partial", [("phone", "log")])
+    every = [("email", "log"), ("password", "log"), ("phone", "log")]
+    assert _verdict(taints["/body"]) == ("partial", every)
+    assert _verdict(taints["/holds-body"]) == ("partial", every)
+    assert _verdict(taints["/written"]) == ("partial", [("email", "log")])
+    assert taints["/written"]["unresolved"] == ["dynamic_property_access"]
+    assert taints["/write-taint"]["status"] == "partial"

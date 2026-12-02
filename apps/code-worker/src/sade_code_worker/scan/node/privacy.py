@@ -204,6 +204,7 @@ class _Review:
         self.height = 0                        # deepest call depth reached inside the call being read
         self.handled = frozenset()             # what the handler returned: a Nest interceptor's next.handle()
         self.reading: set = set()              # getters being read (a getter reading itself is not read again)
+        self.dynamic_writes: set = set()       # (file, local) written under a key not known (o[k] = v)
 
     # ---------- values ----------
     def tick(self):
@@ -336,7 +337,12 @@ class _Review:
                 # objects (users[0].email) or of a request array keeps the member shape
                 return frozenset(replace(item, fragment=True) if isinstance(item, Trace) and not item.path else item
                                  for item in base)
-            if base:
+            # obj[key] with a key not known: every value the object carries (flatten). That covers it when every
+            # value sits at a member the trace placed it at (an object it built, members known); a request part, a
+            # framework object, a personal value itself (email[i], a list of them) or an object written under a
+            # key not known is still a dynamic read
+            if base and (any(not isinstance(item, Trace) or not item.path for item in base) or
+                         (frame.file.rel, _root_name(node.child_by_field_name("object"), src)) in self.dynamic_writes):
                 self.unresolved.add("dynamic_property_access")
                 self.touched = self.touched or any(isinstance(item, Bag) for item in base)
             return self.flatten(base, node, frame.file.rel)
@@ -455,6 +461,7 @@ class _Review:
             if found == "dynamic":
                 if values:
                     self.unresolved.add("dynamic_property_access")
+                self.dynamic_writes.add((frame.file.rel, _root_name(target, src)))
                 return
             if found is None:                      # make().x = email: an object that is not a local
                 if any(isinstance(item, (Trace, Bag)) for item in values):
@@ -1798,6 +1805,23 @@ def _fixed(node) -> bool:
                 holder.type == "pair" and holder.child_by_field_name("value") == use or holder.type == "arguments"):
             return False                            # paths.push(...), paths = [], paths.length = 0 ...
     return True
+
+
+def _root_name(node, src) -> str | None:
+    """The local a member chain starts from (o of o.a[k].b, "this" of this.x[k]); None when it starts elsewhere."""
+    while node is not None:
+        if node.type in ("member_expression", "subscript_expression"):
+            node = node.child_by_field_name("object")
+        elif node.type in ("parenthesized_expression", "non_null_expression", "as_expression", "satisfies_expression") \
+                and node.named_children:
+            node = node.named_children[0]
+        elif node.type == "identifier":
+            return text(node, src)
+        elif node.type in ("this", "super"):
+            return "this"
+        else:
+            return None
+    return None
 
 
 def _keyed_params(function, src) -> frozenset:
