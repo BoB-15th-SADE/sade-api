@@ -223,7 +223,9 @@ def test_rules_save_queues_classification(client, conn, rules_restored, uploaded
     assert first.status_code == 202, first.text
     mine = [j for j in first.json()["jobs"] if j["target_id"] == uploaded_spec]
     assert len(mine) == 1 and mine[0]["target_type"] == "openapi_spec"
-    again = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2})
+    # other rules again (the same rules would queue nothing)
+    again = client.put("/api/v1/rules/sensitive", json={**body, "base_version": 2, "custom_rules": [
+        {"type_id": "email", "mode": "field", "names": ["cust_eml", "cust_mail"]}]})
     assert [j for j in again.json()["jobs"] if j["target_id"] == uploaded_spec] == mine  # still queued: no second job
     rows = conn.execute("SELECT status, created_by, dedupe_key FROM ops.jobs WHERE kind = 'sensitive_classify'"
                         " AND payload->>'target_id' = %s", (uploaded_spec,)).fetchall()
