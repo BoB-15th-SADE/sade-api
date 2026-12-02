@@ -208,6 +208,7 @@ class Trace:
         self.sourced = False
         self.depth = 0
         self.stack: list[tuple] = []
+        self.statics: dict[tuple, Value] = {}     # static properties (self::$cache) written during this API
 
     # ------------------------------------------------------------ sources
 
@@ -550,12 +551,25 @@ class Frame:
                 if child.type == "variable_name":
                     self.env[self.file.text(child)] = self.env.get(self.file.text(child), NONE).merge(value)
             return
-        name = self.file.text(target)
-        if not path:
-            self.env[name] = value
+        if target.type == "scoped_property_access_expression":
+            # a static property is shared by every call of every request: what is written joins what it held
+            key = self.static_key(target)
+            holder = current = self.trace.statics.get(key, NONE).copy()
+            if not path:
+                self.trace.statics[key] = holder.merge(value)
+                return
+            self.trace.statics[key] = holder
+        elif target.type != "variable_name":             # foo()->x = …, $$name = …: a place not followed
+            if self.trace.expand(value, self.file, left):
+                self.trace.unresolved.add("object_mutation_unresolved")
             return
-        holder = current = self.env.get(name, NONE).copy()
-        self.env[name] = holder
+        else:
+            name = self.file.text(target)
+            if not path:
+                self.env[name] = value
+                return
+            holder = current = self.env.get(name, NONE).copy()
+            self.env[name] = holder
         for position, key in enumerate(path):
             if key is None:                               # $a[] = $x / $a[$i] = $x: the array holds it
                 current.sources |= self.trace.expand(value, self.file, left)
@@ -566,6 +580,16 @@ class Frame:
                 child = current.keys.get(key, NONE).copy()
                 current.keys[key] = child
                 current = child
+
+    def static_key(self, node: Node) -> tuple[str, str]:
+        scope = self.file.text(node.child_by_field_name("scope"))
+        if scope in {"self", "static"} and self.owner is not None:
+            cls = self.owner.fqcn
+        elif scope == "parent" and self.owner is not None:
+            cls = self.owner.extends or scope
+        else:
+            cls = self.file.resolve(scope)
+        return cls, self.file.text(node.child_by_field_name("name"))
 
     def destructure(self, pattern: Node, value: Value) -> None:
         """[$a, $b] = …, ['k' => $a] = …, list(, $b) = …: each target gets the element at its key or position."""
@@ -670,6 +694,8 @@ class Frame:
             return result
         if kind in {"subscript_expression", "member_access_expression", "nullsafe_member_access_expression"}:
             return self.member(node)
+        if kind == "scoped_property_access_expression":
+            return self.trace.statics.get(self.static_key(node), NONE)
         if kind in {"assignment_expression", "augmented_assignment_expression", "reference_assignment_expression"}:
             return self.assign(node)
         if kind == "print_intrinsic":

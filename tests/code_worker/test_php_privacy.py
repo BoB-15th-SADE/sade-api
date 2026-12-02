@@ -492,3 +492,19 @@ def test_objects_and_arrays_keep_values_apart(body, found):
     result = handler_taint(body, OBJECTS)
     assert (result["status"], sinks(result)) == ("complete", found)
     assert result["unresolved"] == []
+
+
+def test_static_properties_are_tracked_fields():
+    artifacts = laravel("Route::post('/a', [C::class, 'a']); Route::post('/b', [C::class, 'b']);"
+                        "Route::post('/d', [C::class, 'd']);", """
+class C {
+    private static $cache = ''; private static $log = [];
+    public function peek() { return ['who' => self::$cache]; }
+    public function a(Request $request) { self::$cache = $request->input('email'); return $this->peek(); }
+    public function b(Request $request) { static::$log[] = $request->input('phone'); Log::info(self::$log); }
+    public function d(Request $request) { $this->make()->x = $request->input('email'); }
+}""")
+    a, b, d = (taint(artifacts, "POST", "/api/" + k) for k in "abd")
+    assert (a["status"], sinks(a)) == ("complete", {("email", "response", False)})
+    assert (b["status"], sinks(b)) == ("complete", {("phone", "log", False)})
+    assert (d["status"], d["unresolved"]) == ("partial", ["object_mutation_unresolved"])
