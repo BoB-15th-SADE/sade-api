@@ -400,3 +400,21 @@ def test_a_binder_pattern_matches_nested_and_indexed_parameter_names_as_spring_d
     }}''', _NESTED)
     assert {s[0] for s in sinks} == fields, taint
     assert "init_binder_unresolved" not in taint["unresolved"], taint
+
+
+def _handler(body, params="@RequestBody r: Req", extra=""):
+    return _scan(f'''    @PostMapping("/x")
+    fun x({params}): String {{
+        {body}
+        return "ok"
+    }}''', extra)
+
+
+@pytest.mark.parametrize("body", [
+    'val log = Audit()\n        log.info(r.email)',
+    'val log = mutableListOf<String>()\n        log.add("x")',
+])
+def test_a_local_named_log_is_a_logger_only_by_its_type(body):
+    taint, sinks = _handler(body, extra='class Audit { fun info(v: String) {} }\n')
+    assert not any(s[1] == "log" for s in sinks), (taint, sinks)
+    assert taint["status"] == "complete", taint

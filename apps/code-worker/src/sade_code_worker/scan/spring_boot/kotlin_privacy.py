@@ -180,7 +180,7 @@ class KotlinPrivacy:
                      else trace for trace in self.expression(argument, frame, depth))
 
     def logger(self, owner, method, receiver):
-        """A logger the Java trace would take: a type in its logger list, or a Kotlin logging library's."""
+        """A logger by its type: one in the Java trace's logger list, or a Kotlin logging library's."""
         if receiver is None and not method.extension_receiver:
             return False
         written = text(receiver, owner.source)              # no receiver: an extension's implicit this
@@ -193,7 +193,7 @@ class KotlinPrivacy:
             if full in known or full.endswith(".Logger") or "." not in full and any(
                     f"{package}.{full}" in known for package in owner.wildcard_imports):
                 return True
-        return written == "log"
+        return False
 
     def reference(self, reference, value, frame, depth, site):
         """f(log::info), map(::convert), map(Member::email): the referenced function run on each value."""

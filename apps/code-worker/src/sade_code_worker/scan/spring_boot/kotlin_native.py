@@ -251,6 +251,8 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
         if call is None or classes is None:
             return None
         from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+        if logger := factory_type(receiver, owner.source, owner.imports):
+            return logger                               # val log = LoggerFactory.getLogger(..)
         if call.receiver is None and call.name[:1].isupper():
             constructed = _resolve_class(classes, owner, call.name)
             return constructed.name if constructed else None
@@ -268,16 +270,50 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
             if expression:
                 return receiver_type(target, callee, expression, classes, _seen)
         return None
+    this_member = False
     if receiver.type == "navigation_expression":
         parts = receiver.named_children
         if len(parts) == 2 and text(parts[0], owner.source) == "this":
             written = text(parts[1], owner.source)
+            this_member = True
         elif len(parts) == 2 and classes:
             from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
             base_name = receiver_type(owner, method, parts[0], classes, _seen)
             base = _resolve_class(classes, owner, base_name) if base_name else None
             if base and (field_type := base.fields.get(text(parts[1], owner.source))):
                 return field_type
+    if not this_member and receiver.type == "identifier":
+        # a local or a parameter hides a property of the same name
+        scopes = []
+        cursor = receiver.parent
+        while cursor and cursor is not method.node:
+            scopes.append(cursor)
+            cursor = cursor.parent
+        body = child(method.node, "function_body")
+        declarations = []
+        for declaration in walk(body) if body else ():
+            if declaration.type != "property_declaration" or declaration.parent not in scopes or \
+                    declaration.start_byte >= receiver.start_byte:
+                continue
+            var = child(declaration, "variable_declaration")
+            if text(child(var, "identifier"), owner.source) == written:
+                declarations.append(declaration)
+        if declarations:
+            declaration = max(declarations, key=lambda item: item.start_byte)
+            var = child(declaration, "variable_declaration")
+            declared = child(var, "user_type", "nullable_type")
+            if declared:
+                return type_name(declared, owner.source)[0]
+            if inferred := owner.compiler_types.get((declaration.start_point.row + 1, written)):
+                return inferred
+            if any(item.type == "var" for item in declaration.children):
+                return None
+            value = next((part for part in declaration.named_children
+                          if part is not var and part.type not in {"modifiers"}), None)
+            return receiver_type(owner, method, value, classes, _seen) if value else None
+        for name, typ, _ in method.params:
+            if name == written:
+                return typ
     if written in owner.fields:
         return owner.fields[written]
     if written in method.captured_types:
@@ -290,34 +326,6 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
     for name, typ, _ in method.params:
         if name == written:
             return typ
-    scopes = []
-    cursor = receiver.parent
-    while cursor and cursor is not method.node:
-        scopes.append(cursor)
-        cursor = cursor.parent
-    body = child(method.node, "function_body")
-    declarations = []
-    for declaration in walk(body) if body else ():
-        if declaration.type != "property_declaration" or declaration.parent not in scopes or \
-                declaration.start_byte >= receiver.start_byte:
-            continue
-        var = child(declaration, "variable_declaration")
-        if text(child(var, "identifier"), owner.source) == written:
-            declarations.append(declaration)
-    if declarations:
-        declaration = max(declarations, key=lambda item: item.start_byte)
-        var = child(declaration, "variable_declaration")
-        declared = child(var, "user_type", "nullable_type")
-        if declared:
-            return type_name(declared, owner.source)[0]
-        if inferred := owner.compiler_types.get((declaration.start_point.row + 1, written)):
-            return inferred
-        if any(item.type == "var" for item in declaration.children):
-            return None
-        value = next((part for part in declaration.named_children
-                      if part is not var and part.type not in {"modifiers"}), None)
-        if value:
-            return receiver_type(owner, method, value, classes, _seen)
     return written if written[:1].isupper() else None
 
 
@@ -350,13 +358,18 @@ def property_type(member: Node, source: bytes, imports: dict[str, str]) -> str:
         return "Float" if written.endswith(("f", "F")) else "Double"
     if value.type == "identifier" and written in {"true", "false"}:
         return "Boolean"
-    if value.type == "call_expression":
-        factory = text(next(iter(value.named_children), None), source)
-        if factory == "KotlinLogging.logger" or factory.endswith(".KotlinLogging.logger"):
-            qualified = imports.get("KotlinLogging", factory.rsplit(".", 1)[0])
-            return qualified.rsplit(".", 1)[0] + ".KLogger" if "." in qualified else "Object"
-        return _LOGGER_FACTORIES.get(factory, "Object")
-    return "Object"
+    return factory_type(value, source, imports) or "Object"
+
+
+def factory_type(value: Node | None, source: bytes, imports: dict[str, str]) -> str | None:
+    """The logger a logger factory call gives (LoggerFactory.getLogger(..), KotlinLogging.logger {}), else None."""
+    if value is None or value.type != "call_expression":
+        return None
+    factory = text(next(iter(value.named_children), None), source)
+    if factory == "KotlinLogging.logger" or factory.endswith(".KotlinLogging.logger"):
+        qualified = imports.get("KotlinLogging", factory.rsplit(".", 1)[0])
+        return qualified.rsplit(".", 1)[0] + ".KLogger" if "." in qualified else None
+    return _LOGGER_FACTORIES.get(factory)
 
 
 def declared_property(owner: JavaClass, name: str) -> str | None:
