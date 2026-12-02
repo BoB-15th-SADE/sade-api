@@ -87,6 +87,10 @@ STRING_METHODS = {"trim", "toLowerCase", "toUpperCase", "slice", "substring", "s
                   "match", "matchAll", "trimStart", "trimEnd", "toLocaleLowerCase", "toLocaleUpperCase", "repeat"}
 # split / replace / match can leave the whole value (a separator or pattern not in it): kept, not a fragment
 STRING_FRAGMENT = {"slice", "substring", "substr", "charAt", "at"}
+# the part of an email address after "@" is its domain, not the person's address (s.slice(s.indexOf("@") + 1),
+# s.split("@")[1], s.split("@").pop()); the part before it and the whole address stay email
+EMAIL_TYPES = frozenset({"email"})
+AFTER_AT_METHODS = {"slice", "substring", "substr"}
 # String methods that answer a question about the value (a boolean, a position, a code), not a part of it
 VALUE_TESTS = {"includes", "startsWith", "endsWith", "indexOf", "lastIndexOf", "search", "localeCompare", "codePointAt",
                "charCodeAt", "isWellFormed"}
@@ -332,6 +336,9 @@ class _Review:
                     return frozenset({Bag(LOCATIONS[key], frame.file.rel, line_of(node),
                                           fields=self.e.request_fields(frame.api, LOCATIONS[key]))})
                 return self.member(base, key, node, frame.file.rel)
+            if base and index is not None and index.type == "number" and text(index, src) == "1" and \
+                    _at_split(node.child_by_field_name("object"), src) is not None:
+                return _domain_only(base)                  # email.split("@")[1]
             if base and index is not None and index.type == "number":
                 # email[0]: a character of a personal value, followed as a fragment; an element of an array of
                 # objects (users[0].email) or of a request array keeps the member shape
@@ -596,6 +603,12 @@ class _Review:
             if isinstance(given, FuncV) and given.node is not None and given.node.type in FUNCTION_TYPES:
                 result = self.enter(given, [receiver], frame, node, direct=False)
                 return result | (receiver if method in ("filter", "find") else frozenset())
+        if receiver and receiver_node is not None and _at_split(receiver_node, src) is not None and (
+                method == "pop" and not args or method == "at" and len(args) == 1 and
+                re.fullmatch(r"-\s*1|1", text(args[0], src).strip())):
+            return _domain_only(receiver)              # email.split("@").pop(), .at(-1)
+        if method in AFTER_AT_METHODS and receiver and len(args) == 1 and _after_at(args[0], receiver_node, src):
+            return _domain_only(self.flatten(receiver, node, frame.file.rel))   # email.slice(email.indexOf("@") + 1)
         if method in STRING_METHODS and receiver:
             flat = self.flatten(receiver, node, frame.file.rel)
             if method in STRING_FRAGMENT:               # a part of the value is left: kept, marked fragment
@@ -1912,6 +1925,76 @@ def _root_name(node, src) -> str | None:
         else:
             return None
     return None
+
+
+def _domain_only(values: frozenset) -> frozenset:
+    """What is left of the values once only the part after "@" is kept: no email address (its domain is not
+    personal); any other personal value a part of it."""
+    return frozenset(replace(item, fragment=True) if isinstance(item, Trace) else item for item in values
+                     if not (isinstance(item, Trace) and item.types and item.types <= EMAIL_TYPES))
+
+
+def _at_split(node, src):
+    """The string node of `node` when it is s.split("@") (one separator argument, no limit), else None."""
+    while node is not None and node.type in ("parenthesized_expression", "non_null_expression") and node.named_children:
+        node = node.named_children[0]
+    if node is None or node.type != "call_expression":
+        return None
+    fn = node.child_by_field_name("function")
+    arguments = node.child_by_field_name("arguments")
+    args = [child for child in arguments.named_children if child.type != "comment"] if arguments is not None else []
+    if fn is None or fn.type != "member_expression" or text(fn.child_by_field_name("property"), src) != "split" or \
+            len(args) != 1 or string_value(args[0], src) != "@":
+        return None
+    return fn.child_by_field_name("object")
+
+
+def _at_position(node, string: str, src) -> bool:
+    """Whether `node` is string.indexOf("@") or string.lastIndexOf("@") of the same expression `string`."""
+    while node is not None and node.type == "parenthesized_expression" and node.named_children:
+        node = node.named_children[0]
+    if node is None or node.type != "call_expression":
+        return False
+    fn = node.child_by_field_name("function")
+    arguments = node.child_by_field_name("arguments")
+    args = [child for child in arguments.named_children if child.type != "comment"] if arguments is not None else []
+    return fn is not None and fn.type == "member_expression" and \
+        text(fn.child_by_field_name("property"), src) in ("indexOf", "lastIndexOf") and len(args) == 1 and \
+        string_value(args[0], src) == "@" and re.sub(r"\s+", "", text(fn.child_by_field_name("object"), src)) == string
+
+
+def _after_at(node, receiver, src) -> bool:
+    """Whether `node` is the position just after the "@" of `receiver`: receiver.indexOf("@") + 1 (or lastIndexOf),
+    or at + 1 where at is a const set to that. With a const, the receiver must be a local never assigned in the
+    function (the position is of the string being cut)."""
+    if receiver is None or node is None or node.type != "binary_expression" or \
+            node.child_by_field_name("operator") is None or node.child_by_field_name("operator").type != "+":
+        return False
+    left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+    if text(right, src).strip() != "1":
+        left, right = right, left
+    if text(right, src).strip() != "1" or left is None:
+        return False
+    string = re.sub(r"\s+", "", text(receiver, src))
+    if _at_position(left, string, src):
+        return True
+    if left.type != "identifier" or receiver.type != "identifier":
+        return False
+    function = left.parent
+    while function is not None and function.type not in FUNCTION_TYPES:
+        function = function.parent
+    if function is None:
+        return False
+    name, found = text(left, src), []
+    for declarator in _walk(function, {"variable_declarator"}):
+        if text(declarator.child_by_field_name("name"), src) == name:
+            found.append(declarator)
+    if len(found) != 1 or found[0].parent is None or not any(child.type == "const" for child in found[0].parent.children):
+        return False
+    return _at_position(found[0].child_by_field_name("value"), string, src) and \
+        text(receiver, src) not in _rebound(function, src) and \
+        sum(1 for declarator in _walk(function, {"variable_declarator"})
+            if text(declarator.child_by_field_name("name"), src) == text(receiver, src)) <= 1
 
 
 def _rebound(function, src) -> frozenset:

@@ -814,3 +814,29 @@ def test_writes_to_a_parameter_object_reach_the_callers_argument():
     # an object that is not a local, a parameter also assigned, an element written by a callback: not followed
     for path in ("/result", "/rebound", "/element"):
         assert taints[path]["status"] == "partial" and taints[path]["unresolved"] == ["object_mutation_unresolved"], path
+
+
+def test_the_domain_after_the_at_sign_is_not_the_email():
+    taints = _routes({
+        "/const": "  const e = req.body.email;\n  const at = e.lastIndexOf('@');\n  console.log(e.slice(at + 1).toLowerCase());",
+        "/inline": "  const e = req.body.email;\n"
+                   "  console.log(e.substring(e.indexOf('@') + 1), e.split('@')[1], e.split('@').pop());",
+        "/helper": "  console.log(domainOf(req.body.email), (req.body.email as string).split('@').at(-1));",
+        "/local-part": "  const e = req.body.email;\n  console.log(e.split('@')[0]);",
+        "/before-at": "  const e = req.body.email;\n  console.log(e.slice(0, e.indexOf('@')));",
+        "/whole": "  console.log(domainOf(req.body.email), req.body.email);",
+        "/other-type": "  console.log(req.body.phone.split('@')[1]);",
+        "/other-string": "  const e = req.body.email;\n  const at = req.body.note.indexOf('@');\n  console.log(e.slice(at + 1));",
+        "/reassigned": "  let e = req.body.note;\n  const at = e.indexOf('@');\n  e = req.body.email;\n  console.log(e.slice(at + 1));",
+    }, head="function domainOf(to: string) {\n  const at = to.lastIndexOf('@');\n"
+            "  return at === -1 ? '' : to.slice(at + 1).toLowerCase();\n}\n")
+    assert _verdict(taints["/const"]) == ("complete", [])
+    assert _verdict(taints["/inline"]) == ("complete", [])
+    assert _verdict(taints["/helper"]) == ("complete", [])
+    # the local part, the whole address, another type, a position of another string: still flowing
+    assert _verdict(taints["/local-part"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/before-at"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/whole"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/other-type"]) == ("complete", [("phone", "log")])
+    assert _verdict(taints["/other-string"]) == ("complete", [("email", "log")])
+    assert _verdict(taints["/reassigned"]) == ("complete", [("email", "log")])
