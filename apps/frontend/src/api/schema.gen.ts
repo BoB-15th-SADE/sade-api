@@ -156,6 +156,13 @@ export interface paths {
     /** Provider Test */
     post: operations["provider_test_api_v1_ai_providers__provider__test_post"];
   };
+  "/api/v1/analysis/retry": {
+    /**
+     * Retry Analysis
+     * @description Queue mapping for stale results if no mapping or input preparation is active.
+     */
+    post: operations["retry_analysis_api_v1_analysis_retry_post"];
+  };
   "/api/v1/apis": {
     /** List Apis */
     get: operations["list_apis_api_v1_apis_get"];
@@ -618,7 +625,7 @@ export interface paths {
   "/api/v1/status": {
     /**
      * Get Status
-     * @description Result run, input connection state and counts. `inputs` and `results_stale` always describe now.
+     * @description Result run, counts, current input freshness and activity for the next analysis.
      */
     get: operations["get_status_api_v1_status_get"];
   };
@@ -684,6 +691,16 @@ export interface components {
     AnalysesView: {
       /** Items */
       items: components["schemas"]["AnalysisView"][];
+    };
+    /** AnalysisActivity */
+    AnalysisActivity: {
+      /** Started At */
+      started_at?: string | null;
+      /**
+       * State
+       * @enum {string}
+       */
+      state: "queued" | "running";
     };
     /** AnalysisCounts */
     AnalysisCounts: {
@@ -4765,6 +4782,7 @@ export interface components {
     };
     /** StatusResponse */
     StatusResponse: {
+      analysis?: components["schemas"]["AnalysisActivity"] | null;
       analysis_failure?: components["schemas"]["AnalysisFailure"] | null;
       counts: components["schemas"]["Counts"];
       inputs: components["schemas"]["Inputs"];
@@ -5763,6 +5781,18 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["HTTPValidationError"];
         };
+      };
+    };
+  };
+  /**
+   * Retry Analysis
+   * @description Queue mapping for stale results if no mapping or input preparation is active.
+   */
+  retry_analysis_api_v1_analysis_retry_post: {
+    responses: {
+      /** @description Successful Response */
+      204: {
+        content: never;
       };
     };
   };
@@ -8699,7 +8729,7 @@ export interface operations {
   };
   /**
    * Get Status
-   * @description Result run, input connection state and counts. `inputs` and `results_stale` always describe now.
+   * @description Result run, counts, current input freshness and activity for the next analysis.
    */
   get_status_api_v1_status_get: {
     parameters: {

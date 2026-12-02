@@ -3,8 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { apiGet, type ApiError } from './client';
 import type { StatusResponse } from './types';
 
-// How often /status is re-read to notice new results outside an automatic log-deletion refresh.
+// When idle, check for changes made outside this page.
 export const STATUS_POLL_MS = 30_000;
+const ANALYSIS_POLL_MS = 3_000;
 
 // /status without run_id: the latest completed run. Used to pin a run and to notice newer ones.
 export const latestStatusQuery = {
@@ -31,7 +32,13 @@ const RunContext = createContext<RunContextValue | null>(null);
 
 export function RunProvider({ children }: { children: ReactNode }) {
   const [watchingFrom, setWatchingFrom] = useState<string | null>(null);
-  const status = useQuery({ ...latestStatusQuery, refetchInterval: watchingFrom === null ? STATUS_POLL_MS : 1_000 });
+  const status = useQuery({
+    ...latestStatusQuery,
+    refetchInterval: query => {
+      if (watchingFrom !== null) return 1_000;
+      return query.state.data?.analysis ? ANALYSIS_POLL_MS : STATUS_POLL_MS;
+    },
+  });
   useEffect(() => {
     if (watchingFrom === null) return;
     const timeout = setTimeout(() => setWatchingFrom(null), 120_000);

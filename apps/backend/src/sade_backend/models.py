@@ -1074,6 +1074,11 @@ class AnalysisFailure(Model):
     service: str | None = None
 
 
+class AnalysisActivity(Model):
+    state: Literal["queued", "running"]
+    started_at: datetime | None = None
+
+
 class StatusResponse(Model):
     run: RunRef | None
     inputs: Inputs
@@ -1081,6 +1086,8 @@ class StatusResponse(Model):
     counts: Counts
     # null when the log store could not be read
     logs: LogFreshness | None = None
+    # Mapping or preparation of its inputs.
+    analysis: AnalysisActivity | None = None
     # The newest analysis failed after the shown run; null otherwise.
     analysis_failure: AnalysisFailure | None = None
 

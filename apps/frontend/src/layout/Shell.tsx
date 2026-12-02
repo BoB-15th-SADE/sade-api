@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink as RouterLink, useLocation } from 'react-router';
-import { useRun } from '../api/run';
+import { request } from '../api/client';
+import { latestStatusQuery, useRun } from '../api/run';
 import { useStatus } from '../api/hooks';
 import type { StatusResponse } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
@@ -218,8 +220,6 @@ function Sidebar() {
   );
 }
 
-// When the newest analysis failed after the shown results, say why instead of only "inputs changed":
-// "Check Again" cannot help until the inputs are fixed.
 function failureNotice(failure: StatusResponse['analysis_failure'], t: ReturnType<typeof useT>): string | null {
   if (!failure) return null;
   if (failure.reason === 'service_in_two_scans')
@@ -228,11 +228,33 @@ function failureNotice(failure: StatusResponse['analysis_failure'], t: ReturnTyp
   return t('The latest analysis failed. The displayed results are from the previous analysis; check the analysis-worker log.');
 }
 
-// "New results" strip. The pinned run changes only when the user presses the button.
+function AnalysisProgress({ analysis }: { analysis: NonNullable<StatusResponse['analysis']> }) {
+  const t = useT();
+  const startedAt = analysis.state === 'running' ? analysis.started_at : null;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!startedAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  const minutes = startedAt ? Math.floor((now - Date.parse(startedAt)) / 60_000) : 0;
+  if (analysis.state === 'queued') return <span>{t('Analysis is queued.')}</span>;
+  return <span>{minutes > 0
+    ? t('Analyzing new inputs ({n} min elapsed).', { n: minutes })
+    : t('Analyzing new inputs…')}</span>;
+}
+
 export function NewResultsBanner() {
   const t = useT();
   const { latest, hasNewer, adopt } = useRun();
-  const [busy, setBusy] = useState(false);
+  const [adopting, setAdopting] = useState(false);
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: () => request<void>('POST', '/analysis/retry'),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: latestStatusQuery.queryKey }),
+  });
   const [dismissed, setDismissed] = useState<string | null>(() => {
     try { return localStorage.getItem('sade.dismissed-input-notice'); } catch { return null; }
   });
@@ -245,16 +267,21 @@ export function NewResultsBanner() {
   }, [latest?.results_stale]);
   // Log Sources shows the same thing in its Log analysis card, so the strip stays off there.
   const onLogSources = useLocation().pathname === '/logs';
-  // Logs stored or deleted after the newest log analysis: the analysis does not run on its own, so say so and offer it.
-  if (!hasNewer && latest?.logs?.out_of_date) return onLogSources ? null : <LogsChangedBanner logs={latest.logs} />;
-  if (!hasNewer && !latest?.results_stale) return null;
-  if (!hasNewer && dismissed === noticeKey) return null;
-  const onClick = async () => {
-    setBusy(true);
+  const analysis = latest?.analysis;
+  const failure = latest?.analysis_failure;
+  const inProgress = Boolean(analysis) || retry.isPending;
+  if (!inProgress && !hasNewer) {
+    // Stored logs require their own analysis before mapping can read them.
+    if (latest?.logs?.out_of_date) return onLogSources ? null : <LogsChangedBanner logs={latest.logs} />;
+    if ((!latest?.results_stale && !failure) || dismissed === noticeKey) return null;
+  }
+  const canRetry = latest?.results_stale && (!failure || failure.reason === 'unknown');
+  const showNewResults = async () => {
+    setAdopting(true);
     try {
       await adopt();
     } finally {
-      setBusy(false);
+      setAdopting(false);
     }
   };
   return (
@@ -262,14 +289,19 @@ export function NewResultsBanner() {
       className="flex items-center gap-2.5 rounded-lg border border-primary-softer bg-primary-soft py-2 pr-2 pl-3.5 text-[14.5px] text-primary-text"
       role="status"
     >
-      <Icon name="info" />
-      <span>{hasNewer ? t('New results are available.') : failureNotice(latest?.analysis_failure, t)
-        ?? t('Inputs changed after the latest results. These changes are not included in the displayed results.')}</span>
-      <Button variant="outline" className="ml-auto" onClick={onClick} disabled={busy}>
+      <Icon name={inProgress ? 'refresh' : 'info'} className={inProgress ? 'motion-safe:animate-spin' : undefined} />
+      {analysis ? <AnalysisProgress analysis={analysis} /> : <span>{
+        retry.isPending ? t('Requesting analysis…') :
+        hasNewer ? t('New results are available.') :
+        retry.isError ? t('Could not request analysis. Try again.') :
+        failureNotice(failure, t) ?? t('Inputs changed after the latest results. These changes are not included in the displayed results.')
+      }</span>}
+      {!inProgress && (hasNewer || canRetry) && <Button variant="outline" className="ml-auto"
+        onClick={hasNewer ? showNewResults : () => retry.mutate()} disabled={adopting}>
         <Icon name="refresh" />
-        {t(hasNewer ? 'Show New Results' : 'Check Again')}
-      </Button>
-      {!hasNewer && <Button variant="ghost" size="sm" aria-label={t('Dismiss input change notice')} onClick={() => {
+        {t(hasNewer ? 'Show New Results' : 'Analyze Again')}
+      </Button>}
+      {!inProgress && !hasNewer && <Button variant="ghost" size="sm" aria-label={t('Dismiss input change notice')} onClick={() => {
         setDismissed(noticeKey);
         try { localStorage.setItem('sade.dismissed-input-notice', noticeKey); } catch { /* Keep dismissal for this view. */ }
       }}>×</Button>}

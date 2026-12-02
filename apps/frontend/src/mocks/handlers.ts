@@ -67,6 +67,7 @@ interface MockState {
   stale: boolean;
   // Why the newest analysis failed (GET /status analysis_failure); null when it did not.
   failure: StatusResponse['analysis_failure'];
+  analysisRequestedAt: number | null;
   jobPolls: Map<string, { polls: number; created: string; started?: string; finished?: string }>;
   // Flow data a test can swap (a big graph, an empty trace list like today's backend).
   flow: Omit<FlowGraph, 'truncated'>;
@@ -87,6 +88,7 @@ function createState(): MockState {
     runs: [{ run_id: 'run-20261106-0900', finished_at: ago(5) }],
     stale: false,
     failure: null,
+    analysisRequestedAt: null,
     jobPolls: new Map(),
     flow: flow.graph,
     flowTruncated: false,
@@ -115,6 +117,8 @@ export function publishNewRun(version: 'v4' | 'v5' = 'v5') {
   const n = mockState.runs.length + 1;
   mockState.runs.push({ run_id: `run-20261106-${String(900 + n * 100).padStart(4, '0')}`, finished_at: new Date().toISOString(), priority_rule_version: 'api-priority-' + version });
   mockState.stale = false;
+  mockState.failure = null;
+  mockState.analysisRequestedAt = null;
 }
 
 export function markStale(stale = true) {
@@ -125,6 +129,7 @@ export function markStale(stale = true) {
 export function markAnalysisFailed(failure: NonNullable<StatusResponse['analysis_failure']>) {
   mockState.stale = true;
   mockState.failure = failure;
+  mockState.analysisRequestedAt = null;
 }
 
 const latestRun = () => mockState.runs.at(-1)!;
@@ -350,6 +355,7 @@ function statusBody(run: MockState['runs'][number]): StatusResponse {
       log: { connected: true, updated_at: null },
     },
     results_stale: mockState.stale,
+    analysis: null,
     analysis_failure: mockState.failure ?? null,
     counts: {
       apis: API_DETAILS.length,
@@ -529,9 +535,25 @@ export const handlers = [
   }),
   http.get(`${BASE}/status`, async ({ request }) => {
     await delay(LATENCY_MS);
+    const requestedAt = mockState.analysisRequestedAt;
+    let analysis: StatusResponse['analysis'] = null;
+    if (requestedAt !== null) {
+      const elapsed = Date.now() - requestedAt;
+      if (elapsed >= 6_000) publishNewRun();
+      else if (elapsed >= 3_000) analysis = { state: 'running', started_at: new Date(requestedAt + 3_000).toISOString() };
+      else analysis = { state: 'queued', started_at: null };
+    }
     const { run, error } = resolveRun(new URL(request.url));
     if (error) return error;
-    return HttpResponse.json(statusBody(run), { headers: runHeaders(run.run_id) });
+    return HttpResponse.json({ ...statusBody(run), analysis }, { headers: runHeaders(run.run_id) });
+  }),
+  http.post(`${BASE}/analysis/retry`, async () => {
+    await delay(LATENCY_MS);
+    if (mockState.stale && mockState.analysisRequestedAt === null) {
+      mockState.analysisRequestedAt = Date.now();
+      mockState.failure = null;
+    }
+    return new HttpResponse(null, { status: 204 });
   }),
 
   http.get(`${BASE}/apis`, async ({ request }) => {

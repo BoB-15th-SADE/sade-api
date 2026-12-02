@@ -23,7 +23,7 @@ const expectedDetails = realDetails.map(a => ({ ...a, ...expectedScope, priority
     environments: null, library: null, privacy_taint: null, registration_chains: [], request_versions: [], ...a.code } : null,
   owner_assignment: { owners: [], source: 'none', version: 0, updated_at: null } }));
 const expectedApis = { ...realApis, items: realApis.items.map(a => ({ ...a, ...expectedScope, priority: LEGACY_PRIORITY, gateway_probe: false })) };
-const expectedStatus = { ...realStatus, analysis_failure: null, run: realStatus.run ? { ...realStatus.run, priority_rule_version: null } : null,
+const expectedStatus = { ...realStatus, analysis: null, analysis_failure: null, run: realStatus.run ? { ...realStatus.run, priority_rule_version: null } : null,
   counts: { ...realStatus.counts, by_analysis: EMPTY_ANALYSIS_COUNTS, by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0, unassessed: realStatus.counts.apis },
     by_priority_status: { evaluated: 0, provisional: 0, unassessed: realStatus.counts.apis },
     hidden: { gateway_probe: 0, external_target: 0 } } };
