@@ -67,17 +67,19 @@ class PathRule:
     line: int
     patterns_known: bool = True          # False: which requests the rule takes is not read
     query_condition: bool = False       # only the requests with this query match
+    exact_ant_paths: frozenset[str] = frozenset()
 
-    def relation(self, path: str, method: str) -> int:
+    def relation(self, path: str, method: str, *, boot_2: bool = False) -> int:
         """MATCH: every request of the API is taken by this rule; PARTIAL: only some are, or that is not known;
         NONE: none is."""
         if not self.patterns_known:
             return PARTIAL
-        level = MATCH if self.patterns is None else max(
-            (path_relation(p.split("?", 1)[0] if self.query_condition else p, path) for p in self.patterns),
-            default=NONE)
-        if self.query_condition:
-            level = min(level, PARTIAL)
+        if self.patterns is None:
+            level = MATCH
+        elif self.query_condition:
+            level = min(PARTIAL, max((path_relation(p.split("?", 1)[0], path) for p in self.patterns), default=NONE))
+        else:
+            level = _patterns_relation(self.patterns, path, self.exact_ant_paths if boot_2 else frozenset())
         if level == NONE or self.methods is None:
             return level
         if method == "*":
@@ -97,13 +99,14 @@ class SecurityChain:
     known: bool = True                     # False: scope, condition or rules not read, the chain decides nothing
     order_known: bool = True               # False: its place among the chains is not known, so no chain is picked
     rules: list[PathRule] = field(default_factory=list)
+    exact_ant_paths: frozenset[str] = frozenset()
 
-    def selects(self, path: str) -> int | None:
+    def selects(self, path: str, *, boot_2: bool = False) -> int | None:
         if not self.known:
             return None
         if self.scope is None:
             return MATCH
-        return max((path_relation(pattern, path) for pattern in self.scope), default=NONE)
+        return _patterns_relation(self.scope, path, self.exact_ant_paths if boot_2 else frozenset())
 
 
 def _segment_regex(segment: str) -> re.Pattern:
@@ -164,6 +167,19 @@ def path_relation(pattern: str, path: str) -> int:
 
 def path_matches(pattern: str, path: str) -> bool:
     return path_relation(pattern, path) == MATCH
+
+
+def _patterns_relation(patterns: tuple[str, ...], path: str, exact_ant_paths: frozenset[str]) -> int:
+    def match(variant: str) -> int:
+        return max((path_relation(pattern, variant) for pattern in patterns
+                    if pattern not in exact_ant_paths or pattern.endswith("/") == variant.endswith("/")),
+                   default=NONE)
+
+    base = match(path)
+    # Spring MVC 5 can route the slash variant to this handler, but exact Ant matchers distinguish it.
+    if exact_ant_paths and not path.endswith("/") and base != match(path + "/"):
+        return PARTIAL
+    return base
 
 
 def spel_requires_authentication(expression: str) -> bool | None:
@@ -324,13 +340,20 @@ class SecurityRules:
                               order_known=order_known)
         builders = {name for name, param_type, _ in method.params
                     if param_type.rsplit(".", 1)[-1] in {"HttpSecurity", "ServerHttpSecurity"}}
-        scopes: list[tuple[int, str, tuple[str, ...], bool]] = []
+        scopes: list[tuple[int, str, tuple[str, ...], frozenset[str], bool]] = []
         scope_matchers: set[tuple[int, int]] = set()
+        stored_matchers: set[tuple[int, int]] = set()
         for node in _walk(method.node):
             if node.type != "method_invocation":
                 continue
             name, target = _name(node, source), node.child_by_field_name("object")
             receivers = _receivers(node, source)
+            if name in MATCHERS and target is not None:
+                parent = node.parent
+                while parent is not None and parent.type in {"parenthesized_expression", "cast_expression"}:
+                    parent = parent.parent
+                if parent is not None and parent.type in {"variable_declarator", "assignment_expression"}:
+                    stored_matchers.add((node.start_byte, node.end_byte))
             if any(arg.type == "identifier" and _text(arg, source) in builders for arg in _arguments(node)) or (
                     name in {"apply", "with"} and receivers and receivers[-1] in builders):
                 chain.known = False        # the builder is handed to code that may add rules
@@ -338,35 +361,42 @@ class SecurityRules:
             elif name in SCOPES and target is not None and not re.fullmatch(r"[A-Z]\w*", _text(target, source)):
                 patterns, known = self._scope_patterns(clazz, node)
                 scopes.append((node.child_by_field_name("name").start_byte, name, patterns or (),
-                               known and bool(patterns)))
+                               _exact_ant_paths(node, source, patterns), known and bool(patterns)))
             elif (name == "requestMatchers" and receivers and receivers[-1] in builders
                   and not set(receivers) & AUTHORIZE):
                 # 5.x http.requestMatchers().antMatchers(...) / requestMatchers(m -> ...): the chain's scope
                 args = _arguments(node)
+                scope_matchers.add((node.start_byte, node.end_byte))
                 if args:
                     patterns, known = self._scope_patterns(clazz, node)
+                    exact_ant_paths = _exact_ant_paths(node, source, patterns)
                 else:
                     patterns, known = (), True
+                    exact_ant_paths = frozenset()
                     for following in _following_calls(node):
                         if not re.search(r"[mM]atchers?$", _name(following, source)):
                             break
                         more, ok = self._scope_patterns(clazz, following)
                         patterns, known = (*patterns, *(more or ())), known and ok
+                        exact_ant_paths |= _exact_ant_paths(following, source, more)
                         scope_matchers.add((following.start_byte, following.end_byte))
                     known = known and bool(patterns)
                 scopes.append((node.child_by_field_name("name").start_byte, "securityMatchers", patterns or (),
-                               known and bool(patterns)))
+                               exact_ant_paths, known and bool(patterns)))
             elif name in AUTHORIZE and not self._authorize_readable(node, source):
                 chain.known = False
         if scopes:
             # securityMatchers(...) calls add up; a later securityMatcher(...) replaces the earlier one
             adding = [item for item in scopes if item[1] == "securityMatchers"]
             chosen = adding if adding else [max(scopes, key=lambda item: item[0])]
-            chain.scope = tuple(pattern for _, _, patterns, _ in chosen for pattern in patterns)
+            chain.scope = tuple(pattern for _, _, patterns, _, _ in chosen for pattern in patterns)
+            chain.exact_ant_paths = frozenset(path for _, _, _, paths, _ in chosen for path in paths)
             chain.known = chain.known and all(known for *_, known in chosen) and (
                 not adding or len(adding) == len(scopes))
-        chain.rules = self._login_rules(clazz, method.node, builders) + self._rules(
-            clazz, method.node, ignoring=False, exclude=scope_matchers)
+        # A stored registry rule may be applied later. The chain still owns its known scope.
+        if not stored_matchers - scope_matchers:
+            chain.rules = self._login_rules(clazz, method.node, builders) + self._rules(
+                clazz, method.node, ignoring=False, exclude=scope_matchers)
         return chain
 
     def _scope_patterns(self, clazz: JavaClass, node: Node) -> tuple[tuple[str, ...] | None, bool]:
@@ -573,7 +603,8 @@ class SecurityRules:
             # a chained call's node starts where the whole chain starts: order by where its name is written
             at = matcher.child_by_field_name("name")
             found.append((at.start_byte, PathRule(patterns, methods, mode, call, clazz.file, at.start_point.row + 1,
-                                                  patterns_known=known)))
+                                                  patterns_known=known,
+                                                  exact_ant_paths=_exact_ant_paths(matcher, source, patterns))))
         return [rule for _, rule in sorted(found, key=lambda item: item[0])]
 
     def _decision(self, clazz: JavaClass, name: str, node: Node) -> str:
@@ -672,7 +703,7 @@ class SecurityRules:
         return None
 
     @staticmethod
-    def _chain_for(path: str, chains: list[SecurityChain]) -> SecurityChain | None:
+    def _chain_for(path: str, chains: list[SecurityChain], *, boot_2: bool) -> SecurityChain | None:
         """The chain Spring's FilterChainProxy picks: the first, by @Order, whose securityMatcher matches. A chain that
         is not read, or that takes only part of the API's requests, before the pick leaves it undecided; so do two
         chains at the same order that could both take the request, and an unread @Order among several chains."""
@@ -680,31 +711,31 @@ class SecurityRules:
             return None
         candidates = sorted(chains, key=lambda c: (c.order is None, c.order or 0))
         for index, chain in enumerate(candidates):
-            selects = chain.selects(path)
+            selects = chain.selects(path, boot_2=boot_2)
             if selects is None or selects == PARTIAL:
                 return None
             if selects == NONE:
                 continue
-            rival = any(other.order == chain.order and other.selects(path) != NONE
+            rival = any(other.order == chain.order and other.selects(path, boot_2=boot_2) != NONE
                         for other in candidates[index + 1:])
             return None if rival else chain
         return None
 
     @staticmethod
-    def _first_match(rules: list[PathRule], path: str, method: str) -> PathRule | None:
+    def _first_match(rules: list[PathRule], path: str, method: str, *, boot_2: bool) -> PathRule | None:
         """The rule that decides: the first one that takes all of the API's requests. A rule that takes some, or
         whose decision is not read and may take any, stops the search with no decision."""
         for rule in rules:
             if rule.mode == "skip":
                 continue
-            relation = rule.relation(path, method)
+            relation = rule.relation(path, method, boot_2=boot_2)
             if relation == NONE:
                 continue
             return rule if relation == MATCH and rule.mode != "unknown" else None
         return None
 
     def evidence(self, application, module: str, path: str | None, method: str, access_declarations: list[dict],
-                 *, servlet_path: bool = False) -> dict | None:
+                 *, servlet_path: bool = False, boot_2: bool = False) -> dict | None:
         """auth_evidence for one API. An undecided method declaration must not become a verdict downstream.
         With spring.mvc.servlet.path set, matchers see a path the API path does not carry: URL rules are not read."""
         if not path:
@@ -717,12 +748,12 @@ class SecurityRules:
         mode = None
         if not servlet_path:
             ignoring = [rule for clazz, rule in self.ignoring if mine(clazz)]
-            stopped = any(rule.mode != "skip" and rule.relation(path, method) != NONE for rule in ignoring)
-            if rule := self._first_match(ignoring, path, method):
+            stopped = any(rule.mode != "skip" and rule.relation(path, method, boot_2=boot_2) != NONE for rule in ignoring)
+            if rule := self._first_match(ignoring, path, method, boot_2=boot_2):
                 mode = "anonymous"
                 declarations.append(_declaration("web.ignoring()." + rule.call, rule))
-            elif not stopped and (chain := self._chain_for(path, [c for c in self.chains if mine(c.owner)])):
-                if rule := self._first_match(chain.rules, path, method):
+            elif not stopped and (chain := self._chain_for(path, [c for c in self.chains if mine(c.owner)], boot_2=boot_2)):
+                if rule := self._first_match(chain.rules, path, method, boot_2=boot_2):
                     mode = rule.mode
                     declarations.append(_declaration(rule.call, rule))
         enabled = {kind for clazz, kinds in self.method_security if mine(clazz) for kind in kinds}
@@ -757,6 +788,18 @@ class SecurityRules:
         if mode is None:
             return None
         return {"mode": mode, "conditions": [], "declarations": declarations, "checks": []}
+
+
+def _exact_ant_paths(matcher: Node, source: bytes, patterns: tuple[str, ...] | None) -> frozenset[str]:
+    if not patterns:
+        return frozenset()
+    explicit_ant = any(
+        (node.type == "method_invocation" and _name(node, source) in {"antMatcher", "antMatchers"})
+        or (node.type == "object_creation_expression"
+            and _text(node.child_by_field_name("type"), source).rsplit(".", 1)[-1] == "AntPathRequestMatcher")
+        for node in (matcher, *(child for arg in _arguments(matcher) for child in _walk(arg)))
+    )
+    return frozenset(path for path in patterns if not re.search(r"[*?{}]", path)) if explicit_ant else frozenset()
 
 
 def _declaration(name: str, rule: PathRule) -> dict:

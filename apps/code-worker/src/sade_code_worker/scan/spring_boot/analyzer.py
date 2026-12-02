@@ -1652,6 +1652,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     code_declarations: list[tuple] = []
     library = LibraryEndpoints(snapshot.files, project_classes, config,
                                lambda module: _service_name(module, config, compose))
+    boot_2_apps = {app.source_file for app in applications if (library.boot_version(app) or ())[:1] == (2,)}
     # every application's active profiles before anything reads its settings: a library controller's
     # @ConditionalOnProperty and spring.autoconfigure.exclude are judged with the same profiles as its APIs
     profile_cache: dict[str, ProfileContext] = {}
@@ -1822,7 +1823,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                     "items": access_declarations}}}
             if auth_evidence := security_rules.evidence(
                     application, module, api_path, method_name, access_declarations,
-                    servlet_path=bool(config.values(module, "spring.mvc.servlet.path"))):
+                    servlet_path=bool(config.values(module, "spring.mvc.servlet.path")),
+                    boot_2=application is not None and application.source_file in boot_2_apps):
                 api["code"]["auth_evidence"] = auth_evidence
             if method_owner.language == "kotlin":
                 api["code"]["language"] = "kotlin"
