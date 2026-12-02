@@ -10,16 +10,20 @@ source       Laravel $request->input/get/post/json/string/integer/…('k'), $req
              PSR-7 getParsedBody()['k'], getQueryParams()['k'], Slim $args['k']; route parameters by name
 propagation  assignment (also .=, array and object properties), string concatenation and interpolation, array
              literals and keys, ?? and ?:, PHP's own string / array / encoding functions (STRING_KEEP, a part of the
-             value: FRAGMENT), calls into application methods (arguments -> parameters, return values), closures of
-             array_map / array_filter / array_walk; statements run in program order, so a sink sees the values at
-             its own point (branches, loop heads and catch blocks join what every path left)
+             value: FRAGMENT), calls into application methods (arguments -> parameters, return values, what they set
+             on $this), objects of project classes by property (constructor, __get), static properties, closures
+             (called, passed as callbacks or to code not read; by-reference captures written back), library value
+             containers (collections, ArrayObject, Stringable: CONTAINERS) and what a receiver holds; statements run
+             in program order, so a sink sees the values at its own point (branches, loop heads and catch blocks
+             join what every path left); request fields under a key that is not personal are read by name
 sinks        Log facade, logger() / info() helpers, PSR-3 / Monolog loggers, error_log / syslog; the handler's return
              value and response()/view()/JsonResponse/->json()/->render()/->getBody()->write()/echo; the database and
              HTTP calls of code_flow (same call sites)
 Anything not followed makes the API `partial` with the reason in `unresolved`, never `complete`: a call whose target
 is not known with a personal value in it (call_target_unresolved), a request read whose keys are not known
 (request_map_unresolved), a thrown value (thrown_value_unresolved), middleware / event listeners on the request path
-that are not read (middleware_not_traced), dynamic property access, and the limits. One-way functions (hash, hmac,
+that are not read (middleware_not_traced), a write to a place not followed (object_mutation_unresolved),
+dynamic property access, and the limits. One-way functions (hash, hmac,
 password_hash, crypt, openssl_encrypt, Hash::make, Crypt::encrypt…) end the value; their inverses give it back.
 """
 
