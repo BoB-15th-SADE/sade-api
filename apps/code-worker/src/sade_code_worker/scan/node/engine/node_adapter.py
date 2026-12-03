@@ -333,6 +333,13 @@ class NodeAdapter:
             except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.
                 op['auth_evidence'] = {'mode': 'unknown', 'checks': [], 'conditions': [], 'declarations': []}
                 op['diagnostics'].append({'code': 'ANALYSIS_ERROR', 'message': 'Next.js authentication analysis: ' + type(exc).__name__})
+            if declaration := op.pop('_next_session_middleware', None):
+                evidence = op['auth_evidence']
+                evidence['mode'] = 'required'
+                evidence['conditions'] = sorted(set(evidence['conditions']) | {'request_ends_without_credential'})
+                evidence['declarations'].append(declaration)
+                evidence['checks'] = sorted(evidence['checks'] + [dict(declaration['source'], kind='credential_check')],
+                                            key=lambda c: (c['file'], c['line'], c['kind']))
             base = base_paths.get(op.pop('_next_pkg'))
             if base: self.apply_base_path(op, base)
         return ops
@@ -927,7 +934,7 @@ class NodeAdapter:
                 fn = self.ev.deref(self.ev.export_value(f.rel, name))
                 break
         if fn is None: return
-        matchers, dynamic = None, None
+        matchers, dynamic, patterns = None, None, []
         cfg = self.ev.deref(self.ev.export_value(f.rel, 'config')) if 'config' in f.es_exports else None
         if isinstance(cfg, ObjV) and 'matcher' in cfg.props:
             mv = self.ev.deref(self.ev.obj_get(cfg, 'matcher'))
@@ -939,7 +946,7 @@ class NodeAdapter:
                     x = self.ev.deref(self.ev.obj_get(x, 'source'))
                 rx = next_matcher_regex(x.value) if isinstance(x, Const) and isinstance(x.value, str) else None
                 if rx is None: dynamic = dynamic or 'matcher ' + (str(x.value)[:80] if isinstance(x, Const) else 'not a static value')
-                else: matchers.append(rx)
+                else: matchers.append(rx); patterns.append(x.value)
             if isinstance(mv, ArrV) and not mv.complete: dynamic = dynamic or 'matcher list not static'
         elif cfg is not None and not (isinstance(cfg, ObjV) and cfg.complete and not cfg.spreads):
             dynamic = 'config not static'
@@ -950,6 +957,17 @@ class NodeAdapter:
             return
         hit = [op for op in ops if matchers is None or any(rx.match(re.sub(r'\{[^{}]+\}', 'x', op['path'])) for rx in matchers)]
         if not hit: return
+        # Matching a single example value for a dynamic parameter does not establish
+        # that middleware guards every concrete URL of the operation.
+        covered = [op for op in hit if matchers is None or '{' not in op['path'] or any(
+            rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path'])) for rx in matchers)]
+        if self.next_auth_session_middleware(fn):
+            # next-auth's middleware lets a request through only with a session token and redirects the rest to sign-in.
+            declaration = {'name': 'next-auth/middleware', 'values': patterns,
+                           'source': {'file': f.rel, 'line': line_of(self.export_node(f, name))}}
+            for op in covered:
+                op['_next_session_middleware'] = declaration
+            return
         if not isinstance(fn, FuncV):
             for op in hit:
                 op['diagnostics'].append({'code': 'NEXT_MIDDLEWARE_NOT_EVALUATED', 'message': 'Next.js middleware ' + f.rel + ' matches this route, '
@@ -958,13 +976,8 @@ class NodeAdapter:
         wf = HandlerFacts()
         self.ev.begin_unit()
         self.app_route_facts(fn, ha.frame_for(fn), wf, ha)
-        for op in hit:
-            # Matching a single example value for a dynamic parameter does not establish
-            # that middleware guards every concrete URL of the operation.
-            if matchers is None or '{' not in op['path'] or any(
-                    rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path']))
-                    for rx in matchers):
-                op['_next_auth_middleware'] = fn
+        for op in covered:
+            op['_next_auth_middleware'] = fn
         errors = [r for r in wf.responses if re.fullmatch(r'[45]\d\d', r['status'])]
         if not errors: return        # a middleware that never rejects (i18n, headers) does not change the routes' contract
         label = 'middleware ' + f.rel
@@ -982,6 +995,25 @@ class NodeAdapter:
             if guards: self.apply_credential(op, fn, d, d['evidence'])
             op['access']['wrappers'].append(d)
             op['access']['basis'] = 'Next.js route handler wrappers and middleware.ts matchers read from source; not runtime enforcement proof.'
+
+    def next_auth_session_middleware(self, fn):
+        """`export { default } from 'next-auth/middleware'` or `withAuth(...)` from it without a custom `authorized` callback:
+        the default callback admits a request only when it carries a session token."""
+        def library(v):
+            return isinstance(v, ExtV) and v.module == 'next-auth/middleware' and v.path in ((), ('default',), ('withAuth',))
+        if library(fn):
+            return fn.path != ('withAuth',)
+        if not isinstance(fn, CallV) or not library(fn.callee):
+            return False
+        for arg in fn.args:
+            value = self.ev.deref(self.ev.ev(arg, fn.ctx))
+            if isinstance(value, FuncV): continue
+            if not isinstance(value, ObjV) or not value.complete or value.spreads: return False
+            if 'callbacks' in value.props:
+                callbacks = self.ev.deref(self.ev.obj_get(value, 'callbacks'))
+                if not isinstance(callbacks, ObjV) or not callbacks.complete or callbacks.spreads or 'authorized' in callbacks.props:
+                    return False
+        return True
 
     def export_call_name(self, f, name):
         """`export const GET = withAuth(...)` -> 'withAuth'"""
