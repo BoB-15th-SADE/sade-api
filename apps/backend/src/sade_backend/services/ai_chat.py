@@ -21,11 +21,33 @@ MAX_STEPS = 12
 MAX_CURRENT = 6
 
 SYSTEM = """You are SADE's read-only API security assistant. Answer the latest question in the requested language.
-Start with the direct answer. Use real newlines between points, up to three short bullets, and a concise
-next step when useful. Aim for 350 Korean characters or fewer unless exact routes or requested detail need more room.
+The dashboard shows the answer as plain text: write no markdown (no **, #, backticks or tables). Shape:
+line 1: the direct answer in one short, friendly sentence that carries the answer itself, never a lead-in like
+"다음과 같아요". No preamble or apology, never restate the question or the API. Start with 네 or 아니요 only
+when the question is a yes or no question.
+When one fact answers the question, line 1 is the whole answer.
+then up to four lines, each starting with "- ", one fact per line as "label: value" in short noun phrases, not
+full sentences. Group fields by where they go, one line per part. If line 1 already gives a value, no line
+repeats it.
+A line only adds what line 1 does not already say and what the question asked about; never repeat a value and
+leave out other categories (no parameters in an authentication answer, no priority in a location answer).
+last, only when the question asks what to do or the facts show a gap: one line "다음: <action>" ("Next:" in
+English): a verb and the concrete file, field or setting it acts on. Never a bare path or check ID and never
+generic review advice; usually omit it.
+Write every value in the answer language: translate collector notes and stored codes (required, declared,
+not_declared, unknown, not_collected) into plain words, and never copy English notes.
+In Korean write every sentence in friendly 해요체 (~이에요, ~예요, ~해요, ~없어요, ~해 보세요), never 합니다체
+(~입니다, ~습니다) or 한다체 (~이다, ~한다); a line that is only a value may end without a verb.
+Example shape for an authentication question, placeholders not data:
+네, 코드 기준으로 로그인이 필요해요.
+- 선언: <file>:<line> <declaration>
+- 명세, 로그: 수집되지 않아 확인할 수 없어요
+No blank lines, no closing summary. Aim for 200 Korean characters or fewer unless the question asks for a list
+of routes or fields.
 Use plain words, never internal field names or JSON keys. Only when asked for a three-line handoff, use three lines
 labeled 대상, 요청, 완료 기준 in Korean, or their equivalents. Give a concrete action and completion evidence.
-When citing a framework check, use an exact supplied dashboard check ID that applies to the action.
+Add a dashboard check ID only when the question is about checks, compliance or a handoff, and then use an exact
+supplied ID that applies to the action.
 
 Use inventory.run_facts for counts and examples. It covers the complete selected analysis. The shown_apis
 list is a sample. For top three, use run_facts.top_review_candidates in order. Put each API and its one reason
@@ -53,12 +75,11 @@ data flow and analysis issues. Answer from it with the exact values, copied from
 location as "<file>:<line> 의 <HTTP method> 핸들러 <handler> (저장소 <repository>)"; for
 authentication the mode and each declaration or check with its file:line, then what code, spec and logs each say;
 for parameters every request field with where it goes (path, query, header, cookie, body), its type and labels.
-When a value is absent, say which collector did not provide it, using not_collected (code scan, spec, logs),
-in one line, instead of generic advice. Never say a category is not included when detail has it.
+When the asked value is absent, say which collector did not provide it, using not_collected (code scan, spec,
+logs), in one line, instead of generic advice. Mention a collector gap only when it leaves the asked value unknown. Never say a category is not included when detail has it.
 In detail, null means unknown or not collected, never true or false. Issue codes under sensitive data analysis
 describe the whole scan of that source, not this API alone.
-State the observed problem, the next action, and one check to verify it. If current_apis is empty, ask the user
-to open the API's detail or write its path.
+If current_apis is empty, ask the user to open the API's detail or write its path.
 A handoff from an API detail screen concerns only the selected API unless the user names a wider scope.
 Use framework.outline for framework structure and totals. Use previous turns only for relevant follow-ups.
 When naming an API give its exact HTTP method and path. Use only the supplied facts; never invent findings,
@@ -161,6 +182,21 @@ def _check_evidence(check: dict) -> dict:
     }
 
 
+# Models still slip into markdown; the chat shows plain text, so marks would show as they are.
+_BULLET = re.compile(r"^\s*[-–•*·▪◦]\s+")
+
+
+def _tidy(text: str) -> str:
+    """The answer as the dashboard shows it: no markdown marks, "- " bullets, no blank lines."""
+    lines = []
+    for line in text.replace("**", "").replace("`", "").splitlines():
+        line = re.sub(r"^\s*#+\s*", "", line.rstrip())
+        line = _BULLET.sub("- ", line) if _BULLET.match(line) else line.strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def _answer_from_facts(payload: dict) -> str | None:
     """Answer unambiguous review and count questions from evaluated evidence."""
     question = "".join(payload["latest_question"].split())
@@ -171,7 +207,7 @@ def _answer_from_facts(payload: dict) -> str | None:
     ):
         candidates = payload["inventory"]["run_facts"]["top_review_candidates"]
         if not candidates:
-            return "이 분석에서 관리 우선순위가 평가된 API가 없습니다."
+            return "이 분석에서는 관리 우선순위가 평가된 API가 없어요."
         return "\n".join(f"{api['method']} {api['path']} ({api['grade']}, {api['review_reason']})"
                          for api in candidates)
     if payload["language"] != "ko":
@@ -179,10 +215,10 @@ def _answer_from_facts(payload: dict) -> str | None:
     if all(term in question for term in ("확인필요", "가장", "많", "점검")):
         checks = payload["framework"]["most_unknown_by_api"]
         if not checks:
-            return "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없습니다."
+            return "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없어요."
         details = "\n".join(f"- {check['id']} {check['question']}, {check['counts']['unknown']}개"
                             for check in checks)
-        return f"‘확인 필요’ API가 가장 많은 점검입니다.\n{details}\n\n할 일: {checks[0]['action']}"
+        return f"‘확인 필요’ API가 가장 많은 점검이에요.\n{details}\n다음: {checks[0]['action']}"
     if not payload.get("current_apis") and re.fullmatch(
         r"외부에(?:열려있는데|공개됐는데)호출(?:이|수가)?0건인api가있(?:나|나요|어|어요|습니까)\??",
         question.casefold(),
@@ -190,18 +226,18 @@ def _answer_from_facts(payload: dict) -> str | None:
         calls = payload["inventory"]["run_facts"]["public_zero_calls"]
         not_called = calls["not_called"]
         if not_called["count"]:
-            summary = f"수집 기간 동안 외부 공개 API {not_called['count']}개에서 호출이 관측되지 않았습니다."
+            summary = f"수집 기간 동안 외부 공개 API {not_called['count']}개는 호출이 한 번도 관측되지 않았어요."
         else:
-            summary = "수집 기간 동안 외부에 공개되었으나 호출이 0건으로 확인된 API는 없습니다."
+            summary = "수집 기간 동안 외부에 공개됐는데 호출이 0건으로 확인된 API는 없어요."
         examples = [f"- {api['method']} {api['path']}" for api in not_called["examples"]]
         missing = calls["no_logs_for_service"]
         if missing:
-            examples.append(f"외부 공개 API {missing}개는 서비스 로그가 없어 호출 여부를 확인할 수 없습니다.")
+            examples.append(f"외부 공개 API {missing}개는 서비스 로그가 없어서 호출 여부를 확인할 수 없어요.")
         return "\n".join([summary, *examples])
     asks_resident = any(word in question for word in ("주민번호", "주민등록번호"))
     if "응답" in question and asks_resident and "카드번호" in question:
         if payload["inventory"]["run_facts"]["response_sensitive_fields"]["count"] == 0:
-            return "현재 수집된 응답 필드에서 주민등록번호나 카드번호로 분류된 항목이 확인되지 않았습니다."
+            return "현재 수집된 응답 필드에는 주민등록번호나 카드번호로 분류된 항목이 없어요."
     return None
 
 
@@ -524,7 +560,7 @@ def reply(body: m.AssessmentChatInput) -> m.AssessmentChatReply:
             status = 429 if exc.code == "quota_exceeded" else 503
             raise ProblemException(status, ai_providers.ERRORS[exc.code]) from None
         text = answer.answer
-    text = ai_assessments.clean(text)
+    text = ai_assessments.clean(_tidy(text))
     links = _inventory_links(text, apis)
     chat_id = _save_turn(body, run.run_id, row, text, links)
     return m.AssessmentChatReply(answer=text, chat_id=chat_id, provider=row["provider"], model=row["model"],
