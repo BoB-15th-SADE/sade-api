@@ -344,7 +344,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 elif inner == params[0] + ".method":
                     pattern += re.escape(method)
                 elif inner == params[0] + ".nextUrl.pathname":
-                    pattern += "".join("[^/]+" if re.fullmatch(r"\{[^{}]+\}", seg) else re.escape(seg)
+                    # `.+`: a catch-all segment spans several path parts; a match leaves the test undecided below.
+                    pattern += "".join(".+" if re.fullmatch(r"\{[^{}]+\}", seg) else re.escape(seg)
                                        for seg in re.split(r"(\{[^{}]+\})", path) if seg)
                 else:
                     return None
@@ -579,9 +580,11 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, rout
                 if origin:
                     sources.add(origin)
                     checks.add((fv.file.rel, line_of(n), "credential_read"))
-                    # A token verifier throws for a missing or invalid token.
+                    # A token verifier throws for a missing or invalid token, unless it hands the error to a callback.
                     if origin == "token_verification" and whole and linear and (
-                            args := adapter.ev.args_of(n)) and credential(args[0]):
+                            args := adapter.ev.args_of(n)) and credential(args[0]) and not any(
+                            a.type in ("arrow_function", "function_expression") or
+                            isinstance(adapter.ev.deref(adapter.ev.ev(a, frame.ctx)), FuncV) for a in args[1:]):
                         thrown_by(whole)
                 elif n.type == "call_expression":
                     target = adapter.ev.deref(callee)
