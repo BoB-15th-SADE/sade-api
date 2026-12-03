@@ -350,6 +350,9 @@ def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
         target_name = receiver_type(owner, method, call.receiver, classes, _seen)
         target = _resolve_class(classes, owner, target_name) if target_name else None
         matches = method_candidates(target, call.name, len(call.arguments), call.argument_names) if target else []
+        if target is None and target_name and (extension := extension_call(
+                classes, owner, target_name, call.name, len(call.arguments), call.argument_names)):
+            target, matches = extension[0], [extension[1]]  # r.email.normalized() with fun String.normalized()
         if len(matches) != 1:
             return None
         callee = matches[0]
@@ -588,27 +591,45 @@ def _inherited_member(classes: dict, owner: JavaClass, type_name: str, name: str
     return None if unknown else False
 
 
+def _simple_type(name: str | None) -> str:
+    return (name or "").split("<", 1)[0].rstrip("?").rsplit(".", 1)[-1]
+
+
 def top_level_functions(classes: dict, owner: JavaClass, name: str, arity: int,
                         argument_names: tuple[str | None, ...] | None = None,
-                        modules: set[str] | None = None) -> list[tuple[JavaClass, JavaMethod]]:
-    """The top-level functions (not extensions) of the scan a call `name(..)` written without a receiver can mean,
-    in Kotlin's order: an explicit import of the name, then the caller's own package, then its star imports. A
-    private one is seen only from its own file."""
+                        modules: set[str] | None = None, receiver: str | None = None
+                        ) -> list[tuple[JavaClass, JavaMethod]]:
+    """The top-level functions of the scan a call `name(..)` can mean, in Kotlin's order: an explicit import of the
+    name, then the caller's own package, then its star imports. A private one is seen only from its own file. With no
+    receiver, functions that are not extensions (a call written without one); with a receiver type, the extensions of
+    that type (`fun String.normalized()` for `email.normalized()`)."""
     imported = owner.imports.get(name)
     real_name = imported.rsplit(".", 1)[-1] if imported else name            # import a.b.f as g
+    wanted = _simple_type(receiver) if receiver else None
 
     def declared_in(package: str) -> list[tuple[JavaClass, JavaMethod]]:
         return [(holder, function) for holder in classes.values()
                 if holder.kind == "kotlin_file" and holder.package == package
                 and (modules is None or holder.module in modules)
                 for function in method_candidates(holder, real_name, arity, argument_names)
-                if function.extension_receiver is None
+                if (_simple_type(function.extension_receiver) == wanted if wanted
+                    else function.extension_receiver is None)
                 and (holder.file == owner.file or "private" not in _modifiers(function.node, holder.source))]
 
     if imported:
         return declared_in(imported.rpartition(".")[0])
     return declared_in(owner.package) or [pair for package in dict.fromkeys(owner.wildcard_imports)
                                           for pair in declared_in(package)]
+
+
+def extension_call(classes: dict, owner: JavaClass, receiver: str, name: str, arity: int,
+                   argument_names: tuple[str | None, ...] | None = None, modules: set[str] | None = None
+                   ) -> tuple[JavaClass, JavaMethod] | None:
+    """The one extension function of the scan a call on a value of a type outside the scan goes to
+    (`r.email.normalized()` with `fun String.normalized()`), seen as Kotlin sees it: imported, same package or star
+    imported. The scan does not list that type's members; a member of the same name would come first."""
+    found = top_level_functions(classes, owner, name, arity, argument_names, modules, receiver)
+    return found[0] if len(found) == 1 else None
 
 
 def shadowed_by_import(classes: dict, owner: JavaClass, method: JavaMethod, site: Node | None, name: str) -> bool:

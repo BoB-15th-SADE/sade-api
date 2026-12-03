@@ -1960,8 +1960,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                      clazz, module))
             queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
                 (method_owner, method, [], frozenset())]
-            # Kotlin top-level functions reached from source (auditEmail(r.email)) wait until the rest is walked, so
-            # they take only what is left of the call limit and never push out a call followed before them
+            # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
+            # rest is walked, so they take only what is left of the call limit and never push out a call followed before
             later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
             seen: set[tuple[str, int, frozenset[str]]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
@@ -1993,6 +1993,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     from sade_code_worker.scan.spring_boot.kotlin_native import method_candidates as kotlin_candidates
                     from sade_code_worker.scan.spring_boot.kotlin_native import receiver_type as kotlin_receiver_type
                     from sade_code_worker.scan.spring_boot.kotlin_native import top_level_call as kotlin_top_level_call
+                    from sade_code_worker.scan.spring_boot.kotlin_native import extension_call as kotlin_extension_call
                     from sade_code_worker.scan.spring_boot.kotlin_native import (
                         shadowed_by_import as kotlin_shadowed_by_import)
                     for native_call in kotlin_calls(body_node, owner.source):
@@ -2097,6 +2098,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                               len(native_call.arguments), native_call.argument_names,
                                                               gradle_reachable.get(module, {module}))
                             target = top_level[0] if top_level else None if shadowed else target
+                        if target is None and binding is None and receiver_type and not shadowed:
+                            # r.email.normalized(): an extension of a type outside the scan (fun String.normalized())
+                            top_level = kotlin_extension_call(classes, owner, receiver_type, method_name,
+                                                              len(native_call.arguments), native_call.argument_names,
+                                                              gradle_reachable.get(module, {module}))
+                            target = top_level[0] if top_level else None
                         if target is None:
                             continue
                         matches = ([binding.method] if binding else [top_level[1]] if top_level else
