@@ -42,6 +42,7 @@ export const ROLE_VIEW: Record<NodeRole, { icon: IconName; label: string }> = {
   internal_clients: { icon: 'user', label: 'Internal Clients' },
   unknown_clients: { icon: 'user', label: 'Unknown Clients' },
   legacy_clients: { icon: 'user', label: 'Unsplit Clients' },
+  unknown_callers: { icon: 'user', label: 'Unknown callers' },
   host: { icon: 'enter', label: 'Host' },
   gateway: { icon: 'gateway', label: 'Gateway' },
   service: { icon: 'box', label: 'Service' },
@@ -93,7 +94,7 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
   const role = v.role;
   const strong = data.selected || data.focus;
   const border = data.lit || strong ? 'var(--primary)' : '#b9c0c4';
-  const name = v.unresolvedDatabase ? t('Unresolved database')
+  const name = v.unknownCallers ? t('Unknown callers') : v.unresolvedDatabase ? t('Unresolved database')
     : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})`
     : v.isolatedGroup ? t('Unconnected services ({n})', { n: v.isolatedGroup.members.length }) : nodeLabel(v.node, t);
   const publicMark = v.node.type !== 'clients' && v.exposed;
@@ -102,7 +103,7 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
     <div
       className={cn(
         'relative flex items-center rounded-lg border bg-card transition-opacity',
-        (role === 'external' || v.unresolvedDatabase || v.node.address_unresolved) && 'border-dashed',
+        (role === 'external' || role === 'unknown_callers' || v.unresolvedDatabase || v.node.address_unresolved) && 'border-dashed',
         data.dim && 'opacity-25',
         strong && 'ring-4 ring-primary-soft',
         data.sameServer && 'outline-2 outline-offset-[3px] outline-primary outline-dashed',
@@ -168,8 +169,8 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
         markerStart={markerStart}
         interactionWidth={14}
         style={{ stroke: data.color, strokeWidth: look.width + (strong ? 0.75 : 0), opacity: data.dim ? 0.12 : 0.9,
-          // Dashed: the database is unknown, or code names this target only as a candidate.
-          strokeDasharray: data.line.unresolvedDatabase || data.line.candidate ? '4 4' : undefined }}
+          // Dashed: the database or the caller is unknown, or code names this target only as a candidate.
+          strokeDasharray: data.line.unresolvedDatabase || data.line.unknownCaller || data.line.candidate ? '4 4' : undefined }}
       />
       {at && (
         <EdgeLabelRenderer>
@@ -312,8 +313,12 @@ export interface CanvasProps {
   onClear: () => void;
 }
 
-function Canvas({ view, lines, focus, highlight: given, tone: givenTone, showSensitive, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear }: CanvasProps) {
+function Canvas({ view: whole, lines, focus, highlight: given, tone: givenTone, showSensitive, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear }: CanvasProps) {
   const t = useT();
+  // Services with no line sit in a fixed corner of the screen, outside the layout: they are a list to check,
+  // not part of any flow, and a corner keeps one place however the graph is moved or zoomed.
+  const corner = whole.nodes.find(n => n.isolatedGroup);
+  const view = useMemo(() => corner ? { nodes: whole.nodes.filter(n => n !== corner), edges: whole.edges } : whole, [whole, corner]);
   // The node under the mouse, else the chosen node (while its panel is open), lights itself, its
   // neighbours and the lines between, over any other highlight. Every highlight (request, server,
   // attack paths, a node) is drawn the same way: lit parts strong and on top, the rest faded.
@@ -485,7 +490,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, showSen
         type: 'line',
         // Lit lines go over the others, so a lit line inside a bundle shows whole.
         zIndex: lit ? 2 : 1,
-        data: { line: l, look, color, points, showCount: !l.unresolvedDatabase && countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
+        data: { line: l, look, color, points, showCount: !l.unresolvedDatabase && !l.unknownCaller && countShown(l.id, { hovered, selected }), ...decor(l.id, lit) },
         markerEnd: marker,
         ...(l.both ? { markerStart: marker } : {}),
       }];
@@ -538,6 +543,15 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, showSen
           <Panel position="top-left">
             <ZoomButtons onFit={() => fitAll(200)} onUserMove={() => { userMoved.current = true; }} />
           </Panel>
+          {corner && <Panel position="bottom-left">
+            <button type="button" onClick={() => onSelectNode(corner)} aria-pressed={selected === corner.id}
+              className={cn('flex items-center gap-2 rounded-lg border bg-card px-3 py-2 text-[13px] font-semibold shadow-[0_2px_8px_rgb(15_23_42/.18)] hover:bg-sunk',
+                (selected === corner.id || given?.nodes.has(corner.id)) && 'border-primary ring-4 ring-primary-soft')}
+              data-node={corner.id}>
+              <span className="grid size-6 place-items-center rounded-full bg-sunk"><Icon name="box" className="size-3.5" /></span>
+              {t('Unconnected services ({n})', { n: corner.isolatedGroup!.members.length })}
+            </button>
+          </Panel>}
         </ReactFlow>
       </div>
       <Legend sameServer={(sameServer?.size ?? 0) > 0} focus={focus !== null} apiGraph={view.nodes.some(n => kickerOf(n.node))} showSensitive={showSensitive} />

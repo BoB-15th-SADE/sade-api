@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { UNKNOWN_CALLERS_ID } from '../../flow/callers';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { http, HttpResponse } from 'msw/http';
@@ -416,7 +417,11 @@ describe('Flows page', () => {
     chooseFlowDataset(name);
     const { nodes } = mockState.flow;
     renderApp('/flows?sensitive=1');
-    await waitFor(() => expect(drawn()).toHaveLength(nodes.length));
+    // Every data node, plus the Unknown callers box when a calling service has no caller.
+    const reached = new Set(mockState.flow.edges.map(e => e.target));
+    const entry = nodes.some(n => n.type === 'service' && !reached.has(n.id) && mockState.flow.edges.some(e => e.source === n.id));
+    await waitFor(() => expect(drawn()).toHaveLength(nodes.length + Number(entry)));
+    expect(drawn().includes(UNKNOWN_CALLERS_ID)).toBe(entry);
     for (const n of nodes) expect(marks(nodeEl(n.id))).toEqual({ sensitive: n.type === 'service' && n.sensitive, exposed: n.exposed });
     // Laying out runs on this thread in tests; the larger datasets take a few seconds.
   }, 20_000);
