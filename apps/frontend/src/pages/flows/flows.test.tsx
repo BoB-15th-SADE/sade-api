@@ -417,12 +417,16 @@ describe('Flows page', () => {
     chooseFlowDataset(name);
     const { nodes } = mockState.flow;
     renderApp('/flows?sensitive=1');
-    // Every data node, plus the Unknown callers box when a calling service has no caller.
-    const reached = new Set(mockState.flow.edges.map(e => e.target));
-    const entry = nodes.some(n => n.type === 'service' && !reached.has(n.id) && mockState.flow.edges.some(e => e.source === n.id));
-    await waitFor(() => expect(drawn()).toHaveLength(nodes.length + Number(entry)));
+    // Every data node, plus the Unknown callers box when a calling service has no caller. Services with no line
+    // are one box in the screen corner.
+    const { edges } = mockState.flow;
+    const reached = new Set(edges.map(e => e.target));
+    const linked = new Set(edges.flatMap(e => [e.source, e.target]));
+    const lonely = new Set(nodes.filter(n => n.type === 'service' && !linked.has(n.id)).map(n => n.id));
+    const entry = nodes.some(n => n.type === 'service' && !reached.has(n.id) && edges.some(e => e.source === n.id));
+    await waitFor(() => expect(drawn()).toHaveLength(nodes.length - lonely.size + Number(lonely.size > 0) + Number(entry)));
     expect(drawn().includes(UNKNOWN_CALLERS_ID)).toBe(entry);
-    for (const n of nodes) expect(marks(nodeEl(n.id))).toEqual({ sensitive: n.type === 'service' && n.sensitive, exposed: n.exposed });
+    for (const n of nodes.filter(x => !lonely.has(x.id))) expect(marks(nodeEl(n.id))).toEqual({ sensitive: n.type === 'service' && n.sensitive, exposed: n.exposed });
     // Laying out runs on this thread in tests; the larger datasets take a few seconds.
   }, 20_000);
 

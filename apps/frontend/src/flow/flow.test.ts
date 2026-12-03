@@ -215,9 +215,9 @@ describe('services with no line', () => {
     expect(isolatedHighlight({ nodes: new Set(['s3']), edges: new Set(), missing: [] }, folded)!.nodes.has(group.id)).toBe(true);
   });
 
-  it('leaves a single one as itself', () => {
+  it('folds a single one too, so it stays out of the callers column', () => {
     const one = { ...graph, nodes: graph.nodes.filter(x => x.id !== 's3' && x.id !== 's4') };
-    expect(foldIsolated(buildView(one)).nodes.some(v => v.isolatedGroup)).toBe(false);
+    expect(foldIsolated(buildView(one)).nodes.find(v => v.isolatedGroup)!.isolatedGroup!.members.map(m => m.id)).toEqual(['s2']);
   });
 });
 
@@ -432,7 +432,7 @@ describe('flows without a known caller', () => {
     expect(view.edges.filter(x => x.unknownCaller).map(x => [x.source, x.target])).toEqual([[UNKNOWN_CALLERS_ID, 's2']]);
     const column = (id: string) => view.nodes.find(v => v.id === id)!.column;
     expect([column(UNKNOWN_CALLERS_ID), column('s2'), column('d1')]).toEqual([0, 1, 2]);
-    expect(foldIsolated(view).nodes.find(v => v.isolatedGroup)).toBeUndefined();
+    expect(foldIsolated(view).nodes.find(v => v.isolatedGroup)!.isolatedGroup!.members.map(m => m.id)).toEqual(['lonely']);
     expect(drawnLines(view).find(l => l.source === UNKNOWN_CALLERS_ID)!.unknownCaller).toBe(true);
   });
 

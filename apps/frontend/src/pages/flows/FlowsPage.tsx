@@ -513,7 +513,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
       {!(apiMode && params.impact) && <Toolbar params={params} update={update} explore={explore} apiMode={apiMode} dataTypes={dataFlows.data?.types} external={graph.nodes.some(n => n.type === 'external') ? { expanded, forced: focusedExternal, toggle: () => {
         setSelection(null);
         update({ externals: expanded ? null : 'expanded' });
-      } } : undefined} isolated={lonelyCount >= 2 ? { expanded: params.isolatedExpanded, toggle: () => {
+      } } : undefined} isolated={lonelyCount >= 1 ? { expanded: params.isolatedExpanded, toggle: () => {
         setSelection(null);
         update({ isolated: params.isolatedExpanded ? null : 'expanded' });
       } } : undefined} />}
