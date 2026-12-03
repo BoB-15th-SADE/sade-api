@@ -8,7 +8,7 @@ import re
 from tempfile import NamedTemporaryFile
 from uuid import NAMESPACE_URL, uuid5
 
-from evidence import COMPARE, RUN
+from evidence import COMPARE, ORGANIZATION, RUN
 
 # Each day's inventory is mapped from the sources onboarded by that date.
 ONBOARDING = {
@@ -57,11 +57,11 @@ def stage_service(conn, record, run, stamp, source_id):
     commit = inv["repo"]["commit"]
     scan = inv["scan"]["id"]
     job_id = uid(run, service, "scan-job")
-    source = {"source_id": source_id, "repo": f"meridian-demo/{service}", "branch": "main",
+    source = {"source_id": source_id, "repo": inv["repo"]["name"], "branch": "main",
               "commit": commit, "scan_id": scan}
     conn.execute("""INSERT INTO ops.jobs
         (id,kind,status,payload,created_by,progress,result_ref,created_at,started_at,finished_at)
-        VALUES (%s,'code_scan','done',%s,'public-bank-demo',100,%s,%s,%s,%s)""",
+        VALUES (%s,'code_scan','done',%s,'platform-engineering',100,%s,%s,%s,%s)""",
         (job_id, Jsonb(source), scan, stamp, stamp, stamp))
     inventory_id = uid(scan, "inventory")
     conn.execute("""INSERT INTO staging.code_inventory
@@ -149,7 +149,7 @@ def publish(conn, run_id, stamp, window, rules_version, expected=None):
 
 def write_traces(native):
     from sade_common import clickhouse
-    from data.observations import PARTNER_IP, PUBLIC_IP, MOBILE_GATEWAY, PARTNER_GATEWAY, PAYLOADS, masked_body
+    from data.observations import PARTNER_IP, PUBLIC_IP, MOBILE_GATEWAY, PARTNER_GATEWAY, sample_bodies, masked_body
 
     # These fixtures have fixed timestamps for reproducible navigation. The demo owns this entire store.
     non_demo = clickhouse.query("SELECT count() AS n FROM logs FINAL WHERE NOT startsWith(content_hash, 'public-bank-')")
@@ -183,9 +183,8 @@ def write_traces(native):
             _, method, template = identity
             row.update({"http.request.method":method,"url.path":re.sub(r"\{[^}]+\}","48261",template),
                         "http.response.status_code":200,"event.category":"web"})
-            if tuple(identity) in PAYLOADS:
-                req,res = PAYLOADS[tuple(identity)]
-                row.update({"http.request.body.content":masked_body(req),"http.response.body.content":masked_body(res)})
+            req,res = sample_bodies(identity)
+            row.update({"http.request.body.content":masked_body(req),"http.response.body.content":masked_body(res)})
         if outbound:
             row.update({"destination.address":service, "destination.port":5432 if service=="ledger-db" else 443,
                         "network.direction":"egress","event.category":"database" if service=="ledger-db" else "web"})
@@ -255,6 +254,18 @@ def install(path):
                 stage_log_snapshot(conn, analysis, stamp, native["window"], inv, flow)
                 publish(conn, analysis, stamp, native["window"], rules_version,
                         expected=sum(op.service in active for op in operations))
+        # Assign a fictional service maintainer even to spec-only and log-only operations.
+        from data.catalog import MAINTAINERS
+        for record in native["services"]:
+            service = record["service"]
+            maintainer = f"@{ORGANIZATION}/{MAINTAINERS[service]}"
+            team = f"@{ORGANIZATION}/{service.removesuffix('-service')}-team"
+            conn.execute("""INSERT INTO ops.api_owners (api_key, owners, source, updated_at)
+                SELECT api_key, ARRAY[%s,%s]::text[], 'manual', '2026-11-26T12:00:00Z'
+                FROM result.inventory WHERE run_id=%s AND payload->>'sade.service'=%s
+                ON CONFLICT (api_key) DO UPDATE SET owners=EXCLUDED.owners, source=EXCLUDED.source,
+                    version=ops.api_owners.version+1, updated_at=EXCLUDED.updated_at
+                WHERE cardinality(ops.api_owners.owners)=0""", (team, maintainer, RUN, service))
         # Repeating a partial cross-store install repairs ClickHouse; its merge key is stable.
         write_traces(native)
 

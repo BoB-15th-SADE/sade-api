@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 import { UploadZone } from '../../components/upload-zone';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -74,12 +73,12 @@ function ContextEditor({ data }: { data: AIConfig }) {
           <summary className="cursor-pointer text-[14px] font-medium">{t('Infrastructure document')}</summary>
           <div className="mt-3 space-y-2">
             <label htmlFor="ai-infra" className="text-[14px]">{t('Infrastructure Markdown')}</label>
-            {!publicDemo && <UploadZone layout="inline" icon={FileText} selectedName={filename || undefined} label={t('Import infrastructure Markdown')} accept=".md,.markdown"
+            <UploadZone layout="inline" icon={FileText} selectedName={filename || undefined} label={t('Import infrastructure Markdown')} accept=".md,.markdown"
                   onChange={async e => { const f = e.target.files?.[0]; if (!f) return;
                     if (!/\.(md|markdown)$/i.test(f.name) || f.size > 96000) { setFileError(t('Use a Markdown file under 96 KB.')); return; }
                     const text = await f.text(); if (text.length > 24000) { setFileError(t('The document must be under 24,000 characters.')); return; }
                     setInfra(text); setFilename(f.name); setFileError(''); setNotice(''); e.target.value = '';
-                  }} />}
+                  }} />
             <textarea id="ai-infra" className={control + ' min-h-40 resize-y font-mono text-xs'} value={infra} maxLength={24000}
               placeholder={t('Describe gateways, services, authentication and network boundaries in Markdown.')}
               onChange={e => { setInfra(e.target.value); setNotice(''); }} />
@@ -98,7 +97,7 @@ function ContextEditor({ data }: { data: AIConfig }) {
       <AIError error={save.error} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
         <span role="status" className="text-xs text-muted-foreground">{notice}</span>
-        <Button operatorOnly type="submit" disabled={save.isPending || !changed}>{t(save.isPending ? 'Saving…' : 'Save context')}</Button>
+        <Button type="submit" disabled={save.isPending || !changed}>{t(save.isPending ? 'Saving…' : 'Save context')}</Button>
       </div>
     </form>
   </Card>;
@@ -151,7 +150,7 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
   const configured = p.configured ?? p.credential_source === 'saved';
   return <Card title={<span className="flex items-center gap-2"><ProviderIcon provider={p.provider} />{PROVIDER_NAMES[p.provider]}</span>}
     aside={<div className="flex flex-wrap items-center gap-3"><ProviderStatus provider={p} />
-      <Button operatorOnly variant="outline" disabled={blocked || changed || busy || !p.has_credentials} onClick={() => test.mutate()}>
+      <Button variant="outline" disabled={blocked || changed || busy || !p.has_credentials} onClick={() => test.mutate()}>
         {test.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}{t('Test connection')}
       </Button>
     </div>}>
@@ -187,7 +186,7 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
             ) : (
               <label className="grid max-w-sm flex-1 gap-2 text-[14px]" htmlFor="ai-model">{t('Model ID')}<Input id="ai-model" required maxLength={200} value={model} onChange={e => setModel(e.target.value)} autoComplete="off" /></label>
             )}
-            <Button operatorOnly type="button" variant="outline" disabled={models.isPending || (!p.has_credentials && !key && !access && p.provider !== 'openai_compatible')} onClick={() => loadModels()}>
+            <Button type="button" variant="outline" disabled={models.isPending || (!p.has_credentials && !key && !access && p.provider !== 'openai_compatible')} onClick={() => loadModels()}>
               {models.isPending ? <LoaderCircle className="size-4 animate-spin" /> : null}{t('Load models')}
             </Button>
           </div>
@@ -214,8 +213,8 @@ function ProviderEditor({ provider: p, freeOnly, focusModel }: { provider: AIPro
       <AIError error={save.error || test.error || remove.error || p.error_message} />
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         <span role="status" className="text-xs text-muted-foreground">{notice || t(configured ? 'Configuration saved' : 'No saved configuration')}</span>
-        <div className="ml-auto flex gap-2"><Button operatorOnly ref={deleteButton} type="button" variant="outline" disabled={busy || !configured} onClick={() => setConfirmDelete(true)}>{t('Delete')}</Button>
-          <Button operatorOnly type="submit" disabled={busy || !changed}>{t(save.isPending ? 'Saving…' : 'Save provider')}</Button></div>
+        <div className="ml-auto flex gap-2"><Button ref={deleteButton} type="button" variant="outline" disabled={busy || !configured} onClick={() => setConfirmDelete(true)}>{t('Delete')}</Button>
+          <Button type="submit" disabled={busy || !changed}>{t(save.isPending ? 'Saving…' : 'Save provider')}</Button></div>
       </div>
     </form>
     <Dialog.Root open={confirmDelete} onOpenChange={value => { if (!remove.isPending) setConfirmDelete(value); }}>
@@ -241,7 +240,7 @@ export function AISettingsPage() {
   const data = config.data, current = data.providers.find(p => p.provider === selected) ?? data.providers[0];
   return <>
     <PageHead title={t('Configuration')} actions={<Button asChild variant="outline"><Link to="/assessments">{t('Back to assessments')}</Link></Button>} />
-    <fieldset className="m-0 min-w-0 border-0 p-0" disabled={publicDemo}><ContextEditor key={data.context.version} data={data} /></fieldset>
+    <ContextEditor key={data.context.version} data={data} />
     <div className="grid items-start gap-5 min-[1100px]:grid-cols-[300px_minmax(0,1fr)]">
       <Card title={t('Providers')} aside={data.free_only ? <Tag>{t('Free-only mode')}</Tag> : undefined}>
         <div className="space-y-2 p-3" role="group" aria-label={t('Model providers')}>
@@ -253,8 +252,8 @@ export function AISettingsPage() {
           </button>)}
         </div>
       </Card>
-      {current && <fieldset className="m-0 min-w-0 border-0 p-0" disabled={publicDemo}><ProviderEditor key={current.provider} provider={current} freeOnly={data.free_only}
-        focusModel={current.provider === 'gemini' && params.get('section') === 'model'} /></fieldset>}
+      {current && <ProviderEditor key={current.provider} provider={current} freeOnly={data.free_only}
+        focusModel={current.provider === 'gemini' && params.get('section') === 'model'} />}
     </div>
     <details className="border bg-card px-5 py-4">
       <summary className="cursor-pointer text-[14px] font-medium">{t('Framework source')}</summary>

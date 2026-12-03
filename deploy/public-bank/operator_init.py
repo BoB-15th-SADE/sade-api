@@ -26,7 +26,7 @@ def main():
     with connect() as conn:
         conn.execute("""UPDATE ops.ai_context SET business_context=%s, infrastructure_md=%s,
                        infrastructure_filename='bank-infrastructure.md' WHERE singleton""",
-                     ("가상의 디지털 은행입니다. 모바일 고객 거래와 제휴사 오픈뱅킹 요청을 각각의 게이트웨이에서 받습니다.",
+                     ("Meridian은 모바일 뱅킹과 제휴사 오픈뱅킹을 운영합니다. 모바일 거래는 고객 게이트웨이로, 제휴사 계좌 조회는 제휴 게이트웨이로 접수합니다.",
                       "이체 서비스는 이상거래 확인, 원장 반영, 결과 알림을 연결합니다. 제휴사 요청은 고객 동의 확인을 거칩니다."))
         conn.execute("""DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='demo_reader') THEN
                       CREATE ROLE demo_reader LOGIN PASSWORD 'public-read'; END IF; END $$""")

@@ -49,6 +49,17 @@ PORTFOLIO = {
     ],
 }
 DOMAINS = {service: domain for domain, entries in PORTFOLIO.items() for service, _, _ in entries}
+# Fictional directory handles within the demo bank.
+MAINTAINERS = {
+    "customer-service": "hana-yun", "identity-service": "minseo-baek",
+    "account-service": "doyun-seo", "ledger-service": "jiho-rim",
+    "transfer-service": "yuna-ha", "notification-service": "sora-yu",
+    "card-service": "taeo-im", "merchant-service": "nari-do",
+    "lending-service": "jisu-ahn", "fraud-service": "ian-kwon",
+    "access-service": "dami-no", "partner-service": "rian-oh",
+    "consent-service": "eunho-jin", "settlement-service": "seoha-yeon",
+    "audit-service": "siu-bae",
+}
 GOALS = [140, 190, 170, 150, 140, 95, 85, 84]
 SPECIAL = (TRANSFER, PARTNER, IDENTITY, LEDGER, FRAUD, NOTICE, CONSENT, ACCOUNT, CARD)
 INTERNAL = {"ledger-service", "audit-service", "settlement-service", "notification-service", "fraud-service", "consent-service"}

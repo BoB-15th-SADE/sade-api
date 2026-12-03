@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 // Settings: rules that say two service names are the same service (service_aliases). People write the rules;
 // nothing is merged because names look alike. Saving sends the whole list, and only that field.
 import { useId, useState, type FormEvent } from 'react';
@@ -57,7 +56,7 @@ function Suggestions({ suggestions, rules, onAdd }: { suggestions: Suggestion[];
                 alias: sg.alias, n: sg.shared, total: sg.total, service: sg.display })}</p>
               {sg.examples.length > 0 && <p className="font-mono text-[13px] text-muted-foreground">{sg.examples.join(', ')}</p>}
             </div>
-            <Button operatorOnly type="button" variant="outline" size="sm" onClick={() => onAdd({ alias: sg.alias, service: sg.service })}
+            <Button type="button" variant="outline" size="sm" onClick={() => onAdd({ alias: sg.alias, service: sg.service })}
               aria-label={t('Add the rule {alias} → {service}', { alias: sg.alias, service: sg.service })}>
               {t('Add this rule')}
             </Button>
@@ -95,7 +94,7 @@ function AliasEditor({ settings, names, suggestions, saved, onSaved }: {
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
       <Suggestions suggestions={suggestions} rules={rules} onAdd={rule => setRules(rs => [...rs, rule])} />
-      <Section title={t('Merge rules')} aside={<Button operatorOnly type="button" variant="outline" size="sm" onClick={() => setRules(rs => [...rs, { alias: '', service: '' }])}><Icon name="plus" />{t('Add')}</Button>}>
+      <Section title={t('Merge rules')} aside={<Button type="button" variant="outline" size="sm" onClick={() => setRules(rs => [...rs, { alias: '', service: '' }])}><Icon name="plus" />{t('Add')}</Button>}>
         {/* Suggestions for the other name; it can also be typed, since a merged name leaves the results. */}
         <datalist id={listId}>{names.map(n => <option key={n.name} value={n.name} />)}</datalist>
         {!rules.length ? <Empty title="No rules yet" /> :
@@ -121,7 +120,7 @@ function AliasEditor({ settings, names, suggestions, saved, onSaved }: {
                     {missing && <p className="mt-1 text-xs text-amber">{t('Not in current results')}</p>}
                   </TableCell>
                   <TableCell className="text-right">
-                    <Button operatorOnly type="button" variant="ghost" size="sm" aria-label={t('Remove row {n}', { n: i + 1 })} onClick={() => setRules(rs => rs.filter((_, j) => j !== i))}>{t('Remove')}</Button>
+                    <Button type="button" variant="ghost" size="sm" aria-label={t('Remove row {n}', { n: i + 1 })} onClick={() => setRules(rs => rs.filter((_, j) => j !== i))}>{t('Remove')}</Button>
                   </TableCell>
                 </TableRow>
               );
@@ -139,8 +138,8 @@ function AliasEditor({ settings, names, suggestions, saved, onSaved }: {
           {waiting ? <SaveOutcome saved={saved!} version={settings.version} words={WORDS} />
             : changed ? <span className="mr-auto text-[14px] text-amber">{t('Unsaved changes')}</span>
             : saved ? <SaveOutcome saved={saved} version={settings.version} words={WORDS} /> : null}
-          <Button operatorOnly type="button" variant="outline" disabled={!changed || save.isPending} onClick={() => setRules(settings.service_aliases)}>{t('Revert')}</Button>
-          <Button operatorOnly type="submit" disabled={!changed || waiting || !!errors.length || save.isPending}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
+          <Button type="button" variant="outline" disabled={!changed || save.isPending} onClick={() => setRules(settings.service_aliases)}>{t('Revert')}</Button>
+          <Button type="submit" disabled={!changed || waiting || !!errors.length || save.isPending}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
         </div>
       </div>
     </form>
@@ -161,8 +160,8 @@ function ServiceNames() {
   // The last save here, kept because the editor reloads with each new version.
   const [saved, setSaved] = useState<Saved | null>(null);
   return settings.isLoading ? <Loading /> : settings.error ? <ErrorState error={settings.error} what="settings" onRetry={() => void settings.refetch()} /> : settings.data
-    ? <fieldset disabled={publicDemo} className="m-0 min-w-0 border-0 p-0"><AliasEditor key={settings.data.version} settings={settings.data} names={names} suggestions={suggestions}
-        saved={saved && (saved.jobId || saved.version === settings.data.version) ? saved : null} onSaved={setSaved} /></fieldset>
+    ? <AliasEditor key={settings.data.version} settings={settings.data} names={names} suggestions={suggestions}
+        saved={saved && (saved.jobId || saved.version === settings.data.version) ? saved : null} onSaved={setSaved} />
     : null;
 }
 

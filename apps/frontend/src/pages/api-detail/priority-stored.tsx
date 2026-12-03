@@ -1,15 +1,46 @@
 import { priorityWords } from '../../components/priority-words';
-import { LADDER_PRIORITY_VERSION, type ApiPriority } from '../../api/types';
+import { LADDER_PRIORITY_VERSION, type ApiDetail, type ApiPriority } from '../../api/types';
 import { matrixLabel, PriorityBadge, priorityReason } from '../../components/priority';
 import { KeyValue, KeyValueList, Section, SectionBody } from '../../components/section';
-import { useT } from '../../i18n/i18n';
+import { useT, type T } from '../../i18n/i18n';
 import { Time } from '../../components/values';
 
 const sourceNames = { code: 'Code', spec: 'Spec', log: 'Log', mapping: 'Mapper' } as const;
 const dataLevels = { high: 'High sensitivity', medium: 'Medium sensitivity', none: 'No sensitive data', unknown: 'Unconfirmed' } as const;
 const basisNames = { observation: 'Observed', declaration: 'Source declaration', inference: 'Derived from evidence' } as const;
 
-export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
+function demoEvidence(api: ApiDetail, input: string, t: T): string {
+  const code = api.code;
+  const site = code?.file ? [code.file, code.line].filter(Boolean).join(':') : '';
+  switch (input) {
+    case 'external_access_unconfirmed':
+      return t(api.access_scope === 'internal' ? 'Internal traffic observed; no verified external route.' :
+        'No external gateway or client observation matched this route.');
+    case 'delivery_observation':
+      return t(api.sources.log ? 'Traffic was seen without a qualified transport observation.' :
+        'No request for this API in the observation window.');
+    case 'code_authentication': {
+      if (!code) return t('No handler source in this analysis.');
+      const declarations = (code.access ?? []).map(a => a.name + '(' + (a.arguments ?? []).join(', ') + ')');
+      return [declarations.join(', ') || t('No verified authentication check at the handler.'), site].filter(Boolean).join(' · ');
+    }
+    case 'db_write_unconfirmed':
+      return !code ? t('No handler source in this analysis.') :
+        [t('{n} database accesses linked to this handler; write coverage is incomplete.', { n: code.db_access.length }), site].filter(Boolean).join(' · ');
+    case 'field_comparison':
+      if (!api.sources.spec) return t('This operation is absent from the official specification.');
+      if (!api.sources.code) return t('No handler source to compare with the official specification.');
+      return t('Only part of the declared field schema could be compared.');
+    case 'sensitive_field_coverage':
+      return t('{n} fields listed; classification did not cover the entire operation.', { n: api.fields.length });
+    case 'higher_impact_possible':
+      return t('A sensitive field was identified; the remaining field or write coverage may change its impact.');
+    default:
+      return '';
+  }
+}
+
+export function StoredPriorityDetails({ priority, demoApi }: { priority: ApiPriority; demoApi?: ApiDetail }) {
   const t = useT();
   const data = priority.assessment;
   const ladder = data && 'checks' in data ? data : null;
@@ -31,8 +62,9 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
         {ladder ? <>
           <KeyValue label={t('Data sensitivity')}>{t(dataLevels[ladder.data_level])}</KeyValue>
           <KeyValue label={t('Data and write impact')}>{t(priorityWords[ladder.impact]!)}</KeyValue>
-          <KeyValue label={t('External reachability')}>{t(ladder.reachability === 'unknown' ? 'Unconfirmed' : ladder.reachability === 'partner' ? 'Partner' : 'Public')}</KeyValue>
-          <KeyValue label={t('Sensitive request field traced to a DB write')}>{yesNo(ladder.sensitive_write)}</KeyValue>
+          <KeyValue label={t('External reachability')}>{demoApi && ladder.reachability === 'unknown' ? demoEvidence(demoApi, 'external_access_unconfirmed', t) : t(ladder.reachability === 'unknown' ? 'Unconfirmed' : ladder.reachability === 'partner' ? 'Partner' : 'Public')}</KeyValue>
+          <KeyValue label={t('Sensitive request field traced to a DB write')}>{demoApi && ladder.sensitive_write === null && (data.sort.db_write === false || ladder.data_level === 'none')
+            ? t('Not applicable to this check') : yesNo(ladder.sensitive_write)}</KeyValue>
           {priority.grade === 'P1' && <>
             <KeyValue label={t('Distinct delivery events')}>{ladder.sort.o_event_count ?? t('Unconfirmed')}</KeyValue>
             <KeyValue label={t('Latest delivery event')}>{ladder.sort.o_last_seen_at ? <Time value={ladder.sort.o_last_seen_at} why="Unconfirmed" /> : t('Unconfirmed')}</KeyValue>
@@ -41,15 +73,15 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
         {additional.length > 0 && <KeyValue label={t(ladder && priority.grade === 'P4' ? 'Follow-up checks' : 'Applied priority rules')}>
           {additional.map(rule => <p key={rule}><span>{priorityReason(priority, rule, t)}</span>{ruleRefs(rule)}</p>)}
         </KeyValue>}
-        <KeyValue label={t('API-linked DB write')}>{yesNo(data.sort.db_write)}</KeyValue>
-        <KeyValue label={t('Sensitive response')}>{data.sensitive_response.map(source => t(source === 'observed' ? 'Observed in traffic' : ladder ? 'Declared in code or specification' : 'Declared in the contract')).join(', ') || t('Unconfirmed')}</KeyValue>
-        <KeyValue label={t('Code authentication')}>{anonymous(data.code_anonymous)}</KeyValue>
-        <KeyValue label={t('Specification authentication')}>{anonymous(data.spec_anonymous)}</KeyValue>
+        <KeyValue label={t('API-linked DB write')}>{demoApi && data.sort.db_write === null ? demoEvidence(demoApi, 'db_write_unconfirmed', t) : yesNo(data.sort.db_write)}</KeyValue>
+        <KeyValue label={t('Sensitive response')}>{data.sensitive_response.map(source => t(source === 'observed' ? 'Observed in traffic' : ladder ? 'Declared in code or specification' : 'Declared in the contract')).join(', ') || (demoApi && ladder?.data_level === 'none' ? t('No sensitive data') : t('Unconfirmed'))}</KeyValue>
+        <KeyValue label={t('Code authentication')}>{demoApi && data.code_anonymous === null ? demoEvidence(demoApi, 'code_authentication', t) : anonymous(data.code_anonymous)}</KeyValue>
+        <KeyValue label={t('Specification authentication')}>{demoApi && !demoApi.sources.spec ? t('This operation is absent from the official specification.') : anonymous(data.spec_anonymous)}</KeyValue>
         {data.auth_conflict_direction && <KeyValue label={t('Authentication difference')}>
           {t(data.auth_conflict_direction === 'code_stricter' ? 'Code requires stronger authentication than the specification' : 'Specification requires stronger authentication than the code')}
         </KeyValue>}
         <KeyValue label={t('Missing specification registration')}>{yesNo(data.management.registration_gap)}</KeyValue>
-        <KeyValue label={t('Field mismatch')}>{yesNo(data.management.field_mismatch)}</KeyValue>
+        <KeyValue label={t('Field mismatch')}>{demoApi && data.management.field_mismatch === null ? demoEvidence(demoApi, 'field_comparison', t) : yesNo(data.management.field_mismatch)}</KeyValue>
       </KeyValueList>
     </Section>
     {ladder && <Section title={t('Checks in this assessment')}>
@@ -73,10 +105,14 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
     </Section>
     <Section title={t('Evaluation scope')}>
       <KeyValueList lined>
-        <KeyValue label={t('Environment')}>{data.environment ?? t('Unconfirmed')}</KeyValue>
-        <KeyValue label={t('Deployment version')}>{data.deployment_version ?? t('Unconfirmed')}</KeyValue>
-        <KeyValue label={t('Observation window')}>{window.from || window.to ? <><Time value={window.from} why="Unconfirmed" /> ~ <Time value={window.to} why="Unconfirmed" /></> : t('Unconfirmed')}</KeyValue>
-        <KeyValue label={t('Could not check')}>{data.unknowns.length ? data.unknowns.map(k => t(priorityWords[k] ?? k)).join(', ') : '—'}</KeyValue>
+        <KeyValue label={t('Environment')}>{data.environment ?? t(demoApi ? 'No environment linked to this assessment.' : 'Unconfirmed')}</KeyValue>
+        <KeyValue label={t('Deployment version')}>{data.deployment_version ?? t(demoApi ? 'No deployment version linked to this assessment.' : 'Unconfirmed')}</KeyValue>
+        <KeyValue label={t('Observation window')}>{window.from || window.to ? <><Time value={window.from} why="Unconfirmed" /> ~ <Time value={window.to} why="Unconfirmed" /></> : t(demoApi ? 'No observation period recorded for this operation.' : 'Unconfirmed')}</KeyValue>
+        <KeyValue label={t('Could not check')}>{demoApi && data.unknowns.length > 0
+          ? <ul className="m-0 grid list-none gap-1.5 p-0">{data.unknowns.map(input => <li key={input}>
+            <strong>{t(priorityWords[input] ?? input)}</strong>{' '}{demoEvidence(demoApi, input, t)}
+          </li>)}</ul>
+          : data.unknowns.length ? data.unknowns.map(k => t(priorityWords[k] ?? k)).join(', ') : '—'}</KeyValue>
       </KeyValueList>
     </Section>
   </div>;

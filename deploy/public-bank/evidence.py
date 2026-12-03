@@ -6,7 +6,8 @@ import json
 
 RUN = "run-public-bank-v1"
 COMPARE = "run-public-bank-compare-v1"
-ENVIRONMENT = "bank-demo"
+ORGANIZATION = "meridian-platform"
+ENVIRONMENT = "staging"
 VERSION = "bank-v1"
 CI = ".sade-ci/sade-build-evidence.json"
 CD = ".sade-ci/deploy-2/sade-build-evidence.json"
@@ -153,7 +154,7 @@ def enrich(api, run_id, reports=()):
             version=cd["capture"]["deployment_version"], digest=deployed_digest, ci_digest=digest, status=status,
             source=source, analysis_id=run_id, provenance="합성 배포 근거",
             observed_at=cd["capture"]["observed_at"], registered=registered,
-            detail=f"합성 배포 근거 · {source}. {detail}",
+            detail=detail,
         ))
     sources = api.get("sources") or api.get("sade.sources") or {}
     present = {name for name, available in sources.items() if available} if isinstance(sources, dict) else set(sources)
@@ -170,16 +171,16 @@ def enrich(api, run_id, reports=()):
         if "P1_EXTERNAL_HTTP_SENSITIVE" in priority.get("matched_rules", []):
             transport = _assessment(
                 "본인확인 요청의 전송 보호", "미충족",
-                "같은 합성 관측에서 외부 HTTP 구간과 민감 값 전달이 함께 확인됐습니다.",
+                "같은 요청에서 외부 HTTP 구간으로 식별정보가 전달됐습니다.",
                 "모바일 Gateway의 본인확인 경로에 TLS를 적용하고 평문 요청이 앱에 전달되기 전에 차단하세요.",
-                "같은 경로에 가상 식별정보로 다시 요청해 HTTPS 전달과 HTTP 차단을 각각 확인하세요.")
+                "같은 경로에 테스트 전용 식별정보로 다시 요청해 HTTPS 전달과 HTTP 차단을 각각 확인하세요.")
             transport.update(analysis_id=run_id, service=service, method=method, path=path, provenance="합성 로그 점검")
             result["assessments"].append(transport)
         # A deliberately omitted security review artifact is not evidence that a review failed.
         if "spec" not in {str(name).lower() for name in present} and present:
             check = _assessment(
                 "본인확인 API의 명세 등록", "미충족",
-                "분석에서 확인된 본인확인 경로가 이 서비스의 데모 공식 명세에 없습니다.",
+                "분석에서 확인된 본인확인 경로가 서비스의 공식 명세에 없습니다.",
                 "본인확인 경로의 인증 요구와 식별정보 필드를 명세에 등록하세요.",
                 "재분석한 Inventory에서 Code와 Spec이 동일한 메서드·경로로 연결되는지 확인하세요.")
         else:
@@ -203,6 +204,6 @@ def enrich(api, run_id, reports=()):
             "CI와 배포 JAR의 SHA-256이 일치합니다." if matched else "동일한 CI·배포 JAR을 확인하지 못했습니다.",
             "승인된 JAR 지문을 배포 기록에 고정해 확인하세요.",
             "CI와 배포 양쪽에서 같은 종류의 SHA-256을 다시 비교하세요.")
-    check.update(analysis_id=run_id, service=service, method=method, path=path, provenance="데모 점검")
+    check.update(analysis_id=run_id, service=service, method=method, path=path, provenance="API 점검")
     result["assessments"].append(check)
     return result

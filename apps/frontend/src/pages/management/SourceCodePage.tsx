@@ -146,14 +146,14 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
     const form = new FormData();
     form.set('name', name);
     for (const file of files) form.append('files', file, kind === 'folder' ? file.webkitRelativePath : file.name);
-    await upload.mutateAsync(form);
+    try { await upload.mutateAsync(form); } catch { return; }
     setFiles([]); setKind(null); setName('');
     if (picker.current) picker.current.value = '';
   };
   return <section className="grid min-w-0 grid-cols-1 gap-3 border-t border-line px-5 py-4" aria-label={t('Upload code')}>
     <div><h3 className="m-0 text-sm font-medium">{t('Upload code')}</h3>
       <p className="m-0 mt-1 text-xs text-muted-foreground">{t('Scan code that is not on GitHub: one zip file or a folder. With no commit history, owners and change times are unknown.')}</p></div>
-    {!publicDemo && <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={e => void submit(e)}>
+    <form className="grid min-w-0 grid-cols-1 gap-3" onSubmit={e => void submit(e)}>
       <div className="@container">
         <div className={cn('grid min-w-0 items-center gap-2', kind && '@min-[32rem]:grid-cols-[minmax(0,1fr)_auto]')}>
           <UploadZone inputRef={picker} label={t('Drop a ZIP file or folder here')} accept=".zip"
@@ -172,7 +172,7 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
       </div>
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
       {upload.error && <ErrorState error={upload.error} what="upload" flush />}
-    </form>}
+    </form>
     {byName.size > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label={t('Uploaded code scans')}>
       {[...byName].map(([label, scans]) => <UploadRow key={label} label={label} scans={scans} onDetails={onDetails} />)}
     </ul>}
@@ -197,12 +197,12 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
       <ScanCounts scan={latest} /></span>
     <span className="flex flex-wrap items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
       <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
-      <Button operatorOnly variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
+      <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
     {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
       <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
       {remove.error && <ErrorState error={remove.error} what="upload" flush />}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
-        <Button operatorOnly variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
+        <Button variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
     </div></Editor>}
   </li>;
 }
@@ -309,7 +309,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
   return <Section className="rounded-none border-x-0 border-b-0 border-t border-line shadow-none" title={t('Connected GitHub')}>
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-sunk/40 px-5 py-3">
       <div className="flex min-w-0 items-center gap-3"><Tag tone="ok">{t(source.authenticated ? 'Token connected' : 'Public repositories only')}</Tag><span className="truncate font-mono text-[14px]">{source.base_url}</span></div>
-      <div className="flex items-center gap-2 whitespace-nowrap"><Button variant="outline" size="sm" disabled={repos.isFetching || busy} onClick={() => void repos.refetch()}>{t('Refresh list')}</Button><Button operatorOnly variant="outline" size="sm" disabled={busy} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></div>
+      <div className="flex items-center gap-2 whitespace-nowrap"><Button variant="outline" size="sm" disabled={repos.isFetching || busy} onClick={() => void repos.refetch()}>{t('Refresh list')}</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></div>
     </div>
     <AnimatePresence initial={false}>{active.length > 0 && <motion.section key="active" aria-label={t('Scans in progress')} className="overflow-hidden border-b border-line" {...reveal}>
       <p className="px-5 pt-3 text-xs font-medium text-muted-foreground">{t('Scans in progress')} ({active.length})</p>
@@ -318,12 +318,12 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
       <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button>
-        {!source.authenticated || ownerUrl ? <Button operatorOnly variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
+        {!source.authenticated || ownerUrl ? <Button variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
           const target = { repo: workflowRepo, branch: workflowBranch };
           setWorkflowTarget(target);
           workflow.mutate(target);
         }}>{t('Generate CI workflow')}</Button> : null}
-        <Button operatorOnly disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
+        <Button disabled={busy || !selectedCount || Object.values(selected).some(b => !b.trim())} onClick={() => void scanSelected()}>{t(submitting ? 'Requesting…' : 'Scan selected')}</Button></div></div>
       <AnimatePresence initial={false}>{!!queued && <motion.div key="queued" className="overflow-hidden" {...reveal}><Note>{t('Scan requests queued')}: {queued}</Note></motion.div>}{batchError && <motion.div key="error" className="overflow-hidden" {...reveal}><Note error>{batchError}</Note></motion.div>}</AnimatePresence>
     </div>
     {repos.isLoading ? <Loading /> : repos.error ? <ErrorState error={repos.error} what="repositories" onRetry={() => void repos.refetch()} message={!source.authenticated && repos.error instanceof ApiError && repos.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} /> : !rows.length ? <Empty title="No repositories" text={ownerUrl ? 'No repositories are available for this organization or user.' : source.authenticated ? 'This token cannot read any repository. Grant it access in GitHub and refresh.' : 'Enter a public repository URL to choose a branch.'} /> :
@@ -334,9 +334,9 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
         <TableHead className="w-44 text-center"><DateRangeFilter label={t('Last scan')} range={scanRange} onChange={setScanRange} /></TableHead>
         <TableHead className="w-40 text-center"><ColumnFilter label={t('Progress')} selected={progress} onChange={setProgress} options={options('progress', v => t(v === 'none' ? 'Not scanned' : v))} /></TableHead></TableRow></TableHeader><TableBody key={`${cursor ?? ''}:${publicRepo}`}>{!shown.length && <TableRow><TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">{t('No matching repositories')}{filtersOn && <Button variant="link" size="sm" onClick={clearFilters}>{t('Clear filters')}</Button>}</TableCell></TableRow>}{shown.map(({ r, scan: visibleScan },index) => {
         const isSelected = r.name in selected;
-        return <motion.tr key={r.name} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Select') + ' ' + r.name} disabled={publicDemo || busy} checked={isSelected} onChange={e => { const next = { ...selected }; if (e.target.checked) next[r.name] = r.default_branch ?? ''; else delete next[r.name]; changeSelection(next); }} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
+        return <motion.tr key={r.name} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}><TableCell><input type="checkbox" aria-label={t('Select') + ' ' + r.name} disabled={busy} checked={isSelected} onChange={e => { const next = { ...selected }; if (e.target.checked) next[r.name] = r.default_branch ?? ''; else delete next[r.name]; changeSelection(next); }} /></TableCell><TableCell className="font-medium"><span className="block truncate" title={r.name}>{splitRepo(r.name).repo}</span></TableCell><TableCell className="text-center">{r.private == null ? '—' : <Tag tone={r.private ? 'amber' : 'neutral'}>{t(r.private ? 'Private repository' : 'Public repository')}</Tag>}</TableCell>
           <TableCell className="text-center">{isSelected ? <BranchSelect repo={r} value={selected[r.name]} disabled={busy} onChange={branch => changeSelection({ ...selected, [r.name]: branch })} /> : <span className="inline-flex h-8 max-w-full items-center px-3 font-mono text-xs"><span className="truncate" title={r.default_branch ?? undefined}>{r.default_branch ?? '—'}</span></span>}</TableCell>
-          <TableCell className="text-center"><Button operatorOnly size="sm" variant="outline" disabled={busy || !(selected[r.name] ?? r.default_branch)}
+          <TableCell className="text-center"><Button size="sm" variant="outline" disabled={busy || !(selected[r.name] ?? r.default_branch)}
             onClick={() => setOptionRepo(r.name)}>{t(optionsByRepo[r.name]?.branch === (selected[r.name] ?? r.default_branch) ? 'Edit scan options' : 'Scan options')}</Button></TableCell>
           <TableCell className="text-center">{visibleScan ? <Time value={visibleScan.created_at} why="Not available" /> : '—'}</TableCell>
           <TableCell className="text-center">{visibleScan ? <ScanCell scan={visibleScan} onDetails={onDetails} /> : '—'}</TableCell></motion.tr>;
@@ -347,7 +347,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
         rotating chevron, and the repository table above. pb-16 keeps the last row clear of the
         floating chat button at the page's bottom right. */}
     {seen.current.size > 0 && <div className="border-t border-line">
-      <div className="px-5 py-3"><Button operatorOnly variant="outline" size="sm" aria-expanded={configOpen} aria-controls={configId} onClick={toggleConfig}><ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform', configOpen && 'rotate-90')} />{t(configOpen ? 'Close configuration repository' : 'Add configuration repository')}</Button></div>
+      <div className="px-5 py-3"><Button variant="outline" size="sm" aria-expanded={configOpen} aria-controls={configId} onClick={toggleConfig}><ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-muted-foreground transition-transform', configOpen && 'rotate-90')} />{t(configOpen ? 'Close configuration repository' : 'Add configuration repository')}</Button></div>
       <AnimatePresence initial={false}>{configOpen && <motion.section key="config" id={configId} aria-label={t('Configuration repository (optional)')} aria-describedby={`${configId}-help`} className="overflow-hidden pb-16" {...reveal}>
         <p id={`${configId}-help`} className="px-5 pb-3 text-sm text-muted-foreground">{t("Pick the repository that holds the app's configuration files (application.yml and so on). It is read together with the checked repositories. Leave it empty to use only each app's own settings.")}</p>
         <div className="max-h-72 overflow-y-auto border-y border-line"><Table className="min-w-[800px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><span className="sr-only">{t('Select')}</span></TableHead><TableHead>{t('Repository')}</TableHead><TableHead className="w-28 text-center">{t('Visibility')}</TableHead><TableHead className="w-52 text-center">{t('Branch')}</TableHead></TableRow></TableHeader>
@@ -377,7 +377,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       </div>
     </Editor>}
 
-    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button operatorOnly variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
+    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
 }
 
@@ -550,19 +550,19 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
         <PageTabsTrigger value="routes">{t('Route maps')}<TabCount>{inputs.data ? routes.length : '—'}</TabCount></PageTabsTrigger>
       </PageTabsList>
       <TabsContent value="repositories" className="mt-0">
-    {sources.isLoading ? <Loading /> : sources.error ? <ErrorState error={sources.error} what="connections" onRetry={() => void sources.refetch()} /> : <>{!publicDemo && <Connect hasConnections={connections.size > 0} />}{[...connections.values()].map(({ source, sourceIds }) => <GitHub key={source.source_id} source={source} scans={scans.data?.items.filter(scan => scan.source_id && sourceIds.has(scan.source_id)) ?? []} history={scans.data?.items ?? []} onDetails={s => { if (s.scan_id) setScan({ ...s,scan_id:s.scan_id }); }} />)}</>}
+    {sources.isLoading ? <Loading /> : sources.error ? <ErrorState error={sources.error} what="connections" onRetry={() => void sources.refetch()} /> : <><Connect hasConnections={connections.size > 0} />{[...connections.values()].map(({ source, sourceIds }) => <GitHub key={source.source_id} source={source} scans={scans.data?.items.filter(scan => scan.source_id && sourceIds.has(scan.source_id)) ?? []} history={scans.data?.items ?? []} onDetails={s => { if (s.scan_id) setScan({ ...s,scan_id:s.scan_id }); }} />)}</>}
     {!sources.isLoading && <LocalUpload uploads={(scans.data?.items ?? []).filter(item => item.source_id === 'upload')}
       onDetails={item => item.scan_id && setScan({ job_id: item.job_id, repo: item.repo, scan_id: item.scan_id })} />}
     {scans.error && <ErrorState error={scans.error} what="scans" flush />}
     </TabsContent><TabsContent value="inventories" className="mt-0">{inputs.isLoading ? <Loading /> : inputs.error ? <ErrorState error={inputs.error} what="code inventories" onRetry={() => void inputs.refetch()} /> : !items.length ? <Empty title="No code inventory yet" text="Connect GitHub in the Repositories tab and scan repositories." /> : <>
-      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{t('{n} selected', { n: selectedInventories.length })}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button operatorOnly variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
-      <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input disabled={publicDemo} type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Changed APIs','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
+      <AnimatePresence initial={false}>{selectedInventories.length > 0 && <motion.div key="selection" {...reveal} className="overflow-hidden border-b border-line bg-muted/60"><div className="flex items-center gap-3 px-5 py-2.5"><span className="text-sm font-medium tabular-nums">{t('{n} selected', { n: selectedInventories.length })}</span><Button variant="ghost" size="sm" onClick={() => setSelectedInventoryIds([])}>{t('Clear selection')}</Button><Button variant="destructive" size="sm" className="ml-auto" disabled={removeInventories.isPending} onClick={() => setConfirmInventoryDelete(true)}><Trash2Icon />{t('Delete selected')}</Button></div></motion.div>}</AnimatePresence>
+      <Table className="min-w-[1080px] table-fixed"><TableHeader><TableRow><TableHead className="w-12"><input type="checkbox" aria-label={t('Select all shown inventories')} checked={items.length > 0 && selectedInventories.length === items.length} onChange={event => setSelectedInventoryIds(event.target.checked ? items.map(item => item.id) : [])} /></TableHead>{['Organization','Repository name','Services','Endpoints','Changed APIs','Scan result','Code scan time','Details'].map((s,index) => <TableHead key={s} className={cn(INVENTORY_WIDTH[index], index >= 2 && 'text-center')}>{t(s)}</TableHead>)}</TableRow></TableHeader><TableBody>{items.map((i,index) => {
         const { owner, repo } = splitRepo(i.repo.name), isSelected = selectedInventoryIds.includes(i.id);
         const addedHref = i.added_apis && i.mapped_run_id && i.previous_scan_id && i.previous_mapped_run_id
           ? `/inventory?run_id=${encodeURIComponent(i.mapped_run_id)}&scan_id=${encodeURIComponent(i.scan_id)}&added_since_run_id=${encodeURIComponent(i.previous_mapped_run_id)}&added_since_scan_id=${encodeURIComponent(i.previous_scan_id)}`
           : null;
         return <motion.tr key={i.id} className={rowClass} data-state={isSelected ? 'selected' : undefined} {...rowIn(index)}>
-          <TableCell><input disabled={publicDemo} type="checkbox" aria-label={`${t('Select code inventory')} ${i.repo.name} ${i.scan_id}`} checked={isSelected} onChange={event => setSelectedInventoryIds(current => event.target.checked ? [...current, i.id] : current.filter(id => id !== i.id))} /></TableCell>
+          <TableCell><input type="checkbox" aria-label={`${t('Select code inventory')} ${i.repo.name} ${i.scan_id}`} checked={isSelected} onChange={event => setSelectedInventoryIds(current => event.target.checked ? [...current, i.id] : current.filter(id => id !== i.id))} /></TableCell>
           <TableCell className="text-muted-foreground"><span className="block truncate" title={owner ?? undefined}>{owner ?? '—'}</span></TableCell>
           <TableCell className="font-medium">{typeof i.repo.url === 'string' ? <a href={i.repo.url} target="_blank" rel="noreferrer" className="block truncate hover:underline" title={i.repo.name}>{repo}</a> : <span className="block truncate" title={i.repo.name}>{repo}</span>}</TableCell>
           <TableCell className="text-center"><Hint hint={i.services.length ? i.services.join(', ') : t('No services')}><span className="inline-block tabular-nums underline decoration-input decoration-dotted underline-offset-[3px]">{i.services.length}</span></Hint></TableCell>
@@ -586,6 +586,6 @@ function SourceCodeContent({ actions, sessionError }: { actions?: ReactNode; ses
       <RouteMaps routes={routeScan ? routes.filter(route => route.scan_id === routeScan) : routes} repoOfScan={repoOfScan} /></>}</TabsContent>
     </Tabs></Section>
     {scan && <ScanResults scan={scan} hasRoutes={routes.some(route => route.scan_id === scan.scan_id)} info={scans.data?.items.find(item => item.job_id === scan.job_id)} onClose={() => setScan(null)} />}
-    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button operatorOnly variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => { followNextRun(); removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } }); }}>{t('Delete selected')}</Button></div></div></Editor>}
+    {confirmInventoryDelete && <Editor title="Delete code inventories?" onClose={() => setConfirmInventoryDelete(false)}><div className="grid gap-4"><Note>{t('Delete {n} selected code inventories and their flow, generated OpenAPI, and sensitive results? Scan jobs and mapping history remain.', { n: selectedInventories.length })}</Note>{removeInventories.error && <ErrorState error={removeInventories.error} what="code inventories" flush />}<div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirmInventoryDelete(false)}>{t('Cancel')}</Button><Button variant="destructive" disabled={removeInventories.isPending || !selectedInventories.length} onClick={() => { followNextRun(); removeInventories.mutate({ ids: selectedInventories.map(item => item.id) }, { onSuccess: () => { setSelectedInventoryIds([]); setConfirmInventoryDelete(false); } }); }}>{t('Delete selected')}</Button></div></div></Editor>}
   </MotionConfig>;
 }

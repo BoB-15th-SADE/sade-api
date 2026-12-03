@@ -9,7 +9,7 @@
 배포 묶음을 풀고 최상위 디렉터리에서 실행한다. Docker Compose와 Linux AMD64 컨테이너 환경이 필요하다.
 
 ```sh
-docker load -i sade-public-bank-v2.tar
+docker load -i sade-public-bank-v3.tar
 docker compose -f deploy/public-bank/compose.yaml up -d --no-build
 docker compose -f deploy/public-bank/compose.yaml ps -a
 ```
@@ -18,7 +18,7 @@ docker compose -f deploy/public-bank/compose.yaml ps -a
 
 같은 Compose 프로젝트명과 볼륨으로 재시작하면 분석과 채팅 한도 카운터를 유지한다. 새 프로젝트명과 빈 전용 볼륨으로 실행하면 이미지에 포함된 고정 입력으로 같은 기본 분석과 대표 링크를 복원한다. 기존 SADE 운영 DB를 연결하지 않는다. 스캐너 결과, 공식 명세, 근거 및 run별 판정은 PostgreSQL에, 합성 이벤트는 ClickHouse에 저장한다. 초기화는 공개 HTTP에서 호출할 수 없다.
 
-이전 데모 묶음에서 갱신하면 서비스 추가 이력을 담는 전용 볼륨 `bank-postgres-rollout`이 생성된다. 이전 `bank-postgres` 볼륨은 보관되며, 합성 로그와 채팅 한도는 기존 볼륨을 재사용한다.
+데모 v3는 보강한 원본을 전용 PostgreSQL·ClickHouse 볼륨에 설치한다. 이전 데이터 볼륨은 보관하고 채팅 한도 볼륨을 재사용한다. 각 서비스에는 가상의 담당 팀과 개인 담당자를 연결한다.
 
 ## 제품 화면에서 확인
 
@@ -34,7 +34,7 @@ docker compose -f deploy/public-bank/compose.yaml ps -a
 
 ## 공개 권한과 AI 연결
 
-외부 요청은 공개 조회 허용 목록과 `POST /api/v1/demo/chat`만 통과한다. 사용자는 라우트를 직접 호출해도 업로드·스캔·설정·점검·삭제를 할 수 없다. 공개 프로세스에는 조회 전용 DB 계정이 제공된다. 운영자가 연결한 모델은 현재 분석과 선택한 API 또는 점검의 공개 근거만 받는다. 방문자 간 공유 대화 이력은 저장하지 않는다.
+외부 요청은 공개 조회 허용 목록과 `POST /api/v1/demo/chat`만 통과한다. 방문자는 제품 양식에서 연동·설정·삭제 절차를 체험할 수 있다. 최종 제출 시 서버가 403을 반환하고 GitHub 설치 링크를 안내한다. 체험 입력값과 파일은 전송하지 않는다. 사용자는 라우트를 직접 호출해도 업로드·스캔·설정·점검·삭제를 할 수 없다. 공개 프로세스에는 조회 전용 DB 계정이 제공된다. 운영자가 연결한 모델은 현재 분석과 선택한 API 또는 점검의 공개 근거만 받는다. 방문자 간 공유 대화 이력은 저장하지 않는다.
 
 팀 토큰이 없는 기본 설정에서 채팅은 연결 대기 상태다. 운영자는 서버에서 `SADE_DEMO_AI_PROVIDER`와 `SADE_DEMO_AI_MODEL`을 선택하고, 저장소 밖 토큰 파일을 `SADE_DEMO_SECRET_PATH`에 지정한다.
 

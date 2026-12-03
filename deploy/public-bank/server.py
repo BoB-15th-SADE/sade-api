@@ -47,7 +47,10 @@ def create_app(snapshot_path=None, static_dir=None, chat=None):
     async def public_only(request, call_next):
         path = request.url.path
         if request.method not in ("GET","HEAD") and not (request.method == "POST" and path == PREFIX+"/chat"):
-            return JSONResponse({"detail":"공개 데모는 조회 전용입니다."}, status_code=403)
+            message = "공개 데모에서는 변경을 적용할 수 없습니다. SADE GitHub에서 직접 실행해 보세요."
+            return JSONResponse({"detail": message, "error": message, "code": "demo_read_only",
+                                 "repository": "https://github.com/BoB-15th-SADE/sade-api"},
+                                status_code=403, headers={"X-SADE-Demo": "read-only", "Cache-Control": "no-store"})
         if path.startswith("/api/") and not path.startswith(PREFIX+"/") and not READS.fullmatch(path):
             return JSONResponse({"detail":"공개된 조회 경로가 아닙니다."}, status_code=403)
         response = await call_next(request)
@@ -150,7 +153,7 @@ def create_app(snapshot_path=None, static_dir=None, chat=None):
     def connect(run_id: str = PRIMARY):
         require_run(run_id)
         counts = overview_data()["sources"]
-        names = {"code":"CodeScan", "spec":"OpenAPI 명세", "log":"합성 요청 로그"}
+        names = {"code":"CodeScan", "spec":"OpenAPI 명세", "log":"게이트웨이·서비스 요청 로그"}
         return dict(run_id=PRIMARY,items=[dict(title=title,description=f"{counts.get(src,0):,}개 API에서 확인")
                                          for src,title in names.items()])
 

@@ -322,10 +322,10 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
             {checkId && <p className="m-0 truncate text-xs text-muted-foreground">{t('About check {n}', { n: shortNumber(checkId) })}</p>}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button operatorOnly type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
+            {!publicDemo && <Button type="button" variant="ghost" size="icon" aria-pressed={view === 'history'} disabled={!runId}
               aria-label={t('Previous conversations')} title={t('Previous conversations')} onClick={() => setView(view === 'history' ? 'chat' : 'history')}>
               <History />
-            </Button>
+            </Button>}
             <Button type="button" variant="ghost" size="icon" disabled={!runId || (!turns.length && !input && !checkId && view === 'chat')}
               aria-label={t('New conversation')} title={t('New conversation')} onClick={() => startNew()}>
               <SquarePen />

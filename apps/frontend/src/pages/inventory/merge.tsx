@@ -75,10 +75,10 @@ export function SameServiceCard({ runId }: { runId: string }) {
               </div>
               <div className="flex items-center gap-2">
                 {busy ? <span className="text-[13.5px] text-muted-foreground" role="status">{t('Merging, the results update when the analysis is done')}</span> : <>
-                  <Button operatorOnly type="button" size="sm" disabled={!!merging || save.isPending} onClick={() => merge(c)}>
+                  <Button type="button" size="sm" disabled={!!merging || save.isPending} onClick={() => merge(c)}>
                     {t('Merge into {service}', { service: c.display })}
                   </Button>
-                  <Button operatorOnly type="button" size="sm" variant="ghost" disabled={!!merging} onClick={() => keepApart(c)}>{t('Keep apart')}</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={!!merging} onClick={() => keepApart(c)}>{t('Keep apart')}</Button>
                 </>}
               </div>
             </li>

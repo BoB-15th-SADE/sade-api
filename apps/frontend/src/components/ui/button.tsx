@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
@@ -43,14 +42,11 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
-  operatorOnly = false,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
-    operatorOnly?: boolean
   }) {
-  if (publicDemo && operatorOnly) return null
   const Comp = asChild ? Slot.Root : "button"
 
   return (

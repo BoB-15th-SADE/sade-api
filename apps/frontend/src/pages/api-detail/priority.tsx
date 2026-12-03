@@ -239,9 +239,9 @@ function raisingKeys(p: ApiPriority): Set<string> {
 
 // Priority Evidence tab: the decision in one line, what was found, what could not be checked and where to add
 // that data. The grade ladder and the items that do not apply are folded, for whoever wants the full reasoning.
-export function PriorityManagement({ priority }: { priority?: ApiPriority | null; usage?: ApiDetail['usage'] | null; runId: string | null }) {
+export function PriorityManagement({ priority, demoApi }: { demoApi?: ApiDetail; priority?: ApiPriority | null; usage?: ApiDetail['usage'] | null; runId: string | null }) {
   const t = useT();
-  if (priority?.rule_version === MATRIX_PRIORITY_VERSION || priority?.rule_version === LADDER_PRIORITY_VERSION) return <StoredPriorityDetails priority={priority} />;
+  if (priority?.rule_version === MATRIX_PRIORITY_VERSION || priority?.rule_version === LADDER_PRIORITY_VERSION) return <StoredPriorityDetails priority={priority} demoApi={demoApi} />;
   if (!priority || priority.missing_inputs.includes('legacy_priority_missing'))
     return <Section title={t('Management Priority')}><SectionBody><p role="status" className="m-0">{t('This result has no priority assessment. Reanalysis is required.')}</p></SectionBody></Section>;
   const p = priority;

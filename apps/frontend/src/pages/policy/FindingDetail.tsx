@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 // The panel beside the Score table: what happened, why it matters, what to do, and the review status.
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -80,7 +79,7 @@ export function FindingDetail({ finding, policy, onClose, onChange }: {
       <div className="flex flex-wrap items-end gap-2">
         <Button variant="outline" aria-expanded={showEvidence} aria-controls={evidenceId} onClick={() => setShowEvidence(v => !v)}>{t('Evidence')}</Button>
         <label className="flex flex-col gap-0.5 text-[14px]"><span className="text-xs text-muted-foreground">{t('Status')}</span>
-          <select className={control + ' w-44'} value={status} disabled={publicDemo || setStatus.isPending}
+          <select className={control + ' w-44'} value={status} disabled={setStatus.isPending}
             onChange={e => setStatus.mutate({ id: finding.id, status: e.target.value as FindingStatus }, { onSuccess: onChange })}>
             {FINDING_STATUSES.map(s => <option key={s} value={s}>{t(STATUS_LABEL[s])}</option>)}
           </select>

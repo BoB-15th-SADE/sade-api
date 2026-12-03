@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -56,7 +55,7 @@ function PolicyRow({ policy: p, open, onChoose, toggle, detailRef, onDirty }: {
         <div className="flex items-center gap-3">
           {lockedOff(p)
             ? <Hint hint={t(unsupported(p) ? 'SADE cannot run this policy yet' : 'Needs data that is not collected yet')}><span className="inline-flex"><Switch checked={false} disabled label={t('Use policy {name}', { name: p.name })} onChange={() => {}} /></span></Hint>
-            : <Switch checked={p.enabled} disabled={publicDemo || toggle.isPending} label={t('Use policy {name}', { name: p.name })} onChange={on => { if (!on || confirmTurnOn(p, t)) toggle.mutate({ id: p.id, enabled: on }); }} />}
+            : <Switch checked={p.enabled} disabled={toggle.isPending} label={t('Use policy {name}', { name: p.name })} onChange={on => { if (!on || confirmTurnOn(p, t)) toggle.mutate({ id: p.id, enabled: on }); }} />}
           {needsData(p) && <NeedsData policy={p} />}
           {offByDefault(p) && <Tag tone="neutral" hint={p.off_reason || t('This policy starts off.')}>{t('Off by default')}</Tag>}
           {unsupported(p) && <Tag tone="neutral" hint={p.unsupported_reason ? t('Not supported: {why}', { why: p.unsupported_reason }) : t('SADE cannot run this policy yet')}>Unsupported</Tag>}
@@ -118,7 +117,7 @@ function YamlEditor({ policy, onDirty }: { policy: Policy; onDirty: (dirty: bool
       </div>}
       {offByDefault(policy) && <p className="rounded-md bg-sunk px-3 py-2 text-[14px] text-muted-foreground">{t('Off by default: {why}', { why: policy.off_reason || t('This policy starts off.') })}</p>}
       {policy.akto_ref && <p className="text-[14px] text-muted-foreground">{t('Based on Akto: {name}', { name: policy.akto_ref })}</p>}
-        <textarea readOnly={publicDemo} aria-label={t('Policy YAML')} className={cn(control, 'min-h-[260px] font-mono text-[14px] leading-5')} spellCheck={false} value={yaml}
+        <textarea aria-label={t('Policy YAML')} className={cn(control, 'min-h-[260px] font-mono text-[14px] leading-5')} spellCheck={false} value={yaml}
           onChange={e => { setYaml(e.target.value); validate.reset(); save.reset(); }} />
         <div aria-live="polite">
           {result && (result.valid
@@ -130,11 +129,11 @@ function YamlEditor({ policy, onDirty }: { policy: Policy; onDirty: (dirty: bool
         </div>
         <WriteError error={save.error} />
         <div className="flex flex-wrap justify-end gap-2">
-          {policy.modified && policy.default_yaml && <Button operatorOnly variant="outline" disabled={save.isPending}
+          {policy.modified && policy.default_yaml && <Button variant="outline" disabled={save.isPending}
             onClick={() => { if (window.confirm(t('Put this policy back to the built-in original?'))) { setYaml(policy.default_yaml!); save.mutate({ yaml: policy.default_yaml! }); } }}>{t('Restore original')}</Button>}
-          <Button operatorOnly variant="outline" disabled={!changed || save.isPending} onClick={() => { setYaml(policy.yaml); validate.reset(); }}>{t('Revert')}</Button>
-          <Button operatorOnly variant="outline" disabled={validate.isPending} onClick={() => validate.mutate({ yaml })}>{t(validate.isPending ? 'Checking…' : 'Validate')}</Button>
-          <Button operatorOnly disabled={!changed || save.isPending || result?.valid === false} onClick={() => save.mutate({ yaml })}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
+          <Button variant="outline" disabled={!changed || save.isPending} onClick={() => { setYaml(policy.yaml); validate.reset(); }}>{t('Revert')}</Button>
+          <Button variant="outline" disabled={validate.isPending} onClick={() => validate.mutate({ yaml })}>{t(validate.isPending ? 'Checking…' : 'Validate')}</Button>
+          <Button disabled={!changed || save.isPending || result?.valid === false} onClick={() => save.mutate({ yaml })}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
         </div>
     </div>
   );
@@ -179,7 +178,7 @@ export function PoliciesPage() {
 
   return <>
     <PageHead title={t('Policies')} sub={t('Rules that turn API, flow and log results into findings.')}
-      actions={<><SampleBadge path="/policies" /><Button operatorOnly disabled={run.isPending || !items.length} onClick={() => run.mutate(undefined)}>{t(run.isPending ? 'Running…' : 'Run now')}</Button></>} />
+      actions={<><SampleBadge path="/policies" /><Button disabled={run.isPending || !items.length} onClick={() => run.mutate(undefined)}>{t(run.isPending ? 'Running…' : 'Run now')}</Button></>} />
     {run.data && <p role="status" className="rounded-md bg-sunk px-4 py-3 text-[14px] text-muted-foreground">
       {t('Ran {policies} policies, {findings} findings.', { policies: run.data.policies, findings: run.data.findings })} <Time value={run.data.run_at} why="Run time not recorded" />{' '}
       <Link className="text-primary-text underline underline-offset-4" to="/score">{t('Open Score')}</Link>

@@ -1,5 +1,6 @@
 // The API details tabs, shared by the API details page and the Inventory side panel so both show the same
 // content (11-11). `narrow` fits the panel.
+import { publicDemo } from '@/lib/public-demo';
 import { useState, type ReactNode } from 'react';
 import type { ApiCode, ApiDetail, DbAccess } from '../../api/types';
 import { useSaveApiOwners, useStatus } from '../../api/hooks';
@@ -163,7 +164,7 @@ function Owners({ api, runId }: { api: ApiDetail; runId: string | null }) {
       {(assignment.owners.length > 0 || assignment.source === 'manual') && <span className="text-[13px] text-muted-foreground">
         {t(assignment.source === 'manual' ? 'Manually changed' : assignment.source === 'last_editor'
           ? 'Automatically assigned from last editor' : 'Automatically assigned from CODEOWNERS')}</span>}
-      <Button operatorOnly variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
+      <Button variant="ghost" size="xs" className="ml-auto" disabled={historical || save.isPending}
         title={historical ? t('Open the latest analysis to change the owner.') : undefined}
         onClick={() => { setDraft(assignment.owners.join(', ')); setEditing(true); save.reset(); }}>{t('Change Owner')}</Button>
     </div>
@@ -310,5 +311,5 @@ export function DetailFields({ api }: { api: ApiDetail }) {
 }
 
 export function DetailManage({ api, runId = null }: { api: ApiDetail; runId?: string | null }) {
-  return <PriorityManagement priority={api.priority} usage={api.usage} runId={runId} />;
+  return <PriorityManagement demoApi={publicDemo ? api : undefined} priority={api.priority} usage={api.usage} runId={runId} />;
 }

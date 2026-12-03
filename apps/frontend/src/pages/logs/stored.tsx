@@ -46,7 +46,7 @@ export function AnalyzeAgain({ variant = 'default' }: { variant?: 'default' | 'o
   };
   return (
     <span className="inline-flex flex-col items-end gap-1">
-      <Button operatorOnly variant={variant} disabled={busy} onClick={() => void run()}>
+      <Button variant={variant} disabled={busy} onClick={() => void run()}>
         {t(busy ? 'Analyzing…' : 'Analyze again')}
       </Button>
       {error && <span role="alert" className="max-w-[360px] text-[13.5px] text-danger">{error}</span>}
@@ -203,7 +203,7 @@ export function ServiceNameRulesEditor() {
   };
   return <Section title={t('Service naming rules')}>
     <div className="space-y-3 px-5 py-3 text-[14px]">
-      <Button operatorOnly variant="outline" onClick={() => setOpen(!open)}>{t(open ? 'Hide naming rules' : 'Manage naming rules')}</Button>
+      <Button variant="outline" onClick={() => setOpen(!open)}>{t(open ? 'Hide naming rules' : 'Manage naming rules')}</Button>
       {open && <>
       <p className="text-muted-foreground">{t('Rules apply only when service.name is empty. The first matching rule wins; analyze again after saving.')}</p>
       {query.isPending ? <p>{t('Loading…')}</p> : query.isError ? <p role="alert">{t('Could not load service naming rules.')}</p> : <>
@@ -291,7 +291,7 @@ export function DeleteStored({ source, rows, live }: { source: StoredSource; row
   ];
   return (
     <>
-      <Button operatorOnly variant="outline" size="xs" onClick={() => setOpen(true)}>{t('Delete stored rows')}</Button>
+      <Button variant="outline" size="xs" onClick={() => setOpen(true)}>{t('Delete stored rows')}</Button>
       {done != null && <span role="status" className="block text-[13px] text-muted-foreground">{t('{n} rows deleted', { n: num(done) })}</span>}
       {open && (
         <ConfirmDelete
@@ -363,7 +363,7 @@ export function CsvUploads() {
                   {u.deleted_at ? (
                     <span className="rounded-sm bg-sunk px-1.5 text-[13px]">{t('Cancelled')}</span>
                   ) : (
-                    <Button operatorOnly variant="outline" size="xs" onClick={() => setCancel(u)}>{t('Cancel this upload')}</Button>
+                    <Button variant="outline" size="xs" onClick={() => setCancel(u)}>{t('Cancel this upload')}</Button>
                   )}
                 </td>
               </tr>

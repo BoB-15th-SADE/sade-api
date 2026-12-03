@@ -1,4 +1,3 @@
-import { publicDemo } from '@/lib/public-demo';
 // Access Scope: internal and partner ranges; any other address is public.
 import { useState, type FormEvent } from 'react';
 import { ApiError } from '../../api/client';
@@ -56,14 +55,14 @@ function RangeList({ label, ranges, onChange, placeholder }: { label: string; ra
       <div className="flex items-center gap-2">
         <Input className="font-mono" aria-label={t(label)} value={draft} placeholder={t('Add a range, e.g. {ex}', { ex: placeholder })} aria-invalid={!!error}
           onChange={e => { setDraft(e.target.value); setError(''); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} />
-        <Button operatorOnly type="button" variant="outline" disabled={!draft.trim()} onClick={add}>{t('Add')}</Button>
+        <Button type="button" variant="outline" disabled={!draft.trim()} onClick={add}>{t('Add')}</Button>
       </div>
       {error && <p role="alert" className="text-xs text-danger">{error}</p>}
       {ranges.length > 10 && <Input type="search" className="max-w-xs" aria-label={t('Search ranges')} placeholder={t('Search ranges')} value={query} onChange={e => setQuery(e.target.value)} />}
       {ranges.length > 0 && <ul aria-label={t('{name} list', { name: label })} className="m-0 list-none rounded-md border border-line p-0">
         {paged.rows.map(r => <li key={r} className="flex h-9 items-center justify-between gap-3 border-b border-line px-3 last:border-b-0">
           <span className="font-mono text-[14px]">{r}</span>
-          <Button operatorOnly type="button" variant="ghost" size="sm" aria-label={t('Remove {range}', { range: r })} onClick={() => onChange(ranges.filter(x => x !== r))}>{t('Remove')}</Button>
+          <Button type="button" variant="ghost" size="sm" aria-label={t('Remove {range}', { range: r })} onClick={() => onChange(ranges.filter(x => x !== r))}>{t('Remove')}</Button>
         </li>)}
         {!paged.rows.length && <li className="flex h-9 items-center px-3 text-[14px] text-muted-foreground">{t('No ranges match the search.')}</li>}
         {/* A paged list keeps the full page height so the pager stays put. */}
@@ -133,12 +132,12 @@ function ScopeEditor({ settings, saved, onSaved }: { settings: Settings; saved: 
         </SectionBody>
       </Section>
 
-      <Section title={scopeName('partner')} aside={<Button operatorOnly type="button" variant="outline" size="sm" onClick={() => setPartners(ps => [...ps, { name: '', cidrs: [] }])}><Icon name="plus" />{t('Add partner')}</Button>}>
+      <Section title={scopeName('partner')} aside={<Button type="button" variant="outline" size="sm" onClick={() => setPartners(ps => [...ps, { name: '', cidrs: [] }])}><Icon name="plus" />{t('Add partner')}</Button>}>
         {!partners.length ? <p className="px-5 py-4 text-[14px] text-muted-foreground">{t('No partners yet.')}</p> : partners.map((p, i) => (
           <div key={i} className="grid grid-cols-[minmax(160px,220px)_1fr_auto] items-start gap-3 border-b border-line px-5 py-3.5 last:border-b-0 max-[900px]:grid-cols-1">
             <Input aria-label={t('Partner name')} value={p.name} onChange={e => setPartner(i, { name: e.target.value })} placeholder={t('Partner name')} aria-invalid={!p.name.trim() && !!p.cidrs.length} />
             <RangeList label="Ranges (CIDR)" ranges={p.cidrs} onChange={cidrs => setPartner(i, { cidrs })} placeholder="203.0.113.0/24" />
-            <Button operatorOnly type="button" variant="ghost" size="sm" aria-label={t('Remove partner {name}', { name: p.name || String(i + 1) })} onClick={() => setPartners(ps => ps.filter((_, j) => j !== i))}>{t('Remove')}</Button>
+            <Button type="button" variant="ghost" size="sm" aria-label={t('Remove partner {name}', { name: p.name || String(i + 1) })} onClick={() => setPartners(ps => ps.filter((_, j) => j !== i))}>{t('Remove')}</Button>
           </div>
         ))}
       </Section>
@@ -153,8 +152,8 @@ function ScopeEditor({ settings, saved, onSaved }: { settings: Settings; saved: 
           {waiting ? <SaveOutcome saved={saved!} version={settings.version} />
             : changed ? <span className="mr-auto text-[14px] text-amber">{t('Unsaved changes')}</span>
             : saved ? <SaveOutcome saved={saved} version={settings.version} /> : null}
-          <Button operatorOnly type="button" variant="outline" disabled={!changed || save.isPending} onClick={reset}>{t('Revert')}</Button>
-          <Button operatorOnly type="submit" disabled={!changed || waiting || unnamed || save.isPending}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
+          <Button type="button" variant="outline" disabled={!changed || save.isPending} onClick={reset}>{t('Revert')}</Button>
+          <Button type="submit" disabled={!changed || waiting || unnamed || save.isPending}>{t(save.isPending ? 'Saving…' : 'Save')}</Button>
         </div>
       </div>
     </form>
@@ -175,7 +174,7 @@ function ScopeTester() {
       <form onSubmit={run} className="flex flex-col gap-3 px-5 py-3.5">
         <Field label="Client IP"><Input className="font-mono" value={ip} onChange={e => { setIp(e.target.value); test.reset(); }} placeholder={t('e.g. {ex}', { ex: '203.0.113.7' })} /></Field>
         <Field label="X-Forwarded-For (optional)"><Input className="font-mono" value={xff} onChange={e => { setXff(e.target.value); test.reset(); }} placeholder={t('e.g. {ex}', { ex: '198.51.100.4, 10.0.0.2' })} /></Field>
-        <div className="flex justify-end"><Button operatorOnly type="submit" variant="outline" disabled={!ip.trim() || test.isPending}>{t(test.isPending ? 'Testing…' : 'Test')}</Button></div>
+        <div className="flex justify-end"><Button type="submit" variant="outline" disabled={!ip.trim() || test.isPending}>{t(test.isPending ? 'Testing…' : 'Test')}</Button></div>
 
         <div aria-live="polite">
           {r && <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 rounded-md bg-sunk px-4 py-3 text-[14px]">
@@ -199,9 +198,9 @@ export function AccessScopePage() {
     {settings.isLoading ? <Loading /> : settings.error ? <ErrorState error={settings.error} what="settings" onRetry={() => void settings.refetch()} /> : settings.data &&
       <div className="grid grid-cols-[minmax(0,1fr)_340px] items-start gap-4 max-[1100px]:grid-cols-1">
         {/* A new version (saved here or elsewhere) starts a fresh draft. */}
-        <fieldset disabled={publicDemo} className="m-0 min-w-0 border-0 p-0"><ScopeEditor key={settings.data.version} settings={settings.data} saved={saved && (saved.jobId || saved.version === settings.data.version) ? saved : null} onSaved={setSaved} /></fieldset>
+        <ScopeEditor key={settings.data.version} settings={settings.data} saved={saved && (saved.jobId || saved.version === settings.data.version) ? saved : null} onSaved={setSaved} />
         <div className="flex flex-col gap-4">
-          <fieldset disabled={publicDemo} className="m-0 min-w-0 border-0 p-0"><ScopeTester /></fieldset>
+          <ScopeTester />
         </div>
       </div>}
   </>;

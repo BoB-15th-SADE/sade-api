@@ -297,7 +297,7 @@ export function NewResultsBanner() {
         failureNotice(failure, t) ?? t('Inputs changed after the latest results. These changes are not included in the displayed results.')
       }</span>}
       {!inProgress && (hasNewer || canRetry) && <Button variant="outline" className="ml-auto"
-        operatorOnly={!hasNewer} onClick={hasNewer ? showNewResults : () => retry.mutate()} disabled={adopting}>
+        onClick={hasNewer ? showNewResults : () => retry.mutate()} disabled={adopting}>
         <Icon name="refresh" />
         {t(hasNewer ? 'Show New Results' : 'Analyze Again')}
       </Button>}

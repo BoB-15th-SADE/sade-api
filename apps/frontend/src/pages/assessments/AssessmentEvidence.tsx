@@ -1,4 +1,4 @@
-import { publicDemo } from '@/lib/public-demo';
+import { dashboardFetch } from '@/lib/dashboard-fetch';
 import { FileText } from 'lucide-react';
 import { UploadZone, uploadSize } from '../../components/upload-zone';
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -52,7 +52,7 @@ async function evidenceRequest<T>(token: string, method: string, path = '', body
 
 export function AssessmentEvidenceProvider({ children }: { children: ReactNode }) {
   const availability = useQuery({ queryKey: ['assessment-evidence-availability'],
-    enabled: !publicDemo, queryFn: ({ signal }) => apiGet<Schema['Availability']>(ROOT + '/availability', {}, signal), retry: false });
+    queryFn: ({ signal }) => apiGet<Schema['Availability']>(ROOT + '/availability', {}, signal), retry: false });
   const [visible, setVisible] = useState(false);
   const [selected, choose] = useState<CheckId>('3.1.4-1');
   const [session, setSession] = useState<Session | null>(null);
@@ -201,7 +201,7 @@ function WorkspaceBody({ session }: { session: Session }) {
   function download() {
     if (!activeDoc) return;
     void perform(async () => {
-      const response = await fetch(buildUrl(ROOT + '/' + activeDoc.id + '/file'), {
+      const response = await dashboardFetch(buildUrl(ROOT + '/' + activeDoc.id + '/file'), {
         headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'error',
       });
       if (!response.ok || response.headers.get('content-type')?.split(';')[0] !== 'application/pdf') {

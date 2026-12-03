@@ -81,14 +81,14 @@ class Chat:
             for bucket, period, limit in (("day", day, self.budget), (peer, minute, self.limit)):
                 count = conn.execute("SELECT n FROM quota WHERE bucket=? AND period=?", (bucket,period)).fetchone()
                 if count and count[0] >= limit:
-                    raise HTTPException(429, "데모 AI 이용 한도에 도달했습니다.")
+                    raise HTTPException(429, "AI 채팅 이용 한도에 도달했습니다.")
                 conn.execute("INSERT INTO quota VALUES (?,?,1) ON CONFLICT(bucket,period) DO UPDATE SET n=n+1", (bucket,period))
 
     async def answer(self, question, facts, client):
         if len(question.question) > self.length:
             raise HTTPException(422, f"질문은 {self.length}자까지 입력할 수 있습니다.")
         if not self.token:
-            raise HTTPException(503, "데모 AI 연결을 준비 중입니다. 분석 결과는 계속 조회할 수 있습니다.")
+            raise HTTPException(503, "AI 채팅 연결을 준비 중입니다. 분석 결과는 계속 조회할 수 있습니다.")
         if self.slots.locked():
             raise HTTPException(429, "응답 중인 질문이 많습니다. 잠시 후 다시 시도해 주세요.")
         await self.slots.acquire()

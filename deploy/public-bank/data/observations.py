@@ -39,6 +39,36 @@ PAYLOADS = {
                                               {"reference": "SESSION-DEMO", "status": "active"}),
 }
 
+# Synthetic request/response samples carry only field shapes into public storage.
+SAMPLE_MARKS = {
+    "residentRegistrationNumber": "rrn", "fromAccount": "account_number",
+    "toAccount": "account_number", "accountNumber": "account_number",
+    "email": "email", "accessToken": "access_token",
+}
+
+def sample_bodies(identity):
+    from .catalog import Operation
+    from .sources import fields
+    if tuple(identity) in PAYLOADS:
+        return PAYLOADS[tuple(identity)]
+    request, response = fields(Operation(*identity, True, True, True))
+    return ({name: "DEMO" for name in request}, {name: "DEMO" for name in response})
+
+
+def transport_sample(identity, gateway, request, response):
+    observations = []
+    for direction, body in (("request", request), ("response", response)):
+        marks = [{"type_id": SAMPLE_MARKS[name], "location": "body", "detection": "context",
+                  "value_present": True, "context_confirmed": True,
+                  "credential_kind": "short_lived" if name == "accessToken" else "not_credential"}
+                 for name in body if name in SAMPLE_MARKS]
+        observations.append({"point_id": gateway or identity[0],
+                             "point_kind": "external_http" if gateway else "service_http",
+                             "direction": direction, "scheme": "http" if tuple(identity) == IDENTITY else "https",
+                             "scheme_basis": "observed", "external": bool(gateway), "sensitive": marks})
+    return {"schema_version": priority_evidence.VERSION,
+            "coverage": dict.fromkeys(priority_evidence.COVERAGE, "complete"), "observations": observations}
+
 def masked_body(sample):
     return json.dumps({key: "<number>" if isinstance(value, float) else "<string>"
                        for key, value in sample.items()})
@@ -102,9 +132,8 @@ def aggregate_events(events, run_id):
         ip = PUBLIC_IP if parent and parent["service"] == MOBILE_GATEWAY else PARTNER_IP if parent and parent["service"] == PARTNER_GATEWAY else "10.23.0.11"
         base = {"service":service, "method":method,"path":path}
         rows.append({**base, "status":"200","calls":1, "first_seen":e["at"],"last_seen":e["at"]})
-        if tuple(identity) in PAYLOADS:
-            request, response = PAYLOADS[tuple(identity)]
-            rows[-1].update(req_bodies=[masked_body(request)], res_bodies=[masked_body(response)])
+        request, response = sample_bodies(identity)
+        rows[-1].update(req_bodies=[masked_body(request)], res_bodies=[masked_body(response)])
         record = {**base, "status":200, "rid":e["span_id"],"peer_ip":ip}
         app = {"service":service,"environment":ENV,"role":"app","route":template,"route_matched":True}
         if parent and parent["service"] in (MOBILE_GATEWAY, PARTNER_GATEWAY):
@@ -115,15 +144,10 @@ def aggregate_events(events, run_id):
             app.update(csv_attested=True, source_ip=ip)
         e["access_event"] = app
         access.append({**record, "metadata":json.dumps(app)})
-        if tuple(identity) == IDENTITY:
-            # The capture contains only the synthetic detector metadata and never the value.
-            meta = {"schema_version":priority_evidence.VERSION,"coverage":dict.fromkeys(priority_evidence.COVERAGE,"complete"),
-                    "observations":[{"point_id":"mobile-edge", "point_kind":"external_http", "direction":"request",
-                    "scheme":"http","scheme_basis":"observed","external":True,
-                    "sensitive":[{"type_id":"rrn","location":"body","detection":"context","value_present":True,
-                                  "credential_kind":"not_credential","context_confirmed":True}]}]}
-            e["priority_evidence"] = meta
-            priorities.append({**base, "priority_events":[(meta, e["span_id"], "csv", e["at"], ip, ENV)]})
+        gateway = parent["service"] if parent and parent["service"] in (MOBILE_GATEWAY, PARTNER_GATEWAY) else None
+        meta = transport_sample(identity, gateway, request, response)
+        e["priority_evidence"] = meta
+        priorities.append({**base, "priority_events":[(meta, e["span_id"], "csv", e["at"], ip, ENV)]})
     # Each path carries an explicit matched application route. Numeric identifiers still normalize with path_template.
     inv = aggregate.inventory(run_id, WINDOW, rows, rules=set())
     access_observations.attach(inv, access, set())

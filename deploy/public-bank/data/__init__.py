@@ -8,13 +8,13 @@ from sade_code_worker.analysis.sensitive.uploaded import analyze_uploaded_spec
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 
-from evidence import COMPARE, workflow_files
+from evidence import COMPARE, ORGANIZATION, workflow_files
 from .catalog import DOMAINS, RUN, catalogue
 from .observations import ENV, PARTNER_NAME, WINDOW, collect, trace_views
 from .sources import code_commit, source_files, specification
 
 def _service_inputs(service, ops, run_id, staging=None):
-    repo = f"meridian-demo/{service}"
+    repo = f"{ORGANIZATION}/{service}"
     files = source_files(service, ops)
     commit = code_commit(files)
     receipts = workflow_files(service,commit,repo,[(op.method,op.path) for op in ops if op.code], run_id=run_id)
@@ -71,7 +71,7 @@ def build(run_id=RUN, *, native=False):
                                  {"service":"transfer-service","prefix":"/v1/transfers","rewrite_to":"/v1/transfers"},
                                  {"service":"identity-service","prefix":"/v1/identity","rewrite_to":"/v1/identity"}]}
     inputs = MappingInputs(run_id,code_bundles=codes,spec_uploads=specs,log_inventory=log_inventory,log_flow=log_flow,
-                           settings=settings,settings_version=1,log_input_ref="synthetic-bank-access-v1")
+                           settings=settings,settings_version=1,log_input_ref="bank-access-v1")
     inventory, flow = build_results(inputs)
     rows = inventory["sade.apis"]
     expected = {(op.service,op.method,op.path) for op in operations}

@@ -1,11 +1,13 @@
-import { publicDemo } from '@/lib/public-demo';
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { demoRestrictionEvent, publicDemo } from '@/lib/public-demo';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { apiGet, isClientError } from './api/client';
 import { RunProvider } from './api/run';
 import { ErrorState, Loading } from './components/states';
 import { LangProvider, useT, type Lang } from './i18n/i18n';
+import { Modal } from './pages/logs/parts';
+import { Button } from './components/ui/button';
 import { Shell } from './layout/Shell';
 import { PAGE_TITLES } from './layout/nav';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -105,6 +107,23 @@ function SharedDemoLink({ id, flow, search }: { id: string; flow: boolean; searc
   return <Navigate replace to={'/apis/' + link.data.api_ref + (params.size ? '?' + params : '')} />;
 }
 
+function DemoWriteNotice() {
+  const t = useT();
+  const [repository, setRepository] = useState<string | null>(null);
+  useEffect(() => {
+    const show = (event: Event) => setRepository((event as CustomEvent<string>).detail);
+    window.addEventListener(demoRestrictionEvent, show);
+    return () => window.removeEventListener(demoRestrictionEvent, show);
+  }, []);
+  if (!repository) return null;
+  return <Modal title="Public demo" onClose={() => setRepository(null)} actions={
+    <Button autoFocus onClick={() => setRepository(null)}>{t('Close')}</Button>}>
+    <p>{t('Changes cannot be applied in the public demo. To connect your own data, run SADE from GitHub.')}</p>
+    <a className="text-primary-text underline" href={repository}
+      target="_blank" rel="noreferrer">SADE GitHub</a>
+  </Modal>;
+}
+
 export function AppRoutes() {
   const location = useLocation();
   const oldRef = publicDemo && (/^\/apis\/([a-f0-9]{20})$/.exec(location.pathname)?.[1]
@@ -112,6 +131,7 @@ export function AppRoutes() {
   return (
     <Shell>
       <DocumentTitle />
+      {publicDemo && <DemoWriteNotice />}
       <ErrorBoundary key={location.pathname}>
         {oldRef && /^[a-f0-9]{20}$/.test(oldRef) ? <SharedDemoLink id={oldRef} flow={location.pathname === '/flows'} search={location.search} /> : <Routes>
           <Route path="/" element={<Navigate to="/overview" replace />} />

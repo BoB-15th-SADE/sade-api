@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 
+from evidence import ENVIRONMENT
 from .catalog import ACCOUNT, CARD, CONSENT, FRAUD, IDENTITY, LEDGER, NOTICE, PARTNER, TRANSFER
 
 FIELDS = {
@@ -55,21 +56,24 @@ def code_commit(files):
 def _ledger(operations):
     lines = [
         "package bank.ledger", "import org.springframework.web.bind.annotation.*",
-        "import org.springframework.jdbc.core.JdbcTemplate", "@RestController",
+        "import org.springframework.jdbc.core.JdbcTemplate",
+        "import org.springframework.security.access.prepost.PreAuthorize", "@RestController",
         "class LedgerController(private val jdbc: JdbcTemplate) {",
     ]
     for i, op in enumerate(operations):
         if not op.code:
             continue
         method = op.method.capitalize()
-        lines.append(f'    @{method}Mapping("{op.path}")')
+        lines.append('    @PreAuthorize("isAuthenticated()")')
+        lines.append(f'    @{method}Mapping(value = ["{op.path}"], produces = ["application/json"])')
         if op.identity == LEDGER:
-            lines += ['    fun postEntry(@RequestBody entry: Posting): Map<String, Any> {',
+            lines += ['    fun postEntry(@RequestBody entry: Posting): PostingReceipt {',
                       '        jdbc.update("INSERT INTO postings (transfer_id, amount) VALUES (?, ?)", entry.transferId, entry.amount)',
-                      '        return mapOf("postingId" to entry.transferId)', '    }']
+                      '        return PostingReceipt(entry.transferId)', '    }']
         else:
-            lines += [f'    fun operation{i}() = mapOf("status" to "available")']
-    lines += ['}', 'data class Posting(val transferId: String, val amount: Long, val currency: String)']
+            params = ", ".join(f'@PathVariable("{key}") {key}: String' for key in re.findall(r"\{(\w+)\}", op.path))
+            lines += [f'    fun operation{i}({params}): LedgerStatus {{ return LedgerStatus("available") }}']
+    lines += ['}', 'data class PostingReceipt(val postingId: String)', 'data class LedgerStatus(val status: String)', 'data class Posting(val transferId: String, val amount: Long, val currency: String)']
     return {"settings.gradle.kts": 'rootProject.name = "ledger-service"',
             "build.gradle.kts": 'plugins { kotlin("jvm") version "1.9.25"; id("org.springframework.boot") version "3.3.5" }',
             "src/main/resources/application.yml": 'spring:\n  application:\n    name: ledger-service\n  datasource:\n    url: jdbc:postgresql://ledger-db:5432/ledger',
@@ -95,12 +99,13 @@ def source_files(service, operations):
             continue
         request, response = fields(op)
         io = {"response": {"200": schema(response)}}
+        if parameters := re.findall(r"\{(\w+)\}", op.path):
+            io["params"] = schema(parameters)
         if request:
             io["body"] = schema(request)
         path = re.sub(r"\{(\w+)\}", r":\1", op.path)
         lines.append(f"app.{op.method.lower()}('{path}', {{ schema: {json.dumps(io)} }}, async function handle(request, reply) {{")
-        if op.identity != IDENTITY:
-            lines.append("  if (!request.headers.authorization) return reply.code(401).send()")
+        lines.append("  if (!request.headers.authorization) return reply.code(401).send()")
         if collection and op.method == "POST":
             lines.append("  await Record.create({reference: request.body.instructionRef})")
         elif collection and op.method == "GET":
@@ -125,7 +130,7 @@ def source_files(service, operations):
         prefix = "/open-banking/" if partner else "/v1/transfers"
         controls = "allow 198.51.100.0/24; deny all;" if partner else "deny 192.0.2.199; allow all;"
         files["sade-routing.yml"] = (
-            f"gateways:\n  - {{name: {gateway}, kind: nginx, env: bank-demo, role: edge, files: [edge/nginx.conf]}}\n"
+            f"gateways:\n  - {{name: {gateway}, kind: nginx, env: {ENVIRONMENT}, role: edge, files: [edge/nginx.conf]}}\n"
             f"services:\n  - {{name: {service}, exposure: internal}}\n")
         files["edge/nginx.conf"] = (f"server {{ server_name {gateway}.bank.example;\n"
                                   f"location {prefix} {{ {controls} proxy_pass http://{service}; }}\n}}")

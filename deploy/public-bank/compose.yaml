@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: demo_owner
       POSTGRES_PASSWORD: isolated-seed
     networks: [bank]
-    volumes: [bank-postgres-rollout:/var/lib/postgresql/data]
+    volumes: [bank-postgres-meridian:/var/lib/postgresql/data]
     healthcheck:
       test: [CMD, pg_isready, -U, demo_owner, -d, sade]
       interval: 5s
@@ -23,7 +23,7 @@ services:
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     networks: [bank]
     volumes:
-      - bank-clickhouse:/var/lib/clickhouse
+      - bank-clickhouse-meridian:/var/lib/clickhouse
       - ${SADE_DEMO_CLICKHOUSE_INIT:-../../db/clickhouse/migrations}:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: [CMD, clickhouse-client, --user, demo_owner, --password, isolated-seed, --query, SELECT 1]
@@ -32,7 +32,7 @@ services:
       retries: 60
     restart: unless-stopped
   seed:
-    image: ${SADE_DEMO_SEED_IMAGE:-sade-public-bank-seed:bank-v2}
+    image: ${SADE_DEMO_SEED_IMAGE:-sade-public-bank-seed:bank-v3}
     build:
       context: ../..
       dockerfile: deploy/public-bank/Dockerfile
@@ -48,7 +48,7 @@ services:
       CLICKHOUSE_PASSWORD: isolated-seed
     restart: "no"
   dashboard:
-    image: ${SADE_DEMO_IMAGE:-sade-public-bank:bank-v2}
+    image: ${SADE_DEMO_IMAGE:-sade-public-bank:bank-v3}
     build:
       context: ../..
       dockerfile: deploy/public-bank/Dockerfile
@@ -78,6 +78,6 @@ services:
 networks:
   bank: {internal: true}
 volumes:
-  bank-postgres-rollout:
-  bank-clickhouse:
+  bank-postgres-meridian:
+  bank-clickhouse-meridian:
   quota:

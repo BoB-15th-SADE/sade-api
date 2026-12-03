@@ -1,4 +1,4 @@
-import { publicDemo } from '@/lib/public-demo';
+import { dashboardFetch } from '@/lib/dashboard-fetch';
 import type { Problem } from './types';
 
 export const API_BASE = '/api/v1';
@@ -60,16 +60,13 @@ export interface ApiResponse<T> {
 }
 
 export async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<ApiResponse<T>> {
-  if (publicDemo && !['GET', 'HEAD'].includes(method) && !(method === 'POST' && path === '/demo/chat')) {
-    throw new ApiError('http', { type: 'about:blank', title: 'Read-only demo', status: 403 });
-  }
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (opts.bearerToken) headers.Authorization = 'Bearer ' + opts.bearerToken;
   const multipart = opts.body instanceof FormData;
   if (opts.body !== undefined && !multipart) headers['Content-Type'] = 'application/json';
   let res: Response;
   try {
-    res = await fetch(buildUrl(path, opts.query), {
+    res = await dashboardFetch(buildUrl(path, opts.query), {
       method,
       headers,
       signal: opts.signal,

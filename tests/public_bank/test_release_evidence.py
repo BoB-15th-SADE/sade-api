@@ -14,7 +14,7 @@ from evidence import COMPARE, LEDGER, PARTNER, RUN, enrich, workflow_files
 @pytest.mark.parametrize("run_id,expected", [(RUN, "registered"), (COMPARE, "unconfirmed")])
 def test_registered_library_api_and_two_package_calls(run_id, expected):
     service, method, path = PARTNER
-    commit, repo = "a" * 40, "meridian-demo/partner-service"
+    commit, repo = "a" * 40, "meridian-platform/partner-service"
     reports = workflow_files(service, commit, repo, [(method, path), ("GET", "/health")], run_id)
     files = {
         "package.json": json.dumps({"name":service, "dependencies":{"fastify":"5.4.0"}}),
@@ -29,7 +29,7 @@ def test_registered_library_api_and_two_package_calls(run_id, expected):
     [registration] = plugin["code"]["deployment_registrations"]
     assert registration["package"] == "@meridian/account-access" and registration["symbol"] == "readAccount"
     [health] = [row for row in apis if row["path"] == "/health"]
-    assert health["code"]["environments"]["bank-demo"] == expected
+    assert health["code"]["environments"]["staging"] == expected
     graph = result["code_flow.json"]
     edges = [edge for edge in graph["edges"] if edge.get("package_implementation")]
     expected_sites = {("consent-service", 4), ("account-service", 10)}
@@ -46,8 +46,8 @@ def test_registered_library_api_and_two_package_calls(run_id, expected):
 
 def test_comparison_uses_a_different_deployed_jar_with_same_source():
     _, method, path = LEDGER
-    default = workflow_files(LEDGER[0], "c"*40, "meridian-demo/ledger", [(method, path)], RUN)
-    compare = workflow_files(LEDGER[0], "c"*40, "meridian-demo/ledger", [(method, path)], COMPARE)
+    default = workflow_files(LEDGER[0], "c"*40, "meridian-platform/ledger", [(method, path)], RUN)
+    compare = workflow_files(LEDGER[0], "c"*40, "meridian-platform/ledger", [(method, path)], COMPARE)
     ci, cd = sorted(default, key=lambda loc: "deploy-" in loc)
     assert default[ci] == compare[ci]
     receipt = json.loads(default[cd])

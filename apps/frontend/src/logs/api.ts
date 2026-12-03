@@ -1,7 +1,8 @@
 import { publicDemo } from '@/lib/public-demo';
+import { dashboardFetch } from '@/lib/dashboard-fetch';
 // Calls of the Log Sources screens. Collection lives under /api/logs (not /api/v1), and its errors are {"error": "..."}.
 import { apiGet } from '../api/client';
-import { kafkaBody, type KafkaForm, type LinesMapping, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
+import { kafkaBody, splitList, type KafkaForm, type LinesMapping, type LogField, type Mapping, type Rule, type SavedProfile, type StreamMapping, type StreamSample, type StreamSource } from './model';
 
 export const LOGS_BASE = '/api/logs';
 
@@ -9,10 +10,9 @@ export class LogsError extends Error {}
 
 // fetch rejects with "Failed to fetch" when the server cannot be reached; nginx answers some errors with HTML.
 export async function logsFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (publicDemo && init.method && !['GET', 'HEAD'].includes(init.method)) throw new LogsError('Read-only demo');
   let res: Response;
   try {
-    res = await fetch(LOGS_BASE + path, init);
+    res = await dashboardFetch(LOGS_BASE + path, init);
   } catch {
     throw new LogsError('Could not reach the SADE server. Check that the containers are running, then try again.');
   }
@@ -259,7 +259,20 @@ export const logsApi = {
   deleteStored: (source: StoredSource) =>
     logsFetch<{ source: StoredSource; rows_deleted: number }>(`/stored/${source}?confirm=${source}`, { method: 'DELETE' }),
   stream: (source: StreamSource) => logsFetch<StreamState>(`/stream/${source}`),
-  testKafka: (form: KafkaForm) => logsFetch<KafkaCheck>('/stream/kafka/test', json('POST', kafkaBody(form))),
+  testKafka: async (form: KafkaForm): Promise<KafkaCheck> => {
+    if (!publicDemo) return logsFetch<KafkaCheck>('/stream/kafka/test', json('POST', kafkaBody(form)));
+    const available = ['gateway.requests', 'partner.requests'].map(name => ({ name, partitions: 1 }));
+    const selected = splitList(form.topics);
+    const configured = Boolean(form.bootstrap_servers.trim() && form.group_id.trim());
+    return {
+      ok: configured && available.some(topic => selected.includes(topic.name)),
+      brokers: [], kafka: configured ? { ok: true, brokers: 1 } : null,
+      available_topics: configured ? available : [],
+      topics: configured ? available.map(topic => ({ ...topic, chosen: selected.includes(topic.name) })) : [],
+      problems: configured ? [] : ['Enter the bootstrap servers and consumer group.'],
+      warnings: ['Topic preview. Your brokers have not been contacted.'],
+    };
+  },
   // form: Kafka; syslog sends its time zone and plaintext settings (syslogBody).
   connect: (source: StreamSource, form?: KafkaForm, body?: Record<string, unknown>) =>
     logsFetch<{ connection: StreamState['connection']; check?: KafkaCheck }>(`/stream/${source}/connection`, json('PUT', form ? kafkaBody(form) : (body ?? {}))),
