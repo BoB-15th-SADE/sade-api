@@ -35,8 +35,135 @@ def _error_count(root: Node) -> int:
     return sum(node.is_error or node.is_missing for node in walk(root))
 
 
-def _repair(source: bytes) -> bytes:
-    """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities."""
+_STRING_NODES = {"string_literal", "multiline_string_literal", "character_literal",
+                 "line_comment", "multiline_comment", "block_comment"}
+_MULTI_DOLLAR = re.compile(rb'(?<![\w$"])(\${2,})("""|")')
+_CONTEXT_CLAUSE = re.compile(rb"(?<![\w.$])context\s*\(")
+_CONTEXT_PREFIX = re.compile(rb"\s*(?:@[\w.:]+(?:\([^()\n]*\))?\s*)*")
+_DECLARATION_START = re.compile(
+    rb"\s*(?:@|(?:fun|val|var|class|interface|object|private|public|internal|protected|override|suspend|inline|"
+    rb"operator|infix|open|abstract|final|data|tailrec|external|enum|sealed|value)\b)")
+
+
+def _declarations(root: Node) -> int:
+    """Declarations read outside any ERROR node: a rewrite that leaves fewer errors must not lose one of them."""
+    count, stack = 0, [root]
+    while stack:
+        node = stack.pop()
+        if node.is_error:
+            continue
+        count += node.type in {"class_declaration", "object_declaration", "function_declaration",
+                               "property_declaration", "companion_object"}
+        stack.extend(node.children)
+    return count
+
+
+def _protected(data: bytes, root: Node) -> bytearray:
+    protected = bytearray(len(data))
+    for node in walk(root):
+        if node.type in _STRING_NODES:
+            protected[node.start_byte:node.end_byte] = b"\x01" * (node.end_byte - node.start_byte)
+    return protected
+
+
+def _closing(data: bytes, start: int, opening: bytes, closing: bytes) -> int | None:
+    """The index of the bracket closing the one at start; strings inside are skipped."""
+    depth, index = 0, start
+    while index < len(data):
+        char = data[index:index + 1]
+        if char == b'"':
+            index += 1
+            while index < len(data) and data[index:index + 1] not in (b'"', b"\n"):
+                index += 2 if data[index:index + 1] == b"\\" else 1
+        elif char == opening:
+            depth += 1
+        elif char == closing:
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _multi_dollar_strings(data: bytes, protected: bytearray) -> bytes:
+    """Kotlin 2.x $$"..." / $$\"\"\"...\"\"\" strings as the plain strings they mean, which the grammar reads.
+
+    In a string with N leading dollars, N dollars before a name or { interpolate and fewer are text. The same string
+    is written without the prefix: an interpolation keeps one dollar, a text dollar before a name or { is escaped
+    (\\$ in a one-line string, ${'$'} in a raw one), so the value read from it is the value Kotlin builds."""
+    out, position = bytearray(), 0
+    for match in _MULTI_DOLLAR.finditer(data):
+        if match.start() < position or protected[match.start()]:
+            continue
+        dollars, quote = len(match.group(1)), match.group(2)
+        raw = quote == b'"""'
+        index, body, closed = match.end(), bytearray(), False
+        while index < len(data):
+            char = data[index:index + 1]
+            if raw and data.startswith(b'"""', index):
+                end = index
+                while data[end:end + 1] == b'"':
+                    end += 1
+                body += data[index:end - 3]
+                index, closed = end, True
+                break
+            if not raw and char in (b'"', b"\n"):
+                index, closed = index + 1, char == b'"'
+                break
+            if not raw and char == b"\\":
+                body += data[index:index + 2]
+                index += 2
+                continue
+            if char != b"$":
+                body += char
+                index += 1
+                continue
+            end = index
+            while data[end:end + 1] == b"$":
+                end += 1
+            run, follows = end - index, data[end:end + 1]
+            starts = bool(re.fullmatch(rb"[A-Za-z_{]", follows))
+            if starts and run >= dollars:
+                body += b"$" * (run - dollars + 1)
+                if follows == b"{":
+                    closing = _closing(data, end, b"{", b"}")
+                    if closing is None:
+                        break
+                    body += data[end:closing + 1]
+                    end = closing + 1
+            elif starts:
+                body += b"$" * (run - 1) + (b"${'$'}" if raw else b"\\$")
+            else:
+                body += b"$" * run
+            index = end
+        if not closed:
+            continue
+        out += data[position:match.start()] + b" " * dollars + quote + bytes(body) + quote
+        position = index
+    return bytes(out + data[position:])
+
+
+def _context_clauses(data: bytes, protected: bytearray) -> tuple[bytes, list[tuple[int, str]]]:
+    """Kotlin context parameters `context(ctx: Foo) fun f()`, which the grammar does not read, blanked in place so the
+    declaration they belong to is read; each blanked clause is returned with its line to be reported."""
+    fixed, notes = bytearray(data), []
+    for match in _CONTEXT_CLAUSE.finditer(data):
+        if protected[match.start()]:
+            continue
+        line_start = data.rfind(b"\n", 0, match.start()) + 1
+        closing = _closing(data, match.end() - 1, b"(", b")")
+        if closing is None or not _CONTEXT_PREFIX.fullmatch(data[line_start:match.start()]) or \
+                not _DECLARATION_START.match(data, closing + 1):
+            continue
+        clause = data[match.start():closing + 1]
+        fixed[match.start():closing + 1] = re.sub(rb"[^\n]", b" ", clause)
+        notes.append((data.count(b"\n", 0, match.start()) + 1, " ".join(clause.decode("utf-8", "replace").split())))
+    return bytes(fixed), notes
+
+
+def _repair(source: bytes, notes: list[tuple[int, str]] | None = None) -> bytes:
+    """Work around tree-sitter-kotlin's annotated-declaration and one-line member ambiguities.
+    Kotlin syntax the grammar does not read and that is blanked rather than rewritten is added to notes."""
     data = source
     root = _PARSER.parse(data).root_node
     if _error_count(root):
@@ -69,6 +196,19 @@ def _repair(source: bytes) -> bytes:
                 fixed = fixed[:match.start()] + replacement + fixed[match.end():]
             if _error_count(_PARSER.parse(fixed).root_node) < _error_count(root):
                 data = fixed
+    # Kotlin 2.x syntax the grammar predates: multi-dollar strings are rewritten to the strings they mean, context
+    # parameters are blanked. Each is kept only when it leaves fewer parse errors and loses no declaration read.
+    for rewrite in (lambda text, mask: (_multi_dollar_strings(text, mask), []), _context_clauses):
+        root = _PARSER.parse(data).root_node
+        before = _error_count(root)
+        if not before:
+            break
+        fixed, found = rewrite(data, _protected(data, root))
+        fixed_root = _PARSER.parse(fixed).root_node
+        if fixed != data and _error_count(fixed_root) < before and _declarations(fixed_root) >= _declarations(root):
+            data = fixed
+            if notes is not None:
+                notes.extend(found)
     # The grammar gives an empty annotation array a missing identifier and can swallow
     # the following class.  arrayOf() is only a parsing stand-in for the same empty value.
     empty_arrays = []
@@ -982,13 +1122,19 @@ def file_class_name(path: str, root: Node | None = None, source: bytes = b"") ->
 
 def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
     original = content.encode("utf-8")
-    parse_source = _repair(original)
+    unread: list[tuple[int, str]] = []
+    parse_source = _repair(original, unread)
     root = _PARSER.parse(parse_source).root_node
     source = (original if len(original) == len(parse_source) and
               [i for i, byte in enumerate(original) if byte == 10] ==
               [i for i, byte in enumerate(parse_source) if byte == 10] else parse_source)
     issues = ([{"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}"}]
               if _error_count(root) else [])
+    if unread:                        # one issue per file: the lines of the context clauses that were blanked
+        issues.append({"code": "KOTLIN_SYNTAX_UNREAD", "at": "/apis",
+                       "detail": f"Kotlin context parameters in {path} are not read (lines "
+                                 f"{', '.join(str(line) for line, _ in unread)}): {unread[0][1]}"
+                                 + (f" and {len(unread) - 1} more" if len(unread) > 1 else "")})
     package = text(child(child(root, "package_header"), "qualified_identifier"), source)
     imports = {}
     wildcards = []

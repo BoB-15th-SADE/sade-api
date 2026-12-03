@@ -155,7 +155,9 @@ class JavaSymbols:
             for match in re.finditer(pattern, value):
                 pieces.append(value[offset:match.start()])
                 name = match.group(1) or match.group(2)
-                if name is not None:
+                if name is not None and name.strip() == "'$'":
+                    pieces.append("$")           # ${'$'}: a dollar sign in a raw string
+                elif name is not None:
                     resolved = self._kotlin_constant(name, owner, active)
                     if resolved is None:
                         return None
