@@ -269,12 +269,12 @@ function Guide({ onClose }: { onClose: () => void }) {
           <p className="mb-0.5 text-xs font-medium text-primary-text">{t('SADE guide')} <span className="ml-1 tabular-nums text-muted-foreground">{index + 1} / {stops.length}</span></p>
           <h2 ref={title} id="demo-tour-heading" tabIndex={-1} className="text-base font-semibold leading-tight outline-none">{t(stop.title)}</h2>
       <p id="demo-tour-copy" className="mt-2 text-sm leading-relaxed">{t(visible.found ? stop.copy : 'This view has no example to show. We can move on.')}</p>
-      <div className="mt-4 flex items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={() => finish()}>{t('Skip tour')}</Button>
-        <div className="ml-auto flex gap-1">
-          {index > 0 && <Button type="button" variant="ghost" size="icon" aria-label={t('Previous step')} onClick={() => go(index - 1)}><ArrowLeft /></Button>}
-          <Button type="button" size="sm" onClick={advance}>
-            {index === stops.length - 1 ? t('Finish tour') : t((visible.found && stop.action) || 'Next step')}<ArrowRight />
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-11" onClick={() => finish()}>{t('Skip tour')}</Button>
+        <div className="ml-auto flex min-w-0 max-w-full items-center gap-1">
+          {index > 0 && <Button type="button" variant="ghost" size="icon" className="pointer-coarse:size-11" aria-label={t('Previous step')} onClick={() => go(index - 1)}><ArrowLeft /></Button>}
+          <Button type="button" size="sm" className="h-auto min-h-8 min-w-0 shrink whitespace-normal py-1 pointer-coarse:min-h-11" onClick={advance}>
+            <span>{index === stops.length - 1 ? t('Finish tour') : t((visible.found && stop.action) || 'Next step')}</span><ArrowRight />
           </Button>
         </div>
       </div>
