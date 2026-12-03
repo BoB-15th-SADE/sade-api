@@ -6,8 +6,8 @@ import { latestStatusQuery, useRun } from '../api/run';
 import { useStatus } from '../api/hooks';
 import type { StatusResponse } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
-import { useLang, useT } from '../i18n/i18n';
-import { NAV, containsPage, isGroup, type NavGroup, type NavLink } from './nav';
+import { LangScope, useLang, useT } from '../i18n/i18n';
+import { NAV, SIDEBAR_KO, containsPage, isGroup, type NavGroup, type NavLink } from './nav';
 import { LogsChangedBanner } from '../pages/logs/stored';
 import { AssessmentAssistant } from '../pages/assessments/AssessmentAssistant';
 import { Button } from '@/components/ui/button';
@@ -160,10 +160,10 @@ function ThemeToggle() {
 }
 
 function LanguageToggle() {
-  const { lang, setLang } = useLang();
+  const { lang, setLang, t } = useLang();
   const option = 'h-6 rounded-sm px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-border)]';
   return (
-    <div className={cn('ml-auto flex rounded-md bg-sunk p-0.5', narrowHidden)} role="group" aria-label="Language">
+    <div className={cn('ml-auto flex rounded-md bg-sunk p-0.5', narrowHidden)} role="group" aria-label={t('Language')}>
       <button type="button" className={option} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
         EN
       </button>
@@ -182,12 +182,12 @@ function Sidebar() {
       <RouterLink
         className="mx-[18px] mt-3 mb-4 flex h-12 flex-none items-center gap-[9px] text-[22px] font-[650] tracking-[.04em] whitespace-nowrap text-foreground"
         to="/overview"
-        aria-label="SADE overview"
+        aria-label={t('SADE overview')}
       >
         <img src="/logo-white.svg" alt="" width={28} height={34} className="h-[34px] w-[28px] flex-none object-contain" />
         <span className={cn('translate-y-0.5 leading-none', narrowHidden)}>SADE</span>
       </RouterLink>
-      <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3" aria-label="Main navigation">
+      <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3" aria-label={t('Main navigation')}>
         {NAV.map((n, i) =>
           n.kind === 'divider' ? (
             <div key={i} className="mx-2.5 my-2 h-px bg-border" />
@@ -207,8 +207,8 @@ function Sidebar() {
         <div className="flex items-center gap-2 max-[900px]:flex-col">
           <span
             className={cn('grid size-[30px] flex-none place-items-center rounded-full border text-muted-foreground', narrowHidden)}
-            aria-label="Account"
-            title="Account"
+            aria-label={t('Account')}
+            title={t('Account')}
           >
             <Icon name="user" />
           </span>
@@ -331,7 +331,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const logs = LOG_PAGES.has(useLocation().pathname);
   return (
     <>
-      <Sidebar />
+      <LangScope words={SIDEBAR_KO}><Sidebar /></LangScope>
       <div className="fixed top-(--sade-shell-inset) right-[calc(var(--sade-shell-inset)+var(--sade-chat-push,0px))] bottom-(--sade-shell-inset) left-(--sade-sbw) overflow-auto overscroll-y-contain rounded-xl border bg-background [scrollbar-gutter:stable]">
         <main className={cn('flex min-h-full flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
           <NewResultsBanner />

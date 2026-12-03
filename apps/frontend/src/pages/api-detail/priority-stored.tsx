@@ -3,7 +3,7 @@ import { LADDER_PRIORITY_VERSION, type ApiDetail, type ApiPriority } from '../..
 import { matrixLabel, PriorityBadge, priorityReason } from '../../components/priority';
 import { KeyValue, KeyValueList, Section, SectionBody } from '../../components/section';
 import { useT, type T } from '../../i18n/i18n';
-import { Time } from '../../components/values';
+import { Hint, Time } from '../../components/values';
 
 const sourceNames = { code: 'Code', spec: 'Spec', log: 'Log', mapping: 'Mapper' } as const;
 const dataLevels = { high: 'High sensitivity', medium: 'Medium sensitivity', none: 'No sensitive data', unknown: 'Unconfirmed' } as const;
@@ -63,7 +63,7 @@ export function StoredPriorityDetails({ priority, demoApi }: { priority: ApiPrio
           <KeyValue label={t('Data sensitivity')}>{t(dataLevels[ladder.data_level])}</KeyValue>
           <KeyValue label={t('Data and write impact')}>{t(priorityWords[ladder.impact]!)}</KeyValue>
           <KeyValue label={t('External reachability')}>{demoApi && ladder.reachability === 'unknown' ? demoEvidence(demoApi, 'external_access_unconfirmed', t) : t(ladder.reachability === 'unknown' ? 'Unconfirmed' : ladder.reachability === 'partner' ? 'Partner' : 'Public')}</KeyValue>
-          <KeyValue label={t('Sensitive request field traced to a DB write')}>{demoApi && ladder.sensitive_write === null && (data.sort.db_write === false || ladder.data_level === 'none')
+          <KeyValue label={<Hint hint={t('Sensitive request field traced to a DB write')}><span className="decoration-dotted underline underline-offset-4 decoration-input">{t('Sensitive DB write')}</span></Hint>}>{demoApi && ladder.sensitive_write === null && (data.sort.db_write === false || ladder.data_level === 'none')
             ? t('Not applicable to this check') : yesNo(ladder.sensitive_write)}</KeyValue>
           {priority.grade === 'P1' && <>
             <KeyValue label={t('Distinct delivery events')}>{ladder.sort.o_event_count ?? t('Unconfirmed')}</KeyValue>
