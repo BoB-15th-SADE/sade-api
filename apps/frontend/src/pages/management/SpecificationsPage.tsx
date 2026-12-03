@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { FileJson, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useManagement, useManagementWrite, type Json, type Specification, type Specifications } from '../../api/management';
+import { ApiError } from '../../api/client';
+import { publicDemo } from '../../lib/public-demo';
 import { useJob, useServices } from '../../api/hooks';
 import { useRun } from '../../api/run';
 import { usePolicyGet, type Settings } from '../../api/policy';
@@ -231,6 +233,8 @@ function Upload({ serviceName = '', logicalSpecId, existingSpecs, generatedServi
           const saved = await upload.mutateAsync(form);
           results.push({ filename: item.file.name, service: name, status: 'queued', job_id: saved.job_id });
         } catch (error) {
+          // The demo rejects the whole action. Keep the selection and show its single notice.
+          if (publicDemo && error instanceof ApiError && error.status === 403) return;
           results.push({ filename: item.file.name, service: name, status: 'failed',
             error: error instanceof Error ? error.message : String(error) });
         }

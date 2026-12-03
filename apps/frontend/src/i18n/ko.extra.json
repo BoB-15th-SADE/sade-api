@@ -128,6 +128,9 @@
   "Pages Router"
  ],
  "exact": {
+  "Use a sample CSV": "샘플 CSV 사용",
+  "Preview sample messages": "샘플 메시지 미리보기",
+  "Sample messages: {n}. Parsed: {m}.": "샘플 메시지 {n}건 · 파싱 완료 {m}건",
   "No deployment version linked to this assessment.": "이 판정에 연결된 배포 버전이 없습니다.",
   "No environment linked to this assessment.": "이 판정에 연결된 환경이 없습니다.",
   "No observation period recorded for this operation.": "이 API에 기록된 관측 기간이 없습니다.",
@@ -146,7 +149,8 @@
   "{n} fields listed; classification did not cover the entire operation.": "필드 {n}개가 식별됐으며 일부 범위는 분류가 완료되지 않았습니다.",
   "A sensitive field was identified; the remaining field or write coverage may change its impact.": "민감 필드는 확인됐습니다. 남은 필드 및 쓰기 경로를 확인하면 영향도가 바뀔 수 있습니다.",
     "Public demo": "공개 데모",
-    "Changes cannot be applied in the public demo. To connect your own data, run SADE from GitHub.": "공개 데모에서는 변경을 적용할 수 없습니다. 직접 데이터를 연결하려면 GitHub에서 SADE를 실행해 보세요.",
+    "Changes are not saved in this public demo.": "공개 데모에서는 변경 사항이 저장되지 않습니다.",
+    "To try SADE with your own data, get started on {github}.": "직접 데이터를 연결해 SADE를 사용해 보고 싶다면 {github}에서 시작해 보세요.",
     "Read-only demo": "읽기 전용 데모",
     "AI chat is currently unavailable.": "현재 AI 채팅을 사용할 수 없습니다.",
   "Access log evidence": "접근 로그 근거",

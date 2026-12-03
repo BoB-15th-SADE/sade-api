@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw/http';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { API_DETAILS } from '../mocks/data';
@@ -62,7 +62,85 @@ it('allows owner edits and displays the GitHub link only after a server refusal'
   expect(submissions).toBe(0);
   fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
   await waitFor(() => expect(submissions).toBe(1));
-  const link = await screen.findByRole('link', { name: 'SADE GitHub' });
+  const link = await screen.findByRole('link', { name: 'GitHub' });
+  const message = link.closest('p');
+  expect(message?.querySelector('br')?.previousSibling?.textContent).toBe('Changes are not saved in this public demo.');
+  expect(message).toHaveTextContent('To try SADE with your own data, get started on GitHub.');
   expect(link).toHaveAttribute('href', 'https://github.com/BoB-15th-SADE/sade-api');
   expect(submissions).toBe(1);
+});
+
+it.each(['Escape', 'header', 'footer'])('dismisses only the demo notice via %s and preserves the selected specifications', async dismiss => {
+  let denials = 0;
+  server.use(http.post('/api/v1/demo/restricted', () => {
+    denials++;
+    return HttpResponse.json({ repository: 'https://github.com/BoB-15th-SADE/sade-api' },
+      { status: 403, headers: { 'X-SADE-Demo': 'read-only' } });
+  }));
+  renderApp('/specs');
+  fireEvent.click(await screen.findByRole('button', { name: 'Add specification' }));
+  const editor = await screen.findByRole('dialog', { name: 'Add specification' });
+  fireEvent.change(within(editor).getByLabelText('OpenAPI JSON files'), { target: {
+    files: ['first.json', 'second.json'].map(name => new File(['{}'], name, { type: 'application/json' })),
+  } });
+  const service = await within(editor).findByLabelText('Service name for first.json');
+  fireEvent.change(service, { target: { value: 'edited-service' } });
+  const upload = within(editor).getByRole('button', { name: 'Upload' });
+  upload.focus();
+  fireEvent.submit(upload.closest('form')!);
+  const notice = await screen.findByRole('dialog', { name: 'Public demo' });
+  const link = within(notice).getByRole('link', { name: 'GitHub' });
+  expect(link).toHaveAttribute('href', 'https://github.com/BoB-15th-SADE/sade-api');
+  expect(screen.queryByRole('dialog', { name: 'Add specification' })).toBeNull();
+  await waitFor(() => expect(notice).toHaveStyle({ pointerEvents: 'auto' }));
+  link.focus();
+  expect(link).toHaveFocus();
+  if (dismiss === 'Escape') fireEvent.keyDown(link, { key: 'Escape' });
+  else fireEvent.click(within(notice).getAllByRole('button', { name: 'Close' })[dismiss === 'header' ? 0 : 1]!);
+  await waitFor(() => expect(notice).not.toBeInTheDocument());
+  expect(await screen.findByRole('dialog', { name: 'Add specification' })).toBe(editor);
+  expect(service).toHaveValue('edited-service');
+  expect(within(editor).getByLabelText('Service name for second.json')).toHaveValue('second');
+  await waitFor(() => expect(upload).toHaveFocus());
+  expect(denials).toBe(1);
+});
+
+it('shows source setup without a demo restriction notice before an action', async () => {
+  server.use(http.get('/api/logs/status', () => HttpResponse.json({ vector: false, clickhouse: null })));
+  renderApp('/logs');
+  expect(await screen.findByRole('tab', { name: /Add a source/ })).toBeVisible();
+  expect(screen.queryByText(/Preview source setup and field mapping/)).toBeNull();
+  expect(screen.queryByRole('dialog', { name: 'Public demo' })).toBeNull();
+  expect(screen.queryByText(/The log collector is not running/)).toBeNull();
+});
+
+it.each(['syslog', 'kafka', 'csv'])('previews %s mapping and blocks the final save', async source => {
+  const writes: string[] = [];
+  server.events.on('request:start', ({ request }) => {
+    if (request.method !== 'GET') writes.push(new URL(request.url).pathname);
+  });
+  server.use(http.post('/api/v1/demo/restricted', () => HttpResponse.json(
+    { repository: 'https://github.com/BoB-15th-SADE/sade-api' },
+    { status: 403, headers: { 'X-SADE-Demo': 'read-only' } },
+  )));
+  renderApp('/' + source);
+  if (source === 'csv') {
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a sample CSV' }));
+    expect(await screen.findByRole('combobox', { name: 'CSV column for url.path' })).toHaveValue('col:path');
+  } else {
+    if (source === 'kafka') {
+      fireEvent.change(await screen.findByLabelText('Bootstrap servers'), { target: { value: 'broker.invalid:9092' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Check connection' }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'partner.requests' }));
+    }
+    const preview = await screen.findByRole('button', { name: 'Preview sample messages' });
+    await waitFor(() => expect(preview).toBeEnabled());
+    fireEvent.click(preview);
+    fireEvent.click(await screen.findByRole('button', { name: source === 'kafka' ? 'Map fields (1 message)' : 'Map fields (2 messages)' }));
+    expect(screen.getByRole('combobox', { name: 'Message key for url.path' })).toHaveValue('path');
+  }
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: source === 'csv' ? 'Save and continue' : 'Apply and start storing' }));
+  expect(await screen.findByRole('dialog', { name: 'Public demo' })).toBeVisible();
+  expect(writes).toEqual(['/api/v1/demo/restricted']);
 });

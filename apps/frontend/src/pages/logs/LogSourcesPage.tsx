@@ -1,4 +1,5 @@
 // Log Sources: the connected sources, and the ways to add one, as two tabs that grow with the list.
+import { publicDemo } from '@/lib/public-demo';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
@@ -82,7 +83,7 @@ export function LogSourcesPage() {
   return (
     <>
       {head}
-      {!st.vector && <p role="alert" className="m-0 border border-[#eedbb5] bg-amber-bg dark:border-[#5a4a1e] px-4 py-2.5 text-[14px] text-amber">{t('The log collector is not running. Logs cannot be stored until it starts.')}</p>}
+      {!publicDemo && !st.vector && <p role="alert" className="m-0 border border-[#eedbb5] bg-amber-bg dark:border-[#5a4a1e] px-4 py-2.5 text-[14px] text-amber">{t('The log collector is not running. Logs cannot be stored until it starts.')}</p>}
       <UnknownServiceNote rows={st.freshness?.unknown_service_rows} />
       <AnalysisState freshness={st.freshness} />
       <Section>

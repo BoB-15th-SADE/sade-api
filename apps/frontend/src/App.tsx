@@ -1,12 +1,13 @@
 import { demoRestrictionEvent, publicDemo } from '@/lib/public-demo';
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { apiGet, isClientError } from './api/client';
 import { RunProvider } from './api/run';
 import { ErrorState, Loading } from './components/states';
 import { LangProvider, useT, type Lang } from './i18n/i18n';
-import { Modal } from './pages/logs/parts';
+import { Dialog } from 'radix-ui';
+import { Icon } from './components/Icon';
 import { Button } from './components/ui/button';
 import { Shell } from './layout/Shell';
 import { PAGE_TITLES } from './layout/nav';
@@ -110,18 +111,41 @@ function SharedDemoLink({ id, flow, search }: { id: string; flow: boolean; searc
 function DemoWriteNotice() {
   const t = useT();
   const [repository, setRepository] = useState<string | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const show = (event: Event) => setRepository((event as CustomEvent<string>).detail);
+    const show = (event: Event) => {
+      const active = document.activeElement;
+      // A pending upload can disable its submit button and move focus to body.
+      returnFocus.current = active instanceof HTMLElement && active !== document.body
+        ? active
+        : Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector<HTMLElement>('button[type="submit"]') ?? null;
+      setRepository((event as CustomEvent<string>).detail);
+    };
     window.addEventListener(demoRestrictionEvent, show);
     return () => window.removeEventListener(demoRestrictionEvent, show);
   }, []);
   if (!repository) return null;
-  return <Modal title="Public demo" onClose={() => setRepository(null)} actions={
-    <Button autoFocus onClick={() => setRepository(null)}>{t('Close')}</Button>}>
-    <p>{t('Changes cannot be applied in the public demo. To connect your own data, run SADE from GitHub.')}</p>
-    <a className="text-primary-text underline" href={repository}
-      target="_blank" rel="noreferrer">SADE GitHub</a>
-  </Modal>;
+  const [beforeLink, afterLink] = t('To try SADE with your own data, get started on {github}.').split('{github}');
+  return <Dialog.Root open onOpenChange={open => { if (!open) setRepository(null); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/30" />
+      <Dialog.Content className="fixed left-1/2 top-1/2 z-[60] w-[min(560px,94vw)] -translate-x-1/2 -translate-y-1/2 rounded-lg border bg-card shadow-card"
+        onCloseAutoFocus={event => { event.preventDefault(); returnFocus.current?.focus(); }}
+        onEscapeKeyDown={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-line px-5 py-3">
+          <Dialog.Title className="text-[16px] font-semibold">{t('Public demo')}</Dialog.Title>
+          <Dialog.Close asChild><Button variant="ghost" size="icon-sm" aria-label={t('Close')}><Icon name="close" /></Button></Dialog.Close>
+        </div>
+        <Dialog.Description className="px-5 py-4">
+          {t('Changes are not saved in this public demo.')}<br />
+          {beforeLink}<a className="text-primary-text underline" href={repository} target="_blank" rel="noopener noreferrer">GitHub</a>{afterLink}
+        </Dialog.Description>
+        <div className="flex justify-end border-t border-line px-5 py-3">
+          <Dialog.Close asChild><Button>{t('Close')}</Button></Dialog.Close>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 export function AppRoutes() {

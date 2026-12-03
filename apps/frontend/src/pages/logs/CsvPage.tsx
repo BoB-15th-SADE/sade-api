@@ -1,3 +1,5 @@
+import { publicDemo } from '@/lib/public-demo';
+import { previewCsv } from '../../logs/preview-samples';
 import { FileSpreadsheet } from 'lucide-react';
 import { matchesExtension, UploadZone } from '../../components/upload-zone';
 // Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
@@ -149,7 +151,7 @@ export function CsvPage() {
   const g = groups[active];
   const lineValue = (name: string) => linesResolve(lines, linesSamples(lineFiles), name);
 
-  async function pick(list: FileList | null) {
+  async function pick(list: FileList | File[] | null) {
     setError('');
     const chosen = [...(list ?? [])];
     if (!chosen.length) return;
@@ -296,7 +298,7 @@ export function CsvPage() {
     setBusy(true);
     setError('');
     try {
-      setStep(3);
+      if (!publicDemo) setStep(3);
       setPhase(0);
       setSends([]);
       setPreview(null);
@@ -394,6 +396,8 @@ export function CsvPage() {
         <div className="flex flex-col gap-3 px-5 py-4">
           <UploadZone layout="panel" icon={FileSpreadsheet} id="csv-file" label={t('Choose CSV or log files')} accept={EXTENSIONS} multiple validateBatchInHandler
             onChange={e => void pick(e.target.files)} />
+          {publicDemo && <Button className="self-center" variant="outline" size="sm"
+            onClick={() => void pick([previewCsv()])}>{t('Use a sample CSV')}</Button>}
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Log files: one JSON object per line (Caddy, Traefik) or nginx and Apache access log lines.')}</p>
           {notice && <Help>{notice}</Help>}

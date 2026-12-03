@@ -1,3 +1,4 @@
+import { previewMessages } from '../../logs/preview-samples';
 import { publicDemo } from '@/lib/public-demo';
 import { FileKey } from 'lucide-react';
 import { UploadZone } from '../../components/upload-zone';
@@ -147,7 +148,7 @@ function StreamFlow({ source }: { source: StreamSource }) {
 
   // Receive samples: ask for the newest messages every 2 seconds.
   useEffect(() => {
-    if (step !== 2) return;
+    if (step !== 2 || publicDemo) return;
     const timer = setInterval(() => {
       logsApi.stream(source).then(
         v => mounted.current && setStream(s => (s ? { ...s, samples: v.samples, last_sample_at: v.last_sample_at } : v)),
@@ -249,6 +250,14 @@ function StreamFlow({ source }: { source: StreamSource }) {
         const result = await logsApi.testKafka(form);
         setCheck({ result, key: kafkaFormKey(form) });
         if (!result.ok) return;
+      }
+      if (publicDemo) {
+        const samples = previewMessages(source, splitList(form.topics));
+        setStream(s => s && ({ ...s, samples }));
+        setChoice({});
+        setForm(f => ({ ...f, secrets: {}, clear_secrets: [] }));
+        goStep(2);
+        return;
       }
       const v = await logsApi.connect(source, source === 'kafka' ? form : undefined, source === 'syslog' ? syslogBody(syslogForm) : undefined);
       setStream(s => ({ ...s!, connection: v.connection, samples: [], last_sample_at: null }));
@@ -522,13 +531,13 @@ function StreamFlow({ source }: { source: StreamSource }) {
         {err}
         <Actions>
           {cancel}
-          {answered && <Button disabled={busy || !(ready || (changed && chosen.size > 0))} onClick={() => void connect()}>{t('Connect and receive samples')}</Button>}
+          {answered && <Button disabled={busy || !(ready || (changed && chosen.size > 0))} onClick={() => void connect()}>{t(publicDemo ? 'Preview sample messages' : 'Connect and receive samples')}</Button>}
         </Actions>
         {hint && <p className="text-right text-[14px] text-muted-foreground">{t(hint)}</p>}
       </div>
     );
   } else if (step === 1) {
-    const host = stream.listen?.host ?? location.hostname;
+    const host = publicDemo ? 'logs.meridian.example' : stream.listen?.host ?? location.hostname;
     const port = stream.listen?.port ?? 6514;
     const conf = `# /etc/rsyslog.d/60-sade.conf  (package rsyslog-gnutls)
 global(DefaultNetstreamDriverCAFile="/etc/rsyslog.d/sade-syslog.crt")
@@ -542,12 +551,12 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
           <KeyValue label={t('Protocol')}>{t('TCP with TLS (RFC 5425)')}</KeyValue>
           <KeyValue label={t('Formats')}>{t('RFC 5424 or RFC 3164. The message can be JSON or an nginx or Apache access log (combined or common, also with fields added after them).')}</KeyValue>
         </KeyValueList>
-        <Help>{t('Install the certificate on each sender and point it at this address. The certificate is self-signed unless you replace it in the syslog-certs volume.')}</Help>
+        {!publicDemo && <><Help>{t('Install the certificate on each sender and point it at this address. The certificate is self-signed unless you replace it in the syslog-certs volume.')}</Help>
         <div>
           <Button variant="outline" asChild>
             <a href="/api/logs/stream/syslog/certificate" download>{t('Download certificate')}</a>
           </Button>
-        </div>
+        </div></>}
         <h3 className="text-[15px] font-semibold">{t('rsyslog example')}</h3>
         <pre className="overflow-x-auto rounded-md bg-sunk p-3 font-mono text-[13.5px]">{conf}</pre>
         <SourceZone value={syslogForm.timezone} fallback={zoneDefault} onChange={v => setSyslogForm(f => ({ ...f, timezone: v }))} />
@@ -556,7 +565,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         {err}
         <Actions>
           {cancel}
-          <Button disabled={busy} onClick={() => void connect()}>{t('Start receiving samples')}</Button>
+          <Button disabled={busy} onClick={() => void connect()}>{t(publicDemo ? 'Preview sample messages' : 'Start receiving samples')}</Button>
         </Actions>
       </div>
     );
@@ -570,12 +579,12 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
         : 'No messages yet. Check that the sender has the certificate, that port 6514 is open to it, and the rsyslog log on the sender.';
     body = (
       <div className="flex flex-col gap-3 px-5 py-4">
-        <Progress phases={['Connected', 'Waiting for messages', 'Messages received']} current={n ? 2 : 1} />
+        {!publicDemo && <Progress phases={['Connected', 'Waiting for messages', 'Messages received']} current={n ? 2 : 1} />}
         <Help>{t('Nothing is stored until the mapping is applied. Known sensitive values are masked in samples, but other formats can still show.')}</Help>
         {!n && waited > 20 && <Note>{t(tip)}</Note>}
         {n > 0 && (
           <p className={cn('text-[14px]', n > okCount ? 'text-amber' : 'text-muted-foreground')}>
-            {t('Received {n}, parsed {m}, not parsed {k}', { n, m: okCount, k: n - okCount })}
+            {t(publicDemo ? 'Sample messages: {n}. Parsed: {m}.' : 'Received {n}, parsed {m}, not parsed {k}', { n, m: okCount, k: n - okCount })}
           </p>
         )}
         {n > 0 && !okCount && <Note tone="danger">{t('Messages arrive, but none is JSON or an nginx or Apache access log, so their fields cannot be mapped.')}</Note>}
@@ -634,7 +643,7 @@ action(type="omfwd" target="${host}" port="${port}" protocol="tcp"
     ) : (
       <div className="flex flex-col gap-3 px-5 py-4">
         <p className={cn('text-[14px]', samples.length > okCount ? 'text-amber' : 'text-muted-foreground')}>
-          {t('Received {n}, parsed {m}, not parsed {k}', { n: samples.length, m: okCount, k: samples.length - okCount })}
+          {t(publicDemo ? 'Sample messages: {n}. Parsed: {m}.' : 'Received {n}, parsed {m}, not parsed {k}', { n: samples.length, m: okCount, k: samples.length - okCount })}
         </p>
         <Help>{t(okCount === 1 ? 'Keys found in 1 received message. Suggestions come from common key names; check each value.' : 'Keys found in {n} received messages. Suggestions come from common key names; check each value.', { n: okCount })}</Help>
         <FillNote fill={highlight} />
