@@ -203,6 +203,20 @@ class JavaSymbols:
                 if key not in active:
                     return self.kotlin_value(node, declaring_class.source, declaring_class, active | {key})
                 return None
+        # a Java `static final String` used from Kotlin (`@GetMapping(Routes.ITEMS)` with Routes in Java)
+        for scope, candidate in candidates:
+            if scope is not None:
+                continue      # file-private names are Kotlin only
+            java_key = (owner.module, candidate)
+            if java_key not in self.expressions:
+                cross_module = [key for key in self.expressions if key[1] == candidate]
+                if len(cross_module) != 1:
+                    continue
+                java_key = cross_module[0]
+            if java_key in active:
+                return None
+            initializer, declaring_class = self.expressions[java_key]
+            return self.value(initializer, declaring_class.source, declaring_class, active | {java_key})
         return None
 
 
