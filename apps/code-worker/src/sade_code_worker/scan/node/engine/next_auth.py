@@ -15,6 +15,7 @@ SESSION = {
 THROWN = {"redirect": "credential_check", "permanentRedirect": "credential_check", "notFound": "credential_check",
           "unauthorized": "401", "forbidden": "403"}
 FALSY = {"false", "null", "undefined"}
+CREDENTIAL_COOKIE = re.compile(r"(?:^|[._-])(?:session|token)(?:$|[._-])", re.I)
 NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
 
 
@@ -195,6 +196,8 @@ def auth_evidence(adapter, ha, functions):
                 prop = text(node.child_by_field_name("property"), src)
                 if prop == "authorization" and any(text(obj, src) == r + ".headers" for r in frame.req):
                     return "authorization_header"
+                if any(text(obj, src) == r + ".cookies" for r in frame.req) and CREDENTIAL_COOKIE.search(prop):
+                    return "request_cookie"
                 return credential(obj) if prop in {"user", "userId", "session", "id", "value"} else None
             if node.type != "call_expression":
                 return None
@@ -220,8 +223,7 @@ def auth_evidence(adapter, ha, functions):
                 if prop == "get" and isinstance(name, str):
                     if name.lower() == "authorization" and any(receiver == r + ".headers" for r in frame.req):
                         return "authorization_header"
-                    if any(receiver == r + ".cookies" for r in frame.req) and re.search(
-                            r"(?:^|[._-])(?:session|token)(?:$|[._-])", name, re.I):
+                    if any(receiver == r + ".cookies" for r in frame.req) and CREDENTIAL_COOKIE.search(name):
                         return "request_cookie"
             return None
 
