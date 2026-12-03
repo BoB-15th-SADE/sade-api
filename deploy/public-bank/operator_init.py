@@ -18,16 +18,29 @@ def clickhouse(statement):
         response.read()
 
 
+def install_bank_context(conn):
+    directory = Path(__file__).with_name("data")
+    filename = "bank-infrastructure.md"
+    business = (directory / "business-context.txt").read_text(encoding="utf-8").strip()
+    infrastructure = (directory / filename).read_text(encoding="utf-8").strip()
+    conn.execute("""
+        UPDATE ops.ai_context AS current
+        SET business_context = bank.business, infrastructure_md = bank.infrastructure,
+            infrastructure_filename = bank.filename, version = current.version + 1, updated_at = now()
+        FROM (VALUES (%s::text, %s::text, %s::text)) AS bank(business, infrastructure, filename)
+        WHERE current.singleton AND
+              (current.business_context, current.infrastructure_md, current.infrastructure_filename)
+              IS DISTINCT FROM (bank.business, bank.infrastructure, bank.filename)
+        """, (business, infrastructure, filename))
+
+
 def main():
     if os.getenv("SADE_DEMO_SEED") != "1":
         raise RuntimeError("The public listener cannot initialize data.")
     apply_migrations(Path("/workspace/db/postgres/migrations"))
     subprocess.run([sys.executable, "deploy/public-bank/native_seed.py", "--install", "/image-data/native.json"], check=True)
     with connect() as conn:
-        conn.execute("""UPDATE ops.ai_context SET business_context=%s, infrastructure_md=%s,
-                       infrastructure_filename='bank-infrastructure.md' WHERE singleton""",
-                     ("Meridian은 모바일 뱅킹과 제휴사 오픈뱅킹을 운영합니다. 모바일 거래는 고객 게이트웨이로, 제휴사 계좌 조회는 제휴 게이트웨이로 접수합니다.",
-                      "이체 서비스는 이상거래 확인, 원장 반영, 결과 알림을 연결합니다. 제휴사 요청은 고객 동의 확인을 거칩니다."))
+        install_bank_context(conn)
         conn.execute("""DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='demo_reader') THEN
                       CREATE ROLE demo_reader LOGIN PASSWORD 'public-read'; END IF; END $$""")
         conn.execute("ALTER ROLE demo_reader SET default_transaction_read_only = on")
