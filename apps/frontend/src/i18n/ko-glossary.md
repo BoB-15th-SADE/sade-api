@@ -4,7 +4,7 @@
 
 ## 영어 그대로 두는 것
 
-- 메뉴와 페이지 제목: Overview, Policy, Data Types, Access Scope, Policies, Score 등
+- 페이지 제목: Overview, Policy, Data Types, Access Scope, Policies, Score 등. 사이드바 메뉴는 `layout/nav.ts`의 한국어 명칭을 사용합니다.
 - 표의 열 머리: Severity, Category, Module, Status, OWASP, Policy, Data Type, Actions 등
 - 심각도 값: Critical, High, Medium, Low, Info
 - 정책 분류 7개: Authentication & Access, Sensitive Data Exposure, Inventory Management, Exposed Admin / Debug / Config, Security Headers & Cookies, Rate Limiting & Availability, Data Egress

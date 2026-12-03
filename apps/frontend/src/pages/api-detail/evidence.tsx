@@ -1,4 +1,5 @@
 import type { AccessScopeEvidence, ApiDetail, AuthFinding, SourceLocation } from '../../api/types';
+import { FileCode2, Fingerprint } from 'lucide-react';
 import { useT } from '../../i18n/i18n';
 import { accessScopeLook } from '../inventory/display';
 
@@ -81,9 +82,15 @@ export function AccessScopeEvidenceList({ entries }: { entries: AccessScopeEvide
 function Finding({ value }: { value: AuthFinding }) {
   const t = useT();
   const location = evidenceLocation('source' in value ? value.source : value);
-  return <>{'kind' in value ? t(MODE[value.kind] ?? value.kind) : <>
+  return <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-1.5">
+    <span className="min-w-0">{'kind' in value ? t(MODE[value.kind] ?? value.kind) : <>
     {value.name}{value.values.length > 0 && <> <code>{value.values.join(', ')}</code></>}
-  </>}{location && <> <code className="text-muted-foreground">{location}</code></>}</>;
+    </>}</span>
+    {location && <span className="inline-flex min-w-0 max-w-full items-baseline gap-1.5 text-muted-foreground">
+      <FileCode2 aria-hidden="true" className="size-3.5 shrink-0 self-center" />
+      <code className="min-w-0 text-xs text-foreground">{location}</code>
+    </span>}
+  </li>;
 }
 
 export function AuthEvidence({ evidence }: { evidence: NonNullable<ApiDetail['auth_evidence']> }) {
@@ -92,15 +99,20 @@ export function AuthEvidence({ evidence }: { evidence: NonNullable<ApiDetail['au
     const label = AUTH_CONDITION.get(condition);
     return label ? t(label) : condition;
   });
-  return <div className="space-y-2 [overflow-wrap:anywhere]">
-    <p>{t(MODE[evidence.mode] ?? evidence.mode)}</p>
-    {conditions.length > 0 && <p>{t('Conditions')}: {conditions.join(', ')}</p>}
+  return <div className="grid max-w-2xl gap-3 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
+      <span className="inline-flex items-center gap-1.5 font-semibold">
+        <Fingerprint aria-hidden="true" className="size-4 shrink-0 text-primary-text" />{t(MODE[evidence.mode] ?? evidence.mode)}
+      </span>
+      {conditions.length > 0 && <p className="min-w-0 text-sm"><span className="mr-1.5 text-muted-foreground">{t('Conditions')}</span>{conditions.join(', ')}</p>}
+    </div>
     {([
       ['Authentication declarations', evidence.declarations],
       ['Authentication checks found in code', evidence.checks],
     ] as const).map(([label, findings]) => findings.length > 0 && (
-      <div key={label}><p className="font-medium">{t(label)}</p>
-        <ul className="m-0 list-disc pl-5">{findings.map((value, i) => <li key={i}><Finding value={value} /></li>)}</ul>
+      <div key={label} className="overflow-hidden rounded-md border border-line">
+        <p className="border-b border-line bg-sunk px-3 py-1.5 text-sm font-semibold">{t(label)}</p>
+        <ul aria-label={t(label)} className="m-0 list-none divide-y divide-line bg-card p-0 text-sm">{findings.map((value, i) => <Finding key={i} value={value} />)}</ul>
       </div>
     ))}
   </div>;
