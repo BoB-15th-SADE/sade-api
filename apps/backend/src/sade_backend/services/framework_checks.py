@@ -156,6 +156,8 @@ def r_spec_metadata(api, ctx):                                        # 3.2.1-3
 
 
 def r_spec_matches(api, ctx):                                          # 3.2.2-1
+    if api.sources.code and not api.sources.spec and not ctx["spec_connected"]:
+        return "unknown", "명세 미연동으로 판정 불가"
     if not (api.sources.code and api.sources.spec):
         return None
     if api.mismatch is None:
@@ -209,6 +211,23 @@ def r_last_called(api, ctx):                                           # 3.2.4-2
     return "pass", f"저장된 마지막 호출 시각 {_when(recorded)}"
 
 
+AMBIGUOUS = object()
+
+
+def _daily_periods(api, ctx):
+    """Daily records are kept per log writer. A gateway access log names the gateway as its writer and the
+    service it forwarded to as the API's service, so its records are read through the gateway's name."""
+    counts = ctx.get("period_counts", {})
+    if api.api_key in counts:
+        return counts[api.api_key]
+    path = api.api_key.split(":", 2)[2]
+    keys = [f"{writer}:{api.method}:{path}" for writer in sorted(ctx.get("log_writers", {}).get(api.service, ()))]
+    keys = [key for key in keys if key in counts]
+    if any(key in ctx.get("shared_writer_keys", ()) for key in keys) or len(keys) > 1:
+        return AMBIGUOUS
+    return counts[keys[0]] if keys else None
+
+
 def r_period_calls(api, ctx):                                          # 3.2.4-3
     if api.usage.reason == "not_called" and api.usage.calls == 0:
         return None
@@ -216,7 +235,9 @@ def r_period_calls(api, ctx):                                          # 3.2.4-3
         return "unknown", "선택한 분석에 이 서비스의 로그가 없습니다."
     if not api.usage.calls or ctx.get("source_call_counts", {}).get(api.api_key) != api.usage.calls:
         return "unknown", "선택한 분석의 호출을 일별 집계 경로와 직접 대조할 수 없습니다."
-    periods = ctx.get("period_counts", {}).get(api.api_key)
+    periods = _daily_periods(api, ctx)
+    if periods is AMBIGUOUS:
+        return "unknown", "게이트웨이의 일별 집계를 이 API 하나의 호출로 나눌 수 없습니다."
     if not periods:
         return "unknown", "선택한 분석 기간에 대조할 일별 집계가 없습니다."
     expected = api.usage.calls
@@ -242,7 +263,8 @@ def r_unused(api, ctx):                                                # 3.2.9-2
 
 
 def r_bypass(api, ctx):                                                # 3.3.2-3
-    if api.gateway_bypass is None:
+    # Without a logged call there is nothing that went through or around the gateway.
+    if api.gateway_bypass is None or not api.usage.calls:
         return None
     if api.gateway_bypass:
         return "fail", f"게이트웨이 우회 호출 확인 (전체 호출 {api.usage.calls}건)"
@@ -339,8 +361,10 @@ def r_public_response(api, ctx):                                       # 3.5.2-2
 
 
 def r_plain_http(api, ctx):                                            # 3.5.4-1
-    if api.external != "public" or not api.base_urls:
+    if api.external != "public":
         return None
+    if not api.base_urls:
+        return "unknown", "외부 호출은 확인됐지만 접속 주소의 프로토콜(http, https) 정보가 없습니다."
     plain = [b.url for b in api.base_urls if b.url.startswith("http://")]
     if plain:
         return "fail", _short(plain, 3)
@@ -496,7 +520,7 @@ def _log_input(conn, inputs):
     if row is None or (flow_id is not None and (
             row["flow"] is None or digest([row["payload"], row["flow"]]) != log["sha256"])):
         return None
-    return row["payload"]
+    return row["payload"], row["flow"]
 
 
 def load_run_evidence(conn, run_id: str) -> dict:
@@ -504,7 +528,7 @@ def load_run_evidence(conn, run_id: str) -> dict:
     if row is None:
         return {}
     inputs = row["inputs"] or {}
-    log = _log_input(conn, inputs)
+    log, flow = _log_input(conn, inputs) or (None, None)
     log_rows = log.get("sade.apis") if isinstance(log, dict) else None
     evidence = {"specs": _spec_documents(conn, inputs), "log_keys": None}
     if not isinstance(log_rows, list) or any(
@@ -530,8 +554,23 @@ def load_run_evidence(conn, run_id: str) -> dict:
         evidence["source_call_counts"] = calls
         services = {r["sade.service"] for r in log_rows
                     if r["sade.calls"] > 0 and isinstance(r.get("sade.service"), str) and r["sade.service"]}
+        writers: dict[str, set[str]] = {}
+        for call in (flow or {}).get("sade.calls") or []:
+            if (isinstance(call, dict) and call.get("to_type") == "service" and call.get("to") in services
+                    and isinstance(call.get("from"), str) and call["from"]):
+                writers.setdefault(call["to"], set()).add(call["from"])
+        claimed: dict[str, int] = {}
+        for r in log_rows:
+            if r["sade.calls"] > 0 and r.get("sade.service") in writers:
+                path = r["sade.api_key"].split(":", 2)[-1]
+                for writer in writers[r["sade.service"]]:
+                    key = f"{writer}:{r.get('http.request.method')}:{path}"
+                    claimed[key] = claimed.get(key, 0) + 1
+        evidence["log_writers"] = writers
+        evidence["shared_writer_keys"] = {key for key, n in claimed.items() if n > 1}
         try:
-            evidence["period_counts"] = log_daily.period_counts(window, services)
+            evidence["period_counts"] = log_daily.period_counts(
+                window, services | {w for found in writers.values() for w in found})
         except (KeyError, TypeError, ValueError, OverflowError, OSError, URLError):
             # Expired buckets or unavailable storage cannot establish a missing record.
             evidence["period_counts"] = {}
