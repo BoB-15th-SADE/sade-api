@@ -363,11 +363,46 @@ _MEDIA_TYPES = {
 _MAPPING_ANNOTATIONS = {*_REQUEST_MAPPING, *_HTTP}
 
 
+def _kotlin_media_types(raw: str, clazz: "JavaClass", key: str) -> list[str] | None:
+    """consumes/produces of a Kotlin mapping annotation (None: not given); [] when one value is not known."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import annotation_arguments
+
+    def value(node: Node, source: bytes) -> str | None:
+        written = _text(node, source)
+        if node.type == "string_literal" and all(part.type == "string_content" for part in node.named_children):
+            return "\0" + written[1:-1]                 # a literal, marked apart from a constant's name
+        return written if node.type in {"identifier", "navigation_expression"} else None
+
+    named, _ = annotation_arguments(raw, value)
+    if key not in named:
+        return None
+    values = []
+    for part in named[key]:
+        if part is None:
+            return []
+        if part.startswith("\0"):
+            values.append(part[1:])
+            continue
+        constant = part.rsplit(".", 1)[-1]
+        imported = part.startswith("org.springframework.http.MediaType.") or (
+            part.startswith("MediaType.") and clazz.imports.get("MediaType") == "org.springframework.http.MediaType") or (
+            part == constant and clazz.imports.get(constant) == "org.springframework.http.MediaType." + constant)
+        if not imported or constant not in _MEDIA_TYPES:
+            return []
+        values.append(_MEDIA_TYPES[constant])
+    return values
+
+
 def _media_types(method: "JavaMethod", clazz: "JavaClass", key: str) -> list[str]:
     for annotations in (method.annotations, clazz.annotations):
         for name, raw, _ in annotations:
             if name not in _MAPPING_ANNOTATIONS:
                 continue
+            if clazz.language == "kotlin":
+                kotlin = _kotlin_media_types(raw, clazz, key)
+                if kotlin is None:
+                    continue
+                return kotlin
             match = re.search(r"\b" + key + r"\s*=\s*(\{[^}]*\}|[^,)]+)", raw)
             if not match:
                 continue
@@ -1333,6 +1368,8 @@ def _enclosing_catches(node: Node, owner: JavaClass) -> set[str]:
 
 
 def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str | None, Node, set[str]]]:
+    if owner.language == "kotlin":
+        return _kotlin_thrown_exceptions(method, owner)
     body = method.node.child_by_field_name("body")
     result = []
     for node in _walk(body) if body else []:
@@ -1341,6 +1378,75 @@ def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str |
         type_name = _exception_type_at_throw(node, owner)
         result.append((type_name, node, _enclosing_catches(node, owner)))
     return result
+
+
+def _kotlin_exception_type(node: Node, owner: JavaClass, body: Node) -> str | None:
+    """The class a Kotlin `throw` raises: `throw NotFound(..)`, or a local `val e = NotFound(..)` / `val e: T`."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, type_name, walk
+    expression = next(iter(node.named_children), None)
+    if expression is not None and expression.type == "identifier":
+        name = _text(expression, owner.source)
+        expression = None
+        for declaration in walk(body):
+            if declaration.type != "property_declaration" or declaration.start_byte >= node.start_byte:
+                continue
+            variable = child(declaration, "variable_declaration")
+            if _text(child(variable, "identifier"), owner.source) != name:
+                continue
+            declared = child(variable, "user_type", "nullable_type")
+            if declared is not None:
+                return type_name(declared, owner.source)[0]
+            expression = next((part for part in declaration.named_children
+                               if part.type not in {"modifiers", "variable_declaration"}), None)
+    if expression is None or expression.type != "call_expression" or not expression.named_children:
+        return None
+    written = _text(expression.named_children[0], owner.source)     # NotFound(..), errors.NotFound(..)
+    return written if re.fullmatch(r"(?:\w+\.)*[A-Z]\w*", written) else None
+
+
+def _kotlin_enclosing_catches(node: Node, owner: JavaClass, stop: Node | None = None) -> set[str]:
+    """The types the Kotlin try blocks around node catch, up to stop (the function or lambda)."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, type_name
+    result = set()
+    parent = node.parent
+    while parent is not None and parent != stop and parent.type != "function_declaration":
+        if parent.type == "try_expression":
+            block = child(parent, "block")
+            if block is not None and block.start_byte <= node.start_byte < block.end_byte:
+                result.update(type_name(child(clause, "user_type", "nullable_type"), owner.source)[0]
+                              for clause in _children(parent, "catch_block"))
+        parent = parent.parent
+    return {item for item in result if item}
+
+
+def _kotlin_thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str | None, Node, set[str]]]:
+    from sade_code_worker.scan.spring_boot.kotlin_native import child, walk
+    body = method.node if method.node.type == "lambda_literal" else child(method.node, "function_body")
+    return [(_kotlin_exception_type(node, owner, body), node, _kotlin_enclosing_catches(node, owner, method.node))
+            for node in (walk(body) if body is not None else ()) if node.type == "throw_expression"]
+
+
+def _kotlin_status_values(node: Node | None, clazz: JavaClass) -> list[str | None]:
+    """The HTTP status a Kotlin expression names: 404, HttpStatus.NOT_FOUND, NOT_FOUND imported from HttpStatus,
+    HttpStatus.valueOf(404), HttpStatusCode.valueOf(404)."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import calls
+    if node is None:
+        return [None]
+    if node.type == "parenthesized_expression" and node.named_children:
+        return _kotlin_status_values(node.named_children[0], clazz)
+    raw = _text(node, clazz.source)
+    if node.type == "number_literal" and raw.replace("_", "").isdecimal():
+        number = int(raw.replace("_", ""))
+        return [str(number)] if 100 <= number <= 599 else [None]
+    if node.type == "navigation_expression" and raw.startswith(("HttpStatus.", "org.springframework.http.HttpStatus.")):
+        return [_HTTP_STATUS_NAMES.get(raw.rsplit(".", 1)[-1])]
+    if node.type == "identifier" and clazz.imports.get(raw) == "org.springframework.http.HttpStatus." + raw:
+        return [_HTTP_STATUS_NAMES.get(raw)]
+    call = next(calls(node, clazz.source), None) if node.type == "call_expression" else None
+    if call is not None and call.node == node and call.name == "valueOf" and len(call.arguments) == 1 and \
+            _text(call.receiver, clazz.source) in {"HttpStatusCode", "HttpStatus"}:
+        return _kotlin_status_values(call.arguments[0], clazz)
+    return [None]
 
 
 def _kotlin_response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict]:

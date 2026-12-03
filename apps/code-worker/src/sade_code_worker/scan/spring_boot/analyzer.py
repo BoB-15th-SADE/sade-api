@@ -38,6 +38,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     _annotation_status,
     _children, _composed_annotations, _definition_base, _enclosing_catches, _join_path,
     _literal_strings, _mapping, _openapi_constraints, _parameters, _parse_classes,
+    _kotlin_enclosing_catches, _kotlin_status_values,
     _receiver_type, _resolve_class, _response, _status_values, _text, _thrown_exceptions, _walk, controller_mappings,
     implicit_json_allowed, mapping_conditions,
 )
@@ -241,7 +242,7 @@ def _handler_types(method: JavaMethod) -> list[str]:
     annotation = next((raw for name, raw, _ in method.annotations if name == "ExceptionHandler"), None)
     if annotation is None:
         return []
-    declared = re.findall(r"([A-Za-z_$][\w.$]*)\.class\b", annotation)
+    declared = re.findall(r"([A-Za-z_$][\w.$]*)(?:\.class|::class)\b", annotation)   # Java X.class, Kotlin X::class
     return declared or [type_name for _, type_name, _ in method.params]
 
 
@@ -310,6 +311,14 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
             return [], f"Multiple exception handlers match {thrown}"
         _, _, _, owner, method = selected[0]
         return _response(method, owner, classes, definitions) or [], None
+    if thrown.rsplit(".", 1)[-1] == "ResponseStatusException" and source_owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
+        expression = next(iter(throw_node.named_children), None)
+        call = next(kotlin_calls(expression, source_owner.source), None) if expression is not None else None
+        codes = _kotlin_status_values(call.arguments[0] if call and call.node == expression and call.arguments
+                                      else None, source_owner)
+        return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
+                 for code in codes], None)
     if thrown.rsplit(".", 1)[-1] == "ResponseStatusException":
         expression = next(iter(throw_node.named_children), None)
         args = expression.child_by_field_name("arguments") if expression else None
@@ -2180,9 +2189,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             for callee in candidates:
                                 graph.call((owner, current), (callee_owner, callee), native_call.site_line,
                                            service_name, compiler_resolved=binding is not None)
+                                # a callee's exception caught around this call is no response of the API
                                 (later if top_level else queue).append(
                                     (callee_owner, callee, [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
-                                     caught_context))
+                                     caught_context | _kotlin_enclosing_catches(call_node, owner, current.node)))
                     continue
                 marked = None
                 for call in [*_walk(body_node), None]:
