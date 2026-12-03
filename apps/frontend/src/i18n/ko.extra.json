@@ -317,6 +317,8 @@
   "External anonymous access with a DB write or sensitive response": "외부 익명 접근과 DB 쓰기 또는 민감 응답",
   "Impact × reachability": "영향 × 도달성",
   "Applied priority rules": "적용된 우선 규칙",
+  "DB write": "DB 쓰기",
+  "Sensitive data seen in responses": "응답에서 민감정보 확인",
   "Sensitive response": "민감 응답",
   "Code authentication": "코드 인증 선언",
   "Specification authentication": "명세 인증 선언",

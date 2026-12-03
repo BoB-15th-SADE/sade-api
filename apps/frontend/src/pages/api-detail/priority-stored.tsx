@@ -20,10 +20,6 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
   const window = priority.quality.log_window;
   const evidenceIds = new Set(data.evidence);
   const evidence = priority.evidence.filter(item => evidenceIds.has(item.id));
-  const ruleRefs = (rule: string) => {
-    const ids = priority.reasons.find(reason => reason.code === rule)?.evidence_ids;
-    return ids?.length ? <code className="ml-2 text-[13px] text-muted-foreground">{ids.join(', ')}</code> : null;
-  };
   return <div className="grid min-w-0 gap-6">
     <Section title={t('Decision')} aside={<span className="text-[13px] text-muted-foreground">{priority.rule_version}</span>}>
       <KeyValueList lined>
@@ -37,9 +33,9 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
             <KeyValue label={t('Distinct delivery events')}>{ladder.sort.o_event_count ?? t('Unconfirmed')}</KeyValue>
             <KeyValue label={t('Latest delivery event')}>{ladder.sort.o_last_seen_at ? <Time value={ladder.sort.o_last_seen_at} why="Unconfirmed" /> : t('Unconfirmed')}</KeyValue>
           </>}
-        </> : <KeyValue label={t('Impact × reachability')}><span>{matrixLabel(priority, t)}</span>{ruleRefs('V4_MATRIX')}</KeyValue>}
+        </> : <KeyValue label={t('Impact × reachability')}><span>{matrixLabel(priority, t)}</span></KeyValue>}
         {additional.length > 0 && <KeyValue label={t(ladder && priority.grade === 'P4' ? 'Follow-up checks' : 'Applied priority rules')}>
-          {additional.map(rule => <p key={rule}><span>{priorityReason(priority, rule, t)}</span>{ruleRefs(rule)}</p>)}
+          {additional.map(rule => <p key={rule}>{priorityReason(priority, rule, t)}</p>)}
         </KeyValue>}
         <KeyValue label={t('API-linked DB write')}>{yesNo(data.sort.db_write)}</KeyValue>
         <KeyValue label={t('Sensitive response')}>{data.sensitive_response.map(source => t(source === 'observed' ? 'Observed in traffic' : ladder ? 'Declared in code or specification' : 'Declared in the contract')).join(', ') || t('Unconfirmed')}</KeyValue>
@@ -67,7 +63,7 @@ export function StoredPriorityDetails({ priority }: { priority: ApiPriority }) {
             {item.location && <code>{item.location}</code>}
           </div>
           <span>{t(priorityWords[item.code] ?? item.code)}{!item.code.endsWith('_HINT') && <> ({yesNo(item.value)})</>}</span>
-          <code className="text-[13px] text-muted-foreground">{[item.id, item.input_ref, item.pointer, item.point?.id, item.request?.event_id].filter(Boolean).join(', ')}</code>
+          <code className="text-[13px] text-muted-foreground">{[item.input_ref, item.pointer, item.point?.id, item.request?.event_id].filter(Boolean).join(', ')}</code>
         </li>)}
       </ul> : <SectionBody>{t('No priority evidence recorded')}</SectionBody>}
     </Section>
