@@ -86,7 +86,7 @@ export async function GET(){const s=await getServerSession();
 if(!s) return Response.json({status:401}); return Response.json({});}""",
                  })["code_inventory.json"]["apis"]
     modes = {row["path"]: row["code"]["auth_evidence"]["mode"] for row in rows}
-    assert modes == {"/private/{id}": "required", "/public": "unknown", "/maybe": "unknown", "/payload": "optional"}
+    assert modes == {"/private/{id}": "required", "/public": "anonymous", "/maybe": "unknown", "/payload": "optional"}
 
 
 def test_next_schema_binding_through_wrapper_and_imported_schema():

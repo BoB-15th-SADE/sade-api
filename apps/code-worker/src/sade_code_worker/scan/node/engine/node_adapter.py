@@ -275,10 +275,11 @@ class NodeAdapter:
         base_paths = {d: self.next_base_path(d) for d in sorted(has_next)}
         exts = {d: self.next_page_extensions(d) for d in sorted(has_next)}
         ha = HandlerAnalyzer(self.ix, self.ev, self.schemas)
-        middleware = {}
+        middleware, custom_server = {}, set()
         for rel in sorted(self.ix.files):
             pkg = self.ix.package_of(rel)
             if pkg not in has_next: continue
+            if b'getRequestHandler' in self.ix.files[rel].src: custom_server.add(pkg)   # a custom server can guard requests first
             sub = rel[len(pkg) + 1:] if pkg != '.' else rel
             ext = exts.get(pkg) or r'[jt]sx?'
             m_pages = re.fullmatch(re.escape(pages_dirs[pkg]) + r'/(api/.*?)\.(?:' + ext + ')', sub)
@@ -315,19 +316,27 @@ class NodeAdapter:
                         op['next_route']['catch_all'] = 'optional' if op.get('optional_segments') else 'required'
             for op in found: op['_next_pkg'] = pkg
             ops += found
+        for op in ops:
+            if op['_next_pkg'] in custom_server: op['_next_auth_unread'] = True
         for pkg, rel in sorted(middleware.items()):
             try:
                 self.next_middleware(self.ix.files[rel], [op for op in ops if op['_next_pkg'] == pkg], ha)
             except Exception as exc:
+                for op in ops:
+                    if op['_next_pkg'] == pkg: op['_next_auth_unread'] = True
                 self._next_diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'message': 'Next.js middleware analysis failed: ' + type(exc).__name__})
         for op in ops:
             handler = self.handler_funcs.get(op['id'])
             scope = self.pages_flow_scopes.get((handler.file.rel, handler.node.id, op['method'])) if handler else None
             functions = [(handler, scope[1] if scope else set()), (self.wrapper_funcs.get(op['id']), set()),
                          (op.pop('_next_auth_middleware', None), set())]
+            wrapped_by = op.pop('_next_wrapped_by', None)
+            # "Anyone may call it" also needs every wrapper and middleware on the route's path read from source.
+            open_path = not op.pop('_next_auth_unread', False) and wrapped_by is None and not any(
+                d['code'].startswith('NEXT_MIDDLEWARE') or d['code'] == 'ANALYSIS_ERROR' for d in op['diagnostics'])
             self.ev.begin_unit()
             try:
-                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, op.pop('_next_wrapped_by', None))
+                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, wrapped_by, open_path)
                 if authorization:
                     op['access']['wrappers'].extend(authorization)
             except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.
@@ -951,6 +960,7 @@ class NodeAdapter:
         elif cfg is not None and not (isinstance(cfg, ObjV) and cfg.complete and not cfg.spreads):
             dynamic = 'config not static'
         if dynamic:
+            for op in ops: op['_next_auth_unread'] = True
             self._next_diagnostics.append({'code': 'NEXT_MIDDLEWARE_MATCHER_DYNAMIC', 'file': f.rel, 'line': 1,
                                            'message': 'Next.js middleware matcher is not a static path pattern (' + dynamic + '); the routes it '
                                                       'guards are not determined, so its responses and credentials are not applied.'})
@@ -961,6 +971,8 @@ class NodeAdapter:
         # that middleware guards every concrete URL of the operation.
         covered = [op for op in hit if matchers is None or '{' not in op['path'] or any(
             rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path'])) for rx in matchers)]
+        for op in hit:
+            if all(op is not c for c in covered): op['_next_auth_unread'] = True
         if self.next_auth_session_middleware(fn):
             # next-auth's middleware lets a request through only with a session token and redirects the rest to sign-in.
             declaration = {'name': 'next-auth/middleware', 'values': patterns,
@@ -1069,6 +1081,7 @@ class NodeAdapter:
                     m = '*' if verb == 'all' else verb.upper()
                     op = self.next_op(f, m, path, route, wildcard, optional, call, (hv.name if isinstance(hv, FuncV) and hv.name else 'handler'), facts)
                     op['source'] = f.evidence(call, 'next-connect-route')
+                    op['_next_auth_unread'] = True      # .use() middleware and earlier route arguments are not read
                     if verb == 'all':
                         op['_explicit_all'] = True
                     if isinstance(hv, FuncV):

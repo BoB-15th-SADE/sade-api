@@ -1,8 +1,8 @@
 """Source-backed credential reads and rejecting guards in Next.js request handlers."""
 import re
 
-from .node_eval import CallV, ExtV, FuncV, MemberV
-from .node_index import line_of, string_value, text, param_patterns
+from .node_eval import CallV, ExtV, FuncV, MemberV, package_name
+from .node_index import line_of, string_value, text, param_patterns, pattern_names
 
 # Match resolved package exports, including local import aliases.
 SESSION = {
@@ -16,6 +16,13 @@ THROWN = {"redirect": "credential_check", "permanentRedirect": "credential_check
           "unauthorized": "401", "forbidden": "403"}
 FALSY = {"false", "null", "undefined"}
 CREDENTIAL_COOKIE = re.compile(r"(?:^|[._-])(?:session|token)(?:$|[._-])", re.I)
+CREDENTIAL_API = re.compile(rb"next/headers|next-auth|@auth/|cookie|header|session|token|authoriz|jwt|clerk|supabase|firebase",
+                            re.I)
+# Standard headers that do not carry a credential: reading them does not block "anonymous".
+PLAIN_HEADERS = {"accept", "accept-language", "content-length", "content-type", "host", "origin", "referer", "user-agent",
+                 "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"}
+BUILTIN_MODULES = {"buffer", "child_process", "crypto", "dns", "events", "fs", "http", "https", "net", "os", "path",
+                   "querystring", "stream", "timers", "url", "util", "zlib"}
 NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
 
 
@@ -53,12 +60,16 @@ def rejection(node, frame):
     return None
 
 
-def auth_evidence(adapter, ha, functions, wrapped_by=None):
-    """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`)."""
+def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
+    """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`).
+    `open_path`: no wrapper or middleware on the route's path is left unread, so "anonymous" may be concluded."""
     checks, sources = set(), set()
     authorization = {}
     ends = {}  # (file, line) -> guard that ends the request without a credential (redirect, notFound, auth.protect)
     required = uncertain_use = False
+    # `opaque`: something reached may decide access but is not read (an unresolved helper, a header or cookie read, a cut
+    # budget, a 401/403). It only blocks "anonymous". `deep` also walks nested functions for that conclusion.
+    opaque = deep = False
     seen = {}
 
     def export_path(value, depth=0):
@@ -92,11 +103,12 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
         """Walk one function. `mandatory` is True when a returned denial ends the request and "throw" when only
         a thrown one does. Returns {"origin", "roles"} when the function returns a falsy value whenever the
         credential is missing, so a truthy result implies the credential."""
-        nonlocal required
+        nonlocal required, opaque
         key = (fv.file.rel, fv.node.id, mandatory, tuple(sorted(frame.req)))
         if key in seen:
             return seen[key]
-        if depth > 3 or len(seen) >= 32:
+        if depth > (6 if deep else 3) or len(seen) >= (128 if deep else 32):
+            opaque = True
             return None
         seen[key] = None
         src = fv.file.src
@@ -235,10 +247,70 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                         return "request_cookie"
             return None
 
+        def unresolved(call, callee):
+            """Whether a call whose target is not a function read from source may read a credential: it gets the request,
+            it is next/headers or a module outside the package's dependencies (an import that did not resolve), a library
+            call wraps a function (`cache(fn)`), or its receiver is an unevaluated value imported from a project file that
+            mentions a credential API, or a parameter captured from an enclosing function."""
+            if any(text(arg, src) in frame.req for arg in adapter.ev.args_of(call)):
+                return True
+            module, _ = export_path(callee)
+            if module:
+                wrapped = isinstance(callee, CallV) and any(
+                    isinstance(adapter.ev.deref(adapter.ev.ev(arg, callee.ctx)), FuncV) for arg in callee.args)
+                return wrapped or module == "next/headers" or not (module == "global" or module.startswith("node:") or package_name(
+                    module) in BUILTIN_MODULES or package_name(module) in adapter.ev.package_deps(fv.file.rel))
+            root = call.child_by_field_name("function")
+            while root is not None and root.type in ("member_expression", "subscript_expression",
+                                                     "parenthesized_expression", "await_expression", "non_null_expression",
+                                                     "as_expression"):
+                root = root.child_by_field_name("object") or root.child_by_field_name("function") or (
+                    root.named_children[0] if root.named_children else None)
+            if root is None or root.type in ("this", "super"):
+                return True
+            if root.type != "identifier":
+                return False      # a method of a literal or of a call's result; the calls inside it are walked themselves
+            name = text(root, src)
+            if name in frame.req or name in frame.res:
+                return False
+            binding = adapter.ix.lookup(fv.file, root, name)
+            if binding is None:
+                return True
+            if binding.kind == "import":
+                target = adapter.ix.resolve_module(fv.file.rel, binding.spec)
+                return target not in adapter.ix.files or bool(CREDENTIAL_API.search(adapter.ix.files[target].src))
+            # A parameter of fv or of a function inside it is local; one of an enclosing function is a captured value.
+            return binding.kind == "param" and not fv.node.start_byte <= binding.node.start_byte < fv.node.end_byte
+
+        def plain_header(member):
+            """Lower-case name of the one header `req.headers.host` / `req.headers.get('host')` / `req.headers['host']` reads."""
+            parent = member.parent
+            if text(member.child_by_field_name("property"), src) != "headers" or parent is None:
+                return None
+            if parent.type == "subscript_expression":
+                name = string_value(parent.child_by_field_name("index"), src)
+            elif parent.type == "member_expression":
+                name = text(parent.child_by_field_name("property"), src)
+                call = parent.parent
+                if name == "get" and call is not None and call.type == "call_expression":
+                    args = adapter.ev.args_of(call)
+                    name = string_value(args[0], src) if args else None
+            else:
+                return None
+            return name.lower() if isinstance(name, str) else None
+
         def walk(n, linear):
-            nonlocal required, uncertain_use
-            if n is None or n.id in skip or n.type in NESTED:
+            nonlocal required, uncertain_use, opaque
+            if n is None or n.id in skip or n.type in NESTED and not deep:
                 return
+            if n.type in NESTED:
+                linear = False
+            if n.type == "number" and text(n, src) in {"401", "403"} or n.type == "new_expression" and any(
+                    text(arg, src) in frame.req for arg in adapter.ev.args_of(n)):
+                opaque = True
+            if n.type == "return_statement" and rejection(n, frame) == "credential_check" or (
+                    n.type == "expression_statement" and thrown(n)):
+                opaque = True
             if n.type == "statement_block":
                 for child in n.named_children:
                     walk(child, linear)
@@ -260,11 +332,18 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                     call = unwrap(value)
                     if call is not None and call.id in call_roles:
                         alias_roles[n.id] = call_roles[call.id]
+                pattern = n.child_by_field_name("name")
+                if value is not None and pattern is not None and pattern.type == "object_pattern" and text(
+                        value, src) in frame.req and any(path[:1] in (("headers",), ("cookies",))
+                                                         for _, path, *_ in pattern_names(pattern, src)):
+                    opaque = True
             if n.type == "if_statement":
                 test = n.child_by_field_name("condition")
                 origin = missing_credential(test)
                 consequence = n.child_by_field_name("consequence")
                 denied = denial(consequence)
+                if denied and "process.env" in text(test, src):
+                    opaque = True
                 if origin and denied in {"401", "403", "credential_check"}:
                     checks.add((fv.file.rel, line_of(n), denied))
                     required |= linear and bool(mandatory)
@@ -304,6 +383,9 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                 if n.type == "member_expression" and not n.child_by_field_name("optional_chain") and credential(
                         n.child_by_field_name("object")):
                     uncertain_use = True
+                if n.type == "member_expression" and text(n.child_by_field_name("object"), src) in frame.req and text(
+                        n.child_by_field_name("property"), src) in {"headers", "cookies"} and plain_header(n) not in PLAIN_HEADERS:
+                    opaque = True
                 origin = credential(n)
                 callee = adapter.ev.ev(n.child_by_field_name("function"), frame.ctx) if n.type == "call_expression" else None
                 module, path = export_path(callee)
@@ -329,6 +411,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                             and n.parent.parent.type == "expression_statement")
                         effective = True if n.parent.type == "return_statement" else "throw" if statement else False
                         inspect(target, helper_frame(target, n), set(), depth + 1, (effective if mandatory is True else "throw" if effective and mandatory else False) if linear else False)
+                    elif unresolved(n, callee):
+                        opaque = True
             for child in n.named_children:
                 walk(child, linear and n.type not in ("catch_clause", "ternary_expression", "switch_statement",
                                                        "for_statement", "while_statement", "binary_expression"))
@@ -361,13 +445,26 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
         seen[key] = result
         return result
 
-    for fv, skip in functions:
-        if isinstance(fv, FuncV):
-            inspect(fv, ha.frame_for(fv), skip, 0, True)
+    def run():
+        for fv, skip in functions:
+            if isinstance(fv, FuncV):
+                inspect(fv, ha.frame_for(fv), skip, 0, True)
+        return sources or checks or authorization or uncertain_use or opaque
+
+    found = run()
     ambiguous = uncertain_use or authorization or "token_verification" in sources or any(
         kind != "credential_read" for _, _, kind in checks)
-    return {"mode": "required" if required else "optional" if sources and not ambiguous else "unknown",
-            "conditions": sorted(sources | ({"request_ends_without_credential"} if ends else set())),
-            "declarations": [{"name": name, "values": [], "source": {"file": f, "line": line}}
-                             for (f, line), name in sorted(ends.items())],
-            "checks": [{"file": f, "line": line, "kind": kind} for f, line, kind in sorted(checks)]}, list(authorization.values())
+    evidence = {"mode": "required" if required else "optional" if sources and not ambiguous else "unknown",
+                "conditions": sorted(sources | ({"request_ends_without_credential"} if ends else set())),
+                "declarations": [{"name": name, "values": [], "source": {"file": f, "line": line}}
+                                 for (f, line), name in sorted(ends.items())],
+                "checks": [{"file": f, "line": line, "kind": kind} for f, line, kind in sorted(checks)]}
+    authorization_rows = list(authorization.values())
+    # A wrong "anonymous" is worse than "unknown": it needs the handler read, nothing found in it, in nested callbacks,
+    # in the helpers they call or on the rest of the path, and no helper left unread.
+    if not found and open_path and isinstance(functions[0][0], FuncV):
+        deep = True
+        seen.clear()
+        if not run():
+            evidence["mode"] = "anonymous"
+    return evidence, authorization_rows
