@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { PriorityManagement } from './priority';
 import { codeFileUrl } from './code-link';
 import { AccessScopeEvidenceList, AuthEvidence } from './evidence';
+import { flowSentence, groupFlows } from './privacy-flow';
 
 export type DetailTab = 'overview' | 'fields' | 'manage';
 // Each tab answers one question. Summary: what is this API and is it a concern now. Fields: what data it carries.
@@ -248,12 +249,16 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         {code?.privacy_taint && <KeyValue label={t('Personal data flow')}>
           {code.privacy_taint.findings.length > 0 && (
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {code.privacy_taint.findings.map(({ source, sink }) => (
-                <li key={JSON.stringify([source.field, source.file, source.line, sink.kind, sink.file, sink.line])}>
-                  <span className={mono}>{source.field}</span>
-                  <span className="ml-2">{t({ log: 'May reach a log message', response: 'May reach the API response',
-                    database: 'May reach a database write', http: 'May reach an outbound HTTP call' }[sink.kind])}</span>
-                  <div className="font-mono text-xs text-muted-foreground">{sink.file}:{sink.line}</div>
+              {groupFlows(code.privacy_taint.findings).map(({ key, field, label, places: [first, ...rest] }) => (
+                <li key={key}>
+                  <span>{flowSentence(t, field, label)}</span>
+                  {label.guessed && <span className="ml-2 text-muted-foreground">{t('Guessed')}</span>}
+                  {rest.length > 0 ? (
+                    <details className="font-mono text-xs text-muted-foreground">
+                      <summary className="cursor-pointer">{t('{place} and {n} more', { place: first, n: rest.length })}</summary>
+                      <ul className="m-0 list-none p-0 pl-3">{rest.map(place => <li key={place}>{place}</li>)}</ul>
+                    </details>
+                  ) : <div className="font-mono text-xs text-muted-foreground">{first}</div>}
                 </li>
               ))}
             </ul>

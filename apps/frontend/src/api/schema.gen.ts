@@ -1952,6 +1952,7 @@ export interface components {
       path: string | null;
       /** Service */
       service: string;
+      sink?: components["schemas"]["PrivacySink"] | null;
       /** Tables */
       tables: components["schemas"]["DataFlowTable"][];
       /** Target */
@@ -3618,6 +3619,8 @@ export interface components {
     PrivacySink: {
       /** Call */
       call?: string | null;
+      /** Database */
+      database?: string | null;
       /** File */
       file: string;
       /** Function */
@@ -3629,6 +3632,8 @@ export interface components {
        * @enum {string}
        */
       kind: "log" | "response" | "database" | "http";
+      /** Library */
+      library?: string | null;
       /** Line */
       line: number;
       /** Method */
@@ -3637,6 +3642,10 @@ export interface components {
       operation?: string | null;
       /** Path */
       path?: string | null;
+      /** Repository */
+      repository?: string | null;
+      /** System */
+      system?: string | null;
       /** Table */
       table?: string | null;
       /** Target */

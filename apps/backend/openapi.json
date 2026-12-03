@@ -4134,6 +4134,16 @@
             "title": "Service",
             "type": "string"
           },
+          "sink": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivacySink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tables": {
             "items": {
               "$ref": "#/components/schemas/DataFlowTable"
@@ -9643,6 +9653,17 @@
             ],
             "title": "Call"
           },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database"
+          },
           "file": {
             "title": "File",
             "type": "string"
@@ -9678,6 +9699,17 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library"
           },
           "line": {
             "title": "Line",
@@ -9715,6 +9747,28 @@
               }
             ],
             "title": "Path"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
           },
           "table": {
             "anyOf": [

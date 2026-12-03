@@ -146,6 +146,29 @@ def test_a_trace_that_carries_only_a_part_of_the_value_is_a_fragment():
     assert [f.get("fragment") for f in dumped] == [True, None]
 
 
+def test_a_traced_row_keeps_the_sink_so_screens_can_name_the_store():
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        {"source": source, "sink": {"kind": "database", "file": "kv.ts", "line": 79, "operation": "write",
+                                    "repository": "redis", "database": "cache", "system": "redis",
+                                    "function": "setNx"}, "via": []},
+        {"source": source, "sink": {"kind": "log", "file": "mail.ts", "line": 68, "call": "this.log?.info"}, "via": []}]})
+
+    result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
+
+    stored = [r for r in _rows(result, "email", "store") if r.path == "/api/users"]
+    assert [(r.target, r.sink.repository, r.sink.database, r.sink.system, r.sink.operation) for r in stored] == [
+        (None, "redis", "cache", "redis", "write")]
+    assert [r.sink.call for r in _rows(result, "email", "log")] == ["this.log?.info"]
+    # The sink's own fields survive a round trip through the stored output.
+    dumped = signup.code.privacy_taint.model_dump(exclude_none=True)["findings"]
+    assert dumped[0]["sink"]["repository"] == "redis"
+    # Rows not from a code trace carry no sink.
+    assert all(r.sink is None for r in _rows(result, "email", "collect"))
+
+
 def test_a_call_between_services_no_one_confirmed_has_no_evidence():
     payload = fake_flow()
     edge = next(e for e in payload["edges"] if e["id"] == "svc:user-service->svc:order-service#http")
