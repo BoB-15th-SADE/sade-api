@@ -1,7 +1,6 @@
 """A Kotlin controller can name its paths with Java `static final String` constants (`@GetMapping(Routes.ITEMS)` with
 Routes written in Java). Kotlin reads them as the Java controller does; the Java controller's result stays the same."""
 import pytest
-
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 

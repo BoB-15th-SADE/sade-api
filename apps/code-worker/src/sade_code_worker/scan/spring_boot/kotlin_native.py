@@ -565,6 +565,81 @@ def method_candidates(owner: JavaClass, name: str, arity: int,
                     for _, _, annotations in method.params[arity:])]
 
 
+def _inherited_member(classes: dict, owner: JavaClass, type_name: str, name: str,
+                      seen: frozenset[str] = frozenset()) -> bool | None:
+    """Whether a type has a member (or an extension) of that name, its supertypes included; None when the type or
+    one of its supertypes is not in the scan, so it may have one."""
+    from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+    target = _resolve_class(classes, owner, type_name)
+    if target is None:
+        return None
+    key = f"{target.file}:{target.qualified_name}"
+    if key in seen:
+        return False
+    if _has_member(classes, owner, type_name, name):
+        return True
+    unknown = False
+    for parent in (target.superclass, *target.interfaces):
+        if parent:
+            found = _inherited_member(classes, target, parent, name, seen | {key})
+            if found:
+                return True
+            unknown = unknown or found is None
+    return None if unknown else False
+
+
+def top_level_functions(classes: dict, owner: JavaClass, name: str, arity: int,
+                        argument_names: tuple[str | None, ...] | None = None,
+                        modules: set[str] | None = None) -> list[tuple[JavaClass, JavaMethod]]:
+    """The top-level functions (not extensions) of the scan a call `name(..)` written without a receiver can mean,
+    in Kotlin's order: an explicit import of the name, then the caller's own package, then its star imports. A
+    private one is seen only from its own file."""
+    imported = owner.imports.get(name)
+    real_name = imported.rsplit(".", 1)[-1] if imported else name            # import a.b.f as g
+
+    def declared_in(package: str) -> list[tuple[JavaClass, JavaMethod]]:
+        return [(holder, function) for holder in classes.values()
+                if holder.kind == "kotlin_file" and holder.package == package
+                and (modules is None or holder.module in modules)
+                for function in method_candidates(holder, real_name, arity, argument_names)
+                if function.extension_receiver is None
+                and (holder.file == owner.file or "private" not in _modifiers(function.node, holder.source))]
+
+    if imported:
+        return declared_in(imported.rpartition(".")[0])
+    return declared_in(owner.package) or [pair for package in dict.fromkeys(owner.wildcard_imports)
+                                          for pair in declared_in(package)]
+
+
+def shadowed_by_import(classes: dict, owner: JavaClass, method: JavaMethod, site: Node | None, name: str) -> bool:
+    """A call without a receiver in a top-level function, to a name its file imports from elsewhere: Kotlin looks at
+    explicit imports before the file's own package, so the file's own function of that name is not the one meant
+    (`import ...ServerResponse.seeOther` in a file that declares a `seeOther` of its own)."""
+    imported = owner.imports.get(name)
+    if owner.kind != "kotlin_file" or not imported or imported.rpartition(".")[0] == owner.package:
+        return False
+    return implicit_receiver(owner, method, site, classes, name)[0] == owner.name
+
+
+def top_level_call(classes: dict, owner: JavaClass, method: JavaMethod, site: Node | None, name: str, arity: int,
+                   argument_names: tuple[str | None, ...] | None = None, modules: set[str] | None = None
+                   ) -> tuple[JavaClass, JavaMethod, bool] | None:
+    """The one top-level function a call written without a receiver goes to when no implicit receiver has a member of
+    that name: (its file class, the function, whether that is a guess). A guess: the implicit receiver, or one of its
+    supertypes, is not in the scan and may have that member (the caller marks the result partial)."""
+    declared = implicit_receiver(owner, method, site, classes, name)[0]
+    if owner.kind == "kotlin_file" and declared == owner.name:
+        member = False                                  # a file class is no receiver: its functions are top-level
+    else:
+        member = _inherited_member(classes, owner, declared, name) if declared else None
+    if member:
+        return None
+    found = top_level_functions(classes, owner, name, arity, argument_names, modules)
+    if len(found) != 1:
+        return None
+    return (*found[0], member is None)
+
+
 _HTTP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 _HTTP_CLIENTS = {"WebClient", "RestClient"}
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b"}
@@ -831,6 +906,30 @@ def _parameter(node: Node, source: bytes,
     return name, typ, anns
 
 
+def file_class_name(path: str, root: Node | None = None, source: bytes = b"") -> str:
+    """The JVM class that holds a Kotlin file's top-level declarations: @file:JvmName("X") gives X; otherwise the
+    file name with its first ASCII letter capitalized (the rest kept), anything but letters and digits as "_", and
+    "Kt" after it, as the compiler names it (EmailClient.kt -> EmailClientKt, email-client.kt -> Email_clientKt)."""
+    for annotation in root.named_children if root is not None else ():
+        if annotation.type != "file_annotation":
+            continue
+        for invocation in annotation.named_children:
+            if invocation.type != "constructor_invocation" or \
+                    type_name(child(invocation, "user_type"), source)[0].rsplit(".", 1)[-1] != "JvmName":
+                continue
+            arguments = child(invocation, "value_arguments")
+            values = [item.named_children[-1] for item in arguments.named_children
+                      if item.type == "value_argument" and item.named_children] if arguments else []
+            if len(values) == 1 and values[0].type == "string_literal" and \
+                    re.fullmatch(r'"[A-Za-z_$][\w$]*"', written := text(values[0], source)):
+                return written[1:-1]
+    stem = PurePosixPath(path).name.rsplit(".", 1)[0]
+    prefix = re.sub(r"\W", "_", stem) or "_"
+    if "a" <= prefix[0] <= "z":
+        prefix = prefix[0].upper() + prefix[1:]
+    return prefix + "Kt"
+
+
 def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
     original = content.encode("utf-8")
     parse_source = _repair(original)
@@ -966,7 +1065,7 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                  if item.type == "function_declaration" or
                  item.type == "property_declaration" and re.search(r"\bconst\s+val\b", text(item, source))]
     if top_level:
-        holder_name = re.sub(r"\W", "_", PurePosixPath(path).stem).capitalize() + "Kt"
+        holder_name = file_class_name(path, root, source)
         holder = JavaClass(_module(path), holder_name, path, 1, source, [])
         holder.node = root
         holder.language = "kotlin"

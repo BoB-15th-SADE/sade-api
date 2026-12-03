@@ -1951,10 +1951,13 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                      clazz, module))
             queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
                 (method_owner, method, [], frozenset())]
+            # Kotlin top-level functions reached from source (auditEmail(r.email)) wait until the rest is walked, so
+            # they take only what is left of the call limit and never push out a call followed before them
+            later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
             seen: set[tuple[str, int, frozenset[str]]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
-            while queue:
-                owner, current, via, caught_context = queue.pop(0)
+            while queue or later:
+                owner, current, via, caught_context = queue.pop(0) if queue else later.pop(0)
                 key = (owner.file, current.node.start_byte, caught_context)
                 if key in seen:
                     continue
@@ -1980,6 +1983,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     from sade_code_worker.scan.spring_boot.kotlin_native import fluent_http as kotlin_fluent_http
                     from sade_code_worker.scan.spring_boot.kotlin_native import method_candidates as kotlin_candidates
                     from sade_code_worker.scan.spring_boot.kotlin_native import receiver_type as kotlin_receiver_type
+                    from sade_code_worker.scan.spring_boot.kotlin_native import top_level_call as kotlin_top_level_call
+                    from sade_code_worker.scan.spring_boot.kotlin_native import (
+                        shadowed_by_import as kotlin_shadowed_by_import)
                     for native_call in kotlin_calls(body_node, owner.source):
                         call_node = native_call.node
                         call_ref = owner.source_ref(native_call.site_line)
@@ -2070,9 +2076,21 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             if len(edges) > edge_index:
                                 sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
                             continue
+                        top_level = None
+                        shadowed = (native_call.receiver is None and binding is None and target is not None and
+                                    kotlin_shadowed_by_import(classes, owner, current, call_node, method_name))
+                        if native_call.receiver is None and binding is None and (
+                                target is None or shadowed or
+                                not kotlin_candidates(target, method_name, len(native_call.arguments),
+                                                      native_call.argument_names)):
+                            # auditEmail(r.email): a top-level function no implicit receiver has a member for
+                            top_level = kotlin_top_level_call(classes, owner, current, call_node, method_name,
+                                                              len(native_call.arguments), native_call.argument_names,
+                                                              gradle_reachable.get(module, {module}))
+                            target = top_level[0] if top_level else None if shadowed else target
                         if target is None:
                             continue
-                        matches = ([binding.method] if binding else
+                        matches = ([binding.method] if binding else [top_level[1]] if top_level else
                                    kotlin_candidates(target, method_name, len(native_call.arguments),
                                                      native_call.argument_names))
                         if not matches and not binding:
@@ -2162,9 +2180,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             for callee in candidates:
                                 graph.call((owner, current), (callee_owner, callee), native_call.site_line,
                                            service_name, compiler_resolved=binding is not None)
-                                queue.append((callee_owner, callee,
-                                              [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
-                                              caught_context))
+                                (later if top_level else queue).append(
+                                    (callee_owner, callee, [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
+                                     caught_context))
                     continue
                 marked = None
                 for call in [*_walk(body_node), None]:

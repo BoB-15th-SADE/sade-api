@@ -7,7 +7,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import JavaMethod, _resolve_
 from sade_code_worker.scan.spring_boot import jdk_models
 from sade_code_worker.scan.spring_boot.kotlin_native import (
     KOTLIN_LOG_TYPES, _error_count, bind_arguments, calls, child, declared_property, implicit_receiver,
-    method_candidates, receiver_type, text, type_name,
+    method_candidates, receiver_type, shadowed_by_import, text, top_level_call, type_name,
 )
 from sade_code_worker.scan.spring_boot.privacy_flows import (
     _BAG_READS, _BAG_SAFE, _BAG_SAFE_CONSUMERS, _BAG_VIEWS, _LOG_METHODS, _LOG_TYPES, _MAP_TYPES, _Frame, _Member,
@@ -1095,9 +1095,21 @@ class KotlinPrivacy:
                               for extension in method_candidates(candidate, name, len(values), argument_names))]
             if len(extensions) == 1:
                 targets = extensions
+        # auditEmail(r.email): a top-level function no implicit receiver has a member for; it has no `this`
+        top_level = None
+        if receiver is None and callee.type == "identifier":
+            if shadowed_by_import(self.flows.classes, owner, method, node, name):
+                targets = []                            # the imported one, not the file's own function
+            if not any(method_candidates(item, name, len(values), argument_names) for item in targets):
+                top_level = top_level_call(self.flows.classes, owner, method, node, name, len(values),
+                                           argument_names, self.flows.reachable(self.module))
+        if top_level:
+            if top_level[2] and (flowing or received):  # the implicit receiver may have that member: not proven
+                self.review.unresolved.add("call_target_unresolved")
+            targets, received = [top_level[0]], ()
         returned = []
         for target in targets:
-            matches = method_candidates(target, name, len(values), argument_names)
+            matches = [top_level[1]] if top_level else method_candidates(target, name, len(values), argument_names)
             if not matches:
                 extensions = [(candidate, extension) for candidate in self.flows.classes.values()
                               if candidate.kind == "kotlin_file" and candidate.module in
