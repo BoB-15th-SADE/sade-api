@@ -336,7 +336,7 @@ class NodeAdapter:
                 d['code'].startswith('NEXT_MIDDLEWARE') or d['code'] == 'ANALYSIS_ERROR' for d in op['diagnostics'])
             self.ev.begin_unit()
             try:
-                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, wrapped_by, open_path)
+                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, wrapped_by, open_path, (op['method'], op['path']))
                 if authorization:
                     op['access']['wrappers'].extend(authorization)
             except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.

@@ -1,7 +1,7 @@
 """Source-backed credential reads and rejecting guards in Next.js request handlers."""
 import re
 
-from .node_eval import CallV, ExtV, FuncV, MemberV, package_name
+from .node_eval import CallV, Const, ExtV, FuncV, MemberV, package_name
 from .node_index import line_of, string_value, text, param_patterns, pattern_names
 
 # Match resolved package exports, including local import aliases.
@@ -23,6 +23,8 @@ PLAIN_HEADERS = {"accept", "accept-language", "content-length", "content-type", 
                  "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"}
 BUILTIN_MODULES = {"buffer", "child_process", "crypto", "dns", "events", "fs", "http", "https", "net", "os", "path",
                    "querystring", "stream", "timers", "url", "util", "zlib"}
+# Error classes jsonwebtoken's verify() throws for a missing, malformed, expired or not-yet-valid token.
+VERIFIER_ERRORS = {"JsonWebTokenError", "TokenExpiredError", "NotBeforeError"}
 NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
 
 
@@ -60,9 +62,10 @@ def rejection(node, frame):
     return None
 
 
-def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
+def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False, route=None):
     """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`).
-    `open_path`: no wrapper or middleware on the route's path is left unread, so "anonymous" may be concluded."""
+    `open_path`: no wrapper or middleware on the route's path is left unread, so "anonymous" may be concluded.
+    `route`: (method, path) of the operation, for conditions that compare the request's method and path to a static list."""
     checks, sources = set(), set()
     authorization = {}
     ends = {}  # (file, line) -> guard that ends the request without a credential (redirect, notFound, auth.protect)
@@ -71,6 +74,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
     # budget, a 401/403). It only blocks "anonymous". `deep` also walks nested functions for that conclusion.
     opaque = deep = False
     seen = {}
+    throwing = {}  # inspect key -> the function throws when the credential is missing or invalid
 
     def export_path(value, depth=0):
         if depth > 8:
@@ -104,7 +108,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
         a thrown one does. Returns {"origin", "roles"} when the function returns a falsy value whenever the
         credential is missing, so a truthy result implies the credential."""
         nonlocal required, opaque
-        key = (fv.file.rel, fv.node.id, mandatory, tuple(sorted(frame.req)))
+        key = (fv.file.rel, fv.node.id, mandatory, tuple(sorted(frame.req)), signature(frame))
         if key in seen:
             return seen[key]
         if depth > (6 if deep else 3) or len(seen) >= (128 if deep else 32):
@@ -114,6 +118,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
         src = fv.file.src
         body = fv.node.child_by_field_name("body")
         aliases, alias_roles, call_roles = {}, {}, {}
+        throws = False
         throw_only = mandatory == "throw"
         guard = {}
 
@@ -199,7 +204,154 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
             sub.req = {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
                        if p is not None and p.type == "identifier" and i < len(args)
                        and text(args[i], src) in frame.req}
+            # Constant arguments, so a helper's `if (flag) throw error` is decided for this call.
+            sub.args = {text(p, target.file.src): value for i, p, *_ in param_patterns(target.node)
+                        if p is not None and p.type == "identifier" and i < len(args)
+                        for value in [constant(args[i])] if value is not None}
             return sub
+
+        def constant(node):
+            node = unwrap(node)
+            if node is not None and node.type == "identifier" and text(node, src) in getattr(frame, "args", {}):
+                return frame.args[text(node, src)]
+            value = adapter.ev.deref(adapter.ev.ev(node, frame.ctx)) if node is not None else None
+            return value if isinstance(value, Const) and isinstance(value.value, (bool, int, float, str)) else None
+
+        def rethrows(try_node):
+            """The catch clause throws the caught error again, unconditionally or under a constant-true test."""
+            clause = try_node.child_by_field_name("handler")
+            param = clause.child_by_field_name("parameter") if clause is not None else None
+            block = clause.child_by_field_name("body") if clause is not None else None
+            if param is None or param.type != "identifier" or block is None or any(
+                    True for _ in own_nodes(block, "return_statement")):
+                return False
+            caught = text(param, src)
+            for statement in block.named_children:
+                if statement.type == "if_statement" and statement.child_by_field_name("alternative") is None:
+                    value = constant(statement.child_by_field_name("condition"))
+                    if value is None or not value.value:
+                        continue
+                    statement = statement.child_by_field_name("consequence")
+                    if statement.type == "statement_block":
+                        inner = [x for x in statement.named_children if x.type != "comment"]
+                        statement = inner[0] if len(inner) == 1 else None
+                if statement is not None and statement.type == "throw_statement" and statement.named_children and text(
+                        statement.named_children[0], src) == caught:
+                    return True
+            return False
+
+        def enclosing_try(n):
+            """The try statement of fv whose block holds n; None when no try of fv holds n, False when n is in a catch or
+            finally clause."""
+            child, cur = n, n.parent
+            while cur is not None and cur != body:
+                if cur.type == "try_statement":
+                    return cur if child == cur.child_by_field_name("body") else False
+                if cur.type in NESTED:
+                    return False
+                child, cur = cur, cur.parent
+            return None
+
+        def escapes(n):
+            """A throw at statement n leaves fv: no try around it, or every try around it rethrows."""
+            cur = n
+            while (holder := enclosing_try(cur)) is not None:
+                if holder is False or not rethrows(holder):
+                    return False
+                cur = holder
+            return True
+
+        def catch_rejects(try_node):
+            """(file, line) of the 401/403 response the catch clause returns for a verifier's error: directly, or from a
+            function it returns the call of with the caught error (unconditionally, or under `<error>.name === <class>`)."""
+            clause = try_node.child_by_field_name("handler")
+            param = clause.child_by_field_name("parameter") if clause is not None else None
+            block = clause.child_by_field_name("body") if clause is not None else None
+            if param is None or param.type != "identifier" or block is None:
+                return None
+            statements = [x for x in block.named_children if x.type != "comment"]
+            if not statements or statements[-1].type != "return_statement" or any(
+                    x.type != "expression_statement" for x in statements[:-1]):
+                return None
+            ret = statements[-1]
+            if rejection(ret, frame) in {"401", "403"}:
+                return fv.file.rel, line_of(ret)
+            call = unwrap(ret.named_children[0]) if ret.named_children else None
+            if call is None or call.type != "call_expression":
+                return None
+            target = adapter.ev.deref(adapter.ev.ev(call.child_by_field_name("function"), frame.ctx))
+            passed = [text(a, src) for a in adapter.ev.args_of(call)]
+            if not isinstance(target, FuncV) or text(param, src) not in passed:
+                return None
+            names = {i: text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
+                     if p is not None and p.type == "identifier"}
+            error, tsrc, tframe = names.get(passed.index(text(param, src))), target.file.src, ha.frame_for(target)
+            tbody = target.node.child_by_field_name("body")
+            for node in (tbody.named_children if error and tbody is not None and tbody.type == "statement_block" else ()):
+                guarded = node
+                if node.type == "if_statement" and node.child_by_field_name("alternative") is None:
+                    test = unwrap(node.child_by_field_name("condition"))
+                    left = test.child_by_field_name("left") if test is not None and test.type == "binary_expression" else None
+                    right = test.child_by_field_name("right") if left is not None else None
+                    if left is None or text(test.child_by_field_name("operator"), tsrc) not in {"===", "=="} or text(
+                            left, tsrc) != error + ".name" or string_value(right, tsrc) not in VERIFIER_ERRORS:
+                        continue
+                    guarded = node.child_by_field_name("consequence")
+                if rejection(guarded, tframe) in {"401", "403"}:
+                    return target.file.rel, line_of(node)
+            return None
+
+        def route_test(test):
+            """Value of `F(req)` / `!F(req)` for this route when F returns `<static list>.includes(<method/path template>)`;
+            None when it is not that shape or the route's dynamic segments could match a list entry."""
+            node, negate = unwrap(test), False
+            if node is not None and node.type == "unary_expression" and node.children[0].type == "!":
+                node, negate = unwrap(node.named_children[-1]), True
+            if route is None or node is None or node.type != "call_expression":
+                return None
+            target = adapter.ev.deref(adapter.ev.ev(node.child_by_field_name("function"), frame.ctx))
+            if not isinstance(target, FuncV):
+                return None
+            tsrc, args = target.file.src, adapter.ev.args_of(node)
+            params = [text(p, tsrc) for i, p, *_ in param_patterns(target.node) if p is not None and p.type == "identifier"
+                      and i < len(args) and text(args[i], src) in frame.req]
+            tbody = target.node.child_by_field_name("body")
+            statements = [x for x in tbody.named_children if x.type != "comment"] if (
+                tbody is not None and tbody.type == "statement_block") else []
+            if len(params) != 1 or not statements or statements[-1].type != "return_statement":
+                return None
+            lists = {}
+            for statement in statements[:-1]:
+                if statement.type != "lexical_declaration" or statement.children[0].type != "const":
+                    return None
+                for item in statement.named_children:
+                    value = item.child_by_field_name("value")
+                    if value is None or value.type != "array" or any(
+                            string_value(x, tsrc) is None for x in value.named_children):
+                        return None
+                    lists[text(item.child_by_field_name("name"), tsrc)] = [string_value(x, tsrc) for x in value.named_children]
+            call = unwrap(statements[-1].named_children[0]) if statements[-1].named_children else None
+            fn = call.child_by_field_name("function") if call is not None and call.type == "call_expression" else None
+            probe = adapter.ev.args_of(call) if fn is not None else []
+            if fn is None or fn.type != "member_expression" or text(fn.child_by_field_name("property"), tsrc) != "includes"                     or text(fn.child_by_field_name("object"), tsrc) not in lists or len(probe) != 1                     or probe[0].type != "template_string":
+                return None
+            method, path = route
+            pattern = ""
+            for part in probe[0].named_children:
+                inner = text(part.named_children[0], tsrc) if part.type == "template_substitution" and part.named_children else None
+                if part.type == "string_fragment":
+                    pattern += re.escape(text(part, tsrc))
+                elif inner == params[0] + ".method":
+                    pattern += re.escape(method)
+                elif inner == params[0] + ".nextUrl.pathname":
+                    pattern += "".join("[^/]+" if re.fullmatch(r"\{[^{}]+\}", seg) else re.escape(seg)
+                                       for seg in re.split(r"(\{[^{}]+\})", path) if seg)
+                else:
+                    return None
+            hits = [entry for entry in lists[text(fn.child_by_field_name("object"), tsrc)] if re.fullmatch(pattern, entry)]
+            if hits and "{" in path:
+                return None
+            return bool(hits) != negate
 
         def credential(node):
             if node is None:
@@ -299,6 +451,27 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
                 return None
             return name.lower() if isinstance(name, str) else None
 
+        def statement_of(call):
+            """The statement a call is the whole of (`f()`, `await f()`, `const x = await f()`), or None."""
+            node = call.parent
+            if node is not None and node.type == "await_expression":
+                node = node.parent
+            if node is not None and node.type == "variable_declarator":
+                node = node.parent
+            return node if node is not None and node.type in (
+                "expression_statement", "lexical_declaration", "variable_declaration") else None
+
+        def thrown_by(statement):
+            """`statement` throws when the credential is missing or invalid. The error leaves fv, or a try of fv answers
+            it with a 401/403 response, which ends the request."""
+            nonlocal throws, required
+            holder = enclosing_try(statement)
+            if escapes(statement):
+                throws = True
+            elif holder and mandatory is True and (where := catch_rejects(holder)):
+                checks.add((*where, "401"))
+                required = True
+
         def walk(n, linear):
             nonlocal required, uncertain_use, opaque
             if n is None or n.id in skip or n.type in NESTED and not deep:
@@ -337,6 +510,10 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
                         value, src) in frame.req and any(path[:1] in (("headers",), ("cookies",))
                                                          for _, path, *_ in pattern_names(pattern, src)):
                     opaque = True
+            if n.type == "if_statement" and (decided := route_test(n.child_by_field_name("condition"))) is not None:
+                # The route decides this test: walk only the branch that runs for it.
+                walk(n.child_by_field_name("consequence") if decided else n.child_by_field_name("alternative"), linear)
+                return
             if n.type == "if_statement":
                 test = n.child_by_field_name("condition")
                 origin = missing_credential(test)
@@ -398,9 +575,14 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
                     if linear and mandatory and ancestor == body and n.parent.type in ("await_expression", "return_statement"):
                         required = True
                         ends[(fv.file.rel, line_of(n))] = "auth.protect"
+                whole = n.type == "call_expression" and statement_of(n)
                 if origin:
                     sources.add(origin)
                     checks.add((fv.file.rel, line_of(n), "credential_read"))
+                    # A token verifier throws for a missing or invalid token.
+                    if origin == "token_verification" and whole and linear and (
+                            args := adapter.ev.args_of(n)) and credential(args[0]):
+                        thrown_by(whole)
                 elif n.type == "call_expression":
                     target = adapter.ev.deref(callee)
                     if isinstance(target, FuncV):
@@ -410,7 +592,12 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
                             n.parent.type == "await_expression" and n.parent.parent is not None
                             and n.parent.parent.type == "expression_statement")
                         effective = True if n.parent.type == "return_statement" else "throw" if statement else False
-                        inspect(target, helper_frame(target, n), set(), depth + 1, (effective if mandatory is True else "throw" if effective and mandatory else False) if linear else False)
+                        sub = helper_frame(target, n)
+                        inspect(target, sub, set(), depth + 1, (effective if mandatory is True else "throw" if effective and mandatory else False) if linear else False)
+                        if whole and linear and any(
+                                value for (rel, node_id, *_, sig), value in throwing.items()
+                                if (rel, node_id, sig) == (target.file.rel, target.node.id, signature(sub))):
+                            thrown_by(whole)
                     elif unresolved(n, callee):
                         opaque = True
             for child in n.named_children:
@@ -443,7 +630,11 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
                     returned_roles(ret.named_children[0], roles)
             result = {"origin": guard["origin"], "roles": roles}
         seen[key] = result
+        throwing[key] = throws
         return result
+
+    def signature(frame):
+        return tuple(sorted((name, value.value) for name, value in getattr(frame, "args", {}).items()))
 
     def entry_frame(fv):
         """`(...args) => { const [req, ctx] = args }`: the first element of a rest parameter is the request."""
