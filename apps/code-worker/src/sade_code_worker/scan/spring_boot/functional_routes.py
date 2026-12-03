@@ -281,7 +281,11 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
     routes, problems = [], []
     for owner in classes.values():
         if owner.language == "kotlin":
-            found, unresolved = _kotlin_routes(owner, classes, constants)
+            try:
+                found, unresolved = _kotlin_routes(owner, classes, constants)
+            except Exception as error:       # a class the reader fails on is reported; the other classes are read
+                found, unresolved = [], [(owner.line, f"Kotlin router DSL in {owner.name} is not read "
+                                                      f"({type(error).__name__})")]
             routes.extend(found)
             problems.extend((owner, line, reason) for line, reason in unresolved)
             continue

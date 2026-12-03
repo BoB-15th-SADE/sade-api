@@ -542,7 +542,7 @@ def _parse_classes(snapshot: SourceSnapshot, on_progress: Callable[[float], None
                                        "detail": f"Duplicate Kotlin type in {clazz.module}: {key[1]}"})
                     else:
                         classes[key] = clazz
-            except (IndexError, ValueError, TypeError) as exc:
+            except Exception as exc:          # any failure costs this file only: the other files are still read
                 issues.append({"code": "KOTLIN_PARSE", "at": "/apis", "detail": f"Kotlin parse error in {path}: {exc}"})
     for index, (path, content, module_override, generated, language) in enumerate(java_files, 1):
         source = content.encode("utf-8")
@@ -665,7 +665,10 @@ def _composed_annotations(files: dict[str, str], on_progress: Callable[[float], 
     if kotlin_files:
         from sade_code_worker.scan.spring_boot.kotlin_native import parse_file
         for path, content in kotlin_files:
-            classes, _ = parse_file(path, content)
+            try:
+                classes, _ = parse_file(path, content)
+            except Exception:                # the class pass reports this file as KOTLIN_PARSE
+                continue
             for clazz in classes:
                 if clazz.kind == "annotation_type_declaration":
                     result[clazz.name] = (clazz.annotations, path)
