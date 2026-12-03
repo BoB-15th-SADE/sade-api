@@ -445,10 +445,27 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None, open_path=False):
         seen[key] = result
         return result
 
+    def entry_frame(fv):
+        """`(...args) => { const [req, ctx] = args }`: the first element of a rest parameter is the request."""
+        frame = ha.frame_for(fv)
+        params = param_patterns(fv.node)
+        rest = params[0][1] if params and params[0][0] == 0 else None
+        body = fv.node.child_by_field_name("body")
+        if rest is None or rest.type != "rest_pattern" or body is None or body.type != "statement_block":
+            return frame
+        name = text(rest.named_children[0], fv.file.src) if rest.named_children else None
+        for statement in body.named_children:
+            for item in statement.named_children if statement.type == "lexical_declaration" else ():
+                pattern, value = item.child_by_field_name("name"), item.child_by_field_name("value")
+                if pattern is not None and pattern.type == "array_pattern" and pattern.named_children and (
+                        pattern.named_children[0].type == "identifier" and value is not None and text(value, fv.file.src) == name):
+                    frame.req.add(text(pattern.named_children[0], fv.file.src))
+        return frame
+
     def run():
         for fv, skip in functions:
             if isinstance(fv, FuncV):
-                inspect(fv, ha.frame_for(fv), skip, 0, True)
+                inspect(fv, entry_frame(fv), skip, 0, True)
         return sources or checks or authorization or uncertain_use or opaque
 
     found = run()
