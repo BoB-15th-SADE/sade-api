@@ -74,7 +74,7 @@ export function LogsChangedBanner({ logs }: { logs: LogFreshness }) {
     >
       <span>
         {when
-          ? t('Logs changed after the last log analysis ({when}): {what}. Analyze again to show them.', { when, what: freshnessText(logs, t) || t('rows stored or deleted') })
+          ? t('Logs changed after the last log analysis ({when}): {what}. Run the analysis again to reflect this.', { when, what: freshnessText(logs, t) || t('rows stored or deleted') })
           : t('Logs are stored but not analyzed yet. Analyze them to build Inventory and Flows.')}
       </span>
       <span className="ml-auto"><AnalyzeAgain variant="outline" /></span>

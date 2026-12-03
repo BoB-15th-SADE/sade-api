@@ -195,7 +195,7 @@ function PeerTable({ title, rows, labelOf, onPick, onConnection }: { title: stri
     <div className="flex flex-col gap-1 border-b border-line py-2 last:border-b-0">
       <span className="flex items-center gap-3">
         <button type="button" className="min-w-0 flex-1 text-left font-medium [overflow-wrap:anywhere] hover:underline" onClick={() => onPick(r.id)}>{labelOf(r.id)}</button>
-        <span className="flex-none text-[13px] tabular-nums text-muted-foreground" title={t('Service log aggregate')}>{r.calls === null ? <NoValue why="Not seen in logs, so calls are not counted." /> : t('{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
+        <span className="flex-none text-[13px] tabular-nums text-muted-foreground" title={t('Service log aggregate')}>{r.calls === null ? <NoValue why="Not seen in logs, so calls are not counted." /> : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
         <button type="button" className="flex-none text-[13px] text-primary-text hover:underline" onClick={() => onConnection(r.id)} aria-label={t('View {direction} connection with {name}', { direction: t(title), name: labelOf(r.id) })}>{t('View Connection')}</button>
       </span>
       {r.labels.length > 0 && <span className="flex flex-wrap items-center gap-1"><Labels labels={r.labels} />{r.estimated && <Estimated />}</span>}
@@ -360,7 +360,7 @@ function TableReachView({ runId, nodeId, tableKey, fallbackKeys }: { runId: stri
     {entries.length > 0
       ? <PanelList title="External APIs that reach it" items={entries} keyOf={e => e.api_ref + '|' + e.via.api_ref} searchText={e => `${e.method} ${e.path} ${e.via.path}`}>
         {e => <span className="flex flex-col gap-1 border-b border-line py-2"><ReachLink api={e} runId={runId} />
-          <span className="text-[12.5px] text-muted-foreground">{t('Through {api}, {n} calls away', { api: `${e.via.method} ${e.via.path}`, n: e.calls })}</span></span>}
+          <span className="text-[12.5px] text-muted-foreground">{t(e.calls === 1 ? 'Through {api}, 1 call away' : 'Through {api}, {n} calls away', { api: `${e.via.method} ${e.via.path}`, n: e.calls })}</span></span>}
       </PanelList>
       : <p className="mx-5 my-2 text-[13px] text-muted-foreground">{t(apis.some(a => a.external) ? 'Only the external APIs above reach this table.' : 'No external API reaches this table in the stored call relations.')}</p>}
   </>;
@@ -477,7 +477,7 @@ export function EdgePanel({ parts, title, flow, external = false, labelOf, onClo
           )}
           <p className="m-0 flex flex-wrap items-center gap-2 text-[13px] tabular-nums text-muted-foreground">
             <Evidence code={p.code} observed={p.observed} />
-            {p.observed ? t('{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown')}
+            {p.observed ? t(p.count === 1 ? '1 call' : '{n} calls', { n: p.count.toLocaleString('en-US') }) : t('Calls unknown')}
           </p>
         </section>
       )}</PanelList>}

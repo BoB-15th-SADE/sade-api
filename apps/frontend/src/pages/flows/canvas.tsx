@@ -181,7 +181,7 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
             data-count={id}
           >
             {look.label === null ? t('Calls unknown') : data.line.callsUnknown
-              ? t('{n} known calls; additional calls unknown', { n: look.label }) : t('{n} calls', { n: look.label })}
+              ? t('{n} known calls; additional calls unknown', { n: look.label }) : t(data.line.count === 1 ? '1 call' : '{n} calls', { n: look.label })}
           </div>
         </EdgeLabelRenderer>
       )}
