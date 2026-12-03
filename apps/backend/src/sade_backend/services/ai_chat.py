@@ -17,6 +17,8 @@ MAX_CHECKS = 16
 # What the user is looking at (API detail page or the inventory panel): its fields and call relations.
 MAX_FIELDS = 60
 MAX_STEPS = 12
+# Each of these carries its whole detail record, so fewer than MAX_APIS.
+MAX_CURRENT = 6
 
 SYSTEM = """You are SADE's read-only API security assistant. Answer the latest question in the requested language.
 Start with the direct answer. Use real newlines between points, up to three short bullets, and a concise
@@ -42,7 +44,19 @@ source or follow-up action. For an explicit check use its status and action; sho
 preparation, give a short evidence checklist; SADE results do not establish ISMS-P compliance.
 
 Use current_apis for "this API", and screen.shows for questions about the open screen. current_apis also holds
-the APIs whose path the question names; answer parameter questions from their field names, types and labels.
+the APIs whose path the question names. Each one's detail is everything SADE collected for it: code location
+(repository, commit, file, line, handler, framework route), authentication evidence (mode, conditions,
+declarations and checks with file and line), access by source (code, spec, log) and the overall result,
+parameters and response fields with sensitive labels, priority with its reasons and evidence, spec and log
+presence, spec status (shadow: seen only in logs, not_in_spec, documented), usage, history, DB access,
+data flow and analysis issues. Answer from it with the exact values, copied from that API's own detail: a code
+location as "<file>:<line> 의 <HTTP method> 핸들러 <handler> (저장소 <repository>)"; for
+authentication the mode and each declaration or check with its file:line, then what code, spec and logs each say;
+for parameters every request field with where it goes (path, query, header, cookie, body), its type and labels.
+When a value is absent, say which collector did not provide it, using not_collected (code scan, spec, logs),
+in one line, instead of generic advice. Never say a category is not included when detail has it.
+In detail, null means unknown or not collected, never true or false. Issue codes under sensitive data analysis
+describe the whole scan of that source, not this API alone.
 State the observed problem, the next action, and one check to verify it. If current_apis is empty, ask the user
 to open the API's detail or write its path.
 A handoff from an API detail screen concerns only the selected API unless the user names a wider scope.
@@ -263,7 +277,7 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
     if screen:
         payload["screen"] = screen
     focused = ([api for api in apis if api.api_ref in focus]
-               + [api for api in named if api.api_ref not in focus])[:MAX_APIS]
+               + [api for api in named if api.api_ref not in focus])[:MAX_CURRENT]
     if focused:
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["current_apis"] = [_current_api(graph, api) for api in focused]
@@ -298,11 +312,71 @@ def _named_apis(query: str, apis: list[ApiDetail]) -> list[ApiDetail]:
     return sorted(named, key=lambda api: (api.service, api.path_template.split("?")[0], api.method))[:MAX_APIS]
 
 
+# The API detail record, as the AI reads it: every collected category, made compact instead of picked over.
+# Hosts, URLs and people's accounts stay out, as in ai_assessments.evidence_projection; so do row and evidence
+# keys and trace ids. Fields have their own list in _current_api.
+_DETAIL_OMIT = {"hosts", "host", "base_urls", "url", "owners", "owner_candidates", "author_login",
+                "api_ref", "api_key", "path_key", "scan_id", "input_ref", "pointer", "request", "fields"}
+DETAIL_ITEMS = 20
+DETAIL_DEPTH = 8
+DETAIL_TEXT = 300
+
+
+def _compact(value, depth: int = 0):
+    """Empty lists, objects and text dropped, lists and objects cut with a count of the rest.
+    Nulls stay: in the stored record null means unknown or not collected, unlike false or none."""
+    if isinstance(value, dict):
+        if depth >= DETAIL_DEPTH:
+            return f"({len(value)} keys omitted)"
+        kept = {k: c for k, v in value.items() if k not in _DETAIL_OMIT
+                for c in [_compact(v, depth + 1)] if c not in ([], {}, "")}
+        extra = len(kept) - 2 * DETAIL_ITEMS
+        return dict(list(kept.items())[:2 * DETAIL_ITEMS] + ([("more_keys", extra)] if extra > 0 else []))
+    if isinstance(value, list):
+        kept = [c for v in value[:DETAIL_ITEMS] for c in [_compact(v, depth + 1)] if c not in ([], {}, "")]
+        return kept + ([f"{len(value) - DETAIL_ITEMS} more"] if len(value) > DETAIL_ITEMS else [])
+    if isinstance(value, str) and len(value) > DETAIL_TEXT:
+        return value[:DETAIL_TEXT] + "..."
+    return value
+
+
+def _not_collected(api: ApiDetail) -> list[str]:
+    """What a collector did not provide for this API, so the answer can name it instead of guessing."""
+    gaps = []
+    code = api.code
+    if code is None:
+        gaps.append("code scan: this API was not matched to scanned code, so there is no source location, "
+                    "handler or code authentication evidence")
+    else:
+        if not code.file:
+            gaps.append("code scan: the handler file and line were not resolved")
+        evidence = api.auth_evidence
+        if evidence is None or (evidence.mode == "unknown" and not evidence.checks and not evidence.declarations):
+            gaps.append("code scan: the handler was scanned and no authentication declaration or check was found; "
+                        "this does not prove the API is open" if code.access == [] else
+                        "code scan: authentication for this handler could not be determined")
+    if not api.sources.spec:
+        gaps.append("spec: no connected OpenAPI document declares this API")
+    if api.usage.reason == "no_logs_for_service":
+        gaps.append("logs: no access logs were collected for this service, so calls and runtime auth are unknown")
+    if not any(f.direction == "request" for f in api.fields):
+        gaps.append("parameters: no request field was collected from code, spec or logs")
+    if not any(f.direction == "response" for f in api.fields):
+        gaps.append("response: no response field was collected from code, spec or logs")
+    if api.sensitive_state != "analyzed":
+        gaps.append(f"sensitive data: {api.sensitive_state.replace('_', ' ')}")
+    if api.priority.status == "unassessed":
+        gaps.append("priority: not assessed; missing inputs " + (", ".join(api.priority.missing_inputs) or "unknown"))
+    return gaps
+
+
 def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
-    """Field names, types and sensitive labels (never values), and the call relations stored for this API."""
+    """Everything collected for this API (never values), its call relations, and what no collector provided."""
+    # Parameters first, so a long response schema never pushes them out.
+    ordered = sorted(api.fields, key=lambda f: f.direction != "request")
     fields = [{"direction": f.direction, "part": f.part, "name": ".".join(f.field_path) or f.name, "type": f.type,
                "status_code": f.status_code, "sensitive_labels": f.sensitive.labels}
-              for f in api.fields[:MAX_FIELDS]]
+              for f in ordered[:MAX_FIELDS]]
     data = impact.impact(graph, api.api_key, api.service)
     step = lambda s: {"depth": s["depth"], "node": s["node"], "method": s["method"],  # noqa: E731
                       "path": (s["path"] or "").split("?")[0] or None,
@@ -315,6 +389,8 @@ def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
         "calls": [step(s) for s in data["downstream"][:MAX_STEPS]],
         "tables": [{"store": t["store"], "table": t["table"], "operation": t["operation"], "sensitive_labels": t["labels"]}
                    for t in data["tables"][:MAX_STEPS]],
+        "detail": _compact(api.model_dump(mode="json", by_alias=True)),
+        "not_collected": _not_collected(api),
     }
 
 
