@@ -1,0 +1,270 @@
+name: SADE indexed Maven CI/CD
+
+on:
+  workflow_call:
+    inputs:
+      tool-ref:
+        type: string
+        required: true
+      module:
+        type: string
+        default: '.'
+      build-tool:
+        type: string
+        default: maven
+      build-artifact:
+        type: string
+      java-version:
+        type: string
+      service:
+        type: string
+      server:
+        type: string
+      source-id:
+        type: string
+      ca-cert:
+        type: string
+      scan-runner:
+        type: string
+        default: ubuntu-latest
+      request-scan:
+        type: boolean
+        default: true
+      deploy-script:
+        type: string
+      deploy-runner:
+        type: string
+      deployment-environment:
+        type: string
+        default: staging
+    secrets:
+      SADE_CODE_SCAN_API_TOKEN:
+        description: Token for the SADE CodeScan API
+      SADE_MAVEN_TOKEN:
+        description: Token for GitHub Packages when the Actions token cannot read the compiler plugin
+    outputs:
+      ci-index-id:
+        value: ${{ jobs.plan.outputs.index-id }}
+      deployment-artifact-id:
+        value: ${{ jobs.deploy.outputs.artifact-id }}
+      scan-id:
+        value: ${{ jobs.deploy.outputs.scan-id || jobs.scan.outputs.scan-id }}
+
+permissions:
+  actions: read
+  contents: read
+  packages: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      index-id: ${{ steps.index.outputs.artifact-id }}
+      index-digest: ${{ steps.index.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check indexed Maven inputs
+        shell: bash
+        env:
+          TOOL_REF: ${{ inputs.tool-ref }}
+          BUILD_TOOL: ${{ inputs.build-tool }}
+          BUILD_ARTIFACT: ${{ inputs.build-artifact }}
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          SERVICE: ${{ inputs.service }}
+        run: |
+          if [[ ! "$TOOL_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Set maven-index-tool-ref to a full SADE tooling commit SHA' >&2
+            exit 1
+          fi
+          if [[ "$BUILD_TOOL" != auto && "$BUILD_TOOL" != maven ]] || [[ -n "$BUILD_ARTIFACT" ]]; then
+            echo 'Indexed builds require managed Maven modules' >&2
+            exit 1
+          fi
+          if [[ -n "$DEPLOY_SCRIPT" ]]; then
+            : "${SERVICE:?Set service to the CodeScan service name}"
+            git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null
+            [[ -f "$DEPLOY_SCRIPT" && ! -L "$DEPLOY_SCRIPT" ]]
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: BoB-15th-SADE/sade-api
+          ref: ${{ inputs.tool-ref }}
+          path: .sade-tool
+          persist-credentials: false
+      - id: plan
+        name: Select modules that need fresh evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOL_REF: ${{ inputs.tool-ref }}
+          MODULE: ${{ inputs.module }}
+          JAVA_VERSION: ${{ inputs.java-version }}
+          SERVICE: ${{ inputs.service }}
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          INDEX_FILE: ${{ runner.temp }}/sade-build-index.json
+        run: python3 .sade-tool/deploy/integrations/ci/indexed.py
+      - id: index
+        uses: actions/upload-artifact@v4
+        with:
+          name: sade-code-evidence-index
+          path: ${{ runner.temp }}/sade-build-index.json
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BoB-15th-SADE/sade-api
+          ref: ${{ inputs.tool-ref }}
+          path: .sade-tool
+          persist-credentials: false
+      - id: evidence
+        uses: ./.sade-tool/.github/actions/sade-action
+        with:
+          publish: 'false'
+          module: ${{ matrix.module }}
+          build-tool: maven
+          java-version: ${{ matrix.java_version }}
+          service: ${{ matrix.service }}
+        env:
+          SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
+          SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
+      - name: Package the JAR for the deployment runner
+        if: needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module
+        shell: bash
+        env:
+          JAR: ${{ steps.evidence.outputs.jar }}
+          EVIDENCE_DIRECTORY: ${{ steps.evidence.outputs.evidence-directory }}
+          RELEASE_DIRECTORY: ${{ runner.temp }}/sade-index-release
+          MODULE: ${{ matrix.module }}
+        run: python3 .sade-tool/deploy/integrations/ci/action.py pack-release
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module
+        with:
+          name: sade-index-deploy-jar
+          path: ${{ runner.temp }}/sade-index-release
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sade-module-${{ matrix.fingerprint }}
+          path: |
+            ${{ steps.evidence.outputs.evidence-directory }}/${{ matrix.module }}/sade-build-evidence.json
+            ${{ steps.evidence.outputs.evidence-directory }}/${{ matrix.module }}/sade-ci-input.json
+          if-no-files-found: error
+          overwrite: true
+
+  scan:
+    needs: [plan, build, deploy]
+    if: >-
+      !cancelled() && inputs.request-scan && needs.plan.result == 'success' &&
+      needs.build.result != 'cancelled' &&
+      (needs.deploy.result == 'skipped' || (needs.deploy.result == 'failure' && needs.deploy.outputs.artifact-id == ''))
+    runs-on: ${{ inputs.scan-runner }}
+    timeout-minutes: 35
+    outputs:
+      scan-id: ${{ steps.scan.outputs.scan-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: BoB-15th-SADE/sade-api
+          ref: ${{ inputs.tool-ref }}
+          path: .sade-tool
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.plan.outputs.index-id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/sade-index
+      - id: scan
+        uses: ./.sade-tool/.github/actions/sade-action
+        with:
+          ci-index-id: ${{ needs.plan.outputs.index-id }}
+          ci-index-digest: ${{ needs.plan.outputs.index-digest }}
+          evidence-directory: ${{ runner.temp }}/sade-index
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+        env:
+          SADE_ALLOW_PARTIAL: ${{ needs.build.result == 'failure' && 'true' || 'false' }}
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+
+  deploy:
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.deploy == 'true' && needs.build.result != 'cancelled'
+    runs-on: ${{ inputs.deploy-runner || inputs.scan-runner }}
+    environment: ${{ inputs.deployment-environment }}
+    timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.evidence.outputs.artifact-id }}
+      scan-id: ${{ steps.evidence.outputs.scan-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BoB-15th-SADE/sade-api
+          ref: ${{ inputs.tool-ref }}
+          path: .sade-tool
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: sade-index-deploy-jar
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/sade-index-release
+      - name: Verify and deploy the CI JAR
+        id: deployment
+        shell: bash
+        env:
+          MODULE: ${{ inputs.module }}
+          RELEASE_DIRECTORY: ${{ runner.temp }}/sade-index-release
+          SADE_EVIDENCE_DIRECTORY: ${{ runner.temp }}/sade-index-release/evidence
+          SADE_MODULE: ${{ inputs.module }}
+          SADE_SERVICE: ${{ inputs.service }}
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+        run: |
+          python3 .sade-tool/deploy/integrations/ci/action.py restore-release
+          bash -- "$DEPLOY_SCRIPT"
+      - id: evidence
+        uses: ./.sade-tool/.github/actions/sade-action
+        with:
+          phase: cd
+          ci-index-id: ${{ needs.plan.outputs.index-id }}
+          jar: ${{ steps.deployment.outputs.jar }}
+          mappings-url: ${{ steps.deployment.outputs.mappings-url }}
+          service: ${{ inputs.service }}
+          environment: ${{ inputs.deployment-environment }}
+          deployment-version: ${{ github.sha }}
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+          request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
+        env:
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}

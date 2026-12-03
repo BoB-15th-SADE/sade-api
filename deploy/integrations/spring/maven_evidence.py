@@ -7,8 +7,10 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from ci_scan import load_inputs, policy, scan_request
@@ -17,6 +19,8 @@ from sade_code_worker.scan.build_evidence import main as collect_jar
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 FILE_LIMIT = 4 * 1024**2
+TRANSFER_FAILURE = re.compile(r"(?:could not|failed to) transfer (?:artifact|metadata)", re.IGNORECASE)
+TRANSIENT_HTTP_STATUS = re.compile(r"\b(?:HTTP\s+|status(?:\s+code)?\s*:\s*)(429|502|503|504)\b", re.IGNORECASE)
 
 
 def pom_value(pom, path):
@@ -146,13 +150,134 @@ def maven_runner(repository, module):
     cwd = wrapper.parent if wrapper else repository
 
     def run(*args, stdout=None):
-        subprocess.run([*command, "-B", "-Dstyle.color=never", "-f", str(repository / "pom.xml"), *args],
-                       cwd=cwd, stdout=stdout, check=True)
+        arguments = [*command, "-B", "-Dstyle.color=never", "-f", str(repository / "pom.xml"), *args]
+        if stdout is not None:
+            subprocess.run(arguments, cwd=cwd, stdout=stdout, check=True)
+            return
+        for delay in (5, 15, None):
+            transient = None
+            with subprocess.Popen(arguments, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, errors="replace") as process:
+                for line in process.stdout:
+                    print(line, end="", flush=True)
+                    if "[ERROR]" in line and TRANSFER_FAILURE.search(line):
+                        transient = TRANSIENT_HTTP_STATUS.search(line) or transient
+                status = process.wait()
+            if status == 0:
+                return
+            if transient is None or delay is None:
+                reason = f"Maven dependency transfer returned HTTP {transient[1]} after three attempts" if transient else None
+                raise subprocess.CalledProcessError(status, arguments, stderr=reason)
+            print(f"Maven dependency transfer returned HTTP {transient[1]}; retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
     return run
 
 
-def collect_maven(repository, name, service, revision, profile, flatten, output):
+@contextmanager
+def capture_profile(repository, module, profile, install_missing):
+    if not install_missing:
+        yield
+        return
+    path = module / "pom.xml"
+    original = path.read_bytes()
+    project = ET.fromstring(original)
+    parent_path, parent = path, project
+    seen = set()
+    while parent_path not in seen:
+        seen.add(parent_path)
+        if any(pom_value(item, "id") == profile for item in parent.findall("m:profiles/m:profile", NS)):
+            yield
+            return
+        relative = pom_value(parent, "parent/relativePath")
+        if parent.find("m:parent", NS) is None or relative == "":
+            break
+        parent_path = (parent_path.parent / (relative or "../pom.xml")).resolve()
+        if parent_path.is_dir():
+            parent_path /= "pom.xml"
+        if not parent_path.is_relative_to(repository) or not parent_path.is_file():
+            break
+        parent_id = pom_value(parent, "parent/artifactId")
+        parent = ET.parse(parent_path).getroot()
+        if pom_value(parent, "artifactId") != parent_id:
+            break
+    if profile != "sade-ci" or project.tag != f"{{{NS['m']}}}project":
+        raise ValueError("An automatic sade-ci profile requires a standard Maven POM")
+    profiles = project.find("m:profiles", NS)
+    if profiles is None:
+        profiles = ET.SubElement(project, f"{{{NS['m']}}}profiles")
+    template = ET.parse(Path(__file__).parent / "compiler/examples/maven-pom.xml").getroot()
+    for item in template.iter():
+        item.tag = f"{{{NS['m']}}}{item.tag}"
+    profiles.append(template)
+    ET.register_namespace("", NS["m"])
+    try:
+        path.write_bytes(ET.tostring(project, encoding="utf-8", xml_declaration=True))
+        yield
+    finally:
+        path.write_bytes(original)
+
+
+def compiler_profile_problems(project, paths):
+    compiler = next((plugin for plugin in project.findall("m:build/m:plugins/m:plugin", NS)
+                     if pom_value(plugin, "artifactId") == "maven-compiler-plugin"), None)
+    if compiler is None:
+        return ["missing maven-compiler-plugin for main compilation"]
+
+    defaults = compiler.find("m:configuration", NS)
+    executions = [execution.find("m:configuration", NS)
+                  for execution in compiler.findall("m:executions/m:execution", NS)
+                  if pom_value(execution, "id") == "default-compile"
+                  or any(goal.text == "compile" for goal in execution.findall("m:goals/m:goal", NS))]
+    problems = []
+    flag = "-Xplugin:SadeCiSymbols"
+    for configuration in executions or [None]:
+        def setting(name):
+            override = configuration.find(f"m:{name}", NS) if configuration is not None else None
+            if override is None and defaults is not None:
+                return defaults.find(f"m:{name}", NS)
+            return override
+
+        missing = []
+        processor_paths = setting("annotationProcessorPaths")
+        candidates = (list(processor_paths) if processor_paths is not None
+                      else [dep for dep in project.findall("m:dependencies/m:dependency", NS)
+                            if pom_value(dep, "scope") in (None, "compile", "provided", "system")])
+        if not any(pom_value(dep, "artifactId") == "sade-javac-plugin"
+                   and pom_value(dep, "groupId") == "io.github.bob15thsade" for dep in candidates):
+            missing.append("missing sade-javac-plugin in annotationProcessorPaths")
+
+        compiler_args = setting("compilerArgs")
+        compiler_arg = setting("compilerArgument")
+        arguments = [item.text.split() for item in compiler_args if item.text] if compiler_args is not None else []
+        if compiler_arg is not None and compiler_arg.text:
+            arguments.append(compiler_arg.text.split())
+        capture = next((tokens[1:] for tokens in arguments if tokens and tokens[0] == flag), None)
+        if capture is None:
+            missing.append(f"missing {flag} in compilerArgs")
+        else:
+            names = ("source root", "approved TSV path", "report output path")
+            for index, (label, (key, value)) in enumerate(zip(names, paths.items(), strict=True)):
+                if index >= len(capture) or capture[index] not in (str(value), " + key + "):
+                    missing.append(f"missing the {label} in {flag} (expected {key})")
+        problems.append(missing)
+    return min(problems, key=len)
+
+
+def diagnose_compiler_profile(run, selection, profile, capture_args, paths, work):
+    effective = work / "capture-effective-pom.xml"
+    try:
+        run(*capture_args, "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom",
+            f"-Doutput={effective}")
+        projects = reactor_projects(effective)
+    except (OSError, ET.ParseError, subprocess.CalledProcessError):
+        return None
+    if len(projects) == 1 and (problems := compiler_profile_problems(projects[0], paths)):
+        return f"Maven module '{selection}' profile '{profile}': {', '.join(problems)}."
+    return None
+
+
+def collect_maven(repository, name, service, revision, profile, flatten, output, *, install_profile=False):
     module = (repository / name).resolve()
     if not module.is_relative_to(repository) or not (module / "pom.xml").is_file():
         raise ValueError("Select a Maven module in this repository")
@@ -183,10 +308,22 @@ def collect_maven(repository, name, service, revision, profile, flatten, output)
         report = work / "compiler-symbols.tsv"
         allowlist = work / "approved.tsv"
         allowlist.write_text(policy(approval, report))
-        run("-pl", selection, "-P" + profile, "clean", "package", "-Dmaven.test.skip=true",
-            f"-Dsade.source.root={module}", f"-Dsade.approved.tsv={allowlist}", f"-Dsade.report.out={report}")
-        if not report.is_file():
-            raise ValueError("Maven did not produce a compiler report. Enable the SADE javac plugin in the Maven profile.")
+        paths = {"sade.source.root": module, "sade.approved.tsv": allowlist, "sade.report.out": report}
+        capture_args = ("-pl", selection, "-P" + profile, "-Dmaven.test.skip=true",
+                        *(f"-D{key}={value}" for key, value in paths.items()))
+        with capture_profile(repository, module, profile, install_profile):
+            try:
+                run(*capture_args, "clean", "package")
+            except subprocess.CalledProcessError as exc:
+                if not exc.stderr and not report.is_file():
+                    detail = diagnose_compiler_profile(run, selection, profile, capture_args, paths, work)
+                    if detail:
+                        raise ValueError(detail) from exc
+                raise
+            if not report.is_file():
+                detail = diagnose_compiler_profile(run, selection, profile, capture_args, paths, work)
+                raise ValueError(detail or f"Maven module '{selection}' profile '{profile}' did not write the compiler report. "
+                                           "Check that main compilation ran with SadeCiSymbols and sade.report.out.")
 
         collected = work / "sade-build-evidence.json"
         collect_jar(["--jar", str(jar), "--service", service, "--revision", revision, "--out", str(collected)])

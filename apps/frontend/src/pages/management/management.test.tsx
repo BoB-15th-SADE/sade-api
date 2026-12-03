@@ -333,6 +333,7 @@ describe('Management dashboard', () => {
   it('generates a downloadable CI workflow for the selected repository branch', async () => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const yaml = 'name: SADE CodeScan build evidence\n';
+    const action_yaml = '- uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@v1\n';
     server.use(
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
       http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
@@ -342,7 +343,7 @@ describe('Management dashboard', () => {
       ], next_cursor: null })),
       http.post('/api/v1/sources/code/current/ci-workflow', async ({ request }) => {
         expect(await request.json()).toEqual({ repo: 'acme/app', branch: 'dev' });
-        return HttpResponse.json({ yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-code-evidence.yml',
+        return HttpResponse.json({ yaml, action_yaml, commit: 'a'.repeat(40), path: '.github/workflows/sade-cicd.yml',
           modules: [{ path: 'orders', java: 25, needs_maven_profile: true }], profile_url: 'https://github.com/acme/sade/pom.xml' });
       }),
     );
@@ -355,8 +356,49 @@ describe('Management dashboard', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Generate CI workflow' }));
     expect(await dialog.findByRole('textbox', { name: 'CI workflow YAML' })).toHaveValue(yaml);
     expect(dialog.getByText('orders (JDK 25)')).toBeInTheDocument();
-    expect(dialog.getByRole('link', { name: 'maven-pom.xml' })).toBeInTheDocument();
-    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-code-evidence.yml');
+    expect(dialog.getByRole('textbox', { name: 'Existing CI Action step' })).toHaveValue(action_yaml);
+    expect(dialog.getByRole('link', { name: 'Download YAML' })).toHaveAttribute('download', 'sade-cicd.yml');
+  });
+
+  it('saves and removes same-repository deployment evidence settings', async () => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const path = '/api/v1/sources/code/current/deployment-repository';
+    const link = { repo: 'acme/app', deployment_source_id: 'current', deployment_repo: 'acme/app' };
+    let saved: typeof link | null = null;
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [] })),
+      http.get('/api/v1/sources/code/inventories', () => HttpResponse.json({ items: [], routes: [] })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/app', private: true, default_branch: 'main', branches: ['main'], branches_truncated: false },
+      ], next_cursor: null })),
+      http.get(path, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('repo')).toBe(link.repo);
+        return HttpResponse.json(saved);
+      }),
+      http.put(path, async ({ request }) => {
+        expect(await request.json()).toEqual(link);
+        saved = link;
+        return HttpResponse.json(saved);
+      }),
+      http.delete(path, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('repo')).toBe(link.repo);
+        saved = null;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp('/code');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select acme/app' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Deployment evidence settings' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Deployment evidence settings' }));
+    const checkbox = await dialog.findByRole('checkbox', { name: 'Use deployment evidence from this repository' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).toBeChecked());
+    expect(saved).toEqual(link);
+    fireEvent.click(checkbox);
+    await waitFor(() => expect(checkbox).not.toBeChecked());
+    expect(saved).toBeNull();
   });
 
   it('shows the latest scan time and progress separately, including scans from an old connection', async () => {
@@ -415,10 +457,25 @@ describe('Management dashboard', () => {
     expect(names()).toHaveLength(4);
   });
 
-  it('shows an Actions permission warning once in scan details and keeps the source result available', async () => {
+  it.each([
+    {
+      lang: 'en', code: 'BUILD_ARTIFACT_UNAVAILABLE', kind: 'CI build', title: 'CI build evidence unavailable',
+      reason: 'GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+      expected: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+    },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.',
+      expected: 'GitHub Actions의 배포 근거를 모두 불러오지 못했습니다. 아티팩트 목록을 조회하는 중 GitHub가 HTTP 403을 반환했습니다. SADE에 등록한 GitHub 토큰에 저장소 접근 권한과 Actions: Read 권한이 있는지 확인하세요.',
+    },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'No deployment evidence in this repository matched the scanned commit. Check that CD ran and uploaded the sade-deploy-evidence artifact.',
+      expected: '이 저장소에서 스캔한 커밋에 해당하는 배포 근거를 찾지 못했습니다. CD가 실행되어 sade-deploy-evidence 아티팩트를 업로드했는지 확인하세요.',
+    },
+  ] as const)('shows one artifact warning in $lang ($reason) and keeps the source result available', async ({ lang, code, kind, title, reason, expected }) => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
-    const issue = { code: 'BUILD_ARTIFACT_UNAVAILABLE', at: '/repo',
-      detail: 'Could not load all GitHub Actions CI build evidence. GitHub returned HTTP 403 while listing artifacts. Check whether the SADE GitHub token has access to the repository and Actions: Read permission.' };
+    const issue = { code, at: '/repo', detail: `Could not load all GitHub Actions ${kind} evidence. ${reason}` };
     server.use(
       http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source], next_cursor: null })),
       http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
@@ -436,14 +493,13 @@ describe('Management dashboard', () => {
         artifacts: [{ name: 'code_inventory', scan_status: 'partial' }], build_evidence: [],
       })),
     );
-    renderApp('/code');
-    fireEvent.click(await screen.findByRole('button', { name: 'done (100%)' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Scan details' });
+    renderApp('/code', { lang });
+    fireEvent.click(await screen.findByRole('button', { name: /\(100%\)/ }));
+    const dialog = await screen.findByRole('dialog', { name: lang === 'ko' ? '스캔 상세' : 'Scan details' });
     const warning = await within(dialog).findByRole('alert');
-    expect(warning).toHaveTextContent('CI build evidence unavailable');
-    expect(warning).toHaveTextContent('HTTP 403');
-    expect(warning).toHaveTextContent('Actions: Read');
-    expect(within(dialog).getAllByText(issue.detail)).toHaveLength(1);
+    expect(warning).toHaveTextContent(title);
+    expect(warning).toHaveTextContent(expected);
+    expect(within(dialog).getAllByRole('alert')).toHaveLength(1);
     expect(within(dialog).getByRole('link', { name: 'code_inventory' }))
       .toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_inventory');
   });

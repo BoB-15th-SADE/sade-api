@@ -16,6 +16,7 @@ export type AnalysisDetail = Models['AnalysisDetailView'];
 export type SensitiveCatalog = Models['SensitiveCatalogView'];
 export type Inventories = Models['CodeInventoriesView'];
 export type Connections = Models['ConnectionsView'];
+export type DeploymentRepository = Models['DeploymentRepositoryInput'];
 export type Repositories = Models['RepositoriesView'];
 export type CiWorkflow = Models['CiWorkflowView'];
 export type CodeScanAuth = Models['CodeScanAuthView'];

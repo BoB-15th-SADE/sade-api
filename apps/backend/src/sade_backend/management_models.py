@@ -261,6 +261,7 @@ class CiWorkflowView(BaseModel):
     profile_url: str
     modules: list[CiWorkflowModuleView]
     yaml: str
+    action_yaml: str
 
 
 class ScanIssueView(ManagementIssue):

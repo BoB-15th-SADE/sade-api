@@ -16,7 +16,7 @@ import httpx
 from openapi_spec_validator import validate as validate_openapi
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sade_backend.management_models import (CiWorkflowView, CodeInventoriesView, ConnectionsView, RepositoriesView,
     ProfilePreviewView, RoutingPreviewView, ScanDetailView, SpecificationsView, OpenApiDocumentView, ScansView)
 
@@ -69,9 +69,20 @@ class ScanConfigInput(BaseModel):
 
 
 class WorkflowArtifacts(BaseModel):
-    ci_id: int = Field(gt=0)
+    model_config = ConfigDict(json_schema_extra={"oneOf": [
+        {"required": [field], "properties": {field: {"type": "integer"}}}
+        for field in ("ci_id", "ci_index_id")
+    ]})
+    ci_id: int | None = Field(default=None, gt=0)
+    ci_index_id: int | None = Field(default=None, gt=0)
     deploy_id: int | None = Field(default=None, gt=0)
     release_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def _one_ci_artifact(self):
+        if (self.ci_id is None) == (self.ci_index_id is None):
+            raise ValueError("Provide exactly one of ci_id or ci_index_id")
+        return self
 
 
 class ScanInput(BaseModel):
@@ -288,7 +299,7 @@ def _repository_access(conn, source_id: UUID, repo: str) -> tuple[str, str]:
 
 @code_router.post("/{source_id}/ci-workflow", response_model=CiWorkflowView)
 def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
-    """Generate a downloadable workflow from Maven files in the selected GitHub.com branch."""
+    """Generate CI integration examples for the selected GitHub.com branch."""
     _check_repository(body.repo, body.branch)
     if set(body.repo.split("/")) & {".", ".."}:
         raise HTTPException(422, "repo must be owner/name")
@@ -299,7 +310,7 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
         raise HTTPException(422, "CI workflow generation requires a GitHub.com connection.")
     action_sha = os.environ.get("SADE_CI_TOOL_REF") or ci_workflow.DEFAULT_ACTION_SHA
     if not re.fullmatch(r"[0-9a-f]{40}", action_sha):
-        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE action commit SHA.")
+        raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE integration release commit SHA.")
 
     prefix = f"/repos/{body.repo}"
     branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
@@ -308,7 +319,7 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
         raise HTTPException(502, "GitHub returned an invalid branch commit.")
     tree = _github_get(api, token, f"{prefix}/git/trees/{commit}", {"recursive": "1"})
     if tree.get("truncated"):
-        raise HTTPException(422, "GitHub truncated the repository tree. The Maven reactor could not be verified.")
+        raise HTTPException(422, "GitHub truncated the repository tree. The build layout could not be verified.")
     paths = {entry["path"] for entry in tree.get("tree", []) if entry.get("mode") in {"100644", "100755"}}
     if ".github/sade-build-index.yml" in paths:
         raise HTTPException(409, "This branch uses .github/sade-build-index.yml. Keep using its indexed SADE workflow.")
@@ -343,14 +354,22 @@ def set_deployment_repository(source_id: UUID, body: DeploymentRepositoryInput):
     repo, deployment_repo = body.repo.lower(), body.deployment_repo.lower()
     _check_repository(repo, "main")
     _check_repository(deployment_repo, "main")
-    if repo == deployment_repo:
-        raise HTTPException(422, "Use a separate deployment repository, or remove the link for same-repository evidence")
+    same_repository = repo == deployment_repo
+    if same_repository and body.deployment_source_id != source_id:
+        raise HTTPException(422, "Same-repository deployment evidence must use the source connection")
+    connections = [(source_id, repo)]
+    if not same_repository:
+        connections.append((body.deployment_source_id, deployment_repo))
     with db.connect() as conn, conn.transaction():
-        for connection_id, repository in ((source_id, repo), (body.deployment_source_id, deployment_repo)):
+        for connection_id, repository in connections:
             base_url, token = _repository_access(conn, connection_id, repository)
             if github_api_url(base_url) != "https://api.github.com" or not token:
                 raise HTTPException(422, "Deployment links require authenticated GitHub.com connections")
-            _github_get("https://api.github.com", token, f"/repos/{repository}/actions/artifacts", {"per_page": 1})
+            path = f"/repos/{repository}"
+            if same_repository:
+                _github_get("https://api.github.com", token, path)
+            else:
+                _github_get("https://api.github.com", token, f"{path}/actions/artifacts", {"per_page": 1})
         conn.execute("""INSERT INTO ops.code_deployment_source (source_id, source_repo, deployment_source_id, deployment_repo)
             VALUES (%s,%s,%s,%s) ON CONFLICT (source_id, source_repo) DO UPDATE SET
             deployment_source_id=EXCLUDED.deployment_source_id, deployment_repo=EXCLUDED.deployment_repo""",
@@ -484,8 +503,9 @@ def create_scan(source_id: UUID, body: ScanInput):
             if not body.commit or body.config or body.build or body.profiles or body.routing or body.scan_root:
                 raise HTTPException(422, "Workflow evidence requires a commit-pinned repository scan")
             artifacts = body.workflow_artifacts
+            ci_identity = artifacts.ci_id if artifacts.ci_id is not None else {"ci_index_id": artifacts.ci_index_id}
             scan_id = str(uuid5(NAMESPACE_URL, json.dumps([str(source_id), body.repo.lower(), body.branch, body.commit,
-                artifacts.ci_id, artifacts.deploy_id, artifacts.release_key])))
+                ci_identity, artifacts.deploy_id, artifacts.release_key])))
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (scan_id,))
             existing = conn.execute("SELECT id FROM ops.jobs WHERE dedupe_key=%s AND kind='code_scan' LIMIT 1",
                                     (f"code_scan:{scan_id}",)).fetchone()

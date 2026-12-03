@@ -42,3 +42,35 @@ def test_configure_a_separate_authenticated_deployment_repository(client, conn, 
         assert deployment_sources.lookup(conn, code_id, "team/shop") is None
     finally:
         conn.execute("DELETE FROM ops.connection WHERE id IN (%s,%s)", (code_id, deploy_id))
+
+
+def test_opt_in_to_deployment_evidence_in_the_source_repository(client, conn, monkeypatch):
+    monkeypatch.setenv("SADE_SECRET_KEY", Fernet.generate_key().decode())
+    code_id = uuid4()
+    conn.execute("INSERT INTO ops.connection (id, provider, base_url) VALUES (%s, 'github', 'https://github.com/team')",
+                 (code_id,))
+    conn.execute("INSERT INTO ops.secrets (connection_id, token_ciphertext) VALUES (%s,%s)",
+                 (code_id, encrypt("code-test")))
+    repo_reads = []
+
+    def github_get(base, token, path, params=None):
+        assert base == "https://api.github.com"
+        assert path == "/repos/team/shop" and params is None
+        repo_reads.append((token, path))
+        return {"private": True}
+
+    monkeypatch.setattr(code_sources, "_github_get", github_get)
+    url = f"/api/v1/sources/code/{code_id}/deployment-repository"
+    body = {"repo": "Team/Shop", "deployment_source_id": str(code_id), "deployment_repo": "team/shop"}
+    try:
+        assert client.put(url, json={**body, "deployment_source_id": str(uuid4())}).status_code == 422
+        assert client.get(url, params={"repo": "Team/Shop"}).json() is None
+        response = client.put(url, json=body)
+        assert response.status_code == 200
+        assert repo_reads == [("code-test", "/repos/team/shop")]
+        assert deployment_sources.lookup(conn, code_id, "Team/Shop") == (code_id, "team/shop")
+        assert client.get(url, params={"repo": "Team/Shop"}).json() == response.json()
+        assert client.delete(url, params={"repo": "Team/Shop"}).status_code == 204
+        assert deployment_sources.lookup(conn, code_id, "team/shop") is None
+    finally:
+        conn.execute("DELETE FROM ops.connection WHERE id=%s", (code_id,))

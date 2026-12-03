@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useJob } from '../../api/hooks';
 import { useRun } from '../../api/run';
 import { apiGet, ApiError, request } from '../../api/client';
-import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow, type CodeScanAuth } from '../../api/management';
+import { useManagement, useManagementWrite, type Source, type Scan, type ScanDetail, type Connections, type Repositories, type Scans, type Inventories, type CiWorkflow, type CodeScanAuth, type DeploymentRepository } from '../../api/management';
 import { PageTabsList, PageTabsTrigger, TabCount } from '../../components/page-tabs';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { PageHead } from '../../layout/Shell';
@@ -244,10 +244,43 @@ function ScanCell({ scan, onDetails }: { scan: Scan; onDetails: (scan: Scan) => 
   </Button>;
 }
 
+function DeploymentEvidenceSettings({ sourceId, repo, onClose }: { sourceId: string; repo: string; onClose: () => void }) {
+  const t = useT(), client = useQueryClient();
+  const path = `/sources/code/${sourceId}/deployment-repository`, query = { repo };
+  const setting = useManagement<DeploymentRepository | null>(path, query);
+  const save = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      if (enabled) {
+        return (await request<DeploymentRepository>('PUT', path, {
+          body: { repo, deployment_source_id: sourceId, deployment_repo: repo },
+        })).data;
+      }
+      await request('DELETE', path, { query });
+      return null;
+    },
+    onSuccess: value => { client.setQueryData(['management', path, query], value); },
+  });
+  const link = setting.data;
+  return <Editor title="Deployment evidence settings" onClose={onClose}>
+    <div className="grid gap-4">
+      <p className="break-all font-mono text-sm">{repo}</p>
+      {setting.isPending ? <Loading rows={1} /> : setting.error ? <ErrorState error={setting.error} what="deployment evidence" onRetry={() => void setting.refetch()} flush />
+        : link && link.deployment_repo !== repo.toLowerCase() ? <Note>{t('Deployment evidence comes from {repo}.', { repo: link.deployment_repo })}</Note>
+        : <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={!!link} disabled={save.isPending || setting.isFetching}
+            onChange={event => save.mutate(event.target.checked)} />
+          {t('Use deployment evidence from this repository')}
+        </label>}
+      {save.error && <ErrorState error={save.error} what="deployment evidence" flush />}
+    </div>
+  </Editor>;
+}
+
 function GitHub({ source, scans, history, onDetails }: { source: Source; scans: Scan[]; history: Scan[]; onDetails: (scan: Scan) => void }) {
   const t = useT(), [cursor,setCursor] = useState<string | null>(null), [selected,setSelected] = useState<Record<string,string>>({}), [confirm,setConfirm] = useState(false);
   const [publicInput,setPublicInput] = useState(''), [publicRepo,setPublicRepo] = useState(''), [inputError,setInputError] = useState(''), [repoSearch,setRepoSearch] = useState('');
   const [optionRepo, setOptionRepo] = useState<string | null>(null);
+  const [deploymentEvidenceRepo, setDeploymentEvidenceRepo] = useState<string | null>(null);
   const [optionsByRepo, setOptionsByRepo] = useState<Record<string, ScanOptions>>({});
   function changeSelection(next: Record<string, string>) {
     setSelected(next);
@@ -317,6 +350,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
     <div className="grid gap-3 px-5 py-4">
       {!source.authenticated && <>{!ownerUrl && <><form className="flex flex-wrap gap-2" onSubmit={loadPublicRepo}><Input className="min-w-56 flex-1" aria-label={t('Public repository URL')} placeholder="https://github.com/OWNER/REPO" value={publicInput} onChange={e => setPublicInput(e.target.value)} /><Button type="submit">{t('Load repository')}</Button></form>{inputError && <Note error>{inputError}</Note>}</>}<Note>{t('Public repositories only. GitHub allows 60 unauthenticated API requests per hour per IP; large scans may hit this limit.')}</Note></>}
       <div className="flex flex-wrap items-end gap-3"><div className="min-w-64 flex-1"><Field label="Search repositories"><Input type="search" aria-label={t('Search repositories')} value={repoSearch} onChange={e => setRepoSearch(e.target.value)} placeholder={t('Repository name')} /></Field></div><div className="flex flex-wrap items-center gap-3 whitespace-nowrap"><Button variant={showSelected ? 'secondary' : 'ghost'} size="sm" aria-pressed={showSelected} disabled={!selectedCount} title={t('Show selected only')} className={cn('tabular-nums', !selectedCount && 'text-muted-foreground')} onClick={() => setOnlySelected(on => !on)}>{t('{n} selected', { n: selectedCount })}</Button>
+        {source.authenticated && ownerUrl && <Button variant="outline" disabled={selectedCount !== 1} onClick={() => setDeploymentEvidenceRepo(workflowRepo)}>{t('Deployment evidence settings')}</Button>}
         {!source.authenticated || ownerUrl ? <Button variant="outline" disabled={selectedCount !== 1 || !workflowBranch || workflow.isPending} onClick={() => {
           const target = { repo: workflowRepo, branch: workflowBranch };
           setWorkflowTarget(target);
@@ -367,6 +401,8 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
         setOptionsByRepo(next);
         setOptionRepo(null);
       }} />}
+    {deploymentEvidenceRepo && <DeploymentEvidenceSettings key={deploymentEvidenceRepo} sourceId={source.source_id}
+      repo={deploymentEvidenceRepo} onClose={() => setDeploymentEvidenceRepo(null)} />}
     {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
       <div className="grid gap-4">
         <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
@@ -381,23 +417,22 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
 }
 
 function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
-  const t = useT(), missing = workflow.modules.filter(module => module.needs_maven_profile);
+  const t = useT();
   return <>
     <div className="flex flex-wrap gap-2">
       {workflow.modules.map(module => <Tag key={module.path} tone="neutral">{module.path} (JDK {module.java})</Tag>)}
     </div>
-    {!!missing.length && <Note>
-      {t('Add or update the SADE profile in the Maven POM before running CI.')} {' '}
-      <Download href={workflow.profile_url} name="maven-pom.xml" /> {' '}
-      <span className="font-mono">({missing.map(module => module.path).join(', ')})</span>
-    </Note>}
     <Field label="CI workflow YAML">
       <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
     </Field>
     <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
     <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
     <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
-      download="sade-code-evidence.yml">{t('Download YAML')}</a></Button></div>
+      download={workflow.path.split('/').at(-1)}>{t('Download YAML')}</a></Button></div>
+    <Field label="Existing CI Action step">
+      <textarea className="min-h-40 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.action_yaml} />
+    </Field>
+    <Note>{t('Add this step after the existing build and substitute the artifact path and service name.')}</Note>
   </>;
 }
 
@@ -433,7 +468,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
-        <span>{issue.detail}</span>
+        <span>{issue.detail.split(/(?<=\.)\s+/).map(sentence => t(sentence)).join(' ')}</span>
       </Note>)}
       {config && !config.readable && <Note>{t('The configuration repository could not be read, so only the app settings were analyzed.')}</Note>}
       <AppliedScanOptions detail={detail.data} hasRoutes={hasRoutes} onClose={onClose} />

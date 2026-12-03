@@ -5,6 +5,7 @@ import io
 import json
 import re
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
@@ -38,6 +39,8 @@ _STORAGE = re.compile(r"(?:[a-z0-9-]+\.)*actions\.githubusercontent\.com|"
                       r"productionresultssa[0-9]+\.blob\.core\.windows\.net|objects\.githubusercontent\.com")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                        r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-5][0-9])")
 
 
 def _candidate(row: object, commit: str | set[str] | None, name: str = ARTIFACT_NAME) -> bool:
@@ -89,10 +92,30 @@ def _read_zip(payload: bytes, scan_root: str | None, prefix: str = ".sade-ci/",
     return files
 
 
+def _artifact_created_at(item: dict) -> datetime | None:
+    raw = item.get("created_at")
+    if not isinstance(raw, str) or not _TIMESTAMP.fullmatch(raw):
+        return None
+    try:
+        return datetime.fromisoformat(raw).astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _creation_order(item: dict):
+    return _artifact_created_at(item) or datetime.min.replace(tzinfo=UTC), item["id"]
+
+
 def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | set[str] | None,
-                    name: str, limit: int, artifact_id: int | None = None) -> list[dict]:
+                    name: str, limit: int, artifact_id: int | None = None, *,
+                    eligible=None, sort_key=None) -> list[dict]:
     """The newest matching artifacts first."""
+    def matches(row):
+        return _candidate(row, commit, name) and (eligible is None or eligible(row))
+
     if artifact_id is not None:
+        if type(artifact_id) is not int or artifact_id <= 0:
+            return []
         try:
             row = reader._get(f"{prefix}/{artifact_id}")
         except httpx.HTTPStatusError as exc:
@@ -110,16 +133,18 @@ def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | set
             return []
         if row.get("expired") is True:
             raise ExpiredArtifact()
-        return [row] if _candidate(row, commit, actual) else []
+        if not _candidate(row, commit, actual) or (eligible is not None and not eligible(row)):
+            return []
+        return [row]
     found = []
     for page in range(1, MAX_INDEX_PAGES + 1):
         index = reader._get(f"{prefix}?name={name}&per_page={INDEX_PAGE_SIZE}&page={page}")
         rows = index.get("artifacts", [])
-        found.extend(row for row in rows if _candidate(row, commit, name))
-        if len(found) >= limit or len(rows) < INDEX_PAGE_SIZE:
+        found.extend(row for row in rows if matches(row))
+        if len(rows) < INDEX_PAGE_SIZE or (sort_key is None and len(found) >= limit):
             break
     # shortcut: only the newest MAX_INDEX_PAGES pages are searched; an older commit's artifacts may be missed
-    return sorted(found, key=lambda row: row["id"], reverse=True)[:limit]
+    return sorted(found, key=sort_key or (lambda row: row["id"]), reverse=True)[:limit]
 
 
 def _download(reader: "GitHubSourceReader", prefix: str, item: dict) -> bytes:
@@ -210,10 +235,11 @@ def _matches_external_source(text: str, snapshot: SourceSnapshot) -> bool:
 
 
 def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, external=False,
-          commits: set[str] | None = None, artifact_id: int | None = None) -> tuple[dict[str, str], set[str]]:
+          commits: set[str] | None = None, artifact_id: int | None = None, eligible=None) -> tuple[dict[str, str], set[str]]:
     """An empty successful search is normal. A failed read drops only that artifact."""
     try:
-        items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit, artifact_id)
+        items = _find_artifacts(reader, prefix, None if external else commits or snapshot.commit, name, limit,
+                                artifact_id, eligible=eligible)
     except _READ_ERRORS as exc:
         if (not expected and isinstance(exc, httpx.HTTPStatusError)
                 and exc.response.status_code in {401, 403, 404}):
@@ -266,35 +292,44 @@ def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, exter
 
 def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *, deployment_repo: str | None = None,
                        deployment_reader: "GitHubSourceReader | None" = None, pinned_build: dict | None = None,
-                       workflow_artifacts: dict | None = None
+                       workflow_artifacts: dict | None = None, branch: str | None = None
                        ) -> SourceSnapshot:
     if reader.base != "https://api.github.com":
         return snapshot
     requested = workflow_artifacts or {}
+    index_id = requested.get("ci_index_id")
     expected_build = BUILD_INDEX_DECLARATION in snapshot.files or pinned_build is not None or bool(requested)
+    same_repository = deployment_repo is not None and deployment_repo.lower() == snapshot.repo.lower()
     if not reader.token:
         issues = list(snapshot.issues)
         if expected_build:
             issues.append(_artifact_issue("BUILD", {_MISSING_TOKEN}))
-        if deployment_repo is not None or requested.get("deploy_id"):
-            issues.append(_artifact_issue("DEPLOY", {"Artifact retrieval requires an authenticated SADE source connection."}))
+        if requested.get("deploy_id") or (deployment_repo is not None and not requested):
+            issues.append(_artifact_issue("DEPLOY", {_MISSING_TOKEN}))
         return replace(snapshot, issues=issues) if len(issues) != len(snapshot.issues) else snapshot
     prefix = reader._repo_path(snapshot.repo) + "/actions/artifacts"
     modules, origins = {}, set()
-    if BUILD_INDEX_DECLARATION in snapshot.files and not requested:
+    if index_id is not None or (BUILD_INDEX_DECLARATION in snapshot.files and not requested):
         from sade_code_worker.indexed_build_artifact import read_indexed_builds
-        build, modules, origins, build_problems = read_indexed_builds(reader, prefix, snapshot, pinned_build)
+        build, modules, origins, build_problems = read_indexed_builds(
+            reader, prefix, snapshot, pinned_build, index_id=index_id, branch=branch)
     else:
         build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",),
                                       expected=expected_build, artifact_id=requested.get("ci_id"))
     if requested and not requested.get("deploy_id"):
         deploy, deploy_problems = {}, set()
-    elif deployment_repo is None:
+    elif index_id is not None or deployment_repo is None or same_repository:
         limit = MAX_INDEXED_DEPLOY_ARTIFACTS if modules else MAX_DEPLOY_ARTIFACTS
         deploy, deploy_problems = _read(reader, prefix, snapshot, DEPLOY_ARTIFACT_NAME, limit,
                                       lambda item: (f".sade-ci/deploy-{item['id']}/", {BUILD_EVIDENCE_FILE}),
-                                      expected=bool(requested), commits={snapshot.commit, *origins} if modules else None,
-                                      artifact_id=requested.get("deploy_id"))
+                                      expected=same_repository or bool(requested),
+                                      commits={snapshot.commit, *origins} if modules else None,
+                                      artifact_id=requested.get("deploy_id"),
+                                      eligible=(lambda item: item["workflow_run"].get("head_branch") == branch)
+                                      if index_id is not None else None)
+        if same_repository and not deploy and not deploy_problems:
+            deploy_problems.add("No deployment evidence in this repository matched the scanned commit. "
+                                "Check that CD ran and uploaded the sade-deploy-evidence artifact.")
     elif deployment_reader is None or not deployment_reader.token or deployment_reader.base != "https://api.github.com":
         deploy, deploy_problems = {}, {"The linked deployment repository needs an authenticated GitHub.com connection."}
     else:
@@ -303,6 +338,12 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
             f"{DEPLOY_ARTIFACT_NAME}-{snapshot.commit}", MAX_DEPLOY_ARTIFACTS,
             lambda item: (f".sade-ci/deploy-{item['id']}/external/", {BUILD_EVIDENCE_FILE}), expected=True, external=True,
             artifact_id=requested.get("deploy_id"))
+    if index_id is not None and deploy:
+        from sade_code_worker.indexed_build_artifact import _matching_deployments
+        matched = _matching_deployments(build, modules, deploy, snapshot.commit)
+        if deploy.keys() != matched.keys():
+            deploy_problems.add("A deployment report did not match a build selected by the requested index.")
+        deploy = matched
     issues = []
     if build_problems:
         issues.append(_artifact_issue("BUILD", build_problems))
