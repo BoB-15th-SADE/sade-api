@@ -418,6 +418,10 @@ class JavaMethod:
     params: list[tuple[str, str, list[tuple[str, str, int]]]]
     extension_receiver: str | None = None
     captured_types: dict[str, str] = field(default_factory=dict)
+    # Kotlin: where `this` is not the extension receiver or the class, outer first. Each is (start byte, end byte,
+    # holder): the value with(x) { .. }, x.run { .. } or x.apply { .. } hands its lambda (holder x), or an object
+    # expression or local class with a `this` of its own (holder None). Set by kotlin_native, read by kotlin_privacy.
+    this_scopes: tuple[tuple[int, int, Node | None], ...] = ()
 
 
 @dataclass

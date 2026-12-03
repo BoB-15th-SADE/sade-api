@@ -301,6 +301,7 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
 def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRoute], list[tuple[int, str]]]:
     """Spring Kotlin router/coRouter DSL, read from Kotlin call and lambda nodes."""
     from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, text, walk
+    from sade_code_worker.scan.spring_boot.kotlin_native import this_scopes as kotlin_this_scopes
 
     routes, problems = [], []
     spring_functions = {
@@ -395,7 +396,8 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
                     handler = (owner, JavaMethod(f"lambda@{lambda_body.start_point.row + 1}", "void",
                                                  lambda_body, [], [], captured_types={
                                                      **owner.fields,
-                                                     **{name: kind for name, kind, _ in method.params}}))
+                                                     **{name: kind for name, kind, _ in method.params}},
+                                                 this_scopes=kotlin_this_scopes(lambda_body, owner.source)))
             if handler is None:
                 problems.append((statement.start_point.row + 1,
                                  f"Kotlin {name} handler is not resolved"))

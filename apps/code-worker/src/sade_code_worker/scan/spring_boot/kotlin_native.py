@@ -275,26 +275,38 @@ def _has_member(classes: dict, owner: JavaClass, type_name: str, name: str) -> b
         for item in classes.values())
 
 
+def this_scopes(body: Node | None, source: bytes) -> tuple[tuple[int, int, Node | None], ...]:
+    """JavaMethod.this_scopes of a Kotlin function or lambda body: the scope-function lambdas in it with the value
+    they hand as `this`, and the object expressions and local classes that have a `this` of their own. Outer first."""
+    found = []
+    for node in walk(body) if body is not None else ():
+        if node.type == "lambda_literal" and (holder := _scope_receiver(node, source)) is not None:
+            found.append((node.start_byte, node.end_byte, holder))
+        elif node.type in {"class_body", "object_literal"}:
+            found.append((node.start_byte, node.end_byte, None))
+    return tuple(found)
+
+
 def implicit_receiver(owner: JavaClass, method: JavaMethod, site: Node | None, classes: dict | None = None,
                       name: str | None = None) -> tuple[str | None, bool]:
-    """What `this` (and a call written without a receiver) stands for at site, and whether it is the innermost one.
+    """What `this` (and a call written without a receiver) stands for at site, and whether it is the innermost one,
+    read from method.this_scopes.
 
     Inside with(x) { .. }, x.run { .. } or x.apply { .. } it is x, then the extension's receiver, then the class. A
     call named `name` goes to the innermost one that has that member; a type the scan does not hold (String) may have
-    it, so it is taken as is."""
+    it, so it is taken as is. Inside an object expression the class is not followed further (as before)."""
     innermost = True
-    cursor = site.parent if site is not None else None
-    stop = (method.node.start_byte, method.node.end_byte, method.node.type)
-    while cursor is not None and (cursor.start_byte, cursor.end_byte, cursor.type) != stop:
-        if cursor.type in {"class_body", "object_literal"}:
+    at = site.start_byte if site is not None else -1
+    for start, end, holder in reversed(method.this_scopes):     # outer first: reversed, the innermost comes first
+        if not start <= at < end:
+            continue
+        if holder is None:
             break
-        if cursor.type == "lambda_literal" and (holder := _scope_receiver(cursor, owner.source)) is not None:
-            declared = receiver_type(owner, method, holder, classes)
-            if name is None or classes is None or declared is None or \
-                    _has_member(classes, owner, declared, name) is not False:
-                return declared, innermost
-            innermost = False
-        cursor = cursor.parent
+        declared = receiver_type(owner, method, holder, classes)
+        if name is None or classes is None or declared is None or \
+                _has_member(classes, owner, declared, name) is not False:
+            return declared, innermost
+        innermost = False
     return method.extension_receiver or owner.name, innermost
 
 
@@ -856,7 +868,8 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                             and params_node and item.start_byte >= params_node.end_byte), None)
         returns = type_name(return_node, source)[0] if return_node else "void"
         extension_receiver = type_name(receiver_node, source)[0] if receiver_node else None
-        return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver)
+        return JavaMethod(fname, returns, member, annotations(member, source), params, extension_receiver,
+                          this_scopes=this_scopes(child(member, "function_body"), source))
 
     def declaration(node: Node, parents: list[str], extra_annotations: list[tuple[str, str, int]] | None = None) -> None:
         name = text(node.child_by_field_name("name") or child(node, "identifier"), source)
