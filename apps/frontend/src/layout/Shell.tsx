@@ -337,11 +337,11 @@ const LOG_PAGES = new Set(['/logs', '/csv', '/syslog', '/kafka']);
 
 export function Shell({ children }: { children: ReactNode }) {
   const logs = LOG_PAGES.has(useLocation().pathname);
-  const [tourOpen, setTourOpen] = useState(() => publicDemo && isFirstTourVisit());
-  const closeTour = useCallback(() => setTourOpen(false), []);
+  const [tourSession, setTourSession] = useState<number | null>(() => publicDemo && isFirstTourVisit() ? 1 : null);
+  const closeTour = useCallback(() => setTourSession(null), []);
   return (
     <>
-      <LangScope words={SIDEBAR_KO}><Sidebar startTour={() => setTourOpen(true)} /></LangScope>
+      <LangScope words={SIDEBAR_KO}><Sidebar startTour={() => setTourSession(n => (n ?? 0) + 1)} /></LangScope>
       <div className="fixed top-(--sade-shell-inset) right-[calc(var(--sade-shell-inset)+var(--sade-chat-push,0px))] bottom-(--sade-shell-inset) left-(--sade-sbw) overflow-auto overscroll-y-contain rounded-xl border bg-background [scrollbar-gutter:stable]">
         {publicDemo && <DemoWelcomeBanner />}
         <main className={cn('flex min-h-full flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
@@ -350,7 +350,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
       <AssessmentAssistant />
-      {publicDemo && tourOpen && <DemoTour onClose={closeTour} />}
+      {tourSession !== null && <DemoTour key={tourSession} onClose={closeTour} />}
     </>
   );
 }

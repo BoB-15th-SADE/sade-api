@@ -118,6 +118,7 @@ function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId:
           <div className="flex min-w-0 flex-col">
             {/* Breaks only after a '/', so a parameter like {paymentId} stays whole. */}
             <Link
+              data-tour-anchor="inventory-api"
               className="font-mono text-[14.5px] [overflow-wrap:normal] break-normal underline-offset-[3px] hover:underline"
               to={`/apis/${a.api_ref}?run_id=${encodeURIComponent(runId)}`}
               onClick={e => {

@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 export function Loading({ label = 'Loading…', rows = 4 }: { label?: string; rows?: number }) {
   const t = useT();
   return (
-    <div role="status" className="flex flex-col gap-3 px-5 py-6">
+    <div role="status" aria-busy="true" className="flex flex-col gap-3 px-5 py-6">
       <span className="sr-only">{t(label)}</span>
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} className="h-5" style={{ width: `${90 - i * 12}%` }} />

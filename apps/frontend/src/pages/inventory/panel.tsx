@@ -18,7 +18,7 @@ function Body({ api, runId }: { api: ApiDetail; runId: string }) {
   const [tab, setTab] = useState<DetailTab>('overview');
   return (
     <Tabs value={tab} onValueChange={v => setTab(v as DetailTab)} className="gap-0">
-      <PageTabsList className="max-w-full gap-4 overflow-x-auto">
+      <PageTabsList data-tour-anchor="detail-tabs" className="max-w-full gap-4 overflow-x-auto">
         {DETAIL_TABS.map(x => (
           <PageTabsTrigger key={x.id} value={x.id} className="text-[14px]">
             {t(x.label)}

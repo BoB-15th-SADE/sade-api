@@ -65,7 +65,7 @@ export function DataRail({ types, failed, value, onChange }: {
         : !types ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('Loading…')}</span>
           : !list.length ? <span className="px-2.5 text-[13px] text-muted-foreground">{t('No sensitive data detected')}</span>
             : list.map(({ type, count }) => (
-              <button key={type.label} type="button" aria-pressed={value === type.label} onClick={() => onChange(value === type.label ? null : type.label)}
+              <button key={type.label} data-tour-anchor="data-type" type="button" aria-pressed={value === type.label} onClick={() => onChange(value === type.label ? null : type.label)}
                 className={cn('flex h-8 flex-none items-center justify-between gap-2 rounded-md px-2.5 text-left text-[13.5px] hover:bg-hover',
                   value === type.label ? 'bg-sel font-medium text-foreground' : 'text-muted-foreground')}>
                 <span className="truncate">{t(dataTypeName(type.label))}</span>

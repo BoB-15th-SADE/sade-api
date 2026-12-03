@@ -439,7 +439,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
     <>
       {dataType && !trace && !apiMode && !explore && (
         <div className="flex items-center gap-3 border-b border-line px-5 py-2">
-          <div role="tablist" aria-label={t('Data view')} className="flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
+          <div role="tablist" data-tour-anchor="data-views" aria-label={t('Data view')} className="flex gap-0.5 rounded-lg border bg-card p-0.5 text-[13.5px]">
             {([['api', 'API flow'], ['service', 'Service flow'], ['table', 'Table']] as const).map(([v, name]) => (
               <button key={v} role="tab" type="button" aria-selected={dataView === v} onClick={() => { setSelection(null); setDataView(v); }}
                 className={cn('h-7 rounded-md px-2.5 font-medium', dataView === v ? 'bg-sunk text-foreground' : 'text-muted-foreground hover:text-foreground')}>
@@ -669,7 +669,7 @@ function FlowContent({ runId, params, update }: { runId: string; params: FlowPar
       {/* Back to the first screen: the whole map with nothing chosen. */}
       <Button variant="outline" aria-pressed={params.api === null && !params.focus && !params.sensitiveOpen && !params.trace}
         onClick={() => pinnedUpdate({ api: null, focus: null, trace: null, data: null, sensitive: null, impact: null })}>{t('Whole map')}</Button>
-      {params.api === null && <Button variant="outline" aria-pressed={params.sensitiveOpen}
+      {params.api === null && <Button data-tour-anchor="sensitive" variant="outline" aria-pressed={params.sensitiveOpen}
         className={cn('gap-2', params.sensitiveOpen && 'border-primary bg-sel')}
         onClick={() => pinnedUpdate({ sensitive: params.sensitiveOpen ? null : '1', data: null })}>
         <span className="grid size-6 shrink-0 place-items-center rounded-full bg-red-700">

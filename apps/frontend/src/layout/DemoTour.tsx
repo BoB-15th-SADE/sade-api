@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { Button } from '../components/ui/button';
-import { useT } from '../i18n/i18n';
+import { LangScope, useT } from '../i18n/i18n';
+import { useTourReady } from './useTourReady';
+import { FarewellSnake, flySnake, snakeImage } from './TourSnake';
 import './demo-tour.css';
 
 const seenKey = 'sade.public-demo.tour-seen';
@@ -10,44 +12,91 @@ export function isFirstTourVisit() {
   try { return localStorage.getItem(seenKey) !== '1'; } catch { return true; }
 }
 
-type Stop = { anchor: string; route?: string; interactive?: boolean; title: string; copy: string };
+function rememberVisibleGuide() {
+  if (document.visibilityState === 'hidden') return;
+  try { localStorage.setItem(seenKey, '1'); } catch { /* Storage may be disabled. */ }
+}
+
+type Stop = { anchor?: string; route?: string; interactive?: boolean; action?: string; title: string; copy: string };
 const stops: Stop[] = [
-  { anchor: 'language', interactive: true, title: 'Choose your language', copy: 'Welcome to SADE. Pick English or 한국어 in the sidebar, and I’ll show you around.' },
-  { anchor: 'theme', interactive: true, title: 'Choose your theme', copy: 'Use the sun or moon to switch between dark and light. Continue when the dashboard feels comfortable.' },
-  { anchor: 'assets', route: '/overview', title: 'Start with the big picture', copy: 'These are the APIs found in the latest analysis. The trend shows how your inventory has changed.' },
-  { anchor: 'search', route: '/inventory', interactive: true, title: 'Find an API', copy: 'Search by path or filter by priority. Open an API to see its fields, owner and the evidence behind its grade.' },
-  { anchor: 'flow-views', route: '/flows', interactive: true, title: 'Follow a request', copy: 'Switch between service and API views to see which systems connect. Select a connection to inspect its evidence.' },
-  { anchor: 'Connect', route: '/code', title: 'See where the evidence comes from', copy: 'Connect brings together source code, API specifications and request logs. Here you can inspect a code scan and its deployment evidence.' },
-  { anchor: 'Rules', route: '/scoperules', title: 'Understand the rules', copy: 'Access Scope defines partner and internal networks. Data Types identifies the sensitive fields used in analysis.' },
-  { anchor: 'chat', route: '/assessments', title: 'Review a finding together', copy: 'Open an assessment to see its evidence and suggested action. Use the chat button to ask SADE AI about this analysis.' },
+  { anchor: 'language', interactive: true, title: 'Choose your language', copy: 'Pick a language here. I’ll show you around.' },
+  { anchor: 'theme', interactive: true, title: 'Choose your theme', copy: 'Use the sun or moon to switch the theme.' },
+  { anchor: 'assets', route: '/overview', title: 'Overview', copy: 'Start here to see how many APIs you have and which need attention.' },
+  { route: '/specs', title: 'API specifications', copy: 'A specification tells us which paths, methods and fields a service declares.' },
+  { route: '/code', title: 'Source code', copy: 'A code scan finds implemented APIs and the services they call.' },
+  { route: '/logs', title: 'Request logs', copy: 'Logs tell us which APIs received requests and when.' },
+  { anchor: 'inventory-api', route: '/inventory', action: 'Open an API', title: 'API inventory', copy: 'Code, specifications and logs meet here. Pick an API path to open its details.' },
+  { anchor: 'detail-tabs', interactive: true, title: 'Inside an API', copy: 'Try Summary, Fields and Priority Evidence to see what shaped this API’s grade.' },
+  { anchor: 'sensitive', route: '/flows', action: 'Show sensitive data', title: 'Service flows', copy: 'The map connects services and databases. Choose Sensitive data to follow a field.' },
+  { anchor: 'data-type', action: 'Trace a type', title: 'Choose a data type', copy: 'Pick a sensitive data type from the list to trace it.' },
+  { anchor: 'data-views', interactive: true, title: 'Trace this data type', copy: 'Switch views to see the related APIs, services and table entries.' },
+  { route: '/datatypes', title: 'Data type rules', copy: 'These rules identify fields such as contact details and credentials.' },
+  { route: '/scoperules', title: 'Access scope rules', copy: 'These network ranges help distinguish partner and internal traffic.' },
+  { route: '/assessments', title: 'Assessments', copy: 'Open a check to see its result, supporting evidence and suggested action.' },
+  { anchor: 'chat', route: '/assessments', title: 'SADE AI', copy: 'Ask me about an API or a finding using this chat button.' },
 ];
 
+const tourTitles = {
+  'Overview': '개요',
+  'API inventory': 'API 인벤토리',
+  'Access scope rules': '접근 범위 규칙',
+  'Assessments': '보안 점검',
+  'SADE AI': 'SADE AI',
+};
+
 export function DemoTour({ onClose }: { onClose: () => void }) {
+  return <LangScope words={tourTitles}><Guide onClose={onClose} /></LangScope>;
+}
+
+function Guide({ onClose }: { onClose: () => void }) {
   const t = useT(), navigate = useNavigate(), location = useLocation();
-  const entry = useRef(location.pathname + location.search);
+  const visited = useRef<string[]>([]);
   const [index, setIndex] = useState(0);
   const stop = stops[index]!;
   const card = useRef<HTMLDivElement>(null), halo = useRef<HTMLDivElement>(null);
   const mascot = useRef<HTMLImageElement>(null), title = useRef<HTMLHeadingElement>(null);
   const traveler = useRef<HTMLImageElement>(null);
   const playedArrival = useRef(false);
-  const selector = '[data-tour-anchor="' + stop.anchor + '"]';
+  const arrival = useRef<Animation | null>(null);
+  const lastPosition = useRef<DOMRect | null>(null);
+  const [farewell, setFarewell] = useState<DOMRect | null>(null);
+  const selector = stop.anchor ? '[data-tour-anchor="' + stop.anchor + '"]' : '#content h1';
+  const params = new URLSearchParams(location.search);
+  const pageMatches = (!stop.route || location.pathname === stop.route)
+    && (stop.anchor !== 'detail-tabs' || params.has('api'))
+    && (stop.anchor !== 'data-type' || params.get('sensitive') === '1')
+    && (stop.anchor !== 'data-views' || params.has('data'));
+  const ready = useTourReady(index, selector, pageMatches && !farewell);
 
-  useEffect(() => {
-    try { localStorage.setItem(seenKey, '1'); } catch { /* The tour still works for this visit. */ }
+  useLayoutEffect(() => {
+    const logo = document.querySelector('[data-tour-logo]');
+    return () => { logo?.removeAttribute('data-guide-away'); };
   }, []);
 
-  function go(next: number) {
-    const route = stops[next]?.route;
-    if (route) {
-      navigate(route, { replace: true });
-    } else if (stop.route) {
-      navigate(entry.current, { replace: true });
+  const finish = useCallback((returnFocus = true) => {
+    const from = (arrival.current?.playState === 'running' ? traveler.current : mascot.current)?.getBoundingClientRect() ?? lastPosition.current;
+    if (from && playedArrival.current) {
+      rememberVisibleGuide();
+      setFarewell(from);
     }
+    else onClose();
+    if (returnFocus) document.getElementById('demo-tour-replay')?.focus({ preventScroll: true });
+  }, [onClose]);
+
+  function go(next: number) {
+    const current = location.pathname + location.search;
+    visited.current[index] = current;
+    const route = next < index ? visited.current[next] : stops[next]?.route;
+    if (route && route !== current) navigate(route, { replace: true });
     setIndex(next);
   }
 
   useLayoutEffect(() => {
+    if (farewell) return;
+    if (!ready) {
+      if (!playedArrival.current) document.querySelector('[data-tour-logo]')?.removeAttribute('data-guide-away');
+      return;
+    }
     const panel = card.current!, ring = halo.current!;
     let target: HTMLElement | null = null;
     let frame = 0;
@@ -65,8 +114,8 @@ export function DemoTour({ onClose }: { onClose: () => void }) {
       const w = window.innerWidth, h = window.innerHeight;
       const margin = 12, gap = 18;
       const cw = panel.offsetWidth, ch = panel.offsetHeight;
-      let x = (w - cw) / 2, y = (h - ch) / 2;
-      if (rect && rect.width && rect.height) {
+      let x = w - cw - margin, y = h - ch - margin;
+      if (stop.anchor && rect && rect.width && rect.height) {
         // Some product tables have a minimum width on mobile. Highlight only their visible portion.
         const left = Math.max(2, rect.left - 5), top = Math.max(2, rect.top - 5);
         const right = Math.min(w - 2, rect.right + 5), bottom = Math.min(h - 2, rect.bottom + 5);
@@ -83,17 +132,23 @@ export function DemoTour({ onClose }: { onClose: () => void }) {
       }
       panel.style.left = Math.max(margin, Math.min(x, w - margin - cw)) + 'px';
       panel.style.top = Math.max(margin, Math.min(y, h - margin - ch)) + 'px';
-      if (!playedArrival.current && rect && mascot.current) {
-        const start = document.querySelector('[data-tour-logo]')?.getBoundingClientRect();
-        const end = mascot.current.getBoundingClientRect();
-        if (start && traveler.current?.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-          const timing = { duration: 580, easing: 'cubic-bezier(.22,1,.36,1)' };
-          traveler.current.animate([
-            { transform: 'translate(' + start.left + 'px,' + start.top + 'px) rotate(-12deg)', opacity: 1 },
-            { transform: 'translate(' + end.left + 'px,' + end.top + 'px)', opacity: 1 },
-          ], timing);
-          mascot.current.animate([{ opacity: 0 }, { opacity: 0 }], timing);
-        }
+      const end = mascot.current?.getBoundingClientRect();
+      if (end) lastPosition.current = end;
+      if (!playedArrival.current && end) {
+        const logo = document.querySelector('[data-tour-logo]');
+        const start = logo?.getBoundingClientRect();
+        logo?.setAttribute('data-guide-away', '');
+        if (start?.width && traveler.current?.animate && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+          panel.dataset.arriving = '';
+          arrival.current = flySnake(traveler.current, start, end, false);
+          arrival.current.onfinish = () => {
+            delete panel.dataset.arriving;
+            rememberVisibleGuide();
+            if (document.activeElement === document.body || document.activeElement?.id === 'demo-tour-replay') {
+              title.current?.focus({ preventScroll: true });
+            }
+          };
+        } else rememberVisibleGuide();
         playedArrival.current = true;
       }
     }
@@ -107,25 +162,32 @@ export function DemoTour({ onClose }: { onClose: () => void }) {
     layout();
     title.current?.focus({ preventScroll: true });
     return () => {
+      if (arrival.current && arrival.current.playState !== 'finished') {
+        playedArrival.current = false;
+      }
+      arrival.current?.cancel();
+      arrival.current = null;
+      delete panel.dataset.arriving;
       observer.disconnect();
       mutations.disconnect();
       window.removeEventListener('scroll', schedule, true);
       window.removeEventListener('resize', schedule);
       cancelAnimationFrame(frame);
     };
-  }, [selector]);
+  }, [selector, ready, stop.anchor, farewell]);
 
   useEffect(() => {
-    const closeWithFocus = () => {
-      onClose();
-      document.getElementById('demo-tour-replay')?.focus({ preventScroll: true });
-    };
+    // Loading screens and the initial router redirect can receive input before
+    // a visitor has seen anything. Only an actual guide can be dismissed.
+    if (!ready || farewell) return;
+    const leavePage = () => finish(false);
     function keydown(event: KeyboardEvent) {
-      if (event.key === 'Escape') { event.preventDefault(); closeWithFocus(); return; }
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]') && !card.current?.contains(event.target)) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(); return; }
       if (event.key !== 'Tab' || !card.current) return;
       const anchor = document.querySelector<HTMLElement>(selector);
-      const choices = stop.interactive && anchor
-        ? (anchor.matches('button,input') ? [anchor] : Array.from(anchor.querySelectorAll<HTMLElement>('button,input'))) : [];
+      const choices = (stop.interactive || stop.action) && anchor
+        ? (anchor.matches('button,input,a') ? [anchor] : Array.from(anchor.querySelectorAll<HTMLElement>('button,input,a'))) : [];
       const buttons: HTMLElement[] = [...choices, ...card.current.querySelectorAll<HTMLButtonElement>('button')];
       const current = buttons.indexOf(document.activeElement as HTMLElement);
       event.preventDefault();
@@ -133,48 +195,66 @@ export function DemoTour({ onClose }: { onClose: () => void }) {
       buttons[next]?.focus();
     }
     function pointerdown(event: PointerEvent) {
+      if (card.current?.hasAttribute('data-arriving')) return;
       if (!(event.target instanceof Element) || card.current?.contains(event.target)) return;
-      if (stop.interactive && event.target.closest(selector)) return;
+      if ((stop.interactive || stop.action) && event.target.closest(selector)) return;
+      if (stop.anchor === 'inventory-api' && event.target.closest('tr')?.querySelector(selector)) return;
       // Choosing another product action hands control back to the visitor.
-      onClose();
+      leavePage();
     }
-    document.addEventListener('keydown', keydown);
+    function choose(event: MouseEvent) {
+      if (!stop.action || !ready || !(event.target instanceof Element) || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+      if (event.target.closest(selector) || (stop.anchor === 'inventory-api' && event.target.closest('tr')?.querySelector(selector))) go(index + 1);
+    }
+    document.addEventListener('click', choose, true);
+    document.addEventListener('keydown', keydown, true);
     document.addEventListener('pointerdown', pointerdown, true);
-    window.addEventListener('popstate', onClose);
+    function onHistoryChange() {
+      if (!card.current?.hasAttribute('data-arriving')) leavePage();
+    }
+    window.addEventListener('popstate', onHistoryChange);
     return () => {
-      document.removeEventListener('keydown', keydown);
+      document.removeEventListener('click', choose, true);
+      document.removeEventListener('keydown', keydown, true);
       document.removeEventListener('pointerdown', pointerdown, true);
-      window.removeEventListener('popstate', onClose);
+      window.removeEventListener('popstate', onHistoryChange);
     };
-  }, [onClose, selector, stop.interactive]);
-
-  function finish() {
-    onClose();
-    document.getElementById('demo-tour-replay')?.focus({ preventScroll: true });
+  }, [finish, farewell, selector, stop, ready, index, location.pathname, location.search]);
+  function advance() {
+    if (index === stops.length - 1) return finish();
+    if (stop.action) {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (target) { target.click(); return; }
+      const next = stops.findIndex((step, i) => i > index && step.route);
+      if (next >= 0) go(next);
+      else finish();
+      return;
+    }
+    go(index + 1);
   }
+  if (farewell) return <FarewellSnake from={farewell} onDock={onClose} />;
+  if (!ready) return null;
   return <>
-    <div aria-hidden="true" ref={halo} className="sade-tour-halo" />
-    <img ref={traveler} alt="" src="/logo-white.svg" width="29" height="34" className="pointer-events-none fixed top-0 left-0 z-[102] opacity-0" />
+    <div hidden={!stop.anchor || !ready.found} aria-hidden="true" ref={halo} className="sade-tour-halo" />
+    <img ref={traveler} alt="" src={snakeImage} className="sade-snake-traveler opacity-0" />
     <div ref={card} role="dialog" aria-labelledby="demo-tour-heading" aria-describedby="demo-tour-copy"
-      className="sade-tour-card rounded-xl border border-line bg-card p-4 text-foreground shadow-xl">
-      <div className="flex items-center gap-3">
-        <span className="sade-guide-mark grid size-11 shrink-0 place-items-center rounded-xl">
-          <img ref={mascot} src="/logo-white.svg" alt="" width="29" height="34" />
-        </span>
-        <div className="min-w-0">
+      className="sade-tour-card flex items-end gap-3 text-foreground">
+      <span className="sade-guide-mark mb-3 grid shrink-0 place-items-center">
+        <img key={index} ref={mascot} src={snakeImage} alt="" width="38" height="45" />
+      </span>
+      <div className="sade-guide-bubble min-w-0 flex-1 rounded-2xl border border-line bg-card p-4 shadow-xl">
           <p className="mb-0.5 text-xs font-medium text-primary-text">{t('SADE guide')} <span className="ml-1 tabular-nums text-muted-foreground">{index + 1} / {stops.length}</span></p>
           <h2 ref={title} id="demo-tour-heading" tabIndex={-1} className="text-base font-semibold leading-tight outline-none">{t(stop.title)}</h2>
-        </div>
-      </div>
-      <p key={index} id="demo-tour-copy" className="mt-3 text-sm leading-relaxed text-muted-foreground">{t(stop.copy)}</p>
+      <p key={index} id="demo-tour-copy" className="mt-2 text-sm leading-relaxed">{t(ready.found ? stop.copy : 'This view has no example to show. We can move on.')}</p>
       <div className="mt-4 flex items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={finish}>{t('Skip tour')}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={() => finish()}>{t('Skip tour')}</Button>
         <div className="ml-auto flex gap-1">
           {index > 0 && <Button type="button" variant="ghost" size="icon" aria-label={t('Previous step')} onClick={() => go(index - 1)}><ArrowLeft /></Button>}
-          <Button type="button" size="sm" onClick={() => index === stops.length - 1 ? finish() : go(index + 1)}>
-            {index === stops.length - 1 ? t('Finish tour') : t('Next step')}<ArrowRight />
+          <Button type="button" size="sm" onClick={advance}>
+            {index === stops.length - 1 ? t('Finish tour') : t((ready.found && stop.action) || 'Next step')}<ArrowRight />
           </Button>
         </div>
+      </div>
       </div>
     </div>
   </>;

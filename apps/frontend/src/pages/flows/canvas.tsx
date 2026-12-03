@@ -498,7 +498,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, showSen
     <div className="flex h-full flex-col">
       <div className="relative min-h-0 flex-1" ref={frame}>
         {!layout && (
-          <p className="absolute inset-0 grid place-items-center text-[14px] text-muted-foreground" role="status">
+          <p className="absolute inset-0 grid place-items-center text-[14px] text-muted-foreground" role="status" aria-busy={!failed}>
             {t(failed ? 'Could not lay out the graph.' : 'Laying out the graph…')}
           </p>
         )}

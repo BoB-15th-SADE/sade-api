@@ -13,10 +13,11 @@ afterEach(() => vi.unstubAllEnvs());
 it('lets a first-time visitor choose a language and theme on a deep link and replay a skipped tour', async () => {
   const view = renderApp('/logs');
   const guide = () => within(screen.getByRole('dialog'));
+  await screen.findByRole('dialog');
   expect(guide().getByRole('heading', { name: 'Choose your language' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '한국어' }));
   fireEvent.click(guide().getByRole('button', { name: '다음 단계' }));
-  expect(guide().getByRole('heading', { name: '편안한 화면을 골라주세요' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: '편안한 화면을 골라주세요' })).toBeVisible();
   const theme = document.querySelector<HTMLButtonElement>('[data-tour-anchor=theme]')!;
   const before = document.documentElement.classList.contains('dark');
   fireEvent.click(theme);
@@ -28,6 +29,7 @@ it('lets a first-time visitor choose a language and theme on a deep link and rep
   renderApp('/overview');
   expect(screen.queryByRole('dialog')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Guided tour' }));
+  await screen.findByRole('dialog');
   expect(guide().getByRole('heading', { name: 'Choose your language' })).toBeVisible();
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByRole('button', { name: 'Guided tour' })).toHaveFocus();
