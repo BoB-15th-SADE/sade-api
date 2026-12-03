@@ -169,12 +169,35 @@ def _find_artifact(opener, env, fingerprint_value):
     return None
 
 
+def deployment_targets(raw, entries, modules):
+    targets = json.loads(raw)
+    if not isinstance(targets, list) or not 1 <= len(targets) <= 32:
+        raise ValueError("Set deploy-targets to a JSON array of 1 to 32 targets")
+    by_module = {}
+    services = set()
+    for target in targets:
+        if (not isinstance(target, dict) or target.keys() != {"module", "service", "script"}
+                or not all(isinstance(value, str) for value in target.values())):
+            raise ValueError("Each deploy-targets entry requires module, service, and script strings")
+        module, service, script = (target[key] for key in ("module", "service", "script"))
+        if module not in modules or module == "." or module in by_module:
+            raise ValueError("Set a distinct Spring Boot module for each deploy-targets entry")
+        if not SERVICE_NAME.fullmatch(service) or service in services:
+            raise ValueError("Set a distinct CodeScan service name for each deploy-targets entry")
+        if not _valid_path(script) or entries.get(script, ("",))[0] not in {"100644", "100755"}:
+            raise ValueError("Use a tracked deployment script for each deploy-targets entry")
+        by_module[module] = target
+        services.add(service)
+    return by_module
+
+
 def plan(root, env):
     commit, tool_ref = env["GITHUB_SHA"], env["TOOL_REF"]
     if not COMMIT.fullmatch(commit) or not COMMIT.fullmatch(tool_ref):
         raise ValueError("Indexed CI requires full lowercase Git SHAs for the source commit and tool ref")
     selected, service = env.get("MODULE") or ".", env.get("SERVICE", "")
     deployment = bool(env.get("DEPLOY_SCRIPT"))
+    targets_input = env.get("DEPLOY_TARGETS")
     java = env.get("JAVA_VERSION", "")
     if selected != "." and not _valid_path(selected):
         raise ValueError("Set module to a repository-relative Maven project directory")
@@ -182,6 +205,8 @@ def plan(root, env):
         raise ValueError("Indexed deployment requires an explicit non-root Maven module")
     if service and not SERVICE_NAME.fullmatch(service):
         raise ValueError("Set service to the service name reported by CodeScan")
+    if targets_input and (deployment or service or selected != "."):
+        raise ValueError("Use deploy-targets without the single deployment module, service, or script")
     if java and (len(java) > 128 or not java.isprintable() or java != java.strip()):
         raise ValueError("Set java-version to a printable JDK version")
 
@@ -197,6 +222,7 @@ def plan(root, env):
     projects = _projects(tracked, read_pom)
     discovered = _modules(tracked, projects)
     services = {module.path for module in discovered}
+    targets = deployment_targets(targets_input, entries, services) if targets_input else {}
     if selected != "." and selected not in services:
         raise ValueError("Select one of the discovered Spring Boot modules using the module input")
     modules = discovered if deployment or selected == "." else [item for item in discovered if item.path == selected]
@@ -216,13 +242,15 @@ def plan(root, env):
     index = {"schema_version": 2, "modules": []}
     matrix = []
     deploy = False
+    scheduled = {}
     for module in modules:
         inputs = _dependency_paths(module.path, edges, shared)
         if len(inputs) > MAX_INPUTS or not all(_valid_path(path) for path in inputs):
             raise ValueError(f"Indexed CI inputs for {module.path} exceed the supported path or count limits. "
                              "Group shared files under directories or use ordinary CI.")
-        context = {"tool_ref": tool_ref, "java_version": java or str(module.java),
-                   "service": service if selected in {".", module.path} else ""}
+        target = targets.get(module.path)
+        service_name = target["service"] if target else service if selected in {".", module.path} else ""
+        context = {"tool_ref": tool_ref, "java_version": java or str(module.java), "service": service_name}
         digest = fingerprint(module.path, {path: entries[path][1] for path in inputs}, context)
         row = {"module": module.path, "inputs": inputs, "fingerprint": digest, "context": context}
         index["modules"].append(row)
@@ -238,11 +266,14 @@ def plan(root, env):
             row["artifact_id"] = artifact["id"]
         else:
             matrix.append({"module": module.path, "fingerprint": digest, "java_version": context["java_version"],
-                           "service": context["service"]})
+                           "service": service_name, "deploy": bool(target)})
+        # Retries of the same run can use its existing, verified JAR bundle.
+        deploy_here = artifact is None or str(artifact["workflow_run"].get("id")) == env.get("GITHUB_RUN_ID")
         if deployment and module.path == selected:
-            # A retry in the same run can reuse the deployment bundle uploaded alongside the evidence.
-            deploy = artifact is None or str(artifact["workflow_run"].get("id")) == env.get("GITHUB_RUN_ID")
-    return index, matrix, deploy
+            deploy = deploy_here
+        if target and deploy_here:
+            scheduled[module.path] = {**target, "fingerprint": digest}
+    return index, matrix, [scheduled[module] for module in targets if module in scheduled] if targets else deploy
 
 
 def main():
@@ -252,7 +283,9 @@ def main():
     path.write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf-8")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
         print(f"matrix={json.dumps(matrix, separators=(',', ':'))}", file=stream)
-        print(f"deploy={str(deploy).lower()}", file=stream)
+        print(f"deploy={str(deploy is True).lower()}", file=stream)
+        print(f"deploy-targets={json.dumps(deploy if isinstance(deploy, list) else [], separators=(',', ':'))}",
+              file=stream)
 
 
 if __name__ == "__main__":

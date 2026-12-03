@@ -49,6 +49,21 @@ sade:
 
 배포를 연결하려면 `module`, `service`, `deploy-script`, `deploy-runner`도 지정합니다. 대상 모듈을 새로 빌드하면 배포 러너가 같은 JAR을 검증해 복원한 뒤 배포 스크립트를 실행합니다. 대상 모듈이 다른 실행의 근거를 재사용하면 빌드 근거로 스캔합니다. 기존 CD Job에서 Action을 호출할 때는 이 워크플로의 `ci-index-id` 출력을 `phase: cd`와 함께 전달할 수 있습니다.
 
+### 여러 서비스의 배포 근거 수집하기
+
+SADE 서버의 `SADE_CI_MULTI_DEPLOY_TOOL_REF`에 `deploy-targets`를 지원하는 배포된 SADE 커밋의 전체 SHA를 지정합니다. 생성 YAML을 앱 저장소에 추가하고 **Settings → Secrets and variables → Actions → Variables**의 `SADE_DEPLOY_TARGETS`에 배포할 모듈, 서비스, 스크립트의 JSON 목록을 등록합니다. 재사용 워크플로를 직접 호출하는 경우 같은 목록을 `deploy-targets`로 전달합니다.
+
+```json
+[
+  {"module":"orders","service":"orders","script":"scripts/deploy.sh"},
+  {"module":"inventory","service":"inventory","script":"scripts/deploy.sh"}
+]
+```
+
+모듈과 서비스 이름은 목록에서 각각 유일해야 하며, 스크립트는 앱 저장소에 커밋된 파일이어야 합니다. 배포 대상 목록을 사용하는 경우 `SADE_CICD_MODULE`, `SADE_SERVICE`, `SADE_DEPLOY_SCRIPT`는 비워 둡니다. 공통 배포 러너와 환경은 `SADE_DEPLOY_RUNNER`와 `SADE_DEPLOY_ENVIRONMENT`로 지정합니다.
+
+현재 실행에서 빌드한 대상만 목록 순서로 배포합니다. 각 스크립트는 `SADE_MODULE`, `SADE_SERVICE`, `SADE_EVIDENCE_DIRECTORY`를 받아 해당 서비스에 CI JAR을 배포한 후 `jar`와 `mappings-url`을 `$GITHUB_OUTPUT`에 한 줄씩 기록합니다. Actuator에 인증이 필요하면 `SADE_MAPPINGS_AUTHORIZATION`을 `$GITHUB_ENV`에 한 줄로 기록합니다. 성공한 서비스들의 보고서는 `sade-deploy-evidence` 아티팩트 하나에 담고, 스캔 한 번에서 서비스별 JAR 일치 여부와 등록 API를 확인합니다. 배포 또는 수집 실패는 Actions 로그에 서비스 이름과 함께 표시합니다.
+
 ## 기존 빌드에 Action 추가하기
 
 빌드 Job의 `steps:` 아래에서 산출물이 만들어진 직후 호출합니다. 아래 예제는 같은 컴파일에서 만든 실행 JAR과 `sade-ci-input.json`을 넘깁니다. 빌드에서 컴파일러 기록을 생성하지 않는 경우에는 `compiler-input` 줄을 빼면 JAR 근거를 수집합니다.
@@ -153,4 +168,4 @@ Spring Boot 예제는 앱 저장소에서 앱 커밋으로 실행합니다. `rel
 
 Node.js는 `service`, CI의 `build-id`, 배포에서 관측한 `digest` 또는 `artifact-file`을 전달합니다. 등록 API를 수집했다면 `node-routes`에 캡처 파일을 지정합니다. 별도 CD 저장소를 연결한 경우 `app-repo`, `app-sha`, `app-branch`도 지정합니다.
 
-CD는 실행당 배포 근거 하나를 올립니다. 재스캔은 지정한 CI·CD 아티팩트를 읽고 실제 배포 빌드가 일치하는지 확인합니다. 결과의 `ci_build_match: match`와 수집한 `registered_routes`를 확인합니다.
+CD는 실행당 배포 근거 아티팩트 하나를 올립니다. 재스캔은 지정한 CI·CD 아티팩트를 읽고 실제 배포 빌드가 일치하는지 확인합니다. 결과의 `ci_build_match: match`와 수집한 `registered_routes`를 확인합니다.

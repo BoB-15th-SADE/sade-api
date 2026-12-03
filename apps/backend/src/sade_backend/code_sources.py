@@ -311,6 +311,9 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
     action_sha = os.environ.get("SADE_CI_TOOL_REF") or ci_workflow.DEFAULT_ACTION_SHA
     if not re.fullmatch(r"[0-9a-f]{40}", action_sha):
         raise HTTPException(503, "Set SADE_CI_TOOL_REF to a full SADE integration release commit SHA.")
+    multi_deploy_sha = os.environ.get("SADE_CI_MULTI_DEPLOY_TOOL_REF", "")
+    if multi_deploy_sha and not re.fullmatch(r"[0-9a-f]{40}", multi_deploy_sha):
+        raise HTTPException(503, "Set SADE_CI_MULTI_DEPLOY_TOOL_REF to a full SADE integration release commit SHA.")
 
     prefix = f"/repos/{body.repo}"
     branch = _github_get(api, token, f"{prefix}/branches/{quote(body.branch, safe='')}")
@@ -334,7 +337,8 @@ def generate_ci_workflow(source_id: UUID, body: CiWorkflowInput):
         raise ValueError(f"Cannot read the Maven POM at {path}.")
 
     try:
-        workflow = ci_workflow.generate(body.branch, commit, paths, read_pom, action_sha)
+        workflow = ci_workflow.generate(body.branch, commit, paths, read_pom, action_sha,
+                                        multi_deploy_sha=multi_deploy_sha)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     if ".github/sade-build-index.yml" in paths and (not workflow.modules or any(

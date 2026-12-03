@@ -14,7 +14,8 @@ DEFAULT_ACTION_SHA = "3cc792f826575655c0e3fb353416d1adf5f0fc77"
 WORKFLOW_PATH = ".github/workflows/sade-cicd.yml"
 
 
-def generate(branch: str, commit: str, paths: set[str], read: Callable[[str], bytes], action_sha: str) -> CiWorkflowView:
+def generate(branch: str, commit: str, paths: set[str], read: Callable[[str], bytes], action_sha: str,
+             *, multi_deploy_sha: str = "") -> CiWorkflowView:
     if "pom.xml" in paths:
         projects = _projects(paths, read)
         modules = [CiWorkflowModuleView.model_validate(module, from_attributes=True)
@@ -44,6 +45,14 @@ def generate(branch: str, commit: str, paths: set[str], read: Callable[[str], by
             "scan-runner": "${{ vars.SADE_SCAN_RUNNER || vars.SADE_DEPLOY_RUNNER || 'ubuntu-latest' }}",
         })
         if all(module.path != "." for module in modules):
+            if multi_deploy_sha:
+                action_sha = multi_deploy_sha
+                inputs.update({
+                    "deploy-targets": "${{ vars.SADE_DEPLOY_TARGETS }}",
+                    "module": "${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_CICD_MODULE || '.' }}",
+                    "service": "${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_SERVICE || '' }}",
+                    "deploy-script": "${{ vars.SADE_DEPLOY_TARGETS == '' && vars.SADE_DEPLOY_SCRIPT || '' }}",
+                })
             inputs["maven-index-tool-ref"] = action_sha
     workflow = {
         "name": "SADE CodeScan",

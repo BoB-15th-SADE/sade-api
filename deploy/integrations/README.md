@@ -24,6 +24,8 @@ The generator enables indexed builds for Maven projects with Spring Boot service
 
 For combined Spring Boot CI/CD, configure `SADE_DEPLOY_SCRIPT`, `SADE_CICD_MODULE`, and `SADE_SERVICE`. The deployment script uses the CI JAR and returns `jar` and `mappings-url` outputs so the workflow can verify a scan using CI and CD evidence. Set the SADE backend's `SADE_CI_TOOL_REF` to a full commit SHA containing `.github/workflows/sade-cicd.yml`, `.github/workflows/sade-indexed-cicd.yml`, and `.github/actions/sade-action/action.yml` to override the default integration release.
 
+For multiple indexed Maven deployment targets, set the SADE backend's `SADE_CI_MULTI_DEPLOY_TOOL_REF` to the published full commit SHA that supports `deploy-targets`. In the app repository, set `SADE_DEPLOY_TARGETS` to a JSON array of records with unique `module` and `service` values and a tracked `script` path. Set this instead of the three single-target variables. The workflow deploys the selected modules built in the current run, bundles the successful service reports into one deployment artifact, and verifies them in one CodeScan. See the [deployment targets guide](spring/examples/sade-cicd-guide.md#여러-서비스의-배포-근거-수집하기).
+
 The managed Maven collector retries dependency transfers that return HTTP 429, 502, 503, or 504 up to twice. The reusable workflow's CI-only scan can use complete evidence from successful modules when other modules fail. The Actions summary lists the failures, and collection fails if there is no successful module. For a standalone managed Maven Action used for CodeScan, set `SADE_ALLOW_PARTIAL: 'true'` in the step environment to use that behavior.
 
 ### Spring Boot evidence action

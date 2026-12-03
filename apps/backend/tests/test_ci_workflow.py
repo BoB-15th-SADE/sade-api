@@ -52,6 +52,7 @@ def request_workflow(monkeypatch, files, branch="release/1.2"):
 
 def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
     monkeypatch.delenv("SADE_CI_TOOL_REF", raising=False)
+    monkeypatch.delenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", raising=False)
     response = request_workflow(monkeypatch, {"pom.xml": ROOT,
         "orders/pom.xml": SERVICE.replace("</project>", PROFILE.replace("io.github.bob15thsade", "com.example.sade") + "</project>"),
         "catalog/pom.xml": SERVICE.replace("</project>", PROFILE + "</project>"),
@@ -77,6 +78,7 @@ def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
     assert job["secrets"]["SADE_CODE_SCAN_API_TOKEN"] == "${{ secrets.SADE_CODE_SCAN_API_TOKEN }}"
     assert list(workflow["jobs"]) == ["sade"]
     assert job["with"]["deploy-script"] == "${{ vars.SADE_DEPLOY_SCRIPT }}"
+    assert "deploy-targets" not in job["with"]
     assert "SADE_CICD_MODULE" in job["with"]["module"]
     assert "SADE_DEPLOY_SCRIPT" in job["with"]["module"]
     assert "SADE_DEPLOY_RUNNER" in job["with"]["scan-runner"]
@@ -89,6 +91,7 @@ def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
 def test_generates_indexed_workflow_for_an_existing_maven_index(monkeypatch):
     ref = "a" * 40
     monkeypatch.setenv("SADE_CI_TOOL_REF", ref)
+    monkeypatch.delenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", raising=False)
     response = request_workflow(monkeypatch, {
         ".github/sade-build-index.yml": "schema_version: 1", "pom.xml": ROOT,
         "orders/pom.xml": SERVICE, "catalog/pom.xml": SERVICE,
@@ -101,6 +104,23 @@ def test_generates_indexed_workflow_for_an_existing_maven_index(monkeypatch):
     assert job["uses"].endswith(f"/sade-cicd.yml@{ref}")
     assert job["with"]["maven-index-tool-ref"] == ref
     assert yaml.safe_load(data["action_yaml"])[0]["uses"].endswith(f"/sade-action@{ref}")
+
+
+def test_generated_workflow_forwards_multi_deploy_targets_and_keeps_single_target_fallback(monkeypatch):
+    ref = "b" * 40
+    monkeypatch.setenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", ref)
+    response = request_workflow(monkeypatch, {
+        "pom.xml": ROOT, "orders/pom.xml": SERVICE, "catalog/pom.xml": SERVICE,
+        "common/pom.xml": "<project><artifactId>common</artifactId></project>",
+        "orders/src/main/java/App.java": "", "catalog/src/main/java/App.java": "",
+    })
+    assert response.status_code == 200, response.text
+    job = yaml.safe_load(response.json()["yaml"])["jobs"]["sade"]
+    assert job["uses"].endswith(f"sade-cicd.yml@{ref}")
+    assert job["with"]["maven-index-tool-ref"] == ref
+    assert job["with"]["deploy-targets"] == "${{ vars.SADE_DEPLOY_TARGETS }}"
+    for key in ("module", "service", "deploy-script"):
+        assert "vars.SADE_DEPLOY_TARGETS == ''" in job["with"][key]
 
 
 def test_keeps_guard_for_legacy_index_without_supported_maven_modules(monkeypatch):

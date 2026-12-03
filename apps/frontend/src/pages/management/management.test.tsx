@@ -473,6 +473,11 @@ describe('Management dashboard', () => {
       reason: 'No deployment evidence in this repository matched the scanned commit. Check that CD ran and uploaded the sade-deploy-evidence artifact.',
       expected: '이 저장소에서 스캔한 커밋에 해당하는 배포 근거를 찾지 못했습니다. CD가 실행되어 sade-deploy-evidence 아티팩트를 업로드했는지 확인하세요.',
     },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'Deployment evidence did not match the indexed CI build for orders.v2.',
+      expected: 'orders.v2 서비스의 배포 근거가 인덱스의 CI 빌드와 일치하지 않습니다.',
+    },
   ] as const)('shows one artifact warning in $lang ($reason) and keeps the source result available', async ({ lang, code, kind, title, reason, expected }) => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
     const issue = { code, at: '/repo', detail: `Could not load all GitHub Actions ${kind} evidence. ${reason}` };

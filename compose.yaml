@@ -70,6 +70,7 @@ services:
       SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES: ${SADE_SPEC_FETCH_ALLOWED_PUBLIC_DIRECTORIES:-}
       # Full commit SHA for the public code-evidence action in generated workflows.
       SADE_CI_TOOL_REF: ${SADE_CI_TOOL_REF:-}
+      SADE_CI_MULTI_DEPLOY_TOOL_REF: ${SADE_CI_MULTI_DEPLOY_TOOL_REF:-}
       SADE_CODE_SCAN_API_TOKEN: ${SADE_CODE_SCAN_API_TOKEN:-}
       # Zone of log times without one for a Kafka or syslog source that sets none (same value vector reads).
       SADE_LOG_TIMEZONE: ${SADE_LOG_TIMEZONE:-Asia/Seoul}
