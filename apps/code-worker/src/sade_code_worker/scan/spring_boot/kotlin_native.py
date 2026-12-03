@@ -7,6 +7,7 @@ Java source is generated; Kotlin body visitors can inspect every expression.
 import re
 import json
 from pathlib import PurePosixPath
+from urllib.parse import urlparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
@@ -540,14 +541,146 @@ def method_candidates(owner: JavaClass, name: str, arity: int,
                     for _, _, annotations in method.params[arity:])]
 
 
-def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod,
-                classes: dict) -> tuple[str, str, str, str | None] | None:
-    """(verb, client, URI, base URL) for a Kotlin WebClient/RestClient .uri call."""
-    if call.name != "uri" or len(call.arguments) != 1 or call.arguments[0].type != "string_literal":
+_HTTP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+_HTTP_CLIENTS = {"WebClient", "RestClient"}
+_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b"}
+
+
+@dataclass(frozen=True)
+class FluentHttp:
+    """A Kotlin WebClient/RestClient call: its verb, client and URI (None: not known from the source, the call is kept
+    with an unknown path), the base URL its client was built with, and where the source shows them."""
+    verb: str
+    library: str
+    address: str | None
+    base_url: str | None
+    evidence: tuple[dict, ...] = ()
+
+
+def uri_template(node: Node | None, source: bytes) -> str | None:
+    """A Kotlin string literal as a URI template: "/users/$id" and "/users/${r.id}" give /users/{id}. None when a
+    template part stands for the scheme or the host (the address is not known)."""
+    if node is None or node.type != "string_literal":
         return None
+    parts, plain = [], []
+
+    def flush():                                                # "$id": the grammar splits it into "$" and "id"
+        parts.append(re.sub(r"\$([A-Za-z_]\w*)", r"{\1}", "".join(plain)))
+        plain.clear()
+
+    for part in node.named_children:
+        if part.type == "string_content":
+            plain.append(text(part, source))
+            continue
+        flush()
+        if part.type == "interpolation":
+            value = next(iter(part.named_children), None)
+            name = value.named_children[-1] if value is not None and value.type == "navigation_expression" and \
+                value.named_children else value
+            if name is None or name.type != "identifier":
+                return None                                     # "${f(x)}": not one named value
+            parts.append("{" + text(name, source) + "}")
+        else:
+            escape = text(part, source)                         # \$, \", \\, \n
+            parts.append(_ESCAPES.get(escape[1:], escape[1:]) if len(escape) == 2 else escape)
+    flush()
+    address = "".join(parts)
     try:
-        address = json.loads(text(call.arguments[0], owner.source))
-    except (ValueError, json.JSONDecodeError):
+        parsed = urlparse(address)
+    except ValueError:
+        return None
+    if address.startswith("{") or (parsed.scheme and (parsed.scheme not in {"http", "https"} or "{" in parsed.netloc)):
+        return None
+    return address
+
+
+def _uri_argument(call: KotlinCall, owner: JavaClass, method: JavaMethod) -> tuple[str | None, tuple[dict, ...]]:
+    """The URI a .uri(..) call is given: a literal (a template with its arguments after it), or a local val holding
+    one. .uri { builder -> .. }, .uri(variable) and the like give None: the path is not known."""
+    first = call.arguments[0] if call.arguments else None
+    if first is not None and first.type == "identifier":
+        body = child(method.node, "function_body")
+        declarations = [node for node in walk(body) if node.type == "property_declaration"
+                        and node.start_byte < call.node.start_byte
+                        and text(child(child(node, "variable_declaration"), "identifier"), owner.source) ==
+                        text(first, owner.source)] if body else []
+        if len(declarations) == 1 and not any(item.type == "var" for item in declarations[0].children):
+            value = declarations[0].named_children[-1]
+            address = uri_template(value, owner.source)
+            return address, (owner.source_ref(declarations[0].start_point.row + 1),) if address else ()
+        return None, ()
+    return uri_template(first, owner.source), ()
+
+
+def _built_base(node: Node | None, source: bytes) -> tuple[str, int] | None:
+    """The one base URL an expression builds a client with: .baseUrl("https://..") or WebClient.create("https://..")."""
+    found = []
+    for item in calls(node, source) if node is not None else ():
+        if item.name == "baseUrl" or item.name == "create" and text(item.receiver, source) in _HTTP_CLIENTS:
+            base = uri_template(item.arguments[0], source) if len(item.arguments) == 1 else None
+            if base and urlparse(base).scheme in {"http", "https"} and "{" not in base:
+                found.append((base, item.site_line))
+    return found[0] if len(found) == 1 else None
+
+
+def _client_property(owner: JavaClass, client: Node | None) -> Node | None:
+    """The property declaration of the class that a client receiver (`client`, `this.client`) names."""
+    written = text(client, owner.source).removeprefix("this.") if client is not None else ""
+    if not re.fullmatch(r"[A-Za-z_]\w*", written) or written not in owner.fields:
+        return None
+    body = child(owner.node, "class_body") if owner.node is not None else None
+    return next((member for member in (body.named_children if body else ())
+                 if member.type == "property_declaration" and
+                 text(child(child(member, "variable_declaration"), "identifier"), owner.source) == written), None)
+
+
+def _built_client(declaration: Node | None, source: bytes) -> str | None:
+    """WebClient / RestClient for a property initialized as WebClient.builder()..build() or RestClient.create(..)."""
+    value = declaration.named_children[-1] if declaration is not None and declaration.named_children else None
+    while value is not None and value.type == "call_expression":
+        step = next(calls(value, source), None)
+        if step is None or step.receiver is None:
+            return None
+        if text(step.receiver, source) in _HTTP_CLIENTS:
+            return text(step.receiver, source)
+        value = step.receiver
+        while value is not None and value.type == "navigation_expression" and value.named_children:
+            value = value.named_children[0]
+    return None
+
+
+def _client_base(owner: JavaClass, client: Node | None, library: str,
+                 classes: dict) -> tuple[str, int, JavaClass] | None:
+    """The base URL of the client a property holds: its own initializer, else the @Bean function of the module that
+    Spring injects (the one of the property's name or @Qualifier, else the only one of that type)."""
+    written = text(client, owner.source).removeprefix("this.") if client is not None else ""
+    if not re.fullmatch(r"[A-Za-z_]\w*", written) or written not in owner.fields:
+        return None
+    if (member := _client_property(owner, client)) is not None:
+        built = _built_base(member, owner.source)
+        return (*built, owner) if built else None
+    if owner.fields[written].rsplit(".", 1)[-1] != library:
+        return None
+    qualifier = next((values[0] for name, raw, _ in owner.field_annotations.get(written, [])
+                      if name == "Qualifier" and (values := re.findall(r'"((?:\\.|[^"\\])*)"', raw))), None)
+    beans = [(declaration, clazz) for clazz in classes.values() if clazz.module == owner.module
+             and clazz.language == "kotlin"
+             for declarations in clazz.methods.values() for declaration in declarations
+             if declaration.returns.rsplit(".", 1)[-1] == library
+             and any(name == "Bean" for name, _, _ in declaration.annotations)]
+    named = [bean for bean in beans if bean[0].name == (qualifier or written)]
+    chosen = named if named else beans if qualifier is None and len(beans) == 1 else []
+    if len(chosen) != 1:
+        return None
+    declaration, clazz = chosen[0]
+    built = _built_base(child(declaration.node, "function_body"), clazz.source)
+    return (*built, clazz) if built else None
+
+
+def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod, classes: dict) -> FluentHttp | None:
+    """A Kotlin WebClient/RestClient .uri call. A URI the source does not give (.uri(variable), .uri { .. }) keeps
+    the call with an unknown path, as the Java scan does."""
+    if call.name != "uri":
         return None
     cursor = call.receiver
     for _ in range(8):
@@ -557,21 +690,25 @@ def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod,
         if step is None:
             return None
         verb = step.name.upper()
-        if verb in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}:
-            declared = receiver_type(owner, method, step.receiver, classes)
-            library = declared if declared in {"WebClient", "RestClient"} else None
-            base = None
-            if step.receiver and step.receiver.type == "call_expression":
+        if verb in _HTTP_VERBS and step.name == step.name.lower():
+            declared = (receiver_type(owner, method, step.receiver, classes) or "").rsplit(".", 1)[-1]
+            library = declared if declared in _HTTP_CLIENTS else \
+                _built_client(_client_property(owner, step.receiver), owner.source)
+            built = None
+            if step.receiver is not None and step.receiver.type == "call_expression":
                 creator = next(calls(step.receiver, owner.source), None)
-                if creator and creator.name == "create" and text(creator.receiver, owner.source) in {
-                    "WebClient", "RestClient"}:
+                if creator and creator.name == "create" and text(creator.receiver, owner.source) in _HTTP_CLIENTS:
                     library = text(creator.receiver, owner.source)
-                    if len(creator.arguments) == 1 and creator.arguments[0].type == "string_literal":
-                        try:
-                            base = json.loads(text(creator.arguments[0], owner.source))
-                        except (ValueError, json.JSONDecodeError):
-                            pass
-            return (verb, library, address, base) if library else None
+                    built = _built_base(step.receiver, owner.source)
+            if not library:
+                return None
+            address, evidence = _uri_argument(call, owner, method)
+            if built is None and address is not None and not urlparse(address).scheme:
+                found = _client_base(owner, step.receiver, library, classes)
+                if found:
+                    built = found[:2]
+                    evidence += (found[2].source_ref(found[1]),)
+            return FluentHttp(verb, library, address, built[0] if built else None, evidence)
         cursor = step.receiver
     return None
 

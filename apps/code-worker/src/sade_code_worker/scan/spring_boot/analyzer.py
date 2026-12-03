@@ -1995,9 +1995,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         qualified_type = owner.imports.get(receiver_type, receiver_type)
                         fluent = kotlin_fluent_http(native_call, owner, current, classes)
                         if fluent:
-                            verb, library_name, address, base_url = fluent
-                            fact = HttpCallFact(verb, library_name, address, None, "", True,
-                                                [call_ref], base_url=base_url)
+                            # a URI the source does not give keeps the call, its path unknown (as in Java)
+                            fact = HttpCallFact(fluent.verb, fluent.library, fluent.address, None, "",
+                                                fluent.address is not None,
+                                                [call_ref, *(ref for ref in fluent.evidence if ref != call_ref)],
+                                                base_url=fluent.base_url)
                             covered_sites.add((owner.file, native_call.site_byte))
                             edge_index = len(edges)
                             _append_http_edge(fact, module, service_id, next_via, entry,
