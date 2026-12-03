@@ -53,7 +53,8 @@ def rejection(node, frame):
     return None
 
 
-def auth_evidence(adapter, ha, functions):
+def auth_evidence(adapter, ha, functions, wrapped_by=None):
+    """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`)."""
     checks, sources = set(), set()
     authorization = {}
     required = uncertain_use = False
@@ -81,6 +82,10 @@ def auth_evidence(adapter, ha, functions):
         if module in {"firebase-admin", "firebase-admin/auth"} and path[-1:] == ("verifyIdToken",):
             return "token_verification"
         return None
+
+    # next-auth v5 `auth(handler)` puts the session on the handler's request as `req.auth`.
+    module, path = export_path(wrapped_by)
+    session_handler = functions[0][0] if module == "next-auth" and path[-2:] == ("()", "auth") else None
 
     def inspect(fv, frame, skip, depth, mandatory):
         """Walk one function. `mandatory` is True when a returned denial ends the request and "throw" when only
@@ -198,6 +203,8 @@ def auth_evidence(adapter, ha, functions):
                     return "authorization_header"
                 if any(text(obj, src) == r + ".cookies" for r in frame.req) and CREDENTIAL_COOKIE.search(prop):
                     return "request_cookie"
+                if prop == "auth" and session_handler is not None and fv.node == session_handler.node and text(obj, src) in frame.req:
+                    return "session_or_token"
                 return credential(obj) if prop in {"user", "userId", "session", "id", "value"} else None
             if node.type != "call_expression":
                 return None

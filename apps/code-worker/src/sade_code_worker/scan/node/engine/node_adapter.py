@@ -327,7 +327,7 @@ class NodeAdapter:
                          (op.pop('_next_auth_middleware', None), set())]
             self.ev.begin_unit()
             try:
-                op['auth_evidence'], authorization = auth_evidence(self, ha, functions)
+                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, op.pop('_next_wrapped_by', None))
                 if authorization:
                     op['access']['wrappers'].extend(authorization)
             except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.
@@ -608,13 +608,13 @@ class NodeAdapter:
         v = self.ev.export_value(f.rel, 'default')
         v = self.ev.deref(v)
         path, wildcard, optional = self.next_path(route)
-        wrappers, wrapper = [], None
+        wrappers, wrapper, wrapped_by = [], None, None
         if isinstance(v, CallV):
             for a in self.ev.args_of(v.node):
                 av = self.ev.deref(self.ev.ev(a, v.ctx))
                 if isinstance(av, FuncV):
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
-                    v = av
+                    wrapped_by, v = v.callee, av
                     break
         if isinstance(v, FuncV):
             target = self.closure_target(v)
@@ -662,6 +662,8 @@ class NodeAdapter:
                     own.get(m, []), skip, len(methods) > 1 and bool(own))
             if wrapper is not None:
                 self.wrapper_funcs[op['id']] = wrapper
+            if wrapped_by is not None:
+                op['_next_wrapped_by'] = wrapped_by
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             op['diagnostics'] += [dict(n) for n in notes if n['code'] != 'METHOD_FROM_ELSE_BRANCH' or m == 'GET']
             if len(methods) > 1 and not own.get(m):
@@ -818,7 +820,7 @@ class NodeAdapter:
                 raw = None
             v = self.ev.deref(raw) if raw is not None else None
             facts = HandlerFacts()
-            wrapper, wrappers = None, []
+            wrapper, wrappers, wrapped_by = None, [], None
             if isinstance(v, CallV):
                 # export const POST = auth(async (req) => ...) / withAuth(handler): the function argument is the handler
                 callbacks = []
@@ -827,7 +829,7 @@ class NodeAdapter:
                     if isinstance(av, FuncV): callbacks.append(av)
                 if len(callbacks) == 1:
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
-                    v = callbacks[0]
+                    wrapped_by, v = v.callee, callbacks[0]
             if isinstance(v, FuncV):
                 target = self.closure_target(v)
                 if target is not None:           # withAuth(fn) returns a closure that calls fn: fn is the handler
@@ -855,6 +857,8 @@ class NodeAdapter:
             self.handler_funcs[op['id']] = v
             if wrapper is not None:
                 self.wrapper_funcs[op['id']] = wrapper
+            if wrapped_by is not None:
+                op['_next_wrapped_by'] = wrapped_by
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             out.append(op)
         return out
