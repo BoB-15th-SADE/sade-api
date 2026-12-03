@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from http import HTTPStatus
 from dataclasses import dataclass, field
@@ -847,15 +848,36 @@ _PRIMITIVES = {"String": "string", "char": "string", "Character": "string", "UUI
                "BigDecimal": "number", "boolean": "boolean", "Boolean": "boolean"}
 
 
-def _definition_base(clazz: JavaClass, classes: dict[tuple[str, str], JavaClass]) -> str:
+def _package_qualified(clazz: JavaClass) -> str:
+    return ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+
+
+@dataclass(frozen=True)
+class DefinitionNames:
+    """How many classes of one class table share each simple name and each package-qualified name.
+
+    Counted once per table: naming a definition then looks two numbers up instead of walking every class, which made
+    naming all definitions cost the square of the class count."""
+    simple: Counter
+    qualified: Counter
+
+    @classmethod
+    def of(cls, classes: dict[tuple[str, str], JavaClass]) -> "DefinitionNames":
+        return cls(Counter(item.name for item in classes.values()),
+                   Counter(_package_qualified(item) for item in classes.values()))
+
+
+def _definition_base(clazz: JavaClass, classes: dict[tuple[str, str], JavaClass],
+                     names: DefinitionNames | None = None) -> str:
+    """names: DefinitionNames.of(classes), when the caller names many classes of the same table."""
+    if names is None:
+        names = DefinitionNames.of(classes)
     # Keep a unique simple name when it is a valid OpenAPI component name.
-    if (sum(item.name == clazz.name for item in classes.values()) == 1
-            and re.fullmatch(r"[A-Za-z0-9_]+", clazz.name)):
+    if names.simple[clazz.name] == 1 and re.fullmatch(r"[A-Za-z0-9_]+", clazz.name):
         return clazz.name
-    qualified = ".".join(filter(None, (clazz.package, clazz.qualified_name)))
+    qualified = _package_qualified(clazz)
     value = qualified
-    if sum(".".join(filter(None, (item.package, item.qualified_name))) == qualified
-           for item in classes.values()) > 1:
+    if names.qualified[qualified] > 1:
         value = clazz.module + "." + qualified
     if not re.fullmatch(r"[A-Za-z0-9_./-]+", value):
         # A reversible encoding preserves distinct Java names. The hyphen keeps the key out
@@ -1179,12 +1201,25 @@ def _parameters(method: JavaMethod, clazz: JavaClass, classes: dict, definitions
                                        "body_required": body_required}
 
 
-def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions: dict[str, dict]) -> dict[str, dict]:
+def _definition_candidates(classes: dict[tuple[str, str], JavaClass],
+                           definitions: dict[str, dict]) -> dict[str, list[JavaClass]]:
+    """{definition name: the classes it may name}, in class table order: a class whose definition base is the name,
+    or the name with generic arguments appended (Base_Arg)."""
+    names = DefinitionNames.of(classes)
+    bases = [(clazz, _definition_base(clazz, classes, names)) for clazz in classes.values()]
+    return {definition_name: [clazz for clazz, base in bases
+                              if definition_name == base or definition_name.startswith(base + "_")]
+            for definition_name in definitions}
+
+
+def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions: dict[str, dict],
+                         candidates_by_name: dict[str, list[JavaClass]] | None = None) -> dict[str, dict]:
+    """candidates_by_name: _definition_candidates(classes, definitions), when the caller already has it."""
+    if candidates_by_name is None:
+        candidates_by_name = _definition_candidates(classes, definitions)
     result = {}
     for definition_name, definition in definitions.items():
-        candidates = [clazz for clazz in classes.values()
-                      if definition_name == _definition_base(clazz, classes)
-                      or definition_name.startswith(_definition_base(clazz, classes) + "_")]
+        candidates = candidates_by_name[definition_name]
         if len(candidates) != 1:
             continue
         clazz = candidates[0]
