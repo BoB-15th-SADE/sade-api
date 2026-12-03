@@ -1111,9 +1111,12 @@ def parse_file(path: str, content: str) -> tuple[list[JavaClass], list[dict]]:
                         if previous and previous.type == "annotated_expression"
                         and not source[previous.end_byte:item.start_byte].strip() else [])
             declaration(item, [], detached)
+    # The file class (FileKt) holds top-level functions and properties. It is made for a file with a top-level
+    # function, a const, or a router { } / coRouter { } property, whose routes are read on that class.
     top_level = [item for item in root.named_children
                  if item.type == "function_declaration" or
-                 item.type == "property_declaration" and re.search(r"\bconst\s+val\b", text(item, source))]
+                 item.type == "property_declaration" and re.search(r"\bconst\s+val\b|\b(?:router|coRouter)\s*\{",
+                                                                   text(item, source))]
     if top_level:
         holder_name = file_class_name(path, root, source)
         holder = JavaClass(_module(path), holder_name, path, 1, source, [])

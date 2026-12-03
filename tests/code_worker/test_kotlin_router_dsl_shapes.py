@@ -127,19 +127,25 @@ class Routes(private val handler: Handler) {
     assert any("outside a function or property" in detail for detail in unresolved(found))
 
 
-def test_a_top_level_router_property_is_read_or_reported():
+def test_a_top_level_router_property_is_read_on_the_file_class():
     with_function = kotlin("""
 val topRoutes = coRouter { GET("/top") { ok().buildAndAwait() } }
 fun helper() = 1
 """)
     assert routes(with_function) == {("GET", "/top")}
-    # no top-level function: the file has no holder class, so the property is reported instead of read
+    # no top-level function or const: the file class (RoutesKt) is still made for the router property, as the
+    # compiler makes it, and the routes are read on it
     without_function = kotlin("""
 val topRoutes = coRouter { GET("/top") { ok().buildAndAwait() } }
 class Other
 """)
-    assert routes(without_function) == set()
-    assert any("top-level property" in detail for detail in unresolved(without_function))
+    assert routes(without_function) == {("GET", "/top")}
+    assert unresolved(without_function) == []
+    snapshot = SourceSnapshot("demo/app", "https://example.test/demo/app", "a" * 40, None, {
+        "app/src/main/kotlin/demo/Routes.kt": KOTLIN_HEAD + 'val topRoutes = coRouter { GET("/top") { ok().buildAndAwait() } }\n'})
+    alone = scan_snapshot(snapshot, "scan")          # nothing else in the file: this used to give no route and no issue
+    assert routes(alone["code_inventory.json"]) == {("GET", "/top")}
+    assert [item["function"] for item in alone["code_flow.json"]["call_graph"]["functions"]] == ["RoutesKt.lambda@6"]
 
 
 # B. a path from a constant ------------------------------------------------------------------------------------------
@@ -343,11 +349,47 @@ class Routes {
     assert unresolved(found) == []
 
 
-def test_f_routes_in_other_control_flow_are_reported_not_dropped():
+def test_f_routes_in_a_when_are_registered_with_their_branch():
     found = kotlin("""
 class Routes(private val handler: Handler, private val mode: Int) {
     fun routes() = coRouter {
-        when (mode) { 1 -> GET("/one", handler::list) else -> GET("/other", handler::list) }
+        when (mode) {
+            1, 2 -> GET("/one", handler::list)
+            3 -> { GET("/three", handler::read) }
+            else -> GET("/other", handler::list)
+        }
+        when { mode > 9 -> GET("/big", handler::read) }
+    }
+}
+""")
+    paired = java("""
+class Routes {
+    int mode;
+    RouterFunction<ServerResponse> routes(Handler handler) {
+        RouterFunctions.Builder builder = RouterFunctions.route();
+        switch (mode) {
+            case 1, 2 -> builder.GET("/one", handler::list);
+            case 3 -> { builder.GET("/three", handler::read); }
+            default -> builder.GET("/other", handler::list);
+        }
+        if (mode > 9) builder.GET("/big", handler::read);
+        return builder.build();
+    }
+}
+""")
+    expected = {("GET", "/one"), ("GET", "/three"), ("GET", "/other"), ("GET", "/big")}
+    assert routes(found) == routes(paired) == expected
+    conditions = {api["path"]: api["code"]["registration"]["conditions"] for api in found["apis"]}
+    assert conditions == {"/one": ["when (mode) 1, 2"], "/three": ["when (mode) 3"], "/other": ["when (mode) else"],
+                          "/big": ["when mode > 9"]}
+    assert unresolved(found) == []
+
+
+def test_f_routes_in_a_loop_are_reported_not_dropped():
+    # the path is made from the loop value: Java's for loop over builder.GET("/" + name, ..) is not read either
+    found = kotlin("""
+class Routes(private val handler: Handler) {
+    fun routes() = coRouter {
         listOf("a", "b").forEach { name -> GET("/$name", handler::read) }
         logger.info("not a route")
     }
@@ -355,7 +397,6 @@ class Routes(private val handler: Handler, private val mode: Int) {
 """)
     assert routes(found) == set()
     details = unresolved(found)
-    assert any("when (mode)" in detail for detail in details)
     assert any("forEach" in detail for detail in details)
     assert not any("info" in detail for detail in details)
 

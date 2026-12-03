@@ -496,6 +496,20 @@ def _kotlin_routes(owner: JavaClass, classes: dict,
                 for item in (statements(branch) if branch.type in ("block", "control_structure_body") else [branch]):
                     route_statement(item, branch_state)
             return
+        if statement.type == "when_expression":
+            # when (x) { 1 -> GET(..) else -> .. }: as with if, each branch's routes keep that branch's condition
+            subject = child(statement, "when_subject")
+            head = f"when {written(subject, 80)} " if subject is not None else "when "
+            for entry in statement.named_children:
+                parts = [item for item in entry.named_children if "comment" not in item.type]
+                if entry.type != "when_entry" or not parts:
+                    continue
+                *tests, body = parts
+                branch_state = replace(state, conditions=[
+                    *state.conditions, head + (", ".join(written(item, 80) for item in tests) or "else")])
+                for item in (statements(body) if body.type in ("block", "control_structure_body") else [body]):
+                    route_statement(item, branch_state)
+            return
         if statement.type != "call_expression" or not statement.named_children:
             if adds_routes(statement):
                 problems.append((line, f"Kotlin router DSL statement `{written(statement, 80)}` is not read statically"))
