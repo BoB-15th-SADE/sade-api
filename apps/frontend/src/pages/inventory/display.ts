@@ -11,7 +11,7 @@ import { DASH } from '@/lib/dash';
 import { analysisState, type AnalysisState } from '../../api/analysis';
 
 // note: a side remark next to other values, coloured text with no box (sensitive analysis partial or failed).
-export type Tone = 'public' | 'danger' | 'caution' | 'note' | 'quiet';
+export type Tone = 'public' | 'partner' | 'danger' | 'caution' | 'note' | 'quiet';
 export interface Look {
   text: string;
   tone: Tone;
@@ -31,7 +31,7 @@ export const ACCESS_SCOPE: Record<External, Look> = {
 
 const RESULT_SCOPE: Record<AccessScope, Look> = {
   public: { text: 'Public', tone: 'public', hint: 'Public access is supported by the recorded evidence.' },
-  partner: { text: 'Partner', tone: 'quiet', hint: 'Partner access is supported by the recorded evidence.' },
+  partner: { text: 'Partner', tone: 'partner', hint: 'Partner access is supported by the recorded evidence.' },
   internal: { text: 'Internal', tone: 'quiet', normal: true, hint: 'Internal scope is supported by the recorded evidence.' },
   unknown: ACCESS_SCOPE.unknown,
 };
@@ -133,6 +133,7 @@ export const pathPieces = (path: string): string[] => path.split(/(?<=\/)/);
 const badge = 'inline-block rounded-sm px-1.5 py-px text-[12px] font-semibold whitespace-nowrap';
 export const toneClass: Record<Tone, string> = {
   public: `${badge} bg-[#FFF0DC] text-[#A85400] dark:bg-[#3a2814] dark:text-[#f2b072]`,
+  partner: `${badge} bg-[#efe7fa] text-[#66368b] dark:bg-[#392943] dark:text-[#dfb7f2]`,
   danger: `${badge} bg-danger-bg text-danger`,
   caution: `${badge} bg-[#FDECB5] text-amber dark:bg-amber-bg`,
   note: 'text-[12px] text-[#B7791F] dark:text-[#e3b25a]',

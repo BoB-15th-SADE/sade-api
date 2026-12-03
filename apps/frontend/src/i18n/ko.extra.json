@@ -295,6 +295,7 @@
   "Log evidence coverage": "로그 근거 검사 범위",
   "Credential category for a custom type": "사용자 정의 유형의 자격증명 분류",
   "Sensitive request field traced to a DB write": "민감 요청 필드에서 DB 쓰기까지 값 흐름 확인",
+  "Sensitive DB write": "민감값 DB 쓰기",
   "Sensitive response declaration": "민감 응답 선언",
   "Declared change method": "변경 후보 메서드 선언",
   "Verified API access scope": "확인된 API 접근 범위",

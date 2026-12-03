@@ -165,7 +165,7 @@ describe('Inventory', () => {
     expect([...tags].sort()).toEqual(['Spec', '로그', '코드']);
     // Values and the count row in Korean; Shadow stays the industry term.
     for (const word of ['외부 노출', 'Spec 누락', 'Shadow', '미평가', '모든 API']) expect(text).toContain(word);
-    // The sidebar menus stay English (Access Scope, Log Sources); Inventory itself does not.
+    expect(within(screen.getByRole('navigation', { name: '주 메뉴' })).getByRole('link', { name: /^인벤토리/ })).toHaveAttribute('aria-current', 'page');
     const page = container.querySelector('main')!.textContent ?? '';
     for (const word of ['Service', 'Source', 'Access Scope', 'Calls', 'Public', 'Undocumented', 'Documented', 'Internal', '미승인']) expect(page).not.toContain(word);
     // Filter names on the bar and in "More filters" too.
@@ -270,14 +270,14 @@ describe('Inventory', () => {
           expect(el.className).not.toMatch(/\bbg-/);
           methodColours.add(`${text}:${method[1]}`);
         } else {
-          const publicBadge = text === 'Public' && /\bbg-/.test(el.className);
+          const scopeBadge = ['Public', 'Partner'].includes(text) && /\bbg-/.test(el.className);
           const label = el.className.includes('bg-danger-bg') && /^[A-Z_]+$/.test(text);
           // Shadow and No Auth Declared are red badges; Undocumented and Mismatch yellow filled ones.
           const danger = ['Shadow', 'No Auth Declared'].includes(text) && el.className.includes('bg-danger-bg');
           const caution = ['Undocumented', 'Mismatch'].includes(text) && el.className.includes('text-amber') && /\bbg-/.test(el.className);
           // Source tags (Code, Spec, Log): one filled colour each.
           const source = ['Code', 'Spec', 'Log'].includes(text) && !!el.closest('[data-sources]') && /\bbg-/.test(el.className);
-          expect(publicBadge || label || danger || caution || source).toBe(true);
+          expect(scopeBadge || label || danger || caution || source).toBe(true);
         }
       }
     }
