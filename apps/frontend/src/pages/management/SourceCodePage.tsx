@@ -32,7 +32,7 @@ const spring = { type: 'spring', stiffness: 260, damping: 32 } as const;
 const reveal = { initial: { height: 0, opacity: 0 }, animate: { height: 'auto', opacity: 1 }, exit: { height: 0, opacity: 0 }, transition: { duration: 0.18 } } as const;
 const rowIn = (index: number) => ({ initial: { opacity: 0, y: 4 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.18, delay: Math.min(index, 10) * 0.02 } });
 // Fixed widths: filtering or selecting never re-measures the columns. Names take the rest and truncate.
-const INVENTORY_WIDTH = ['w-40', undefined, 'w-24', 'w-28', 'w-36', 'w-32', 'w-44', 'w-32'];
+const INVENTORY_WIDTH = ['w-36', undefined, 'w-20', 'w-24', 'w-32', 'w-32', 'w-40', 'w-28'];
 const rowClass = 'border-b border-line transition-colors hover:bg-hover data-[state=selected]:bg-muted';
 
 const ACTIVE = ['queued', 'running'];
@@ -230,7 +230,7 @@ function ScanSource({ scan }: { scan: Scan }) {
     {!!fetch?.unread && <details className="rounded border border-border px-3 py-2">
       <summary className="cursor-pointer">{t('Files that could not be read')}</summary>
       <p className="mb-1 mt-2 text-xs text-muted-foreground">{t('Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.')}</p>
-      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs break-all">{fetch.unread_examples.map(path => <li key={path}>{path}</li>)}
+      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs [overflow-wrap:anywhere]">{fetch.unread_examples.map(path => <li key={path}>{path}</li>)}
         {fetch.unread > fetch.unread_examples.length && <li className="text-muted-foreground">{t('and {n} more', { n: fetch.unread - fetch.unread_examples.length })}</li>}</ul>
     </details>}
   </section>;
@@ -263,7 +263,7 @@ function DeploymentEvidenceSettings({ sourceId, repo, onClose }: { sourceId: str
   const link = setting.data;
   return <Editor title="Deployment evidence settings" onClose={onClose}>
     <div className="grid gap-4">
-      <p className="break-all font-mono text-sm">{repo}</p>
+      <p className="[overflow-wrap:anywhere] font-mono text-sm">{repo}</p>
       {setting.isPending ? <Loading rows={1} /> : setting.error ? <ErrorState error={setting.error} what="deployment evidence" onRetry={() => void setting.refetch()} flush />
         : link && link.deployment_repo !== repo.toLowerCase() ? <Note>{t('Deployment evidence comes from {repo}.', { repo: link.deployment_repo })}</Note>
         : <label className="flex items-center gap-2 text-sm">
@@ -405,7 +405,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       repo={deploymentEvidenceRepo} onClose={() => setDeploymentEvidenceRepo(null)} />}
     {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
       <div className="grid gap-4">
-        <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
+        <p className="[overflow-wrap:anywhere] font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
         {workflow.isPending && <Loading rows={2} />}
         {workflow.error && <ErrorState error={workflow.error} what="CI workflow" onRetry={() => workflow.mutate(workflowTarget)} flush />}
         {workflow.data && <CiWorkflowPreview workflow={workflow.data} />}
@@ -425,7 +425,7 @@ function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
     <Field label="CI workflow YAML">
       <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
     </Field>
-    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
+    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="[overflow-wrap:anywhere]">{workflow.path}</code>.</p>
     <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
     <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
       download={workflow.path.split('/').at(-1)}>{t('Download YAML')}</a></Button></div>
@@ -465,7 +465,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
     {job.data?.error && <Note error>{job.data.error}</Note>}
     {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono [overflow-wrap:anywhere]"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
         <span>{issue.detail.split(/(?<=\.)\s+/).map(sentence => t(sentence)).join(' ')}</span>
@@ -481,7 +481,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
             <span className="ml-2 text-muted-foreground" title={build.build_sha256}>{build.build_sha256.slice(0, 12)}</span>
           </summary>
           <p className="mb-2 mt-2 text-muted-foreground">{t('Registered library routes')} {build.registered_count ?? t('Not collected')}, {t('Library route candidates')} {build.candidate_count ?? t('Not collected')}</p>
-          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 break-all">
+          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
             <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'Artifact matches' : build.ci_build_match === 'different' ? 'Artifact differs' : 'Artifact unverified')}</dd>
             {build.image_digest && <><dt>{t('Image digest')}</dt><dd className="font-mono">{build.image_digest}</dd></>}
             {build.config_revision && <><dt>{t('Configuration revision')}</dt><dd>{build.config_revision}</dd></>}
@@ -495,7 +495,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
           </p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
-            {build.candidates.map((route, index) => <li key={index} className="break-all">
+            {build.candidates.map((route, index) => <li key={index} className="[overflow-wrap:anywhere]">
               <span className="font-mono">{route.method} {route.path}</span>
               <div className="text-xs text-muted-foreground">{route.archive}</div>
             </li>)}

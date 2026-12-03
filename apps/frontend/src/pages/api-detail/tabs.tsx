@@ -122,7 +122,7 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
           <TableCell className="whitespace-nowrap font-mono text-xs" title={site?.file}>
             {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer noopener" className="underline decoration-input underline-offset-[3px] hover:decoration-foreground">{place}</a> : place}
           </TableCell>
-          <TableCell className="max-w-[260px] break-all font-mono text-xs text-muted-foreground">
+          <TableCell className="max-w-[260px] [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
             {d.database ?? t('Database not identified')}
             {d.conditional_call && <div className="font-sans">{t('Conditional call candidate')}</div>}
           </TableCell>
