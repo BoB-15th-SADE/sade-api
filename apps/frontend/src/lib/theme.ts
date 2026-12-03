@@ -1,5 +1,6 @@
 // Light or dark: the choice kept in the browser, else the system setting. The `dark` class on <html> turns the colour variables.
 import { useState } from 'react';
+import { publicDemo } from './public-demo';
 
 export type Theme = 'light' | 'dark';
 const KEY = 'sade.theme';
@@ -14,7 +15,7 @@ function saved(): Theme | null {
 }
 
 export function initialTheme(): Theme {
-  return saved() ?? (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  return saved() ?? (publicDemo || window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 }
 
 export function applyTheme(theme: Theme) {

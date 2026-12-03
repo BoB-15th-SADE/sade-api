@@ -10,6 +10,7 @@ import { Dialog } from 'radix-ui';
 import { Icon } from './components/Icon';
 import { Button } from './components/ui/button';
 import { Shell } from './layout/Shell';
+import { DemoNoticeCopy } from './layout/DemoWelcomeBanner';
 import { PAGE_TITLES } from './layout/nav';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { ApiDetailPage } from './pages/ApiDetailPage';
@@ -125,7 +126,6 @@ function DemoWriteNotice() {
     return () => window.removeEventListener(demoRestrictionEvent, show);
   }, []);
   if (!repository) return null;
-  const [beforeLink, afterLink] = t('To try SADE with your own data, get started on {github}.').split('{github}');
   return <Dialog.Root open onOpenChange={open => { if (!open) setRepository(null); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/30" />
@@ -137,8 +137,7 @@ function DemoWriteNotice() {
           <Dialog.Close asChild><Button variant="ghost" size="icon-sm" aria-label={t('Close')}><Icon name="close" /></Button></Dialog.Close>
         </div>
         <Dialog.Description className="px-5 py-4">
-          {t('Changes are not saved in this public demo.')}<br />
-          {beforeLink}<a className="text-primary-text underline" href={repository} target="_blank" rel="noopener noreferrer">GitHub</a>{afterLink}
+          <DemoNoticeCopy repository={repository} />
         </Dialog.Description>
         <div className="flex justify-end border-t border-line px-5 py-3">
           <Dialog.Close asChild><Button>{t('Close')}</Button></Dialog.Close>

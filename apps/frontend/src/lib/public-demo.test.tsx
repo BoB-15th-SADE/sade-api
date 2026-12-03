@@ -10,6 +10,43 @@ vi.mock('./public-demo', async importOriginal => ({ ...await importOriginal<type
 beforeEach(() => vi.stubEnv('VITE_PUBLIC_BANK_DEMO', 'true'));
 afterEach(() => vi.unstubAllEnvs());
 
+it('lets a first-time visitor choose a language and theme on a deep link and replay a skipped tour', async () => {
+  const view = renderApp('/logs');
+  const guide = () => within(screen.getByRole('dialog'));
+  expect(guide().getByRole('heading', { name: 'Choose your language' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '한국어' }));
+  fireEvent.click(guide().getByRole('button', { name: '다음 단계' }));
+  expect(guide().getByRole('heading', { name: '편안한 화면을 골라주세요' })).toBeVisible();
+  const theme = document.querySelector<HTMLButtonElement>('[data-tour-anchor=theme]')!;
+  const before = document.documentElement.classList.contains('dark');
+  fireEvent.click(theme);
+  expect(document.documentElement.classList.contains('dark')).toBe(!before);
+  fireEvent.click(guide().getByRole('button', { name: '건너뛰기' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelector('[data-tour-anchor=chat]')).toBeInTheDocument();
+  view.unmount();
+  renderApp('/overview');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Guided tour' }));
+  expect(guide().getByRole('heading', { name: 'Choose your language' })).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.getByRole('button', { name: 'Guided tour' })).toHaveFocus();
+});
+
+it.each([true, false])('shows the welcome banner only on the first visit, dismissed=%s', dismiss => {
+  const view = renderApp('/inventory', { lang: 'ko' });
+  const banner = screen.getByRole('region', { name: '공개 데모' });
+  expect(banner).toHaveTextContent('공개 데모에서는 변경 사항이 저장되지 않습니다.');
+  expect(within(banner).getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', '/api/v1/demo/repository');
+  if (dismiss) {
+    fireEvent.click(within(banner).getByRole('button', { name: '닫기' }));
+    expect(banner).not.toBeInTheDocument();
+  }
+  view.unmount();
+  renderApp('/overview');
+  expect(screen.queryByRole('region', { name: 'Public demo' })).toBeNull();
+});
+
 it('uses the product detail and stateless chat with only this tab’s conversation', async () => {
   const api = API_DETAILS[0]!;
   const requests: Record<string, unknown>[] = [];
@@ -62,7 +99,7 @@ it('allows owner edits and displays the GitHub link only after a server refusal'
   expect(submissions).toBe(0);
   fireEvent.submit(screen.getByRole('button', { name: 'Save' }).closest('form')!);
   await waitFor(() => expect(submissions).toBe(1));
-  const link = await screen.findByRole('link', { name: 'GitHub' });
+  const link = within(await screen.findByRole('dialog', { name: 'Public demo' })).getByRole('link', { name: 'GitHub' });
   const message = link.closest('p');
   expect(message?.querySelector('br')?.previousSibling?.textContent).toBe('Changes are not saved in this public demo.');
   expect(message).toHaveTextContent('To try SADE with your own data, get started on GitHub.');

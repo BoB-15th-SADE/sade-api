@@ -296,7 +296,7 @@ function AssistantPanel({ runId, screenApi, page, open, onOpenChange }: {
   };
   const where = provider ? t(isLocalModel(provider) ? 'Your question and analysis summary go only to your own model server.'
     : 'Your question and analysis summary are sent to {name}.', { name: PROVIDER_NAMES[provider.provider] }) : null;
-  if (!open) return <Button size="icon" aria-label={t('Open SADE AI chat')} title={t('SADE AI')} onClick={() => onOpenChange(true)}
+  if (!open) return <Button size="icon" data-tour-anchor="chat" aria-label={t('Open SADE AI chat')} title={t('SADE AI')} onClick={() => onOpenChange(true)}
     className="fixed right-5 bottom-5 z-30 size-12 rounded-full bg-[#405bb0] shadow-lg hover:bg-[#344f9d] sm:right-8 sm:bottom-7">
     <img src="/logo-white.svg" alt="" width={22} height={27} className="h-[27px] w-[22px] object-contain" />
   </Button>;

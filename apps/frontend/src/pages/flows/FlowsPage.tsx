@@ -620,7 +620,7 @@ function ApiData({ runId, apiRef, params, update }: { runId: string; apiRef: str
 // chosen one's impact, so going down the list shows each API's flow.
 function ModeTabs({ mode, onMode }: { mode: FlowParams['mode']; onMode: (mode: FlowParams['mode']) => void }) {
   const t = useT();
-  return <div role="tablist" aria-label={t('Flow view')} className="flex gap-1 border-b px-5 pt-2">
+  return <div role="tablist" data-tour-anchor="flow-views" aria-label={t('Flow view')} className="flex gap-1 border-b px-5 pt-2">
     {([['map', 'Service map'], ['api', 'Flows by API']] as const).map(([id, label]) => <button key={id} role="tab" type="button" aria-selected={mode === id}
       onClick={() => onMode(id)}
       className={cn('-mb-px border-b-2 px-3 py-2 text-[14px]', mode === id ? 'border-primary font-semibold text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground')}>{t(label)}</button>)}

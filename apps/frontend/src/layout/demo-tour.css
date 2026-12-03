@@ -1,0 +1,38 @@
+.sade-tour-halo {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  border-radius: 8px;
+  outline: 2px solid var(--sade-accent);
+  box-shadow: 0 0 0 100vmax rgb(7 14 22 / 58%);
+}
+
+.sade-tour-card {
+  position: fixed;
+  z-index: 101;
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.sade-guide-mark {
+  background: linear-gradient(145deg, #24405b, #385285);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sade-tour-halo { transition: top .22s ease-out, left .22s ease-out, width .22s ease-out, height .22s ease-out; }
+  .sade-tour-card { transition: top .22s ease-out, left .22s ease-out; }
+  .sade-tour-card p[id] { animation: sade-guide-speak .22s ease-out; }
+  .sade-guide-mark img { animation: sade-guide-nod 1.5s .6s ease-in-out 2; transform-origin: 50% 86%; }
+  @keyframes sade-guide-nod {
+    0%, 100% { transform: rotate(0); }
+    40% { transform: translateY(-2px) rotate(-6deg); }
+    68% { transform: rotate(3deg); }
+  }
+  @keyframes sade-guide-speak {
+    from { opacity: .25; transform: translateY(3px); }
+    to { opacity: 1; transform: none; }
+  }
+}

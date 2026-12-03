@@ -99,7 +99,7 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
       </Card>
       <div className="col-span-2 grid grid-cols-2 gap-4 max-[1000px]:col-span-1 max-[600px]:grid-cols-1">
         {metrics.map((metric) => <Card key={metric.label} className="relative transition-colors hover:bg-hover">
-          <div className="grid h-full min-h-[120px] grid-cols-[minmax(104px,0.6fr)_minmax(0,1.4fr)] items-end gap-3 px-5 py-4">
+          <div data-tour-anchor={metric.historyKey === 'apis' ? 'assets' : undefined} className="grid h-full min-h-[120px] grid-cols-[minmax(104px,0.6fr)_minmax(0,1.4fr)] items-end gap-3 px-5 py-4">
             <div className="min-w-0">
               <div className="flex flex-wrap items-baseline gap-x-2"><Link className="block text-[28px] font-semibold tabular-nums hover:text-primary-text after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-ring" aria-label={t(metric.label) + ': ' + metric.value} to={metric.href}>{metric.value.toLocaleString('en-US')}</Link>
               </div>

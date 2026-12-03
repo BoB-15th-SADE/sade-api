@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -19,6 +19,7 @@ from public_chat import Chat, Question
 from snapshot import PRIMARY, COMPARE
 
 PREFIX = "/api/v1/demo"
+REPOSITORY = "https://github.com/BoB-15th-SADE/sade-api"
 SUMMARY = ("id","service","method","path","domain","priority","sources","access_scope","calls","summary")
 
 
@@ -49,7 +50,7 @@ def create_app(snapshot_path=None, static_dir=None, chat=None):
         if request.method not in ("GET","HEAD") and not (request.method == "POST" and path == PREFIX+"/chat"):
             message = "공개 데모에서는 변경을 적용할 수 없습니다. SADE GitHub에서 직접 실행해 보세요."
             return JSONResponse({"detail": message, "error": message, "code": "demo_read_only",
-                                 "repository": "https://github.com/BoB-15th-SADE/sade-api"},
+                                 "repository": REPOSITORY},
                                 status_code=403, headers={"X-SADE-Demo": "read-only", "Cache-Control": "no-store"})
         if path.startswith("/api/") and not path.startswith(PREFIX+"/") and not READS.fullmatch(path):
             return JSONResponse({"detail":"공개된 조회 경로가 아닙니다."}, status_code=403)
@@ -79,6 +80,10 @@ def create_app(snapshot_path=None, static_dir=None, chat=None):
                     priorities={p:counts[p] for p in ("P1","P2","P3","P4","P5","unassessed")},
                     sources=Counter(s for r in rows for s in r["sources"]),
                     chat_configured=bool(app.state.chat.token))
+
+    @app.get(PREFIX+"/repository")
+    def repository():
+        return RedirectResponse(REPOSITORY)
 
     @app.get(PREFIX+"/overview")
     def overview(run_id: str = PRIMARY):

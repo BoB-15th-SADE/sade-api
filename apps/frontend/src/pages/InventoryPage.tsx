@@ -417,7 +417,7 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
           value={search}
           onChange={e => setSearch(e.target.value)}
           placeholder={t('Search API path')}
-          aria-label={t('Search')}
+          data-tour-anchor="search" aria-label={t('Search')}
           className="h-8 min-w-[200px] flex-1 border-0 px-0 text-sm text-foreground placeholder:text-faint focus-visible:ring-0"
         />
         {exporting === 'failed' && <span role="alert" className="text-[13.5px] text-danger">{t('Could not export. Try again.')}</span>}

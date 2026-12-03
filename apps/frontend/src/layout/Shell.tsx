@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { NavLink as RouterLink, useLocation } from 'react-router';
 import { request } from '../api/client';
@@ -7,6 +7,9 @@ import { useStatus } from '../api/hooks';
 import type { StatusResponse } from '../api/types';
 import { Icon, type IconName } from '../components/Icon';
 import { LangScope, useLang, useT } from '../i18n/i18n';
+import { publicDemo } from '../lib/public-demo';
+import { DemoWelcomeBanner } from './DemoWelcomeBanner';
+import { DemoTour, isFirstTourVisit } from './DemoTour';
 import { NAV, SIDEBAR_KO, containsPage, isGroup, type NavGroup, type NavLink } from './nav';
 import { LogsChangedBanner } from '../pages/logs/stored';
 import { AssessmentAssistant } from '../pages/assessments/AssessmentAssistant';
@@ -108,6 +111,7 @@ function Group({ group, page, depth, icon }: { group: NavGroup; page: string; de
     if (here && !narrow) setOpen(true);
   }, [here, narrow]);
   const trigger = <button
+    data-tour-anchor={group.label}
     type="button"
     className={depth ? cn(subItem, 'justify-start gap-1.5', open && 'text-foreground') : cn(navItem, here && 'text-primary', here && !open && navItemOn)}
     aria-expanded={open}
@@ -152,7 +156,7 @@ function ThemeToggle() {
   const t = useT(), { theme, setTheme } = useTheme(), dark = theme === 'dark';
   const label = t(dark ? 'Light mode' : 'Dark mode');
   return (
-    <button type="button" className={cn('grid size-[30px] flex-none place-items-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-background hover:text-primary [&>svg]:size-[18px]', narrowHidden)}
+    <button type="button" data-tour-anchor="theme" className={cn('grid size-[30px] flex-none place-items-center rounded-md border border-transparent text-muted-foreground hover:border-border hover:bg-background hover:text-primary [&>svg]:size-[18px]', !publicDemo && narrowHidden)}
       aria-label={label} title={label} onClick={() => setTheme(dark ? 'light' : 'dark')}>
       <Icon name={dark ? 'sun' : 'moon'} />
     </button>
@@ -163,7 +167,7 @@ function LanguageToggle() {
   const { lang, setLang, t } = useLang();
   const option = 'h-6 rounded-sm px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-border)]';
   return (
-    <div className={cn('ml-auto flex rounded-md bg-sunk p-0.5', narrowHidden)} role="group" aria-label={t('Language')}>
+    <div data-tour-anchor="language" className={cn('ml-auto flex rounded-md bg-sunk p-0.5', publicDemo ? 'max-[900px]:mx-auto max-[900px]:flex-col' : narrowHidden)} role="group" aria-label={t('Language')}>
       <button type="button" className={option} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
         EN
       </button>
@@ -174,7 +178,7 @@ function LanguageToggle() {
   );
 }
 
-function Sidebar() {
+function Sidebar({ startTour }: { startTour: () => void }) {
   const t = useT();
   const page = currentPage(useLocation().pathname);
   return (
@@ -184,7 +188,7 @@ function Sidebar() {
         to="/overview"
         aria-label={t('SADE overview')}
       >
-        <img src="/logo-white.svg" alt="" width={28} height={34} className="h-[34px] w-[28px] flex-none object-contain" />
+        <img data-tour-logo src="/logo-white.svg" alt="" width={28} height={34} className="h-[34px] w-[28px] flex-none object-contain" />
         <span className={cn('translate-y-0.5 leading-none', narrowHidden)}>SADE</span>
       </RouterLink>
       <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3" aria-label={t('Main navigation')}>
@@ -204,6 +208,10 @@ function Sidebar() {
         )}
       </nav>
       <footer className="flex-none border-t px-3.5 pt-3.5 pb-4">
+        {publicDemo && <button type="button" id="demo-tour-replay" onClick={startTour} title={t('Guided tour')}
+          className="mx-auto mb-2 flex items-center gap-2 rounded-md px-1 py-1 text-xs text-muted-foreground hover:text-primary-text">
+          <Icon name="info" /><span className="max-[900px]:sr-only">{t('Guided tour')}</span>
+        </button>}
         <div className="flex items-center gap-2 max-[900px]:flex-col">
           <span
             className={cn('grid size-[30px] flex-none place-items-center rounded-full border text-muted-foreground', narrowHidden)}
@@ -329,16 +337,20 @@ const LOG_PAGES = new Set(['/logs', '/csv', '/syslog', '/kafka']);
 
 export function Shell({ children }: { children: ReactNode }) {
   const logs = LOG_PAGES.has(useLocation().pathname);
+  const [tourOpen, setTourOpen] = useState(() => publicDemo && isFirstTourVisit());
+  const closeTour = useCallback(() => setTourOpen(false), []);
   return (
     <>
-      <LangScope words={SIDEBAR_KO}><Sidebar /></LangScope>
+      <LangScope words={SIDEBAR_KO}><Sidebar startTour={() => setTourOpen(true)} /></LangScope>
       <div className="fixed top-(--sade-shell-inset) right-[calc(var(--sade-shell-inset)+var(--sade-chat-push,0px))] bottom-(--sade-shell-inset) left-(--sade-sbw) overflow-auto overscroll-y-contain rounded-xl border bg-background [scrollbar-gutter:stable]">
+        {publicDemo && <DemoWelcomeBanner />}
         <main className={cn('flex min-h-full flex-col gap-7 px-8 py-7', logs && 'whitespace-pre-line')} id="content">
           <NewResultsBanner />
           {children}
         </main>
       </div>
       <AssessmentAssistant />
+      {publicDemo && tourOpen && <DemoTour onClose={closeTour} />}
     </>
   );
 }
