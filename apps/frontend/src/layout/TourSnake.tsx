@@ -28,8 +28,10 @@ export function flySnake(actor: HTMLImageElement, from: DOMRect, to: DOMRect, re
       frame(launch, pose(launchX, launchY, start, -17 * direction, .69)),
     ];
     // Sample one arc for the compositor. Horizontal travel continues through its apex.
-    const apex = Math.max(from.height * .55, Math.min(y, targetY) - 50);
     const peakTime = .25;
+    const peakTravel = peakTime * peakTime * (3 - 2 * peakTime);
+    const peakHeight = from.height + (to.height - from.height) * peakTravel;
+    const apex = Math.max(peakHeight * .62, Math.min(y, targetY) - 50);
     const contactStretch = 1.04;
     const contactY = targetY - to.height * (contactStretch - 1) / 2;
     for (let i = 1; i <= 32; i++) {
@@ -62,7 +64,7 @@ export function flySnake(actor: HTMLImageElement, from: DOMRect, to: DOMRect, re
     { offset: .63, transform: point(.73, -6, 1.02), opacity: 1 },
     { offset: .88, transform: point(1, 3, .94), opacity: 1 },
     { offset: 1, transform: pose(x + dx, y + dy, end), opacity: 1 },
-  ], { duration: 730, easing: 'cubic-bezier(.35,0,.26,1)' });
+  ], { duration: 730, easing: 'cubic-bezier(.35,0,.26,1)', fill: 'forwards' });
 }
 
 export function FarewellSnake({ from, onDock }: { from: DOMRect; onDock: () => void }) {

@@ -62,7 +62,7 @@
     --sade-sbw:200px;
   }
 }
-@media(max-width:900px){
+@media(width < 900px){
   :root{
     --sade-dw:calc(100vw - 64px);
     --sade-sbw:64px;

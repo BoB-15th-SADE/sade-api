@@ -167,7 +167,7 @@ function LanguageToggle() {
   const { lang, setLang, t } = useLang();
   const option = 'h-6 rounded-sm px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-[0_0_0_1px_var(--color-border)]';
   return (
-    <div data-tour-anchor="language" className={cn('ml-auto flex rounded-md bg-sunk p-0.5', publicDemo ? 'max-[900px]:mx-auto max-[900px]:flex-col' : narrowHidden)} role="group" aria-label={t('Language')}>
+    <div data-tour-anchor="language" className={cn('ml-auto flex rounded-md bg-sunk p-0.5', publicDemo ? 'max-[900px]:mx-auto max-[900px]:w-full max-[900px]:max-w-14 max-[900px]:flex-col' : narrowHidden)} role="group" aria-label={t('Language')}>
       <button type="button" className={option} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
         EN
       </button>
@@ -207,7 +207,7 @@ function Sidebar({ startTour }: { startTour: () => void }) {
           ),
         )}
       </nav>
-      <footer className="flex-none border-t px-3.5 pt-3.5 pb-4">
+      <footer className={cn('flex-none border-t px-3.5 pt-3.5 pb-4', publicDemo && 'max-[900px]:px-1')}>
         {publicDemo && <button type="button" id="demo-tour-replay" onClick={startTour} title={t('Guided tour')}
           className="mx-auto mb-2 flex items-center gap-2 rounded-md px-1 py-1 text-xs text-muted-foreground hover:text-primary-text">
           <Icon name="info" /><span className="max-[900px]:sr-only">{t('Guided tour')}</span>

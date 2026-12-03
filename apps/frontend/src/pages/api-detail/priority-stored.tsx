@@ -11,7 +11,7 @@ const basisNames = { observation: 'Observed', declaration: 'Source declaration',
 
 function demoEvidence(api: ApiDetail, input: string, t: T): string {
   const code = api.code;
-  const site = code?.file ? [code.file, code.line].filter(Boolean).join(':') : '';
+  const site = code?.file ? ' (' + [code.file, code.line].filter(Boolean).join(':') + ')' : '';
   switch (input) {
     case 'external_access_unconfirmed':
       return t(api.access_scope === 'internal' ? 'Internal traffic observed; no verified external route.' :
@@ -22,11 +22,11 @@ function demoEvidence(api: ApiDetail, input: string, t: T): string {
     case 'code_authentication': {
       if (!code) return t('No handler source in this analysis.');
       const declarations = (code.access ?? []).map(a => a.name + '(' + (a.arguments ?? []).join(', ') + ')');
-      return [declarations.join(', ') || t('No verified authentication check at the handler.'), site].filter(Boolean).join(' · ');
+      return (declarations.join(', ') || t('No verified authentication check at the handler.')) + site;
     }
     case 'db_write_unconfirmed':
       return !code ? t('No handler source in this analysis.') :
-        [t('{n} database accesses linked to this handler; write coverage is incomplete.', { n: code.db_access.length }), site].filter(Boolean).join(' · ');
+        t('{n} database accesses linked to this handler; write coverage is incomplete.', { n: code.db_access.length }) + site;
     case 'field_comparison':
       if (!api.sources.spec) return t('This operation is absent from the official specification.');
       if (!api.sources.code) return t('No handler source to compare with the official specification.');

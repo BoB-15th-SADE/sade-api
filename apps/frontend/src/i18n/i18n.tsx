@@ -3,7 +3,8 @@
 // Rules carried over from the old i18n.js: `keep` stays English (menus, product names),
 // `exact` is a whole-string match, `patterns` are regexes where $1 copies a group and $t1 copies it translated,
 // `nouns` turns "3 services" into "서비스 3개".
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isPublicDemo } from '../lib/public-demo';
 import ko from './ko.json';
 import koExtra from './ko.extra.json';
 
@@ -66,10 +67,12 @@ export function localize(lang: Lang, en: string, vars?: Vars): string {
 
 function storedLang(): Lang {
   try {
-    return localStorage.getItem(STORAGE_KEY) === 'ko' ? 'ko' : 'en';
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === 'ko' || saved === 'en') return saved;
   } catch {
-    return 'en';
+    // Storage is unavailable on this visit.
   }
+  return isPublicDemo() ? 'ko' : 'en';
 }
 
 interface LangContextValue {
@@ -82,9 +85,9 @@ const LangContext = createContext<LangContextValue | null>(null);
 
 export function LangProvider({ children, initial }: { children: ReactNode; initial?: Lang }) {
   const [lang, setLangState] = useState<Lang>(() => initial ?? storedLang());
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   const setLang = useCallback((next: Lang) => {
     setLangState(next);
-    document.documentElement.lang = next;
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {
