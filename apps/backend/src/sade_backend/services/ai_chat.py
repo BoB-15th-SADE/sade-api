@@ -387,7 +387,10 @@ def _not_collected(api: ApiDetail) -> list[str]:
         if not code.file:
             gaps.append("code scan: the handler file and line were not resolved")
         evidence = api.auth_evidence
-        if evidence is None or (evidence.mode == "unknown" and not evidence.checks and not evidence.declarations):
+        no_evidence = evidence is None or (evidence.mode == "unknown" and not evidence.checks
+                                           and not evidence.declarations)
+        # Declarations in code.access already make the code result "declared"; that is not a gap.
+        if no_evidence and api.access.auth.code != "declared":
             gaps.append("code scan: the handler was scanned and no authentication declaration or check was found; "
                         "this does not prove the API is open" if code.access == [] else
                         "code scan: authentication for this handler could not be determined")
