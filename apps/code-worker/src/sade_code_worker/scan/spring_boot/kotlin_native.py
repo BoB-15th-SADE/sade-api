@@ -288,14 +288,17 @@ def this_scopes(body: Node | None, source: bytes) -> tuple[tuple[int, int, Node 
 
 
 def implicit_receiver(owner: JavaClass, method: JavaMethod, site: Node | None, classes: dict | None = None,
-                      name: str | None = None) -> tuple[str | None, bool]:
-    """What `this` (and a call written without a receiver) stands for at site, and whether it is the innermost one,
-    read from method.this_scopes.
+                      name: str | None = None) -> tuple[str | None, bool, bool]:
+    """What `this` (and a call written without a receiver) stands for at site, whether it is the innermost one, and
+    whether that is a guess, read from method.this_scopes.
 
     Inside with(x) { .. }, x.run { .. } or x.apply { .. } it is x, then the extension's receiver, then the class. A
-    call named `name` goes to the innermost one that has that member; a type the scan does not hold (String) may have
-    it, so it is taken as is. Inside an object expression the class is not followed further (as before)."""
+    call named `name` goes to the innermost one that has that member. A type the scan does not hold (WebSession) may
+    have it or not: when a receiver further out has the member, that one is taken as a guess (the caller marks it
+    partial); otherwise the unknown type is taken as is. Inside an object expression the class is not followed
+    further (as before)."""
     innermost = True
+    unknown = None                                              # the innermost type whose members the scan cannot list
     at = site.start_byte if site is not None else -1
     for start, end, holder in reversed(method.this_scopes):     # outer first: reversed, the innermost comes first
         if not start <= at < end:
@@ -303,11 +306,20 @@ def implicit_receiver(owner: JavaClass, method: JavaMethod, site: Node | None, c
         if holder is None:
             break
         declared = receiver_type(owner, method, holder, classes)
-        if name is None or classes is None or declared is None or \
-                _has_member(classes, owner, declared, name) is not False:
-            return declared, innermost
+        if name is None or classes is None:
+            return declared, innermost, False
+        has = _has_member(classes, owner, declared, name) if declared is not None else None
+        if has:
+            return declared, innermost, unknown is not None
+        if has is None and unknown is None:
+            unknown = (declared, innermost)
         innermost = False
-    return method.extension_receiver or owner.name, innermost
+    outer = method.extension_receiver or owner.name
+    if unknown is None:
+        return outer, innermost, False
+    if _has_member(classes, owner, outer, name):
+        return outer, innermost, True
+    return unknown[0], unknown[1], False
 
 
 def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,

@@ -141,7 +141,7 @@ class KotlinPrivacy:
     def this_member(self, frame, name, site):
         """Whether a bare name at site is a property of the innermost `this` (the frame's receiver): of the class, of
         the type an extension is declared on, or of the value with(x) { .. } hands its lambda."""
-        declared, innermost = implicit_receiver(frame.owner, frame.method, site, self.flows.classes, name)
+        declared, innermost, _ = implicit_receiver(frame.owner, frame.method, site, self.flows.classes, name)
         holder = _resolve_class(self.flows.classes, frame.owner, declared) if innermost and declared else None
         return bool(holder and name in holder.fields)
 
@@ -973,7 +973,10 @@ class KotlinPrivacy:
         if receiver is None and callee.type == "identifier" and name not in _TOP_LEVEL_CALLS:
             # trim() in fun String.f(), toEntity() in with(req) { .. }: a call on the implicit `this`, which the frame
             # holds when it is the innermost one
-            received = frame.receiver if implicit_receiver(owner, method, node, self.flows.classes, name)[1] else ()
+            _, innermost, guessed = implicit_receiver(owner, method, node, self.flows.classes, name)
+            received = frame.receiver if innermost else ()
+            if guessed:                                 # past a type the scan cannot list: not proven
+                self.review.unresolved.add("call_target_unresolved")
         else:
             received = self.expression(receiver, frame, depth)
         # the request handed whole to a method of the scan: that method reads it by key in turn

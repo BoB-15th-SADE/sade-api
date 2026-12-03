@@ -71,3 +71,26 @@ def test_the_call_graph_follows_a_call_on_the_value_with_hands_its_lambda():
     graph = artifacts["code_flow.json"]["call_graph"]
     names = {item["id"]: item["function"] for item in graph["functions"]}
     assert ("C.x", "CKt.toMember") in {(names[edge["from"]], names[edge["to"]]) for edge in graph["edges"]}
+
+
+def test_a_call_inside_with_on_a_library_value_goes_to_the_class_that_has_it_and_is_partial():
+    # with(session) { helper(..) }: the scan cannot list WebSession's members, the controller has helper(): the call
+    # is kept in the call graph, and the guess makes the API partial
+    body = ('val session: org.springframework.web.server.WebSession = TODO()\n'
+            '        with(session) { helper(r.email) }')
+    taint, sinks, artifacts = _scan(body)
+    graph = artifacts["code_flow.json"]["call_graph"]
+    names = {item["id"]: item["function"] for item in graph["functions"]}
+    assert ("C.x", "C.helper") in {(names[edge["from"]], names[edge["to"]]) for edge in graph["edges"]}
+    assert ("email", "log") in sinks
+    assert taint["status"] == "partial" and "call_target_unresolved" in taint["unresolved"], taint
+
+
+def test_a_member_of_a_library_value_inside_with_stays_on_that_value():
+    # attributes is WebSession's own, not the controller's: no edge to the controller, no guess
+    body = ('val session: org.springframework.web.server.WebSession = TODO()\n'
+            '        with(session) { log.info("a={}", attributes.size) }')
+    _, _, artifacts = _scan(body)
+    graph = artifacts["code_flow.json"]["call_graph"]
+    names = {item["id"]: item["function"] for item in graph["functions"]}
+    assert not [edge for edge in graph["edges"] if names[edge["from"]] == "C.x"]
