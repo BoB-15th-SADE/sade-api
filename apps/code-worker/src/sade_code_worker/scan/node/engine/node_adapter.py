@@ -637,6 +637,7 @@ class NodeAdapter:
             methods, own, branches, notes = self.pages_dispatch(v)
             if wrapper is not None:
                 allowed, _, _, _ = self.pages_dispatch(wrapper)
+                allowed = allowed or self.method_map(wrapper, ha)
                 if allowed:
                     methods = [m for m in methods if m in allowed] if methods else allowed
         except Exception as exc:          # dispatch reading is best effort: fall back to one methodless operation
@@ -668,6 +669,63 @@ class NodeAdapter:
             if not methods: op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'No explicit HTTP method was resolved from this Pages handler.'})
             out.append(op)
         return out
+
+    def method_map(self, wrapper, ha):
+        """Methods of a wrapper closure that captured a `{GET: ..., POST: ...}` argument and answers 405 when the entry for
+        `req.method` is missing, itself or through a project function it passes the map and the request to."""
+        params = param_patterns(wrapper.node)
+        if not params or params[0][1] is None or params[0][1].type != 'identifier': return []
+        req = text(params[0][1], wrapper.file.src)
+        for key, value in wrapper.env.items():
+            if len(key) != 3 or not isinstance(key[2], str): continue
+            value = self.ev.deref(value)
+            if isinstance(value, ObjV) and value.complete and not value.spreads and value.props and \
+                    set(value.props) <= set(NEXT_METHODS) and self.rejects_method(wrapper, key[2], req, ha, 0):
+                return list(value.props)
+        return []
+
+    def rejects_method(self, fv, table, req, ha, depth):
+        """`fv` returns on `if (!table[req.method])` with a 405 answer, or binds a call that does to a value it returns on."""
+        src, ctx = fv.file.src, ha.frame_for(fv).ctx
+        body = fv.node.child_by_field_name('body')
+        lookups, results = set(), set()
+        stack = [body] if body is not None else []
+        nodes = []
+        while stack:
+            n = stack.pop()
+            if n.type in ('arrow_function', 'function_expression', 'function_declaration'): continue
+            nodes.append(n)
+            stack.extend(n.named_children)
+        for n in nodes:
+            value = n.child_by_field_name('value') if n.type == 'variable_declarator' else None
+            name = n.child_by_field_name('name') if value is not None else None
+            if value is None or name is None or name.type != 'identifier': continue
+            index = value.child_by_field_name('index') if value.type == 'subscript_expression' else None
+            if index is not None and index.type == 'as_expression': index = index.named_children[0]
+            if index is not None and text(value.child_by_field_name('object'), src) == table and text(index, src) == req + '.method':
+                lookups.add(text(name, src))
+            if value.type == 'call_expression' and depth < 2:
+                args = [text(a, src) for a in self.ev.args_of(value)]
+                target = self.ev.deref(self.ev.ev(value.child_by_field_name('function'), ctx))
+                if table in args and req in args and isinstance(target, FuncV):
+                    names = {i: text(p, target.file.src) for i, p, *_ in param_patterns(target.node) if p is not None and p.type == 'identifier'}
+                    if args.index(table) in names and args.index(req) in names and self.rejects_method(
+                            target, names[args.index(table)], names[args.index(req)], ha, depth + 1):
+                        results.add(text(name, src))
+        for n in nodes:
+            if n.type != 'if_statement': continue
+            condition = text(n.child_by_field_name('condition'), src).strip('() ')
+            consequence = n.child_by_field_name('consequence')
+            last = consequence
+            if last is not None and last.type == 'statement_block':
+                statements = [c for c in last.named_children if c.type != 'comment']
+                last = statements[-1] if statements else None
+            if last is None or last.type != 'return_statement': continue
+            if any(re.fullmatch(r'!\s*' + re.escape(v), condition) for v in lookups) and re.search(r'\b405\b', text(consequence, src)):
+                return True
+            if any(re.fullmatch(re.escape(v) + r'(?:\s*!==?\s*(?:null|undefined))?', condition) for v in results):
+                return True
+        return False
 
     def closure_target(self, fv):
         forwarded = ExpressBuilder.closure_target(self, fv)
