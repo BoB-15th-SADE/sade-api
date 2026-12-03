@@ -38,7 +38,15 @@
   height: 60px;
   filter: drop-shadow(0 2px 2px #1b3557) drop-shadow(0 0 1px #142a47);
 }
-.sade-guide-bubble { position: relative; }
+.sade-guide-bubble {
+  position: relative;
+  --bubble-edge: color-mix(in srgb, var(--sade-accent) 36%, var(--sade-line));
+  border-color: var(--bubble-edge);
+}
+.sade-tour-card:not([data-highlighted]) .sade-guide-bubble {
+  --bubble-edge: color-mix(in srgb, var(--sade-accent) 78%, var(--sade-line));
+  box-shadow: 0 3px 8px rgb(13 30 45 / 14%), 0 12px 30px rgb(13 30 45 / 20%);
+}
 .sade-guide-bubble::before {
   content: '';
   position: absolute;
@@ -48,8 +56,8 @@
   height: 11px;
   transform: rotate(45deg);
   background: var(--card);
-  border-left: 1px solid var(--sade-line);
-  border-bottom: 1px solid var(--sade-line);
+  border-left: 1px solid var(--bubble-edge);
+  border-bottom: 1px solid var(--bubble-edge);
 }
 @media (max-height: 350px) {
   .sade-guide-bubble { max-height: calc(100dvh - 24px); overflow-y: auto; }
@@ -61,7 +69,13 @@
 @media (prefers-reduced-motion: no-preference) {
   .sade-tour-halo { transition: top .22s ease-out, left .22s ease-out, width .22s ease-out, height .22s ease-out; }
   .sade-tour-card { transition: top .22s ease-out, left .22s ease-out; }
-  .sade-tour-card p[id] { animation: sade-guide-speak .22s ease-out; }
+  .sade-tour-card[data-phase="leaving"], .sade-tour-halo[data-phase="leaving"] {
+    animation: sade-guide-out .16s ease-in both;
+  }
+  .sade-tour-card[data-phase="entering"] {
+    animation: sade-guide-in .34s cubic-bezier(.2,.7,.3,1) both;
+  }
+  .sade-tour-halo[data-phase="entering"] { animation: sade-halo-in .3s ease-out both; }
   .sade-guide-mark img { animation: sade-guide-nod 1.5s .6s ease-in-out 2; transform-origin: 50% 86%; }
   .sade-tour-card[data-arriving] .sade-guide-mark img { animation: none; }
   @keyframes sade-guide-nod {
@@ -69,8 +83,7 @@
     40% { transform: translateY(-2px) rotate(-6deg); }
     68% { transform: rotate(3deg); }
   }
-  @keyframes sade-guide-speak {
-    from { opacity: .25; transform: translateY(3px); }
-    to { opacity: 1; transform: none; }
-  }
+  @keyframes sade-guide-out { to { opacity: 0; } }
+  @keyframes sade-guide-in { from { opacity: 0; translate: 0 5px; } }
+  @keyframes sade-halo-in { from { opacity: 0; } }
 }

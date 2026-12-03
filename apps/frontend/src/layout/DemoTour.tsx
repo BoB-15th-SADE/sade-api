@@ -67,13 +67,21 @@ function Guide({ onClose }: { onClose: () => void }) {
     && (stop.anchor !== 'data-type' || params.get('sensitive') === '1')
     && (stop.anchor !== 'data-views' || params.has('data'));
   const ready = useTourReady(index, selector, pageMatches && !farewell);
+  const [leaving, setLeaving] = useState<typeof ready>(null);
+  const stepTimer = useRef<number | null>(null);
+  const visible = ready ?? leaving;
 
   useLayoutEffect(() => {
     const logo = document.querySelector('[data-tour-logo]');
-    return () => { logo?.removeAttribute('data-guide-away'); };
+    return () => {
+      if (stepTimer.current !== null) window.clearTimeout(stepTimer.current);
+      logo?.removeAttribute('data-guide-away');
+    };
   }, []);
 
   const finish = useCallback((returnFocus = true) => {
+    if (stepTimer.current !== null) window.clearTimeout(stepTimer.current);
+    stepTimer.current = null;
     const from = (arrival.current?.playState === 'running' ? traveler.current : mascot.current)?.getBoundingClientRect() ?? lastPosition.current;
     if (from && playedArrival.current) {
       rememberVisibleGuide();
@@ -84,11 +92,20 @@ function Guide({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   function go(next: number) {
+    if (!ready || stepTimer.current !== null) return;
     const current = location.pathname + location.search;
     visited.current[index] = current;
     const route = next < index ? visited.current[next] : stops[next]?.route;
-    if (route && route !== current) navigate(route, { replace: true });
-    setIndex(next);
+    function changeStep() {
+      stepTimer.current = null;
+      setLeaving(null);
+      if (route && route !== current) navigate(route, { replace: true });
+      setIndex(next);
+    }
+    if (window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+      setLeaving(ready);
+      stepTimer.current = window.setTimeout(changeStep, 160);
+    } else changeStep();
   }
 
   useLayoutEffect(() => {
@@ -115,10 +132,12 @@ function Guide({ onClose }: { onClose: () => void }) {
       const margin = 12, gap = 18;
       const cw = panel.offsetWidth, ch = panel.offsetHeight;
       let x = w - cw - margin, y = h - ch - margin;
+      ring.hidden = true;
       if (stop.anchor && rect && rect.width && rect.height) {
         // Some product tables have a minimum width on mobile. Highlight only their visible portion.
         const left = Math.max(2, rect.left - 5), top = Math.max(2, rect.top - 5);
         const right = Math.min(w - 2, rect.right + 5), bottom = Math.min(h - 2, rect.bottom + 5);
+        ring.hidden = right <= left || bottom <= top;
         Object.assign(ring.style, { left: left + 'px', top: top + 'px', width: Math.max(0, right - left) + 'px', height: Math.max(0, bottom - top) + 'px' });
         if (right + gap + cw <= w - margin) {
           x = right + gap;
@@ -130,6 +149,7 @@ function Guide({ onClose }: { onClose: () => void }) {
       } else {
         Object.assign(ring.style, { width: '0px', height: '0px' });
       }
+      panel.toggleAttribute('data-highlighted', !ring.hidden);
       panel.style.left = Math.max(margin, Math.min(x, w - margin - cw)) + 'px';
       panel.style.top = Math.max(margin, Math.min(y, h - margin - ch)) + 'px';
       const end = mascot.current?.getBoundingClientRect();
@@ -195,6 +215,7 @@ function Guide({ onClose }: { onClose: () => void }) {
       buttons[next]?.focus();
     }
     function pointerdown(event: PointerEvent) {
+      if (stepTimer.current !== null) return;
       if (card.current?.hasAttribute('data-arriving')) return;
       if (!(event.target instanceof Element) || card.current?.contains(event.target)) return;
       if ((stop.interactive || stop.action) && event.target.closest(selector)) return;
@@ -221,6 +242,7 @@ function Guide({ onClose }: { onClose: () => void }) {
     };
   }, [finish, farewell, selector, stop, ready, index, location.pathname, location.search]);
   function advance() {
+    if (stepTimer.current !== null) return;
     if (index === stops.length - 1) return finish();
     if (stop.action) {
       const target = document.querySelector<HTMLElement>(selector);
@@ -233,11 +255,12 @@ function Guide({ onClose }: { onClose: () => void }) {
     go(index + 1);
   }
   if (farewell) return <FarewellSnake from={farewell} onDock={onClose} />;
-  if (!ready) return null;
+  if (!visible) return null;
+  const phase = leaving ? 'leaving' : index > 0 || visited.current.length > 0 ? 'entering' : undefined;
   return <>
-    <div hidden={!stop.anchor || !ready.found} aria-hidden="true" ref={halo} className="sade-tour-halo" />
+    <div key={'halo-' + index} hidden={!stop.anchor || !visible.found} data-phase={phase} aria-hidden="true" ref={halo} className="sade-tour-halo" />
     <img ref={traveler} alt="" src={snakeImage} className="sade-snake-traveler opacity-0" />
-    <div ref={card} role="dialog" aria-labelledby="demo-tour-heading" aria-describedby="demo-tour-copy"
+    <div key={index} data-phase={phase} ref={card} role="dialog" aria-labelledby="demo-tour-heading" aria-describedby="demo-tour-copy"
       className="sade-tour-card flex items-end gap-3 text-foreground">
       <span className="sade-guide-mark mb-3 grid shrink-0 place-items-center">
         <img key={index} ref={mascot} src={snakeImage} alt="" width="38" height="45" />
@@ -245,13 +268,13 @@ function Guide({ onClose }: { onClose: () => void }) {
       <div className="sade-guide-bubble min-w-0 flex-1 rounded-2xl border border-line bg-card p-4 shadow-xl">
           <p className="mb-0.5 text-xs font-medium text-primary-text">{t('SADE guide')} <span className="ml-1 tabular-nums text-muted-foreground">{index + 1} / {stops.length}</span></p>
           <h2 ref={title} id="demo-tour-heading" tabIndex={-1} className="text-base font-semibold leading-tight outline-none">{t(stop.title)}</h2>
-      <p key={index} id="demo-tour-copy" className="mt-2 text-sm leading-relaxed">{t(ready.found ? stop.copy : 'This view has no example to show. We can move on.')}</p>
+      <p id="demo-tour-copy" className="mt-2 text-sm leading-relaxed">{t(visible.found ? stop.copy : 'This view has no example to show. We can move on.')}</p>
       <div className="mt-4 flex items-center gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={() => finish()}>{t('Skip tour')}</Button>
         <div className="ml-auto flex gap-1">
           {index > 0 && <Button type="button" variant="ghost" size="icon" aria-label={t('Previous step')} onClick={() => go(index - 1)}><ArrowLeft /></Button>}
           <Button type="button" size="sm" onClick={advance}>
-            {index === stops.length - 1 ? t('Finish tour') : t((ready.found && stop.action) || 'Next step')}<ArrowRight />
+            {index === stops.length - 1 ? t('Finish tour') : t((visible.found && stop.action) || 'Next step')}<ArrowRight />
           </Button>
         </div>
       </div>
