@@ -1,0 +1,245 @@
+name: SADE CI/CD evidence and CodeScan
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: Project directory to build
+        type: string
+        default: '.'
+      build-tool:
+        description: auto, maven, or npm
+        type: string
+        default: auto
+      maven-index-tool-ref:
+        description: Full SADE commit SHA to enable module evidence reuse for managed multi-module Maven builds
+        type: string
+      build-artifact:
+        description: Optional artifact from a previous job in this workflow run
+        type: string
+      jar:
+        description: Relative path of an existing Spring Boot JAR in build-artifact
+        type: string
+      artifact-file:
+        description: Relative path of an existing Node.js package in build-artifact
+        type: string
+      compiler-input:
+        description: Relative path of the matching compiler evidence in build-artifact
+        type: string
+      service:
+        description: Service name in CodeScan when collecting an existing build
+        type: string
+      java-version:
+        type: string
+      node-version:
+        type: string
+        default: '22'
+      server:
+        description: HTTPS SADE URL reachable from the scan runner
+        type: string
+      source-id:
+        description: GitHub connection ID in SADE
+        type: string
+      scan-runner:
+        description: Runner label for the SADE API call
+        type: string
+        default: ubuntu-latest
+      ca-cert:
+        description: Optional CA certificate file on the scan runner
+        type: string
+      request-scan:
+        type: boolean
+        default: true
+      deploy-script:
+        description: Optional tracked Spring Boot deployment script that emits jar and mappings-url
+        type: string
+      deploy-runner:
+        description: Runner label for the build, deployment and CD scan
+        type: string
+      deployment-environment:
+        description: GitHub environment and SADE environment for deployment
+        type: string
+        default: staging
+    secrets:
+      SADE_CODE_SCAN_API_TOKEN:
+        description: Token for the SADE scan API
+      SADE_MAVEN_TOKEN:
+        description: Optional token to read the SADE Maven package
+    outputs:
+      artifact-id:
+        value: ${{ jobs.cicd.outputs.artifact-id || jobs.publish.outputs.artifact-id }}
+      ci-index-id:
+        value: ${{ jobs.indexed.outputs.ci-index-id }}
+      deployment-artifact-id:
+        value: ${{ jobs.indexed.outputs.deployment-artifact-id || jobs.cicd.outputs.deployment-artifact-id }}
+      scan-id:
+        value: ${{ jobs.indexed.outputs.scan-id || jobs.cicd.outputs.scan-id || jobs.publish.outputs.scan-id }}
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  indexed:
+    if: inputs.maven-index-tool-ref != ''
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    uses: ./.github/workflows/sade-indexed-cicd.yml
+    with:
+      tool-ref: ${{ inputs.maven-index-tool-ref }}
+      module: ${{ inputs.module }}
+      build-tool: ${{ inputs.build-tool }}
+      build-artifact: ${{ inputs.build-artifact }}
+      java-version: ${{ inputs.java-version }}
+      service: ${{ inputs.service }}
+      server: ${{ inputs.server }}
+      source-id: ${{ inputs.source-id }}
+      ca-cert: ${{ inputs.ca-cert }}
+      scan-runner: ${{ inputs.scan-runner }}
+      request-scan: ${{ inputs.request-scan }}
+      deploy-script: ${{ inputs.deploy-script }}
+      deploy-runner: ${{ inputs.deploy-runner }}
+      deployment-environment: ${{ inputs.deployment-environment }}
+    secrets:
+      SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+      SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN }}
+
+  collect:
+    if: inputs.deploy-script == '' && inputs.maven-index-tool-ref == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      evidence-artifact: ${{ steps.archive.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: inputs.build-artifact != ''
+        with:
+          name: ${{ inputs.build-artifact }}
+          path: ${{ runner.temp }}/sade-existing-build
+      - id: existing
+        if: inputs.build-artifact != ''
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
+        with:
+          publish: 'false'
+          jar: ${{ inputs.jar && format('{0}/sade-existing-build/{1}', runner.temp, inputs.jar) || '' }}
+          artifact-file: ${{ inputs.artifact-file && format('{0}/sade-existing-build/{1}', runner.temp, inputs.artifact-file) || '' }}
+          compiler-input: ${{ inputs.compiler-input && format('{0}/sade-existing-build/{1}', runner.temp, inputs.compiler-input) || '' }}
+          service: ${{ inputs.service }}
+      - id: build
+        if: inputs.build-artifact == ''
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
+        with:
+          publish: 'false'
+          module: ${{ inputs.module }}
+          build-tool: ${{ inputs.build-tool }}
+          java-version: ${{ inputs.java-version }}
+          node-version: ${{ inputs.node-version }}
+          service: ${{ inputs.service }}
+        env:
+          SADE_ALLOW_PARTIAL: ${{ inputs.request-scan && 'true' || 'false' }}
+          SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
+          SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
+      - id: archive
+        shell: bash
+        run: echo "name=sade-ci-collected-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: ${{ steps.build.outputs.evidence-directory || steps.existing.outputs.evidence-directory }}
+          if-no-files-found: error
+
+  publish:
+    needs: collect
+    runs-on: ${{ inputs.scan-runner }}
+    timeout-minutes: 35
+    outputs:
+      artifact-id: ${{ steps.sade.outputs.artifact-id }}
+      scan-id: ${{ steps.sade.outputs.scan-id }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.collect.outputs.evidence-artifact }}
+          path: ${{ runner.temp }}/sade-collected-evidence
+      - id: sade
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
+        with:
+          evidence-directory: ${{ runner.temp }}/sade-collected-evidence
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+          request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
+        env:
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+
+  cicd:
+    if: inputs.deploy-script != '' && inputs.maven-index-tool-ref == ''
+    runs-on: ${{ inputs.deploy-runner || inputs.scan-runner }}
+    environment: ${{ inputs.deployment-environment }}
+    timeout-minutes: 90
+    outputs:
+      artifact-id: ${{ steps.ci.outputs.artifact-id }}
+      deployment-artifact-id: ${{ steps.cd.outputs.artifact-id }}
+      scan-id: ${{ steps.cd.outputs.scan-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the deployment inputs
+        shell: bash
+        env:
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          BUILD_TOOL: ${{ inputs.build-tool }}
+          PREVIOUS_BUILD: ${{ inputs.build-artifact }}
+          SADE_SERVICE: ${{ inputs.service }}
+        run: |
+          set -euo pipefail
+          : "${SADE_SERVICE:?Set service to the CodeScan service name}"
+          if [[ "$BUILD_TOOL" != auto && "$BUILD_TOOL" != maven ]] || [[ -n "$PREVIOUS_BUILD" ]]; then
+            echo 'The deployment script requires a managed Spring Boot Maven build' >&2
+            exit 1
+          fi
+          git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null
+          [[ -f "$DEPLOY_SCRIPT" && ! -L "$DEPLOY_SCRIPT" ]]
+      - id: ci
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
+        with:
+          module: ${{ inputs.module }}
+          build-tool: maven
+          java-version: ${{ inputs.java-version }}
+          request-scan: 'false'
+        env:
+          SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
+          SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
+      - name: Deploy the CI build
+        id: deploy
+        shell: bash
+        env:
+          DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          SADE_MODULE: ${{ inputs.module }}
+          SADE_SERVICE: ${{ inputs.service }}
+          SADE_EVIDENCE_DIRECTORY: ${{ steps.ci.outputs.evidence-directory }}
+        run: bash -- "$DEPLOY_SCRIPT"
+      - name: Collect deployment evidence and verify CodeScan
+        id: cd
+        uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@1293f6fd0dfc960b4021c71d4023fcf7f1a6c0e7
+        with:
+          phase: cd
+          ci-artifact-id: ${{ steps.ci.outputs.artifact-id }}
+          jar: ${{ steps.deploy.outputs.jar }}
+          mappings-url: ${{ steps.deploy.outputs.mappings-url }}
+          service: ${{ inputs.service }}
+          environment: ${{ inputs.deployment-environment }}
+          deployment-version: ${{ github.sha }}
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+          request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
+        env:
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}

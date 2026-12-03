@@ -16,13 +16,15 @@ For Node.js services, use the [Node evidence action and runtime registration col
 
 After packaging, record the source commit, a unique build ID, and the SHA-256 of the artifact. Use the service name that CodeScan assigns to the application. Dependency information is optional. Upload the file as `sade-code-evidence` from the workflow run for that source commit.
 
-### Spring Boot GitHub Actions
+### GitHub Actions onboarding
 
-In **Source code**, select one GitHub.com repository and branch and choose **Generate CI workflow**. Download the YAML to `.github/workflows/sade-code-evidence.yml` in that repository. SADE reads the branch's Maven reactor at a single commit, detects Spring Boot Java JAR modules and sets the build JDK from their POMs where available. The generated workflow calls the published evidence action at a full commit SHA on each push to that branch. It bundles the module reports as `sade-code-evidence` for CodeScan to read. Use a source connection with `Actions: Read` to read the artifact when you scan the built commit.
+In **Source Code → Generate CI workflow**, choose the GitHub.com repository and branch. It provides a step for the existing build job and a downloadable `.github/workflows/sade-cicd.yml`. Both call the same pinned `sade-action`. The reusable workflow selects a supported Spring Boot Maven or npm project, builds the exact pushed commit, uploads `sade-code-evidence` and requests a CodeScan. When Maven compilation needs a `sade-ci` profile, the Action prepares it on the runner. See the [caller example](spring/examples/sade-cicd.yml) and [integration guide](spring/examples/sade-cicd-guide.md).
 
-The preview identifies modules that need the Maven profile below. The generated workflow uses JDK 21 as the minimum and accepts the repository variable `SADE_JAVA_VERSION` when Maven requires a different build JDK. The bundling mode supports up to 17 modules within the reader's 20 MiB artifact limit. Keep the existing workflow in repositories configured with `.github/sade-build-index.yml`.
+Use `module` to select a project when detection is ambiguous. The Maven bundle includes up to 17 modules within the 20 MiB artifact limit. For combined Spring Boot CI/CD, configure `SADE_DEPLOY_SCRIPT`. The caller runs the company's deployment script after the Maven build and verifies a scan using both the CI and CD artifacts. The script must deploy the CI JAR and return `jar` and `mappings-url` step outputs. The reusable workflow also accepts a `deploy-script` input. Repositories using `.github/sade-build-index.yml` already have a separate workflow for reusing build evidence. The CI-only caller targets the published release, where the reusable workflow is named `.github/workflows/sade-ci.yml`. Set `SADE_CI_TOOL_REF` to a full commit SHA containing that workflow and `.github/actions/sade-action/action.yml` to override the default integration release.
 
-Set the backend environment variable `SADE_CI_TOOL_REF` to a full commit SHA in `BoB-15th-SADE/sade-api` to change the action version in newly generated YAML. Existing workflows keep their original action pin until you update it.
+The managed Maven collector retries dependency transfers that return HTTP 429, 502, 503, or 504 up to twice. The reusable workflow's CI-only scan can use complete evidence from successful modules when other modules fail. The Actions summary lists the failures, and collection fails if there is no successful module. For a standalone managed Maven Action used for CodeScan, set `SADE_ALLOW_PARTIAL: 'true'` in the step environment to use that behavior.
+
+### Spring Boot evidence action
 
 Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
 
@@ -83,6 +85,8 @@ CodeScan verifies compiler records by module and reports each status in `code_ev
 
 ## After deploying
 
+To collect, upload and verify a deployment with the same integration entry point as CI, call `sade-action` with `phase: cd` after the deployment succeeds. Pass the CI invocation's `artifact-id` as `ci-artifact-id` to request a scan pinned to both artifacts. Spring Boot supports the Docker or internal Actuator inputs below in the application repository. Node.js accepts the observed deployment digest or package file and can run in a linked deployment repository. See the [CI and CD calling guide](spring/examples/sade-cicd-guide.md).
+
 Use the same source, service and build ID. Record the SHA-256 of the artifact actually deployed and add `capture` with `environment` and `deployment_version`. When sending either API list, include `capture.observed_at` with a time zone. `config_revision`, `image_digest` (`sha256:` prefix), and `target` (`host`, `port`, `namespace`) are optional.
 
 After your deployment starts the container, run the `deploy-evidence` action on a runner with access to that Docker host. The `ci-release` directory contains the build's `sade-ci-input.json`, `sade-build-evidence.json`, and `service.jar` (or a JAR named after the service). The action compares the running JAR with that release and reads the Actuator mappings inside the container.
@@ -120,6 +124,8 @@ For example, add these fields to the deployment report:
 ```
 
 `registered_routes` describes routes registered by the running application. `gateway_routes` describes routes observed at the gateway. Send an empty array for a collected list that contained zero routes, or omit a list you did not collect. Upload the deployment record as `sade-deploy-evidence` from a run for the same source commit. Then request a scan of that commit. SADE compares the build ID and digest before linking the deployment to the CI build.
+
+For regular scans, select the repository in CodeScan and enable **Use deployment evidence from this repository** in **Deployment evidence settings**. With this setting enabled, scan details explain access errors or missing evidence. To enable it through the deployment-repository API below, use the source repository and connection ID as the deployment target.
 
 ## A separate GitHub deployment repository
 

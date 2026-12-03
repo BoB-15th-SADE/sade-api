@@ -17,13 +17,37 @@ MAX_CHECKS = 16
 # What the user is looking at (API detail page or the inventory panel): its fields and call relations.
 MAX_FIELDS = 60
 MAX_STEPS = 12
+# Each of these carries its whole detail record, so fewer than MAX_APIS.
+MAX_CURRENT = 6
 
 SYSTEM = """You are SADE's read-only API security assistant. Answer the latest question in the requested language.
-Start with the direct answer. Use real newlines between points, up to three short bullets, and a concise
-next step when useful. Aim for 350 Korean characters or fewer unless exact routes or requested detail need more room.
+The dashboard shows the answer as plain text: write no markdown (no **, #, backticks or tables). Shape:
+line 1: the direct answer in one short, friendly sentence that carries the answer itself, never a lead-in like
+"다음과 같아요". No preamble or apology, never restate the question or the API. Start with 네 or 아니요 only
+when the question is a yes or no question.
+When one fact answers the question, line 1 is the whole answer.
+then up to four lines, each starting with "- ", one fact per line as "label: value" in short noun phrases, not
+full sentences. Group fields by where they go, one line per part. If line 1 already gives a value, no line
+repeats it.
+A line only adds what line 1 does not already say and what the question asked about; never repeat a value and
+leave out other categories (no parameters in an authentication answer, no priority in a location answer).
+last, only when the question asks what to do or the facts show a gap: one line "다음: <action>" ("Next:" in
+English): a verb and the concrete file, field or setting it acts on. Never a bare path or check ID and never
+generic review advice; usually omit it.
+Write every value in the answer language: translate collector notes and stored codes (required, declared,
+not_declared, unknown, not_collected) into plain words, and never copy English notes.
+In Korean write every sentence in friendly 해요체 (~이에요, ~예요, ~해요, ~없어요, ~해 보세요), never 합니다체
+(~입니다, ~습니다) or 한다체 (~이다, ~한다); a line that is only a value may end without a verb.
+Example shape for an authentication question, placeholders not data:
+네, 코드 기준으로 로그인이 필요해요.
+- 선언: <file>:<line> <declaration>
+- 명세, 로그: 수집되지 않아 확인할 수 없어요
+No blank lines, no closing summary. Aim for 200 Korean characters or fewer unless the question asks for a list
+of routes or fields.
 Use plain words, never internal field names or JSON keys. Only when asked for a three-line handoff, use three lines
 labeled 대상, 요청, 완료 기준 in Korean, or their equivalents. Give a concrete action and completion evidence.
-When citing a framework check, use an exact supplied dashboard check ID that applies to the action.
+Add a dashboard check ID only when the question is about checks, compliance or a handoff, and then use an exact
+supplied ID that applies to the action.
 
 Use inventory.run_facts for counts and examples. It covers the complete selected analysis. The shown_apis
 list is a sample. For top three, use run_facts.top_review_candidates in order. Put each API and its one reason
@@ -42,9 +66,20 @@ source or follow-up action. For an explicit check use its status and action; sho
 preparation, give a short evidence checklist; SADE results do not establish ISMS-P compliance.
 
 Use current_apis for "this API", and screen.shows for questions about the open screen. current_apis also holds
-the APIs whose path the question names; answer parameter questions from their field names, types and labels.
-State the observed problem, the next action, and one check to verify it. If current_apis is empty, ask the user
-to open the API's detail or write its path.
+the APIs whose path the question names. Each one's detail is everything SADE collected for it: code location
+(repository, commit, file, line, handler, framework route), authentication evidence (mode, conditions,
+declarations and checks with file and line), access by source (code, spec, log) and the overall result,
+parameters and response fields with sensitive labels, priority with its reasons and evidence, spec and log
+presence, spec status (shadow: seen only in logs, not_in_spec, documented), usage, history, DB access,
+data flow and analysis issues. Answer from it with the exact values, copied from that API's own detail: a code
+location as "<file>:<line> 의 <HTTP method> 핸들러 <handler> (저장소 <repository>)"; for
+authentication the mode and each declaration or check with its file:line, then what code, spec and logs each say;
+for parameters every request field with where it goes (path, query, header, cookie, body), its type and labels.
+When the asked value is absent, say which collector did not provide it, using not_collected (code scan, spec,
+logs), in one line, instead of generic advice. Mention a collector gap only when it leaves the asked value unknown. Never say a category is not included when detail has it.
+In detail, null means unknown or not collected, never true or false. Issue codes under sensitive data analysis
+describe the whole scan of that source, not this API alone.
+If current_apis is empty, ask the user to open the API's detail or write its path.
 A handoff from an API detail screen concerns only the selected API unless the user names a wider scope.
 Use framework.outline for framework structure and totals. Use previous turns only for relevant follow-ups.
 When naming an API give its exact HTTP method and path. Use only the supplied facts; never invent findings,
@@ -147,6 +182,21 @@ def _check_evidence(check: dict) -> dict:
     }
 
 
+# Models still slip into markdown; the chat shows plain text, so marks would show as they are.
+_BULLET = re.compile(r"^\s*[-–•*·▪◦]\s+")
+
+
+def _tidy(text: str) -> str:
+    """The answer as the dashboard shows it: no markdown marks, "- " bullets, no blank lines."""
+    lines = []
+    for line in text.replace("**", "").replace("`", "").splitlines():
+        line = re.sub(r"^\s*#+\s*", "", line.rstrip())
+        line = _BULLET.sub("- ", line) if _BULLET.match(line) else line.strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 def _answer_from_facts(payload: dict) -> str | None:
     """Answer unambiguous review and count questions from evaluated evidence."""
     question = "".join(payload["latest_question"].split())
@@ -157,7 +207,7 @@ def _answer_from_facts(payload: dict) -> str | None:
     ):
         candidates = payload["inventory"]["run_facts"]["top_review_candidates"]
         if not candidates:
-            return "이 분석에서 관리 우선순위가 평가된 API가 없습니다."
+            return "이 분석에서는 관리 우선순위가 평가된 API가 없어요."
         return "\n".join(f"{api['method']} {api['path']} ({api['grade']}, {api['review_reason']})"
                          for api in candidates)
     if payload["language"] != "ko":
@@ -165,10 +215,10 @@ def _answer_from_facts(payload: dict) -> str | None:
     if all(term in question for term in ("확인필요", "가장", "많", "점검")):
         checks = payload["framework"]["most_unknown_by_api"]
         if not checks:
-            return "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없습니다."
+            return "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없어요."
         details = "\n".join(f"- {check['id']} {check['question']}, {check['counts']['unknown']}개"
                             for check in checks)
-        return f"‘확인 필요’ API가 가장 많은 점검입니다.\n{details}\n\n할 일: {checks[0]['action']}"
+        return f"‘확인 필요’ API가 가장 많은 점검이에요.\n{details}\n다음: {checks[0]['action']}"
     if not payload.get("current_apis") and re.fullmatch(
         r"외부에(?:열려있는데|공개됐는데)호출(?:이|수가)?0건인api가있(?:나|나요|어|어요|습니까)\??",
         question.casefold(),
@@ -176,18 +226,18 @@ def _answer_from_facts(payload: dict) -> str | None:
         calls = payload["inventory"]["run_facts"]["public_zero_calls"]
         not_called = calls["not_called"]
         if not_called["count"]:
-            summary = f"수집 기간 동안 외부 공개 API {not_called['count']}개에서 호출이 관측되지 않았습니다."
+            summary = f"수집 기간 동안 외부 공개 API {not_called['count']}개는 호출이 한 번도 관측되지 않았어요."
         else:
-            summary = "수집 기간 동안 외부에 공개되었으나 호출이 0건으로 확인된 API는 없습니다."
+            summary = "수집 기간 동안 외부에 공개됐는데 호출이 0건으로 확인된 API는 없어요."
         examples = [f"- {api['method']} {api['path']}" for api in not_called["examples"]]
         missing = calls["no_logs_for_service"]
         if missing:
-            examples.append(f"외부 공개 API {missing}개는 서비스 로그가 없어 호출 여부를 확인할 수 없습니다.")
+            examples.append(f"외부 공개 API {missing}개는 서비스 로그가 없어서 호출 여부를 확인할 수 없어요.")
         return "\n".join([summary, *examples])
     asks_resident = any(word in question for word in ("주민번호", "주민등록번호"))
     if "응답" in question and asks_resident and "카드번호" in question:
         if payload["inventory"]["run_facts"]["response_sensitive_fields"]["count"] == 0:
-            return "현재 수집된 응답 필드에서 주민등록번호나 카드번호로 분류된 항목이 확인되지 않았습니다."
+            return "현재 수집된 응답 필드에는 주민등록번호나 카드번호로 분류된 항목이 없어요."
     return None
 
 
@@ -263,7 +313,7 @@ def _context_payload(conn, run_id: str, body: m.AssessmentChatInput, history: li
     if screen:
         payload["screen"] = screen
     focused = ([api for api in apis if api.api_ref in focus]
-               + [api for api in named if api.api_ref not in focus])[:MAX_APIS]
+               + [api for api in named if api.api_ref not in focus])[:MAX_CURRENT]
     if focused:
         graph = flow.Graph.from_payload(results.get_flow(conn, run_id))
         payload["current_apis"] = [_current_api(graph, api) for api in focused]
@@ -298,11 +348,74 @@ def _named_apis(query: str, apis: list[ApiDetail]) -> list[ApiDetail]:
     return sorted(named, key=lambda api: (api.service, api.path_template.split("?")[0], api.method))[:MAX_APIS]
 
 
+# The API detail record, as the AI reads it: every collected category, made compact instead of picked over.
+# Hosts, URLs and people's accounts stay out, as in ai_assessments.evidence_projection; so do row and evidence
+# keys and trace ids. Fields have their own list in _current_api.
+_DETAIL_OMIT = {"hosts", "host", "base_urls", "url", "owners", "owner_candidates", "author_login",
+                "api_ref", "api_key", "path_key", "scan_id", "input_ref", "pointer", "request", "fields"}
+DETAIL_ITEMS = 20
+DETAIL_DEPTH = 8
+DETAIL_TEXT = 300
+
+
+def _compact(value, depth: int = 0):
+    """Empty lists, objects and text dropped, lists and objects cut with a count of the rest.
+    Nulls stay: in the stored record null means unknown or not collected, unlike false or none."""
+    if isinstance(value, dict):
+        if depth >= DETAIL_DEPTH:
+            return f"({len(value)} keys omitted)"
+        kept = {k: c for k, v in value.items() if k not in _DETAIL_OMIT
+                for c in [_compact(v, depth + 1)] if c not in ([], {}, "")}
+        extra = len(kept) - 2 * DETAIL_ITEMS
+        return dict(list(kept.items())[:2 * DETAIL_ITEMS] + ([("more_keys", extra)] if extra > 0 else []))
+    if isinstance(value, list):
+        kept = [c for v in value[:DETAIL_ITEMS] for c in [_compact(v, depth + 1)] if c not in ([], {}, "")]
+        return kept + ([f"{len(value) - DETAIL_ITEMS} more"] if len(value) > DETAIL_ITEMS else [])
+    if isinstance(value, str) and len(value) > DETAIL_TEXT:
+        return value[:DETAIL_TEXT] + "..."
+    return value
+
+
+def _not_collected(api: ApiDetail) -> list[str]:
+    """What a collector did not provide for this API, so the answer can name it instead of guessing."""
+    gaps = []
+    code = api.code
+    if code is None:
+        gaps.append("code scan: this API was not matched to scanned code, so there is no source location, "
+                    "handler or code authentication evidence")
+    else:
+        if not code.file:
+            gaps.append("code scan: the handler file and line were not resolved")
+        evidence = api.auth_evidence
+        no_evidence = evidence is None or (evidence.mode == "unknown" and not evidence.checks
+                                           and not evidence.declarations)
+        # Declarations in code.access already make the code result "declared"; that is not a gap.
+        if no_evidence and api.access.auth.code != "declared":
+            gaps.append("code scan: the handler was scanned and no authentication declaration or check was found; "
+                        "this does not prove the API is open" if code.access == [] else
+                        "code scan: authentication for this handler could not be determined")
+    if not api.sources.spec:
+        gaps.append("spec: no connected OpenAPI document declares this API")
+    if api.usage.reason == "no_logs_for_service":
+        gaps.append("logs: no access logs were collected for this service, so calls and runtime auth are unknown")
+    if not any(f.direction == "request" for f in api.fields):
+        gaps.append("parameters: no request field was collected from code, spec or logs")
+    if not any(f.direction == "response" for f in api.fields):
+        gaps.append("response: no response field was collected from code, spec or logs")
+    if api.sensitive_state != "analyzed":
+        gaps.append(f"sensitive data: {api.sensitive_state.replace('_', ' ')}")
+    if api.priority.status == "unassessed":
+        gaps.append("priority: not assessed; missing inputs " + (", ".join(api.priority.missing_inputs) or "unknown"))
+    return gaps
+
+
 def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
-    """Field names, types and sensitive labels (never values), and the call relations stored for this API."""
+    """Everything collected for this API (never values), its call relations, and what no collector provided."""
+    # Parameters first, so a long response schema never pushes them out.
+    ordered = sorted(api.fields, key=lambda f: f.direction != "request")
     fields = [{"direction": f.direction, "part": f.part, "name": ".".join(f.field_path) or f.name, "type": f.type,
                "status_code": f.status_code, "sensitive_labels": f.sensitive.labels}
-              for f in api.fields[:MAX_FIELDS]]
+              for f in ordered[:MAX_FIELDS]]
     data = impact.impact(graph, api.api_key, api.service)
     step = lambda s: {"depth": s["depth"], "node": s["node"], "method": s["method"],  # noqa: E731
                       "path": (s["path"] or "").split("?")[0] or None,
@@ -315,6 +428,8 @@ def _current_api(graph: flow.Graph, api: ApiDetail) -> dict:
         "calls": [step(s) for s in data["downstream"][:MAX_STEPS]],
         "tables": [{"store": t["store"], "table": t["table"], "operation": t["operation"], "sensitive_labels": t["labels"]}
                    for t in data["tables"][:MAX_STEPS]],
+        "detail": _compact(api.model_dump(mode="json", by_alias=True)),
+        "not_collected": _not_collected(api),
     }
 
 
@@ -448,7 +563,7 @@ def reply(body: m.AssessmentChatInput) -> m.AssessmentChatReply:
             status = 429 if exc.code == "quota_exceeded" else 503
             raise ProblemException(status, ai_providers.ERRORS[exc.code]) from None
         text = answer.answer
-    text = ai_assessments.clean(text)
+    text = ai_assessments.clean(_tidy(text))
     links = _inventory_links(text, apis)
     chat_id = _save_turn(body, run.run_id, row, text, links)
     return m.AssessmentChatReply(answer=text, chat_id=chat_id, provider=row["provider"], model=row["model"],

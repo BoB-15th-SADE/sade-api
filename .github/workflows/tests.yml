@@ -82,12 +82,14 @@ jobs:
       SADE_STAGING_TEST_DATABASE_URL: postgresql://sade:sade-ci@postgres:5432/staging_admin_test
     steps:
       - uses: actions/checkout@v4
+      - name: Install Git for repository fixture tests
+        run: apt-get update && apt-get install -y --no-install-recommends git
       - run: uv sync --frozen --all-packages
       - name: Create and migrate code_worker_test
         run: |
           uv run python -c "import psycopg; psycopg.connect('postgresql://sade:sade-ci@postgres:5432/staging_admin_test', autocommit=True).execute('CREATE DATABASE code_worker_test')"
           uv run python -m sade_common.migrate db/postgres/migrations
-      - run: uv run pytest -q tests/code_worker
+      - run: uv run python -m pytest -q tests/code_worker
 
   spring-scan-proof:
     runs-on: ubuntu-latest

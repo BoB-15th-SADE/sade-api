@@ -3151,6 +3151,10 @@
       },
       "CiWorkflowView": {
         "properties": {
+          "action_yaml": {
+            "title": "Action Yaml",
+            "type": "string"
+          },
           "commit": {
             "title": "Commit",
             "type": "string"
@@ -3180,7 +3184,8 @@
           "path",
           "profile_url",
           "modules",
-          "yaml"
+          "yaml",
+          "action_yaml"
         ],
         "title": "CiWorkflowView",
         "type": "object"
@@ -4133,6 +4138,16 @@
           "service": {
             "title": "Service",
             "type": "string"
+          },
+          "sink": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrivacySink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tables": {
             "items": {
@@ -9650,6 +9665,17 @@
             ],
             "title": "Call"
           },
+          "database": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Database"
+          },
           "file": {
             "title": "File",
             "type": "string"
@@ -9685,6 +9711,17 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library"
           },
           "line": {
             "title": "Line",
@@ -9722,6 +9759,28 @@
               }
             ],
             "title": "Path"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository"
+          },
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
           },
           "table": {
             "anyOf": [
@@ -14729,11 +14788,52 @@
         "type": "object"
       },
       "WorkflowArtifacts": {
+        "oneOf": [
+          {
+            "properties": {
+              "ci_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ci_id"
+            ]
+          },
+          {
+            "properties": {
+              "ci_index_id": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "ci_index_id"
+            ]
+          }
+        ],
         "properties": {
           "ci_id": {
-            "exclusiveMinimum": 0.0,
-            "title": "Ci Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Id"
+          },
+          "ci_index_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ci Index Id"
           },
           "deploy_id": {
             "anyOf": [
@@ -14754,7 +14854,6 @@
           }
         },
         "required": [
-          "ci_id",
           "release_key"
         ],
         "title": "WorkflowArtifacts",
@@ -21356,7 +21455,7 @@
     },
     "/api/v1/sources/code/{source_id}/ci-workflow": {
       "post": {
-        "description": "Generate a downloadable workflow from Maven files in the selected GitHub.com branch.",
+        "description": "Generate CI integration examples for the selected GitHub.com branch.",
         "operationId": "generate_ci_workflow_api_v1_sources_code__source_id__ci_workflow_post",
         "parameters": [
           {

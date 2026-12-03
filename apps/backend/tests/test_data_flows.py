@@ -126,6 +126,24 @@ def test_a_traced_call_to_a_resolved_host_that_is_no_service_of_ours_is_shared_o
     assert [(r.target, r.line, r.evidence) for r in outside] == [("api.mailgun.example", 61, ["code"])]
 
 
+def test_a_traced_mail_send_goes_outside_named_by_its_client():
+    # A mail client's send names no host, yet the message leaves: it is an outside place, named by the client.
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        {"source": source, "sink": {"kind": "http", "file": "mail.ts", "line": 12, "method": "SMTP", "call": "sendMail",
+                                    "library": "nodemailer"}, "via": []},
+        # A plain call with no host stays out: the address is unknown and may be ours.
+        {"source": source, "sink": {"kind": "http", "file": "client.ts", "line": 8, "method": "POST",
+                                    "library": "axios"}, "via": []}]})
+
+    outside = [r for r in _rows(data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis), "email", "external")
+               if r.path == "/api/users" and r.sink is not None]
+
+    assert [(r.target, r.line, r.evidence, r.sink.library) for r in outside] == [("nodemailer", 12, ["code"], "nodemailer")]
+
+
 def test_a_trace_that_carries_only_a_part_of_the_value_is_a_fragment():
     apis = _apis()
     signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
@@ -144,6 +162,29 @@ def test_a_trace_that_carries_only_a_part_of_the_value_is_a_fragment():
     # Read back from the stored output, the mark is there only where the code worker wrote it.
     dumped = signup.code.privacy_taint.model_dump(exclude_none=True)["findings"]
     assert [f.get("fragment") for f in dumped] == [True, None]
+
+
+def test_a_traced_row_keeps_the_sink_so_screens_can_name_the_store():
+    apis = _apis()
+    signup = next(a for a in apis if a.api_key == "user-service:POST:/api/users")
+    source = {"field": "email", "file": "UserController.java", "line": 40, "types": ["email"]}
+    signup.code.privacy_taint = PrivacyTaint.model_validate({"status": "complete", "unresolved": [], "findings": [
+        {"source": source, "sink": {"kind": "database", "file": "kv.ts", "line": 79, "operation": "write",
+                                    "repository": "redis", "database": "cache", "system": "redis",
+                                    "function": "setNx"}, "via": []},
+        {"source": source, "sink": {"kind": "log", "file": "mail.ts", "line": 68, "call": "this.log?.info"}, "via": []}]})
+
+    result = data_flows.analyze(flows.Graph.from_payload(fake_flow()), apis)
+
+    stored = [r for r in _rows(result, "email", "store") if r.path == "/api/users"]
+    assert [(r.target, r.sink.repository, r.sink.database, r.sink.system, r.sink.operation) for r in stored] == [
+        (None, "redis", "cache", "redis", "write")]
+    assert [r.sink.call for r in _rows(result, "email", "log")] == ["this.log?.info"]
+    # The sink's own fields survive a round trip through the stored output.
+    dumped = signup.code.privacy_taint.model_dump(exclude_none=True)["findings"]
+    assert dumped[0]["sink"]["repository"] == "redis"
+    # Rows not from a code trace carry no sink.
+    assert all(r.sink is None for r in _rows(result, "email", "collect"))
 
 
 def test_a_call_between_services_no_one_confirmed_has_no_evidence():

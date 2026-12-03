@@ -240,6 +240,7 @@ def pattern_names(pattern, src, path=()):
 class NodeIndex:
     def __init__(self, root, exclude_dirs=None, include_tests=False, source_encoding=None, entry_files=(), next_app_roots=()):
         self.root = Path(root).resolve()
+        self.next_app_roots = set(next_app_roots)
         self.route_dirs = {self.root / pkg / part for pkg in next_app_roots
                            for part in ("app", "src/app", "pages/api", "src/pages/api")}
         self.include_tests = include_tests
@@ -500,7 +501,7 @@ class NodeIndex:
             if name not in ('tsconfig.json', 'jsconfig.json'): continue
             d = Path(rel).parent.as_posix()
             cfg = self._tsconfig_chain(self.root / rel, set())
-            if cfg: self.tsconfigs.setdefault(d, cfg)
+            if set(cfg) - {'configDir'}: self.tsconfigs.setdefault(d, cfg)
         self._workspace = self.workspace_packages()
 
     def _tsconfig_chain(self, path, seen):
@@ -523,6 +524,7 @@ class NodeIndex:
         opts = data.get('compilerOptions') or {}
         if 'baseUrl' in opts and isinstance(opts['baseUrl'], str):
             out['baseUrl'] = (path.parent / opts['baseUrl']).resolve()
+        out['configDir'] = path.parent.resolve()
         if isinstance(opts.get('paths'), dict):
             out['paths'] = opts['paths']
             out['pathsBase'] = out.get('baseUrl') or path.parent.resolve()
@@ -542,6 +544,11 @@ class NodeIndex:
                     if sources and all(directory.is_relative_to(tree) for directory in sources) and tree in sources:
                         out['rootDir'] = tree
         return out
+
+    def dependencies(self, rel):
+        data = self.packages.get(self.package_of(rel)) or {}
+        return {name for key in ('dependencies', 'devDependencies', 'peerDependencies')
+                if isinstance(data.get(key), dict) for name in data[key]}
 
     def manifest_paths(self):
         return {(self.root / r).resolve() for r in self.manifest}
@@ -677,6 +684,11 @@ class NodeIndex:
                 if out: break
             if out is None and cfg.get('baseUrl'):
                 out = self._try_file(cfg['baseUrl'] / spec)
+            if out is None and 'baseUrl' not in cfg and 'configDir' in cfg and not spec.startswith('@') and (
+                    self.package_of(from_rel) in self.next_app_roots and spec.split('/')[0] not in self.dependencies(from_rel)):
+                # Next.js (through 14) adds the jsconfig/tsconfig directory to webpack's resolve.modules as an implicit
+                # baseUrl, after node_modules: `import 'helpers/api'` is the project's helpers/api when no package has that name.
+                out = self._try_file(cfg['configDir'] / spec)
             if out is None:
                 ws = getattr(self, '_workspace', {})
                 for name, d in sorted(ws.items(), key=lambda kv: -len(kv[0])):

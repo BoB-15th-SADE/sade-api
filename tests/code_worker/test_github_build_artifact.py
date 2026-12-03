@@ -207,7 +207,37 @@ def test_linked_deployment_repo_uses_its_credential_and_binds_the_report_to_the_
     assert [issue["code"] for issue in result.issues] == ["DEPLOY_ARTIFACT_UNAVAILABLE"]
 
 
-def _deploy_run(archives, *, scan_root=None, pages=1, extra_rows=0):
+@pytest.mark.parametrize(("status", "hint"), [
+    (200, "No deployment evidence in this repository matched the scanned commit"),
+    (401, "token configured in the SADE GitHub connection is valid"),
+    (403, "Actions: Read"),
+    (404, "GitHub can return 404 for resources the token cannot access"),
+])
+@pytest.mark.parametrize("configured", [False, True])
+def test_same_repository_deployment_warning_requires_opt_in(status, hint, configured):
+    def request(req):
+        assert req.url.path == "/repos/team/shop/actions/artifacts"
+        if req.url.params["name"] == "sade-code-evidence":
+            return httpx.Response(200, json={"artifacts": []})
+        return httpx.Response(status, json={"artifacts": []})
+
+    snapshot = SourceSnapshot("team/shop", "https://github.com/team/shop", "a" * 40, None, {"pom.xml": "source"})
+    with httpx.Client(transport=httpx.MockTransport(request)) as client:
+        reader = GitHubSourceReader("https://api.github.com", "example-token", client=client)
+        result = add_build_artifact(reader, snapshot, deployment_repo="team/shop" if configured else None)
+    assert result.files == snapshot.files
+    inventory = build_artifacts(result, "scan-1", Analysis([], {}, {}, [], [], []))["code_inventory.json"]
+    if configured:
+        issue, = result.issues
+        assert issue["code"] == "DEPLOY_ARTIFACT_UNAVAILABLE"
+        assert hint in issue["detail"]
+        assert inventory["scan"]["status"] == "partial"
+    else:
+        assert not result.issues
+        assert inventory["scan"]["status"] == "completed"
+
+
+def _deploy_run(archives, *, scan_root=None, pages=1, extra_rows=0, deployment_repo=None):
     """archives: {artifact id: zip payload or None for a broken download}, all for the scanned commit."""
     commit = "a" * 40
     rows = []
@@ -235,7 +265,8 @@ def _deploy_run(archives, *, scan_root=None, pages=1, extra_rows=0):
 
     snapshot = SourceSnapshot("team/shop", "https://github.com/team/shop", commit, scan_root, {"services/shop/pom.xml": "x"})
     with httpx.Client(transport=httpx.MockTransport(request)) as client:
-        return add_build_artifact(GitHubSourceReader("https://api.github.com", "example-token", client=client), snapshot)
+        return add_build_artifact(GitHubSourceReader("https://api.github.com", "example-token", client=client),
+                                  snapshot, deployment_repo=deployment_repo)
 
 
 def _zip_of(*names):
@@ -248,7 +279,8 @@ def _zip_of(*names):
 
 def test_an_archive_without_the_scan_root_prefix_is_still_read():
     """upload-artifact drops the common parent folder, so a scan of services/shop sees shop/... in the archive."""
-    snapshot = _deploy_run({5: _zip_of("shop/sade-build-evidence.json")}, scan_root="services/shop")
+    snapshot = _deploy_run({5: _zip_of("shop/sade-build-evidence.json")}, scan_root="services/shop",
+                           deployment_repo="team/shop")
     assert ".sade-ci/deploy-5/shop/sade-build-evidence.json" in snapshot.files
     assert not snapshot.issues
 

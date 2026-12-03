@@ -1,11 +1,13 @@
 """Select per-module Actions evidence, including builds with identical Git inputs."""
 
-import hashlib
 import json
 from functools import lru_cache
 
+from sade_common.ci_build_index import fingerprint as build_fingerprint
+
 from sade_code_worker.github_build_artifact import (
-    _COMMIT, _PATH, _READ_ERRORS, _download, _find_artifacts, _read_problem, _read_zip,
+    _COMMIT, _DIGEST, _PATH, _READ_ERRORS, _artifact_created_at, _creation_order, _download, _find_artifacts, _read_problem,
+    _read_zip,
 )
 from sade_code_worker.github_source_reader import BUILD_EVIDENCE_FILE, CI_INPUT_FILE
 
@@ -27,7 +29,8 @@ def _projects(text):
     if len(text.encode()) > MAX_INDEX_BYTES:
         raise ValueError("Build index exceeds its size limit")
     value = json.loads(text)
-    if not isinstance(value, dict) or type(value.get("schema_version")) is not int or value["schema_version"] != 1:
+    version = value.get("schema_version") if isinstance(value, dict) else None
+    if type(version) is not int or version not in (1, 2):
         raise ValueError("Unsupported build index")
     modules = value.get("modules")
     if not isinstance(modules, list) or not 0 < len(modules) <= MAX_MODULES:
@@ -41,8 +44,21 @@ def _projects(text):
                 or not isinstance(digest, str) or len(digest) != 64
                 or any(char not in "0123456789abcdef" for char in digest)):
             raise ValueError("Invalid module in build index")
+        if version == 2:
+            context = row.get("context")
+            if (not isinstance(context, dict) or context.keys() != {"tool_ref", "java_version", "service"}
+                    or not isinstance(context["tool_ref"], str) or not _COMMIT.fullmatch(context["tool_ref"])
+                    or not _context_text(context["java_version"], required=True)
+                    or not _context_text(context["service"], required=False)
+                    or ("artifact_id" in row and (type(row["artifact_id"]) is not int or row["artifact_id"] <= 0))):
+                raise ValueError("Invalid module context or artifact ID in build index")
         names.add(module)
-    return modules
+    return version, modules
+
+
+def _context_text(value, *, required):
+    return (isinstance(value, str) and len(value) <= 128 and value == value.strip()
+            and value.isprintable() and (bool(value) or not required))
 
 
 def _git_inputs(reader, repo):
@@ -80,13 +96,12 @@ def _git_inputs(reader, repo):
                 raise ValueError("Invalid git object")
         return sha, kind
 
-    def fingerprint(commit, module, inputs):
+    def fingerprint(commit, module, inputs, context):
         root = commit_tree(commit)
         objects = {path: resolve(root, path) for path in inputs}
         if objects[module][1] != "tree" or objects["pom.xml"][1] != "blob":
             raise ValueError("Missing Maven module or reactor POM")
-        body = {"module": module, "inputs": {path: sha for path, (sha, _) in objects.items()}}
-        return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return build_fingerprint(module, {path: sha for path, (sha, _) in objects.items()}, context)
 
     return fingerprint
 
@@ -100,7 +115,9 @@ def _read_module(reader, prefix, item, repo, module):
     recorded = ci["ci"]["manifest"]["payload"]["build"]
     digest = report["build"]["sha256"]
     if (ci["repo"].lower() != repo.lower()
+            or ci["branch"] != item["workflow_run"]["head_branch"]
             or recorded != {**build, "repository_id": f"github.com/{repo.lower()}"}
+            or not isinstance(digest, str) or not _DIGEST.fullmatch("sha256:" + digest)
             or build["commit"] != origin or build["module"] != module or build["artifact_sha256"] != digest
             or report["build"]["revision"] != origin or "environment" in report.get("capture", {})
             or not isinstance(report.get("service"), str)):
@@ -108,19 +125,61 @@ def _read_module(reader, prefix, item, repo, module):
     return ci_text, build_text, build, report["service"]
 
 
-def read_indexed_builds(reader, prefix, snapshot, pinned_build):
+def _module_candidates(reader, prefix, index, version, fingerprint, artifact_id):
+    index_run = index["workflow_run"]
+    index_time = _artifact_created_at(index)
+    current = index_run["head_sha"]
+    fresh_run = version == 2 and artifact_id is None
+    run_id = index_run.get("id")
+    if fresh_run:
+        if type(run_id) is not int or run_id <= 0:
+            raise ValueError("Invalid build index workflow run")
+        prefix = prefix.removesuffix("/artifacts") + f"/runs/{run_id}/artifacts"
+
+    def eligible(item):
+        run = item["workflow_run"]
+        if (run["repository_id"] != index_run["repository_id"]
+                or run.get("head_branch") != index_run["head_branch"]):
+            return False
+        if version == 1 and run["head_sha"] == current:
+            return True
+        created_at = _artifact_created_at(item)
+        if created_at is None or index_time is None:
+            return False
+        if fresh_run:
+            # A retry can publish a new index in the same workflow run.
+            return (type(run.get("id")) is int and run["id"] == run_id and run["head_sha"] == current
+                    and created_at >= index_time)
+        return created_at <= index_time
+
+    def preference(item):
+        return item["workflow_run"]["head_sha"] == current, *_creation_order(item)
+
+    return _find_artifacts(reader, prefix, None, f"sade-module-{fingerprint}", 5, artifact_id,
+                           eligible=eligible, sort_key=preference)
+
+
+def read_indexed_builds(reader, prefix, snapshot, pinned_build, *, index_id=None, branch=None):
     """Keep both reports for each verified module, including their original build identity."""
     errors = (*_READ_ERRORS, KeyError, RecursionError)
+
+    def eligible(item):
+        head = item["workflow_run"].get("head_branch")
+        return isinstance(head, str) and bool(head) and (head == branch or (branch is None and index_id is None))
+
     try:
-        items = _find_artifacts(reader, prefix, snapshot.commit, INDEX_ARTIFACT, 1)
+        items = _find_artifacts(reader, prefix, snapshot.commit, INDEX_ARTIFACT, 1, index_id,
+                                eligible=eligible, sort_key=_creation_order)
     except errors as exc:
         return {}, {}, set(), {_read_problem(exc, "listing build index artifacts")}
     if not items:
-        return {}, {}, set(), {"No build index was found for the scanned commit."}
+        problem = ("No build index was found for the scanned commit." if index_id is None else
+                   f"The requested build index artifact {index_id} is unavailable for the scanned commit and branch.")
+        return {}, {}, set(), {problem}
     try:
         index = items[0]
         text = _read_zip(_download(reader, prefix, index), None, "", {INDEX_FILE})[INDEX_FILE]
-        projects = _projects(text)
+        version, projects = _projects(text)
     except errors as exc:
         return {}, {}, set(), {_read_problem(exc, "downloading the build index")}
 
@@ -131,37 +190,34 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
     total = 0
     requested_module = (pinned_build or {}).get("module")
     requested_keys = {key: (pinned_build or {}).get(key) for key in ("build_id", "artifact_sha256")}
-    index_run = index["workflow_run"]
     for project in projects:
         module, inputs, expected = (project[key] for key in ("module", "inputs", "fingerprint"))
+        context = project["context"] if version == 2 else None
+        artifact_id = project.get("artifact_id") if version == 2 else None
         if snapshot.scan_root and not (module == snapshot.scan_root or module.startswith(snapshot.scan_root + "/")):
             continue
         try:
-            if fingerprint(snapshot.commit, module, inputs) != expected:
+            if fingerprint(snapshot.commit, module, inputs, context) != expected:
                 raise ValueError("Build index does not match the scanned Git tree")
         except errors as exc:
             problems.add(_read_problem(exc, "checking Git build inputs"))
             continue
         try:
-            candidates = _find_artifacts(reader, prefix, None, f"sade-module-{expected}", 5)
-            # Prefer an exact-commit build over a newer run of equivalent sources.
-            candidates.sort(key=lambda item: item["workflow_run"]["head_sha"] != snapshot.commit)
+            candidates = _module_candidates(reader, prefix, index, version, expected, artifact_id)
         except errors as exc:
             problems.add(_read_problem(exc, "listing module artifacts"))
             continue
         candidate_problems = set()
         for item in candidates:
-            run = item["workflow_run"]
-            origin = run["head_sha"]
+            origin = item["workflow_run"]["head_sha"]
             action = "checking Git build inputs"
             try:
-                if (run["repository_id"] != index_run["repository_id"]
-                        or run.get("head_branch") != index_run.get("head_branch")
-                        or (origin != snapshot.commit and item["id"] > index["id"])
-                        or fingerprint(origin, module, inputs) != expected):
+                if origin != snapshot.commit and fingerprint(origin, module, inputs, context) != expected:
                     continue
                 action = "downloading a module artifact"
                 ci, report, build, service = _read_module(reader, prefix, item, snapshot.repo, module)
+                if context and context["service"] and service != context["service"]:
+                    raise ValueError("Module evidence does not match the indexed service")
                 if module == requested_module and (origin != snapshot.commit or any(
                         value is not None and build.get(key) != value for key, value in requested_keys.items())):
                     continue
@@ -184,3 +240,19 @@ def read_indexed_builds(reader, prefix, snapshot, pinned_build):
         else:
             problems.update(candidate_problems or {"No usable per-module artifact was found for the scanned inputs."})
     return files, modules, origins, problems
+
+
+def _matching_deployments(build_files, modules, deploy_files, commit):
+    reports = (json.loads(build_files[path]) for path in modules)
+    selected = {(report["service"], report["build"]["sha256"]): report["build"]["revision"] for report in reports}
+    matched = {}
+    for path, text in deploy_files.items():
+        try:
+            report = json.loads(text)
+            origin = selected.get((report["service"], report["build"]["sha256"]))
+            if (origin is not None and report["build"]["revision"] in {commit, origin}
+                    and "environment" in report["capture"]):
+                matched[path] = text
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+    return matched

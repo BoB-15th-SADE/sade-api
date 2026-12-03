@@ -275,10 +275,11 @@ class NodeAdapter:
         base_paths = {d: self.next_base_path(d) for d in sorted(has_next)}
         exts = {d: self.next_page_extensions(d) for d in sorted(has_next)}
         ha = HandlerAnalyzer(self.ix, self.ev, self.schemas)
-        middleware = {}
+        middleware, custom_server = {}, set()
         for rel in sorted(self.ix.files):
             pkg = self.ix.package_of(rel)
             if pkg not in has_next: continue
+            if b'getRequestHandler' in self.ix.files[rel].src: custom_server.add(pkg)   # a custom server can guard requests first
             sub = rel[len(pkg) + 1:] if pkg != '.' else rel
             ext = exts.get(pkg) or r'[jt]sx?'
             m_pages = re.fullmatch(re.escape(pages_dirs[pkg]) + r'/(api/.*?)\.(?:' + ext + ')', sub)
@@ -315,24 +316,39 @@ class NodeAdapter:
                         op['next_route']['catch_all'] = 'optional' if op.get('optional_segments') else 'required'
             for op in found: op['_next_pkg'] = pkg
             ops += found
+        for op in ops:
+            if op['_next_pkg'] in custom_server: op['_next_auth_unread'] = True
         for pkg, rel in sorted(middleware.items()):
             try:
                 self.next_middleware(self.ix.files[rel], [op for op in ops if op['_next_pkg'] == pkg], ha)
             except Exception as exc:
+                for op in ops:
+                    if op['_next_pkg'] == pkg: op['_next_auth_unread'] = True
                 self._next_diagnostics.append({'code': 'ANALYSIS_ERROR', 'file': rel, 'message': 'Next.js middleware analysis failed: ' + type(exc).__name__})
         for op in ops:
             handler = self.handler_funcs.get(op['id'])
             scope = self.pages_flow_scopes.get((handler.file.rel, handler.node.id, op['method'])) if handler else None
             functions = [(handler, scope[1] if scope else set()), (self.wrapper_funcs.get(op['id']), set()),
                          (op.pop('_next_auth_middleware', None), set())]
+            wrapped_by = op.pop('_next_wrapped_by', None)
+            # "Anyone may call it" also needs every wrapper and middleware on the route's path read from source.
+            open_path = not op.pop('_next_auth_unread', False) and wrapped_by is None and not any(
+                d['code'].startswith('NEXT_MIDDLEWARE') or d['code'] == 'ANALYSIS_ERROR' for d in op['diagnostics'])
             self.ev.begin_unit()
             try:
-                op['auth_evidence'], authorization = auth_evidence(self, ha, functions)
+                op['auth_evidence'], authorization = auth_evidence(self, ha, functions, wrapped_by, open_path, (op['method'], op['path']))
                 if authorization:
                     op['access']['wrappers'].extend(authorization)
             except Exception as exc:  # An incomplete evidence pass must not discard previously identified routes.
                 op['auth_evidence'] = {'mode': 'unknown', 'checks': [], 'conditions': [], 'declarations': []}
                 op['diagnostics'].append({'code': 'ANALYSIS_ERROR', 'message': 'Next.js authentication analysis: ' + type(exc).__name__})
+            if declaration := op.pop('_next_session_middleware', None):
+                evidence = op['auth_evidence']
+                evidence['mode'] = 'required'
+                evidence['conditions'] = sorted(set(evidence['conditions']) | {'request_ends_without_credential'})
+                evidence['declarations'].append(declaration)
+                evidence['checks'] = sorted(evidence['checks'] + [dict(declaration['source'], kind='credential_check')],
+                                            key=lambda c: (c['file'], c['line'], c['kind']))
             base = base_paths.get(op.pop('_next_pkg'))
             if base: self.apply_base_path(op, base)
         return ops
@@ -608,13 +624,13 @@ class NodeAdapter:
         v = self.ev.export_value(f.rel, 'default')
         v = self.ev.deref(v)
         path, wildcard, optional = self.next_path(route)
-        wrappers, wrapper = [], None
+        wrappers, wrapper, wrapped_by = [], None, None
         if isinstance(v, CallV):
             for a in self.ev.args_of(v.node):
                 av = self.ev.deref(self.ev.ev(a, v.ctx))
                 if isinstance(av, FuncV):
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
-                    v = av
+                    wrapped_by, v = v.callee, av
                     break
         if isinstance(v, FuncV):
             target = self.closure_target(v)
@@ -637,6 +653,7 @@ class NodeAdapter:
             methods, own, branches, notes = self.pages_dispatch(v)
             if wrapper is not None:
                 allowed, _, _, _ = self.pages_dispatch(wrapper)
+                allowed = allowed or self.method_map(wrapper, ha)
                 if allowed:
                     methods = [m for m in methods if m in allowed] if methods else allowed
         except Exception as exc:          # dispatch reading is best effort: fall back to one methodless operation
@@ -661,6 +678,8 @@ class NodeAdapter:
                     own.get(m, []), skip, len(methods) > 1 and bool(own))
             if wrapper is not None:
                 self.wrapper_funcs[op['id']] = wrapper
+            if wrapped_by is not None:
+                op['_next_wrapped_by'] = wrapped_by
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             op['diagnostics'] += [dict(n) for n in notes if n['code'] != 'METHOD_FROM_ELSE_BRANCH' or m == 'GET']
             if len(methods) > 1 and not own.get(m):
@@ -668,6 +687,63 @@ class NodeAdapter:
             if not methods: op['diagnostics'].append({'code': 'METHODLESS_FILE_ROUTE', 'message': 'No explicit HTTP method was resolved from this Pages handler.'})
             out.append(op)
         return out
+
+    def method_map(self, wrapper, ha):
+        """Methods of a wrapper closure that captured a `{GET: ..., POST: ...}` argument and answers 405 when the entry for
+        `req.method` is missing, itself or through a project function it passes the map and the request to."""
+        params = param_patterns(wrapper.node)
+        if not params or params[0][1] is None or params[0][1].type != 'identifier': return []
+        req = text(params[0][1], wrapper.file.src)
+        for key, value in wrapper.env.items():
+            if len(key) != 3 or not isinstance(key[2], str): continue
+            value = self.ev.deref(value)
+            if isinstance(value, ObjV) and value.complete and not value.spreads and value.props and \
+                    set(value.props) <= set(NEXT_METHODS) and self.rejects_method(wrapper, key[2], req, ha, 0):
+                return list(value.props)
+        return []
+
+    def rejects_method(self, fv, table, req, ha, depth):
+        """`fv` returns on `if (!table[req.method])` with a 405 answer, or binds a call that does to a value it returns on."""
+        src, ctx = fv.file.src, ha.frame_for(fv).ctx
+        body = fv.node.child_by_field_name('body')
+        lookups, results = set(), set()
+        stack = [body] if body is not None else []
+        nodes = []
+        while stack:
+            n = stack.pop()
+            if n.type in ('arrow_function', 'function_expression', 'function_declaration'): continue
+            nodes.append(n)
+            stack.extend(n.named_children)
+        for n in nodes:
+            value = n.child_by_field_name('value') if n.type == 'variable_declarator' else None
+            name = n.child_by_field_name('name') if value is not None else None
+            if value is None or name is None or name.type != 'identifier': continue
+            index = value.child_by_field_name('index') if value.type == 'subscript_expression' else None
+            if index is not None and index.type == 'as_expression': index = index.named_children[0]
+            if index is not None and text(value.child_by_field_name('object'), src) == table and text(index, src) == req + '.method':
+                lookups.add(text(name, src))
+            if value.type == 'call_expression' and depth < 2:
+                args = [text(a, src) for a in self.ev.args_of(value)]
+                target = self.ev.deref(self.ev.ev(value.child_by_field_name('function'), ctx))
+                if table in args and req in args and isinstance(target, FuncV):
+                    names = {i: text(p, target.file.src) for i, p, *_ in param_patterns(target.node) if p is not None and p.type == 'identifier'}
+                    if args.index(table) in names and args.index(req) in names and self.rejects_method(
+                            target, names[args.index(table)], names[args.index(req)], ha, depth + 1):
+                        results.add(text(name, src))
+        for n in nodes:
+            if n.type != 'if_statement': continue
+            condition = text(n.child_by_field_name('condition'), src).strip('() ')
+            consequence = n.child_by_field_name('consequence')
+            last = consequence
+            if last is not None and last.type == 'statement_block':
+                statements = [c for c in last.named_children if c.type != 'comment']
+                last = statements[-1] if statements else None
+            if last is None or last.type != 'return_statement': continue
+            if any(re.fullmatch(r'!\s*' + re.escape(v), condition) for v in lookups) and re.search(r'\b405\b', text(consequence, src)):
+                return True
+            if any(re.fullmatch(re.escape(v) + r'(?:\s*!==?\s*(?:null|undefined))?', condition) for v in results):
+                return True
+        return False
 
     def closure_target(self, fv):
         forwarded = ExpressBuilder.closure_target(self, fv)
@@ -760,7 +836,7 @@ class NodeAdapter:
                 raw = None
             v = self.ev.deref(raw) if raw is not None else None
             facts = HandlerFacts()
-            wrapper, wrappers = None, []
+            wrapper, wrappers, wrapped_by = None, [], None
             if isinstance(v, CallV):
                 # export const POST = auth(async (req) => ...) / withAuth(handler): the function argument is the handler
                 callbacks = []
@@ -769,7 +845,7 @@ class NodeAdapter:
                     if isinstance(av, FuncV): callbacks.append(av)
                 if len(callbacks) == 1:
                     wrappers.append(text(v.node.child_by_field_name('function') or v.node, v.file.src)[:60])
-                    v = callbacks[0]
+                    wrapped_by, v = v.callee, callbacks[0]
             if isinstance(v, FuncV):
                 target = self.closure_target(v)
                 if target is not None:           # withAuth(fn) returns a closure that calls fn: fn is the handler
@@ -797,6 +873,8 @@ class NodeAdapter:
             self.handler_funcs[op['id']] = v
             if wrapper is not None:
                 self.wrapper_funcs[op['id']] = wrapper
+            if wrapped_by is not None:
+                op['_next_wrapped_by'] = wrapped_by
             if wrappers: self.wrapper_access(op, wrappers, wrapper)
             out.append(op)
         return out
@@ -865,7 +943,7 @@ class NodeAdapter:
                 fn = self.ev.deref(self.ev.export_value(f.rel, name))
                 break
         if fn is None: return
-        matchers, dynamic = None, None
+        matchers, dynamic, patterns = None, None, []
         cfg = self.ev.deref(self.ev.export_value(f.rel, 'config')) if 'config' in f.es_exports else None
         if isinstance(cfg, ObjV) and 'matcher' in cfg.props:
             mv = self.ev.deref(self.ev.obj_get(cfg, 'matcher'))
@@ -877,17 +955,31 @@ class NodeAdapter:
                     x = self.ev.deref(self.ev.obj_get(x, 'source'))
                 rx = next_matcher_regex(x.value) if isinstance(x, Const) and isinstance(x.value, str) else None
                 if rx is None: dynamic = dynamic or 'matcher ' + (str(x.value)[:80] if isinstance(x, Const) else 'not a static value')
-                else: matchers.append(rx)
+                else: matchers.append(rx); patterns.append(x.value)
             if isinstance(mv, ArrV) and not mv.complete: dynamic = dynamic or 'matcher list not static'
         elif cfg is not None and not (isinstance(cfg, ObjV) and cfg.complete and not cfg.spreads):
             dynamic = 'config not static'
         if dynamic:
+            for op in ops: op['_next_auth_unread'] = True
             self._next_diagnostics.append({'code': 'NEXT_MIDDLEWARE_MATCHER_DYNAMIC', 'file': f.rel, 'line': 1,
                                            'message': 'Next.js middleware matcher is not a static path pattern (' + dynamic + '); the routes it '
                                                       'guards are not determined, so its responses and credentials are not applied.'})
             return
         hit = [op for op in ops if matchers is None or any(rx.match(re.sub(r'\{[^{}]+\}', 'x', op['path'])) for rx in matchers)]
         if not hit: return
+        # Matching a single example value for a dynamic parameter does not establish
+        # that middleware guards every concrete URL of the operation.
+        covered = [op for op in hit if matchers is None or '{' not in op['path'] or any(
+            rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path'])) for rx in matchers)]
+        for op in hit:
+            if all(op is not c for c in covered): op['_next_auth_unread'] = True
+        if self.next_auth_session_middleware(fn):
+            # next-auth's middleware lets a request through only with a session token and redirects the rest to sign-in.
+            declaration = {'name': 'next-auth/middleware', 'values': patterns,
+                           'source': {'file': f.rel, 'line': line_of(self.export_node(f, name))}}
+            for op in covered:
+                op['_next_session_middleware'] = declaration
+            return
         if not isinstance(fn, FuncV):
             for op in hit:
                 op['diagnostics'].append({'code': 'NEXT_MIDDLEWARE_NOT_EVALUATED', 'message': 'Next.js middleware ' + f.rel + ' matches this route, '
@@ -896,13 +988,8 @@ class NodeAdapter:
         wf = HandlerFacts()
         self.ev.begin_unit()
         self.app_route_facts(fn, ha.frame_for(fn), wf, ha)
-        for op in hit:
-            # Matching a single example value for a dynamic parameter does not establish
-            # that middleware guards every concrete URL of the operation.
-            if matchers is None or '{' not in op['path'] or any(
-                    rx.fullmatch(op['path']) and rx.fullmatch(re.sub(r'\{[^{}]+\}', 'another-value', op['path']))
-                    for rx in matchers):
-                op['_next_auth_middleware'] = fn
+        for op in covered:
+            op['_next_auth_middleware'] = fn
         errors = [r for r in wf.responses if re.fullmatch(r'[45]\d\d', r['status'])]
         if not errors: return        # a middleware that never rejects (i18n, headers) does not change the routes' contract
         label = 'middleware ' + f.rel
@@ -920,6 +1007,25 @@ class NodeAdapter:
             if guards: self.apply_credential(op, fn, d, d['evidence'])
             op['access']['wrappers'].append(d)
             op['access']['basis'] = 'Next.js route handler wrappers and middleware.ts matchers read from source; not runtime enforcement proof.'
+
+    def next_auth_session_middleware(self, fn):
+        """`export { default } from 'next-auth/middleware'` or `withAuth(...)` from it without a custom `authorized` callback:
+        the default callback admits a request only when it carries a session token."""
+        def library(v):
+            return isinstance(v, ExtV) and v.module == 'next-auth/middleware' and v.path in ((), ('default',), ('withAuth',))
+        if library(fn):
+            return fn.path != ('withAuth',)
+        if not isinstance(fn, CallV) or not library(fn.callee):
+            return False
+        for arg in fn.args:
+            value = self.ev.deref(self.ev.ev(arg, fn.ctx))
+            if isinstance(value, FuncV): continue
+            if not isinstance(value, ObjV) or not value.complete or value.spreads: return False
+            if 'callbacks' in value.props:
+                callbacks = self.ev.deref(self.ev.obj_get(value, 'callbacks'))
+                if not isinstance(callbacks, ObjV) or not callbacks.complete or callbacks.spreads or 'authorized' in callbacks.props:
+                    return False
+        return True
 
     def export_call_name(self, f, name):
         """`export const GET = withAuth(...)` -> 'withAuth'"""
@@ -975,6 +1081,7 @@ class NodeAdapter:
                     m = '*' if verb == 'all' else verb.upper()
                     op = self.next_op(f, m, path, route, wildcard, optional, call, (hv.name if isinstance(hv, FuncV) and hv.name else 'handler'), facts)
                     op['source'] = f.evidence(call, 'next-connect-route')
+                    op['_next_auth_unread'] = True      # .use() middleware and earlier route arguments are not read
                     if verb == 'all':
                         op['_explicit_all'] = True
                     if isinstance(hv, FuncV):

@@ -356,13 +356,19 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
     from sade_code_worker.scan.node.privacy import HOOK_READS_URL, HOOK_URL_PERSONAL, NodePrivacy, async_throws, nest_paths, \
-        service_paths, sink_sites
-    privacy = NodePrivacy(tracer, sink_sites(edges, nodes), definitions, sensitive_rules, async_throws(packages, files))
+        service_paths, sink_sites, database_systems, fill_drizzle_systems
+    # database call sites without a destination: the kind their connection code names, for the privacy sinks only
+    addressless = {(edge["evidence"][0].get("file"), edge["evidence"][0].get("line")) for edge in edges
+                   if edge["kind"] == "database_access" and edge.get("to") is None and edge.get("evidence")}
+    systems = database_systems(tracer, adapter, services, files, addressless) if addressless else {}
+    privacy = NodePrivacy(tracer, sink_sites(edges, nodes, systems), definitions, sensitive_rules,
+                          async_throws(packages, files))
     everywhere = service_paths(files, adapter.service_of)
     nest_wide = nest_paths(adapter) if any(api["code"].get("framework") == "nestjs" for api in apis) else {}
     # a plugin file no route is registered through: where it is registered is not seen, so its hooks count everywhere
     registered = set().union(*(paths[3] for paths in request_paths.values() if paths[3]))
-    for entry, func, _, index in starts:
+    drizzle_kinds: dict = {}
+    for entry, func, start_service, index in starts:
         (functions, reasons), framework, service, through = request_paths.get(index, (([], set()), None, None, None))
         reasons = reasons | everywhere.get((service, framework), set())
         if framework == "nestjs":
@@ -383,6 +389,8 @@ def _analyze(files, packages, supported, services, adapter, report, applications
         if HOOK_READS_URL in reasons:   # a hook that reads only the URL: partial when the URL carries a personal value
             reasons = reasons - {HOOK_READS_URL} | ({HOOK_URL_PERSONAL} if privacy.url_personal(apis[index], func) else set())
         apis[index]["code"]["privacy_taint"] = privacy.run(entry, func, apis[index], (functions, reasons))
+        fill_drizzle_systems(apis[index]["code"]["privacy_taint"]["findings"], start_service, adapter, services, files,
+                             drizzle_kinds)
     analysis = Analysis(apis, definitions, nodes, edges, inventory_issues, flow_issues,
                         openapi_meta=metas, openapi_constraints=constraints, definition_sources=sources,
                         api_history_eligible=eligible, call_graph=call_graph, privacy_flows=privacy.output(),

@@ -1,0 +1,225 @@
+name: SADE CI/CD evidence
+description: Collect build or deployment evidence and optionally verify its CodeScan.
+inputs:
+  phase:
+    description: ci collects build evidence and cd collects evidence after deployment
+    default: ci
+  jar:
+    description: Spring Boot JAR from the current build
+  artifact-file:
+    description: Existing Node.js package file
+  digest:
+    description: OCI manifest digest of the existing build
+  build-id:
+    description: Existing package build ID, defaults to the Actions run and attempt
+  service:
+    description: Application name used by CodeScan, required when collecting an existing build
+  compiler-input:
+    description: Optional sade-ci-input.json generated while compiling the supplied Spring Boot JAR
+  ci-artifact-id:
+    description: The CI evidence artifact ID required for a deployment scan
+  ci-index-id:
+    description: The CI build index artifact ID for an indexed CI or deployment scan
+  ci-index-digest:
+    description: SHA-256 of the uploaded index for an indexed CI scan
+  environment:
+    description: Environment of the completed deployment
+  deployment-version:
+    description: Version that is running in the deployment environment
+  app-repo:
+    description: Application owner/repository for linked Node.js deployment repositories
+  app-sha:
+    description: Full commit SHA of the application built in CI
+  app-branch:
+    description: Branch of the application built in CI
+  container:
+    description: Running Spring Boot container to inspect
+  ci-release:
+    description: Directory with the verified CI JAR and reports for container mode
+  ci-build-id:
+    description: Build ID from the CI compiler receipt for container mode
+  release-image:
+    description: Image reference pinned to the deployed OCI digest in container mode
+  container-jar-path:
+    description: JAR path override in the running container
+  mappings-url:
+    description: Internal Actuator mappings URL in Spring Boot JAR mode
+  mappings-port:
+    description: Optional internal Actuator port override in container mode
+  mappings-path:
+    description: Optional internal Actuator mappings path override in container mode
+  config-revision:
+    description: Revision of the deployed configuration
+  gateway-export:
+    description: Gateway capture JSON in container mode
+  profile:
+    description: Active Spring profile label
+  context-path:
+    description: Application prefix included in server routes
+  target-host:
+    description: Deployment host name used by the gateway
+  target-port:
+    description: Deployment port used by the gateway
+  namespace:
+    description: Namespace of the deployment
+  image-digest:
+    description: Observed deployment image digest in Spring Boot URL mode
+  observed-at:
+    description: Time of the Spring Boot URL-mode observation
+  gateway-routes:
+    description: Observed gateway routes JSON in Spring Boot URL mode
+  node-routes:
+    description: Optional Node.js route capture from the actual deployment
+  module:
+    description: Repository-relative module for a managed build
+    default: '.'
+  build-tool:
+    description: Build a selected module with auto, maven or npm. Leave empty for an existing build.
+  java-version:
+    description: Override the JDK selected from the Maven POM
+  node-version:
+    description: Node.js runtime for an npm build
+    default: '22'
+  evidence-directory:
+    description: Read-only staging directory containing build reports or the downloaded build index
+  publish:
+    description: Publish the final evidence artifact
+    default: 'true'
+  server:
+    description: SADE HTTPS base URL
+  source-id:
+    description: GitHub connection ID in SADE
+  ca-cert:
+    description: Optional certificate authority file on the runner
+  request-scan:
+    description: Request and verify a scan after upload
+    default: 'true'
+outputs:
+  artifact-id:
+    description: GitHub Actions evidence artifact ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+  evidence-directory:
+    description: Directory containing only the generated evidence
+    value: ${{ steps.deployment.outputs.directory || steps.collect.outputs.directory }}
+  jar:
+    description: Exact JAR from a single managed Maven module
+    value: ${{ steps.collect.outputs.jar }}
+  scan-id:
+    description: SADE scan ID after verification
+    value: ${{ steps.scan.outputs.scan-id }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      if: inputs.phase == 'ci' && inputs.ci-index-id == '' && inputs.build-tool != '' && inputs.evidence-directory == ''
+      shell: bash
+      env:
+        BUILD_TOOL: ${{ inputs.build-tool }}
+        MODULE: ${{ inputs.module }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/build.py"
+    - if: steps.plan.outputs.tool == 'maven'
+      uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version || steps.plan.outputs.java }}
+        cache: maven
+        server-id: sade-packages
+        server-username: SADE_MAVEN_USERNAME
+        server-password: SADE_MAVEN_TOKEN
+    - if: steps.plan.outputs.tool == 'npm'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      if: (inputs.phase == 'ci' && inputs.ci-index-id == '' && inputs.evidence-directory == '') || (inputs.phase == 'cd' && (inputs.container != '' || inputs.jar != ''))
+      with:
+        version: '0.12.6'
+        enable-cache: false
+    - id: collect
+      if: inputs.phase != 'cd' && inputs.ci-index-id == ''
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        JAR: ${{ inputs.jar }}
+        ARTIFACT_FILE: ${{ inputs.artifact-file }}
+        DIGEST: ${{ inputs.digest }}
+        SERVICE: ${{ inputs.service }}
+        BUILD_ID: ${{ inputs.build-id }}
+        COMPILER_INPUT: ${{ inputs.compiler-input }}
+        BUILD_PLAN: ${{ steps.plan.outputs.plan }}
+        EVIDENCE_DIRECTORY: ${{ inputs.evidence-directory }}
+        SADE_MAVEN_USERNAME: ${{ env.SADE_MAVEN_USERNAME || github.actor }}
+        SADE_MAVEN_TOKEN: ${{ env.SADE_MAVEN_TOKEN || github.token }}
+      run: |
+        script="$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py"
+        if [[ -n "$EVIDENCE_DIRECTORY" ]]; then
+          python3 "$script" collect
+        else
+          if [[ "$PHASE" != ci ]]; then
+            echo 'Set phase to ci or cd' >&2
+            exit 1
+          fi
+          uv run --frozen --no-dev --project "$GITHUB_ACTION_PATH/../../.." --package sade-code-worker python "$script" collect
+        fi
+    - id: deployment
+      if: inputs.phase == 'cd'
+      shell: bash
+      env:
+        PHASE: cd
+        APP_REPO: ${{ inputs.app-repo }}
+        APP_SHA: ${{ inputs.app-sha }}
+        APP_BRANCH: ${{ inputs.app-branch }}
+        ARTIFACT_FILE: ${{ inputs.artifact-file }}
+        DIGEST: ${{ inputs.digest }}
+        BUILD_ID: ${{ inputs.build-id }}
+        SERVICE: ${{ inputs.service }}
+        ROUTES: ${{ inputs.node-routes }}
+        SADE_JAR: ${{ inputs.jar }}
+        SADE_SERVICE: ${{ inputs.service }}
+        SADE_CONTAINER: ${{ inputs.container }}
+        SADE_CI_RELEASE: ${{ inputs.ci-release }}
+        SADE_CI_BUILD_ID: ${{ inputs.ci-build-id }}
+        SADE_RELEASE_IMAGE: ${{ inputs.release-image }}
+        SADE_CONTAINER_JAR_PATH: ${{ inputs.container-jar-path }}
+        SADE_MAPPINGS_URL: ${{ inputs.mappings-url }}
+        SADE_MAPPINGS_PORT: ${{ inputs.mappings-port }}
+        SADE_MAPPINGS_PATH: ${{ inputs.mappings-path }}
+        SADE_ENVIRONMENT: ${{ inputs.environment }}
+        SADE_VERSION: ${{ inputs.deployment-version }}
+        SADE_CONFIG_REVISION: ${{ inputs.config-revision }}
+        SADE_GATEWAY_EXPORT: ${{ inputs.gateway-export }}
+        SADE_PROFILE: ${{ inputs.profile }}
+        SADE_CONTEXT_PATH: ${{ inputs.context-path }}
+        SADE_TARGET_HOST: ${{ inputs.target-host }}
+        SADE_TARGET_PORT: ${{ inputs.target-port }}
+        SADE_NAMESPACE: ${{ inputs.namespace }}
+        SADE_IMAGE_DIGEST: ${{ inputs.image-digest }}
+        SADE_OBSERVED_AT: ${{ inputs.observed-at }}
+        SADE_GATEWAY_ROUTES: ${{ inputs.gateway-routes }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py" collect
+    - uses: actions/upload-artifact@v4
+      if: inputs.publish == 'true' && (inputs.phase == 'cd' || inputs.ci-index-id == '')
+      id: upload
+      with:
+        name: ${{ steps.deployment.outputs.artifact-name || 'sade-code-evidence' }}
+        path: ${{ steps.deployment.outputs.directory || steps.collect.outputs.directory }}
+        if-no-files-found: error
+        overwrite: ${{ inputs.phase == 'ci' && 'true' || 'false' }}
+    - id: scan
+      if: inputs.publish == 'true' && inputs.request-scan == 'true'
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        APP_REPO: ${{ inputs.app-repo }}
+        APP_SHA: ${{ inputs.app-sha }}
+        APP_BRANCH: ${{ inputs.app-branch }}
+        CI_ARTIFACT_ID: ${{ inputs.ci-artifact-id }}
+        CI_INDEX_ID: ${{ inputs.ci-index-id }}
+        CI_INDEX_DIGEST: ${{ inputs.ci-index-digest }}
+        SERVER: ${{ inputs.server }}
+        SOURCE_ID: ${{ inputs.source-id }}
+        CA_CERT: ${{ inputs.ca-cert }}
+        ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+        ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+        EVIDENCE_DIRECTORY: ${{ steps.deployment.outputs.directory || steps.collect.outputs.directory || inputs.evidence-directory }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../deploy/integrations/ci/action.py" scan

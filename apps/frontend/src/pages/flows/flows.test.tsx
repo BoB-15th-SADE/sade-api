@@ -253,6 +253,106 @@ describe('Flows page', () => {
     expect(row.getByText('users').parentElement).not.toHaveTextContent('Part of the value');
   });
 
+  it('names a traced place the same way the API details page does, and folds repeats of one place', async () => {
+    const base = { evidence: ['code'], service: 'user-service', method: 'POST', path: '/api/users', api_ref: null, field: 'email', part: 'body',
+      tables: [{ name: 'users', operations: ['insert'], calls: ['insert'] }], outside: [], node_ids: [ORDER], edge_ids: [] };
+    const sink = (extra: object) => ({ file: 'src/kv.ts', line: 1, ...extra });
+    const rows = [
+      { ...base, kind: 'collect', direction: 'request', target: null, file: null, line: null },
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 79,
+        sink: sink({ kind: 'database', line: 79, operation: 'write', repository: 'redis' }) },
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 95,
+        sink: sink({ kind: 'database', line: 95, operation: 'write', repository: 'redis' }) },
+      { ...base, kind: 'store', direction: null, target: 'users', file: 'src/users.ts', line: 23,
+        sink: sink({ kind: 'database', file: 'src/users.ts', line: 23, operation: 'write', repository: 'drizzle', table: 'users' }) },
+      { ...base, kind: 'log', direction: null, target: 'this.log?.info', file: 'src/mail.ts', line: 68,
+        sink: sink({ kind: 'log', file: 'src/mail.ts', line: 68, call: 'this.log?.info' }) },
+    ];
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [{ label: 'email', category: 'personal', rows }] })));
+    renderApp('/flows?data=email', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Table' }));
+    const row = within((await within(await screen.findByRole('table')).findByText('/api/users')).closest('tr')!);
+    expect(row.getAllByText('Redis 저장')).toHaveLength(1);
+    expect(row.getByText('DB users 테이블 저장').parentElement).not.toHaveTextContent('insert');
+    expect(row.getByText('로그 (this.log.info)')).toBeInTheDocument();
+    expect(row.queryByText('Unknown table')).toBeNull();
+  });
+
+  it('draws one node per place on the map, named as the Table view names it', async () => {
+    const base = { evidence: ['code'], service: 'user-service', method: 'POST', path: '/api/users', api_ref: null, field: 'email', part: 'body',
+      tables: [], outside: [], node_ids: [ORDER], edge_ids: [] };
+    const sink = (extra: object) => ({ file: 'src/kv.ts', line: 1, ...extra });
+    const rows = [
+      { ...base, kind: 'collect', direction: 'request', target: null, file: null, line: null },
+      // Redis has no table; two writes are one place.
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 79,
+        sink: sink({ kind: 'database', line: 79, operation: 'write', repository: 'redis' }) },
+      { ...base, kind: 'store', direction: null, target: null, file: 'src/kv.ts', line: 95,
+        sink: sink({ kind: 'database', line: 95, operation: 'write', repository: 'ioredis' }) },
+      // A read and a write of one table are one place, with both operations.
+      { ...base, kind: 'store', direction: null, target: 'user', file: 'src/users.ts', line: 23,
+        sink: sink({ kind: 'database', file: 'src/users.ts', line: 23, operation: 'write', repository: 'drizzle', table: 'user' }) },
+      { ...base, kind: 'store', direction: null, target: 'user', file: 'src/users.ts', line: 11,
+        sink: sink({ kind: 'database', file: 'src/users.ts', line: 11, operation: 'select', repository: 'drizzle', table: 'user' }) },
+      // A known engine is named.
+      { ...base, kind: 'store', direction: null, target: 'user', file: 'src/audit.ts', line: 4,
+        sink: sink({ kind: 'database', file: 'src/audit.ts', line: 4, operation: 'write', repository: 'pg', table: 'user' }) },
+      // A guessed call: no table, no evidence.
+      { ...base, kind: 'store', direction: null, target: null, evidence: [], file: 'src/doc.ts', line: 7,
+        sink: sink({ kind: 'database', file: 'src/doc.ts', line: 7, operation: 'write', repository: 'mongoose', guessed: true }) },
+      // Two lines of one logger call are one place.
+      { ...base, kind: 'log', direction: null, target: 'this.log?.info', file: 'src/index.ts', line: 68,
+        sink: sink({ kind: 'log', file: 'src/index.ts', line: 68, call: 'this.log?.info' }) },
+      { ...base, kind: 'log', direction: null, target: 'this.log.info', file: 'src/index.ts', line: 72,
+        sink: sink({ kind: 'log', file: 'src/index.ts', line: 72, call: 'this.log.info' }) },
+      { ...base, kind: 'external', direction: 'request', target: 'nodemailer', file: 'src/mail.ts', line: 12,
+        sink: sink({ kind: 'http', file: 'src/mail.ts', line: 12, method: 'SMTP', call: 'sendMail', library: 'nodemailer' }) },
+      { ...base, kind: 'external', direction: 'request', target: 'api.example.test', file: 'src/hook.ts', line: 3,
+        sink: sink({ kind: 'http', file: 'src/hook.ts', line: 3, method: 'post', target: 'api.example.test' }) },
+    ];
+    const type = { label: 'email', category: 'personal' as const, rows: rows as DataFlowType['rows'] };
+    const graph = buildGraph(type, apisOf(type), false);
+    const ends = graph.nodes.filter(n => ['table', 'external', 'log'].includes(n.data.kind))
+      .map(n => [n.data.title, (n.data.notes ?? []).map(x => x.text).join(', '), n.data.sub ?? '', (n.data.places ?? []).join(' ')]);
+    expect(ends).toEqual(expect.arrayContaining([
+      ['Redis', 'Store', '', 'kv.ts:79 kv.ts:95'],
+      ['DB table user', 'Lookup, Store', '', 'users.ts:23 users.ts:11'],
+      ['PostgreSQL table user', 'Store', '', 'audit.ts:4'],
+      ['MongoDB', 'Store, Guessed', '', 'doc.ts:7'],
+      ['Log (this.log.info)', '', 'index.ts:68, index.ts:72', 'index.ts:68 index.ts:72'],
+      ['Email sent (SMTP, nodemailer)', '', '', 'mail.ts:12'],
+      ['api.example.test', '', 'POST', 'hook.ts:3'],
+    ]));
+    expect(ends).toHaveLength(7);
+    // Each API reaches a place by one line, however many code lines lead there.
+    expect(graph.edges.filter(e => e.source === 'user-service POST /api/users')).toHaveLength(7);
+
+    server.use(http.get('/api/v1/flow/data-flows', () => HttpResponse.json({ flow_available: true, types: [type] })));
+    renderApp('/flows?data=email', { lang: 'ko' });
+    const canvas = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-api-flow]');
+      expect(el).not.toBeNull();
+      return el!;
+    }, { timeout: 15_000 });
+    const map = within(canvas);
+    await waitFor(() => expect(map.getByText('Redis')).toBeInTheDocument());
+    for (const text of ['DB user 테이블', 'PostgreSQL user 테이블', 'MongoDB', '로그 (this.log.info)', '메일 발송 (SMTP, nodemailer)', 'api.example.test'])
+      expect(map.getByText(text)).toBeInTheDocument();
+    expect(map.getByText('DB user 테이블').nextSibling).toHaveTextContent('조회, 저장');
+    expect(map.getByText('MongoDB').nextSibling).toHaveTextContent('저장, 추정');
+    expect(map.queryByText('Unknown table')).toBeNull();
+    // The code lines stay on hover and in the place's detail.
+    expect(map.getByText('로그 (this.log.info)')).toHaveAttribute('title', '로그 (this.log.info)\nindex.ts:68\nindex.ts:72');
+    fireEvent.click(map.getByText('로그 (this.log.info)'));
+    const detail = within(await screen.findByRole('complementary', { name: 'Details' }));
+    for (const text of ['index.ts:68', 'index.ts:72']) expect(detail.getByText(text)).toBeInTheDocument();
+    // The Table view names the same places.
+    fireEvent.click(await screen.findByRole('tab', { name: /^(Table|테이블|표)$/ }));
+    const row = within((await within(await screen.findByRole('table')).findByText('/api/users')).closest('tr')!);
+    for (const text of ['Redis 저장', 'DB user 테이블 저장', 'DB user 테이블 조회', '로그 (this.log.info)', '메일 발송 (SMTP, nodemailer)'])
+      expect(row.getByText(text)).toBeInTheDocument();
+  }, 20_000);
+
   it('draws Clients into a called API only when a gateway route reaches it, and lists where a called API returns the value', async () => {
     const base = { evidence: ['code'], api_ref: null, field: 'email', part: 'body', target: null, tables: [], outside: [], file: null, line: null };
     const rows = [

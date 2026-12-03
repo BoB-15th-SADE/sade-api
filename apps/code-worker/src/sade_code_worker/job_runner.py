@@ -153,10 +153,13 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
         _set_stage(heartbeat_conn, job_id, token, stage, "parse", 55)
         reported = 55
         if isinstance(reader, GitHubSourceReader):
-            link = deployment_sources.lookup(conn, payload["source_id"], payload["repo"])
-            if link is None:
-                snapshot = add_build_artifact(reader, snapshot, pinned_build=payload.get("build"),
-                                              workflow_artifacts=payload.get("workflow_artifacts"))
+            workflow_artifacts = payload.get("workflow_artifacts")
+            pinned_index = (workflow_artifacts or {}).get("ci_index_id") is not None
+            link = None if pinned_index else deployment_sources.lookup(conn, payload["source_id"], payload["repo"])
+            if link is None or link[1] == snapshot.repo.lower():
+                snapshot = add_build_artifact(reader, snapshot, deployment_repo=link[1] if link else None,
+                                              pinned_build=payload.get("build"), branch=payload.get("branch"),
+                                              workflow_artifacts=workflow_artifacts)
             else:
                 deployment_reader = None
                 try:
@@ -169,7 +172,8 @@ def run_code_scan(conn: psycopg.Connection, job: dict,
                         deployment_reader = GitHubSourceReader(deployment_base, deployment_token)
                     snapshot = add_build_artifact(reader, snapshot, deployment_repo=link[1],
                                                   deployment_reader=deployment_reader, pinned_build=payload.get("build"),
-                                                  workflow_artifacts=payload.get("workflow_artifacts"))
+                                                  workflow_artifacts=workflow_artifacts,
+                                                  branch=payload.get("branch"))
                 finally:
                     if deployment_reader is not None:
                         deployment_reader.close()
