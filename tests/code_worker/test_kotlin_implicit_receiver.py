@@ -43,6 +43,7 @@ def _scan(body):
     ('with(r) { repository.save(toMember()) }', "database"),     # toMember() on the value with hands its lambda
     ('r.apply { repository.save(toMember()) }', "database"),
     ('r.run { helper(email) }', "log"),                          # helper is the controller's: the outer `this`
+    ('Box(r.email).relay()', "log"),                             # email handed to Box's constructor, read in its method
 ])
 def test_a_call_on_the_implicit_receiver_carries_the_value_and_stays_complete(body, sink):
     taint, sinks, _ = _scan(body)
@@ -52,7 +53,6 @@ def test_a_call_on_the_implicit_receiver_carries_the_value_and_stays_complete(bo
 
 @pytest.mark.parametrize("body", [
     'log.info("e={}", r.email.unknownCall())',                   # mystery() on the String: not a call the scan reads
-    'Box(r.email).relay()',                                      # email read bare in a method of Box
 ])
 def test_an_implicit_receiver_value_the_scan_does_not_follow_is_partial(body):
     taint, sinks, _ = _scan(body)

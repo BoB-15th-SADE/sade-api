@@ -675,6 +675,7 @@ class FluentHttp:
     address: str | None
     base_url: str | None
     evidence: tuple[dict, ...] = ()
+    base_property_key: str | None = None        # .baseUrl(url) with @Value("${key}") on the @Bean parameter url
 
 
 def uri_template(node: Node | None, source: bytes) -> str | None:
@@ -743,6 +744,29 @@ def _built_base(node: Node | None, source: bytes) -> tuple[str, int] | None:
     return found[0] if len(found) == 1 else None
 
 
+def _value_key(annotations: list[tuple[str, str, int]]) -> str | None:
+    """The property key of @Value("${key}") or @Value("${key:default}") (Kotlin escapes the $ in the string)."""
+    for name, raw, _ in annotations:
+        values = re.findall(r'"((?:\\.|[^"\\])*)"', raw) if name == "Value" else []
+        match = re.fullmatch(r"\$\{([A-Za-z0-9_.-]+)(?::[^}]*)?\}", values[0].replace("\\$", "$")) \
+            if len(values) == 1 else None
+        if match:
+            return match.group(1)
+    return None
+
+
+def _built_base_property(declaration: JavaMethod, source: bytes) -> tuple[str, int] | None:
+    """(property key, line) of a @Bean function that builds its client with .baseUrl(url), url being a parameter
+    with @Value("${key}"), as the Java scan reads it."""
+    found = [item for item in calls(child(declaration.node, "function_body"), source) if item.name == "baseUrl"] \
+        if child(declaration.node, "function_body") is not None else []
+    if len(found) != 1 or len(found[0].arguments) != 1 or found[0].arguments[0].type != "identifier":
+        return None
+    written = text(found[0].arguments[0], source)
+    key = next((_value_key(annotations) for name, _, annotations in declaration.params if name == written), None)
+    return (key, found[0].site_line) if key else None
+
+
 def _client_property(owner: JavaClass, client: Node | None) -> Node | None:
     """The property declaration of the class that a client receiver (`client`, `this.client`) names."""
     written = text(client, owner.source).removeprefix("this.") if client is not None else ""
@@ -770,15 +794,16 @@ def _built_client(declaration: Node | None, source: bytes) -> str | None:
 
 
 def _client_base(owner: JavaClass, client: Node | None, library: str,
-                 classes: dict) -> tuple[str, int, JavaClass] | None:
-    """The base URL of the client a property holds: its own initializer, else the @Bean function of the module that
-    Spring injects (the one of the property's name or @Qualifier, else the only one of that type)."""
+                 classes: dict) -> tuple[str | None, int, JavaClass, str | None] | None:
+    """(base URL, line, class, property key) of the client a property holds: its own initializer, else the @Bean
+    function of the module that Spring injects (the one of the property's name or @Qualifier, else the only one of
+    that type). The bean may give the base URL as a @Value("${key}") parameter: then the key, not the URL."""
     written = text(client, owner.source).removeprefix("this.") if client is not None else ""
     if not re.fullmatch(r"[A-Za-z_]\w*", written) or written not in owner.fields:
         return None
     if (member := _client_property(owner, client)) is not None:
         built = _built_base(member, owner.source)
-        return (*built, owner) if built else None
+        return (*built, owner, None) if built else None
     if owner.fields[written].rsplit(".", 1)[-1] != library:
         return None
     qualifier = next((values[0] for name, raw, _ in owner.field_annotations.get(written, [])
@@ -794,7 +819,10 @@ def _client_base(owner: JavaClass, client: Node | None, library: str,
         return None
     declaration, clazz = chosen[0]
     built = _built_base(child(declaration.node, "function_body"), clazz.source)
-    return (*built, clazz) if built else None
+    if built:
+        return (*built, clazz, None)
+    keyed = _built_base_property(declaration, clazz.source)
+    return (None, keyed[1], clazz, keyed[0]) if keyed else None
 
 
 def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod, classes: dict) -> FluentHttp | None:
@@ -823,12 +851,13 @@ def fluent_http(call: KotlinCall, owner: JavaClass, method: JavaMethod, classes:
             if not library:
                 return None
             address, evidence = _uri_argument(call, owner, method)
+            key = None
             if built is None and address is not None and not urlparse(address).scheme:
                 found = _client_base(owner, step.receiver, library, classes)
                 if found:
-                    built = found[:2]
+                    built, key = found[:2], found[3]
                     evidence += (found[2].source_ref(found[1]),)
-            return FluentHttp(verb, library, address, built[0] if built else None, evidence)
+            return FluentHttp(verb, library, address, built[0] if built else None, evidence, key)
         cursor = step.receiver
     return None
 

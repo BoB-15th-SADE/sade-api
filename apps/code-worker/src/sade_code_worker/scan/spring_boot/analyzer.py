@@ -2015,7 +2015,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             fact = HttpCallFact(fluent.verb, fluent.library, fluent.address, None, "",
                                                 fluent.address is not None,
                                                 [call_ref, *(ref for ref in fluent.evidence if ref != call_ref)],
-                                                base_url=fluent.base_url)
+                                                base_url=fluent.base_url, base_property_key=fluent.base_property_key)
                             covered_sites.add((owner.file, native_call.site_byte))
                             edge_index = len(edges)
                             _append_http_edge(fact, module, service_id, next_via, entry,

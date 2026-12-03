@@ -567,19 +567,22 @@ class KotlinPrivacy:
 
     def initialize(self, target, values, names, depth):
         """Name(args) of a Kotlin class of the scan: its property initializers and init blocks run with the
-        constructor's arguments, so what they log or store is a flow."""
+        constructor's arguments, so what they log or store is a flow. Returns what the object holds under its members:
+        each `val`/`var` constructor parameter its argument, each initialized property its value (Box(r.email).email)."""
         if target.language != "kotlin" or target.kind == "kotlin_file" or target.node is None or depth >= 10:
-            return
+            return ()
+        parameters = self.constructor_parameters(target)
+        made = JavaMethod("<init>", target.name, target.node, [], [(item, kind, []) for item, kind in parameters])
+        bound = bind_arguments(made, tuple(names) if names else (None,) * len(values), list(values)) or {}
+        held = self.review.merge(*(tuple(replace(trace, path=(_Member(item), *trace.path)) for trace in bound[item])
+                                   for item, _ in parameters if item in target.constructor_fields and item in bound))
         body = child(target.node, "class_body")
         members = [member for member in (body.named_children if body else ())
                    if member.type == "anonymous_initializer" or member.type == "property_declaration" and
                    (initial := self.initializer(member)) is not None and initial.type not in _LITERALS]
         key = (target.file, target.node.start_byte)
         if not members or key in self.active:
-            return
-        parameters = self.constructor_parameters(target)
-        made = JavaMethod("<init>", target.name, target.node, [], [(item, kind, []) for item, kind in parameters])
-        bound = bind_arguments(made, tuple(names) if names else (None,) * len(values), list(values)) or {}
+            return held
         inner = _Frame(target, made, {item: bound.get(item, ()) for item, _ in parameters}, (), constructing=True)
         self.active.add(key)
         scope = _Scope(True, frozenset())
@@ -596,6 +599,7 @@ class KotlinPrivacy:
         finally:
             self.returns.pop()
             self.active.discard(key)
+        return self.review.merge(held, inner.receiver)
 
     def object_literal(self, node, frame, depth):
         """object { val e = v; init { .. }; fun f() { .. } }: the object holds its properties; its init blocks run now,
@@ -988,8 +992,8 @@ class KotlinPrivacy:
         if handed:
             self.review.unresolved.add("request_map_unresolved")
         if receiver is None and name[:1].isupper() and (made := _resolve_class(self.flows.classes, owner, name)):
-            self.initialize(made, values, argument_names, depth)
-            return flowing
+            # the arguments as before, and under the members that hold them, so box.email reads r.email
+            return self.review.merge(flowing, self.initialize(made, values, argument_names, depth))
         if receiver is None and name in _LIST_FACTORIES:
             return flowing
         if receiver is None and name in {"Pair", "Triple"}:
