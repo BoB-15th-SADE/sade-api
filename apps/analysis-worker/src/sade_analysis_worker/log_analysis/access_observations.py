@@ -83,7 +83,8 @@ def attach(inventory: dict, rows: list[dict], rules: aggregate.IdRules) -> None:
             if route_key in apis:
                 key = route_key
         # Older opt-in PoC records used the gateway's directly observed peer. A current explicit null stays unknown.
-        address = _ip(event.get("source_ip", row["peer_ip"])) if role == "gateway" else None
+        address = (_ip(event.get("source_ip", row["peer_ip"])) if role == "gateway" else
+                   _ip(event.get("source_ip")) if event.get("csv_attested") is True else None)
         timestamp = str(row.get("observed_ms", ""))
         observation_ms = int(timestamp) if re.fullmatch(r"[0-9]{1,15}", timestamp) else None
         item = (key, environment, event, status, address, path, observation_ms)
@@ -103,7 +104,7 @@ def attach(inventory: dict, rows: list[dict], rules: aggregate.IdRules) -> None:
 
     def app_reached(item, *, rewritten=False):
         event = item[2]
-        if item[3] is None or event.get("route_matched") is not True:
+        if item[3] in (None, 404, 405) or event.get("route_matched") is not True:
             return False
         if rewritten or "route" in event:
             return _route_matches(event.get("route"), item[5])
@@ -115,7 +116,7 @@ def attach(inventory: dict, rows: list[dict], rules: aggregate.IdRules) -> None:
         if not edges:
             for item in apps:
                 add(item, "reached" if app_reached(item) else "unknown",
-                    "app" if item[3] is not None else "unknown", None)
+                    "app" if item[3] is not None else "unknown", item[4])
             continue
         ambiguous = len(edges) > 1 or len(apps) > 1
         app = apps[0] if len(apps) == 1 else None
@@ -149,7 +150,7 @@ def attach(inventory: dict, rows: list[dict], rules: aggregate.IdRules) -> None:
         if not linked:
             for item in apps:
                 add(item, "reached" if app_reached(item) else "unknown",
-                    "app" if item[3] is not None else "unknown", None)
+                    "app" if item[3] is not None else "unknown", item[4])
 
     for key, values in observed.items():
         apis[key][FIELD] = [

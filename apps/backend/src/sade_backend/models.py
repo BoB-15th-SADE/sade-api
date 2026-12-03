@@ -298,6 +298,14 @@ class PrivacySink(Model):
     # database: the table written or read.
     table: str | None = None
     operation: str | None = None
+    # database: the client or repository the code calls (redis, drizzle, a repository class ...), and the database
+    # node the call is linked to, by name or host. http: the client library (axios, nodemailer ...).
+    repository: str | None = None
+    database: str | None = None
+    library: str | None = None
+    # database: the database kind (postgresql, redis ...): the linked node's, or the one the code names (client
+    # package, driver adapter) when the address is not known.
+    system: str | None = None
     # database: the call was taken for a database call by its name alone; the table is not known. The code worker writes
     # it only when true, so absent stays None and the sink reads back as written.
     guessed: bool | None = None
@@ -1287,12 +1295,25 @@ class FlowLayers(Model):
     log: LayerIds
 
 
+class ServiceNameCollisionScope(Model):
+    service: str
+    repository: str
+    scan_root: str | None = None
+
+
+class ServiceNameCollision(Model):
+    name: str
+    scopes: list[ServiceNameCollisionScope]
+    log_matching: str
+
+
 class FlowResponse(Model):
     nodes: list[FlowNode]
     edges: list[FlowEdge]
     unresolved: list[Unresolved]
     layers: FlowLayers
     truncated: bool
+    service_name_collisions: list[ServiceNameCollision] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class ExploreGraph(Model):
@@ -1390,6 +1411,8 @@ class DataFlowRow(Model):
     edge_ids: list[str]
     # store, external and log rows: only a part of the value goes there (code traces a substring, slice ...).
     fragment: bool = False
+    # store, external and log rows from a code trace: the sink as the trace wrote it, so screens can name it.
+    sink: PrivacySink | None = None
 
 
 class DataFlowType(Model):

@@ -419,10 +419,17 @@ export interface paths {
     get: operations["get_sensitive_rules_api_v1_rules_sensitive_get"];
     /**
      * Put Sensitive Rules
-     * @description Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+     * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+     * be current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.
      *
-     * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
+     * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
+     * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
      * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+     * The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+     * done with other rules), so any save re-runs it.
+     * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
+     * there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+     * changes nothing queues nothing.
      */
     put: operations["put_sensitive_rules_api_v1_rules_sensitive_put"];
   };
@@ -1952,6 +1959,7 @@ export interface components {
       path: string | null;
       /** Service */
       service: string;
+      sink?: components["schemas"]["PrivacySink"] | null;
       /** Tables */
       tables: components["schemas"]["DataFlowTable"][];
       /** Target */
@@ -2493,6 +2501,8 @@ export interface components {
       layers: components["schemas"]["FlowLayers"];
       /** Nodes */
       nodes: components["schemas"]["FlowNode"][];
+      /** Service Name Collisions */
+      service_name_collisions?: components["schemas"]["ServiceNameCollision"][];
       /** Truncated */
       truncated: boolean;
       /** Unresolved */
@@ -3616,6 +3626,8 @@ export interface components {
     PrivacySink: {
       /** Call */
       call?: string | null;
+      /** Database */
+      database?: string | null;
       /** File */
       file: string;
       /** Function */
@@ -3627,6 +3639,8 @@ export interface components {
        * @enum {string}
        */
       kind: "log" | "response" | "database" | "http";
+      /** Library */
+      library?: string | null;
       /** Line */
       line: number;
       /** Method */
@@ -3635,6 +3649,10 @@ export interface components {
       operation?: string | null;
       /** Path */
       path?: string | null;
+      /** Repository */
+      repository?: string | null;
+      /** System */
+      system?: string | null;
       /** Table */
       table?: string | null;
       /** Target */
@@ -4019,7 +4037,8 @@ export interface components {
     /**
      * RulesSaved
      * @description PUT /rules/sensitive: the rules now stored, and one `sensitive_classify` job per code scan (latest of each
-     * repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`.
+     * repository scope) and uploaded spec (latest of each service). Each finished job queues `mapping`; when there is
+     * none and the impacts changed, `mapping` is queued directly (202 with empty `jobs`).
      */
     RulesSaved: {
       /** Applies To */
@@ -4452,6 +4471,13 @@ export interface components {
       custom_rules?: components["schemas"]["CustomRuleIn"][];
       /** Enabled Types */
       enabled_types: string[];
+      /**
+       * Impacts
+       * @description Data impact per type id. Left out keeps the stored impacts; {} resets to defaults.
+       */
+      impacts?: ({
+        [key: string]: "high" | "medium" | "low";
+      }) | null;
     };
     /** SensitiveType */
     SensitiveType: {
@@ -4462,10 +4488,20 @@ export interface components {
        * @enum {string}
        */
       category: "personal" | "financial" | "credential";
+      /**
+       * Default Impact
+       * @enum {string}
+       */
+      default_impact: "high" | "medium" | "low";
       /** Enabled */
       enabled: boolean;
       /** Id */
       id: string;
+      /**
+       * Impact
+       * @enum {string}
+       */
+      impact: "high" | "medium" | "low";
       /** Label */
       label: string;
       /** Rules */
@@ -4549,6 +4585,24 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+    };
+    /** ServiceNameCollision */
+    ServiceNameCollision: {
+      /** Log Matching */
+      log_matching: string;
+      /** Name */
+      name: string;
+      /** Scopes */
+      scopes: components["schemas"]["ServiceNameCollisionScope"][];
+    };
+    /** ServiceNameCollisionScope */
+    ServiceNameCollisionScope: {
+      /** Repository */
+      repository: string;
+      /** Scan Root */
+      scan_root?: string | null;
+      /** Service */
+      service: string;
     };
     /** ServiceNameRule */
     ServiceNameRule: {
@@ -7181,10 +7235,17 @@ export interface operations {
   };
   /**
    * Put Sensitive Rules
-   * @description Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+   * @description Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+   * be current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.
    *
-   * In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
+   * When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
+   * one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
    * reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+   * The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+   * done with other rules), so any save re-runs it.
+   * Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
+   * there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+   * changes nothing queues nothing.
    */
   put_sensitive_rules_api_v1_rules_sensitive_put: {
     requestBody: {

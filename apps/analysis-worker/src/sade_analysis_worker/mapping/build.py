@@ -11,6 +11,7 @@ from .links import ApiIndex
 from .model import CountCallsByPath, Json, MappingInputs, OriginAddressSink
 from .names import ServiceNames
 from .paths import LogPathRewriter, gateway_routes, settings_gateway_routes
+from .scopes import scope_collisions
 
 
 def _external_targets(inputs: MappingInputs, names: ServiceNames) -> set[str]:
@@ -42,20 +43,12 @@ def _external_targets(inputs: MappingInputs, names: ServiceNames) -> set[str]:
 def _service_names(inputs: MappingInputs) -> tuple[ServiceNames, set[str]]:
     """Service names, and the log_inventory names that are outside targets (not added as services)."""
     names = ServiceNames(inputs.settings)
-    owners = {}
     for code in inputs.codes():
         inventory = code.code_inventory or {}
         owned = {api["service"]["name"] for api in inventory.get("apis") or []}
         nodes = (code.code_flow or {}).get("nodes") or {}
         owned.update(node["name"] for node in nodes.values() if node.get("kind") == "service")
-        # API ownership across two selected scan contexts is ambiguous under the
-        # current name/alias contract. Do not fabricate repository namespaces.
-        for service in owned:
-            if service in owners:
-                raise ValueError(f"Ambiguous service ownership: {service}")
-            owners[service] = True
         names.add_all(owned, "code")
-        names.add_all((n["name"] for n in ((code.code_flow or {}).get("nodes") or {}).values() if n.get("kind") == "service"), "code")
     names.add_all((upload.service for upload in inputs.spec_uploads), "spec")
     external = _external_targets(inputs, names)
     names.add_all((api["sade.service"] for api in (inputs.log_inventory or {}).get("sade.apis") or []
@@ -78,7 +71,7 @@ def _with_aliases(inputs: MappingInputs, extra: list[Json]) -> MappingInputs:
     return dataclasses.replace(inputs, settings=settings)
 
 
-def _code_aliases(inputs: MappingInputs) -> list[Json]:
+def _code_aliases(inputs: MappingInputs, blocked: set[str] | frozenset[str] = frozenset()) -> list[Json]:
     """Names a code scan read for one of its services (Compose key, container_name, OTEL_SERVICE_NAME, app name):
     a spec or log under such a name is that service. A name two code services claim, a name that is itself a code
     service, and names in a person's merge rule are left alone. APIs that look alike are never a reason to merge:
@@ -94,7 +87,7 @@ def _code_aliases(inputs: MappingInputs) -> list[Json]:
                 claims.setdefault(other["name"], {}).setdefault(node["name"], other["kind"])
     found = []
     for alias, owners in sorted(claims.items()):
-        if len(owners) != 1 or alias in services or alias in settled:
+        if len(owners) != 1 or alias in services or alias in settled or alias in blocked:
             continue
         (service, kind), = owners.items()
         if service in settled:
@@ -115,27 +108,46 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     Discard its run-local rows if building fails; no database writes belong in this callback.
     """
     inputs, _ = with_entry_hosts(inputs)
-    declared = _code_aliases(inputs)
+    inputs, collisions, blocked_aliases = scope_collisions(inputs)
+    declared = _code_aliases(inputs, blocked_aliases)
     inputs = _with_aliases(inputs, [{"alias": a["alias"], "service": a["service"]} for a in declared])
     names, external = _service_names(inputs)
     rewrites = [LogPathRewriter.build(inputs.settings, code.code_flow, names.group) for code in inputs.codes()]
     rewriter = LogPathRewriter.build(inputs.settings, None, names.group)
     rewriter._groups[1] = [rule for item in rewrites for rule in item._groups[1]]
     routes, gateways, open_ended = [], set(), False
+    fronted, scanned = set(), set()   # services a gateway in the code fronts; services of every code scan
     for code in inputs.codes():
         flow_ref = code.code_flow_input_ref or "code_flow:" + str(((code.code_flow or {}).get("scan") or {}).get("id") or "unknown")
         found, sources, uncertain = gateway_routes(code.code_flow, names.group, input_ref=flow_ref)
         routes.extend(found)
         gateways.update(sources)
         open_ended |= uncertain
+        services = {names.group(api["service"]["name"]) for api in (code.code_inventory or {}).get("apis") or []}
+        services.update(names.group(node["name"]) for node in ((code.code_flow or {}).get("nodes") or {}).values()
+                        if node.get("kind") == "service")
+        scanned |= services
+        if sources:
+            fronted |= services
+    fronted.update(route.target for route in routes)
     settings_routes = settings_gateway_routes(inputs.settings, names.group)
-    exposure = ExposureJudge(inputs, names, routes, gateways, open_ended, settings_routes)
+    # A service scanned from code with no gateway, that no gateway route names, belongs to another deployment:
+    # another scan's gateway says nothing about it.
+    exposure = ExposureJudge(inputs, names, routes, gateways, open_ended, settings_routes,
+                             fronted=fronted, foreign=scanned - fronted)
     addresses = AddressBuilder(inputs, names, routes, settings_routes)
     flow = FlowBuilder(inputs, names, origin_address_sink=origin_address_sink)
     builder = InventoryBuilder(inputs, names, rewriter, count_calls_by_path, flow.db_node_id, exposure, addresses,
                                external_targets=external)
     log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     inventory = builder.build()
+    if collisions:
+        inventory["sade.service_name_collisions"] = collisions
+        for warning in collisions:
+            affected = {warning["name"], *(scope["service"] for scope in warning["scopes"])}
+            for service in inventory["sade.services"]:
+                if service["sade.service"] in affected:
+                    service.setdefault("sade.service_name_collisions", []).append(warning)
     merged: dict[str, list[Json]] = {}
     for item in declared:
         if names.written(item["alias"], "spec") or names.written(item["alias"], "log"):
@@ -153,4 +165,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
         api.update(exposure.access_scope(entry, api.get("sade.path_template"), log_indices))
         api["sade.priority"] = normalize_priority(entry, api, inputs, exposure, log_indices=log_indices,
             api_edges=api_edges, official_path=(entry.group, entry.path_key) in official_paths)
-    return inventory, flow.build(inventory, ApiIndex(builder.entries.values(), inventory["sade.apis"]))
+    result_flow = flow.build(inventory, ApiIndex(builder.entries.values(), inventory["sade.apis"]))
+    if collisions:
+        result_flow["sade.service_name_collisions"] = collisions
+    return inventory, result_flow

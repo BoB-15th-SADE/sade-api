@@ -32,6 +32,8 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 
 MAX_GRAPH_EDGES = 50000
 _MAX_STEPS = 1800
+_LOOP_PASSES = 6           # a loop body (or a lambda that may run again) is run until what it assigns stops growing,
+                           # this often at most: past that the result is partial (analysis_limit)
 _MAX_CHAIN = 14
 _MAX_FLOWS = 32            # per API
 _MAX_SCAN_FLOWS = 2000
@@ -55,7 +57,9 @@ _CONTAINERS = {"List", "Set", "Collection", "Iterable", "ArrayList", "LinkedList
 _MAPS = {"Map", "HashMap", "LinkedHashMap", "TreeMap", "SortedMap"}
 _BINDINGS = {"RequestBody", "RequestParam", "PathVariable", "RequestHeader", "CookieValue", "ModelAttribute"}
 # request data read by key: the parameter's type, and the methods that read one key
-_BAG_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^ServerRequest$|^(?:Multi|Linked)?(?:Value)?Map$")
+_BAG_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^ServerRequest$|^(?:Multi|Linked)?(?:Value)?Map$"
+                        r"|^HttpHeaders$")
+_MAP_TYPES = re.compile(r"^(?:Multi|Linked|Hash|Tree|Sorted)?(?:Value)?Map$|^HttpHeaders$")
 _REQUEST_TYPES = re.compile(r"^(?:Http)?(?:Servlet)?Request$|^(?:Native)?WebRequest$|^Server(?:Http)?Request$|^ServerWebExchange$|^\w*RequestWrapper$")
 _BAG_READS = {"getParameter", "getHeader", "getAttribute", "get", "getFirst", "getOrDefault", "queryParam", "pathVariable",
               "param", "header", "firstHeader", "getHeaderValues", "getParameterValues", "getCookie"}
@@ -162,6 +166,9 @@ _EVENT_PUBLISHERS = {"org.springframework.context.ApplicationEventPublisher", "o
                      "org.springframework.web.context.WebApplicationContext"}
 _ONE_WAY_CALLS = {"digest", "doFinal", "sign", "generateSecret", "update", "init", "initSign", "initVerify", "reset"}
 _QUIET = {"method_reference", "class_literal", "instanceof_expression", "this", "super"}
+# methods of a functional interface that are not its one abstract method (they make another function)
+_FUNCTION_DEFAULTS = {"andThen", "compose", "negate", "and", "or", "reversed", "thenComparing", "thenComparingInt",
+                      "thenComparingLong", "thenComparingDouble", "equals", "hashCode", "toString", "getClass"}
 
 
 def name_key(name: Any) -> str:
@@ -251,6 +258,17 @@ _MAX_DTO_DEPTH = 3                           # request objects inside request ob
 _UNKNOWN_MEMBER = _Member("*")               # an object built by a constructor the model does not read
 
 
+@dataclass(frozen=True)
+class _Held:
+    """One function a local may hold: a lambda or method reference, or None for another value (null, a parameter, a
+    call's result), which code reached through the local runs as before."""
+    function: Node | None
+    captured: tuple[tuple[str, _Value], ...] = ()   # the locals its body reads, as they were where it was made
+
+
+_OTHER = _Held(None)
+
+
 @dataclass
 class _Frame:
     owner: JavaClass
@@ -264,16 +282,50 @@ class _Frame:
     nulls: frozenset[str] = frozenset()      # parameters given a null literal by this call
     constructing: bool = False                            # a constructor body: `this.f = v` builds the new object
     cleared: set[str] = field(default_factory=set)        # members of `this` set to a value with nothing personal
+    # enclosing try blocks of this method: each collects the state before every statement its body runs (what a
+    # catch or finally block may start from when that statement throws); copies of the frame share the lists
+    watch: tuple[list, ...] = ()
+    # locals that may hold a lambda or method reference: each one a path may leave there (a join keeps them all)
+    callables: dict[str, tuple[_Held, ...]] = field(default_factory=dict)
 
     def branch(self) -> "_Frame":
-        return replace(self, variables=self.variables.copy(), types=self.types.copy())
+        return replace(self, variables=self.variables.copy(), types=self.types.copy(), callables=self.callables.copy())
 
 
 def _created(frame: _Frame, name: str, value: Node | None) -> None:
-    if value is not None and value.type == "object_creation_expression":
+    if value is not None and value.type in {"object_creation_expression", "array_creation_expression", "array_initializer"}:
         frame.created.add(name)
     else:
         frame.created.discard(name)
+    held = _held(frame, value)
+    if held:
+        frame.callables[name] = held               # Runnable r = () -> ..: its body runs where r is called
+    else:
+        frame.callables.pop(name, None)
+
+
+def _held(frame: _Frame, value: Node | None) -> tuple[_Held, ...]:
+    """The functions a value assigned to a local is: a lambda or method reference (with the locals its body reads),
+    or what another local holding one may hold (r2 = r); empty for any other value."""
+    function = _function(value)
+    if function is not None:
+        names = {_text_of(item, frame) for item in _walk(function) if item.type == "identifier"}
+        return (_Held(function, tuple((name, frame.variables[name]) for name in sorted(names)
+                                      if name in frame.variables)),)
+    if value is not None and value.type == "identifier":
+        return frame.callables.get(_text_of(value, frame), ())
+    return ()
+
+
+def _function(value: Node | None) -> Node | None:
+    """The lambda or method reference an initializer is (casts and parentheses unwrapped), else None."""
+    while value is not None and value.type in {"parenthesized_expression", "cast_expression"}:
+        value = value.child_by_field_name("value") if value.type == "cast_expression" else _first_expression(value)
+    return value if value is not None and value.type in {"lambda_expression", "method_reference"} else None
+
+
+def _text_of(node: Node, frame: _Frame) -> str:
+    return _text(node, frame.owner.source)
 
 
 def _fragments(value: _Value) -> _Value:
@@ -320,6 +372,28 @@ def _jackson_access(owner: JavaClass, annotations: Collection[tuple[str, str, in
         if access := _JACKSON_ACCESS.search(re.sub(r'"(?:\\.|[^"\\])*"', '""', raw)):
             modes.add(access[1])
     return modes
+
+
+def _json_ignored(annotations: Collection[tuple[str, str, int]]) -> bool:
+    return any(name == "JsonIgnore" and not re.search(r"\bfalse\b", raw) for name, raw, _ in annotations)
+
+
+def _json_reincluded(owner: JavaClass, field: str) -> bool:
+    """Jackson drops a property one member ignores unless another member of it names it explicitly: an ignored field
+    with a @JsonProperty setter or getter is still bound through that setter (or read like one). A @JsonProperty
+    accessor of that bean name, or one that names the field, keeps the field; an accessor that is itself ignored
+    does not."""
+    for methods in owner.methods.values():
+        for method in methods:
+            explicit = [raw for name, raw, _ in method.annotations if name == "JsonProperty"]
+            if not explicit or _json_ignored(method.annotations):
+                continue
+            accessor = re.fullmatch(r"(?:get|is|set)([A-Z]\w*)", method.name)
+            bean = re.sub(r"^[A-Z]+", lambda match: match[0].lower(), accessor[1]) if accessor else None
+            named = {value for raw in explicit for value in _literal_strings(raw)}
+            if (bean == field or field in named) and len(method.params) <= 1:
+                return True
+    return False
 
 
 def _null_check(node: Node | None, nulls: frozenset[str], source: bytes) -> bool | None:
@@ -403,6 +477,113 @@ def _binding(annotations: list[tuple[str, str, int]]) -> tuple[str, str | None, 
     return None
 
 
+_BINDER_TYPES = {"WebDataBinder", "DataBinder", "WebExchangeDataBinder", "ServletRequestDataBinder",
+                 "ExtendedServletRequestDataBinder"}
+_BINDER_LISTS = {"setAllowedFields": "allowed", "setDisallowedFields": "disallowed",
+                 "allowedFields": "allowed", "disallowedFields": "disallowed"}
+_BINDER_LITERALS = rb'\s*((?:"[^"\\]*"\s*,\s*)*"[^"\\]*")\s*,?\s*\)'
+_UNREAD = "?"                                     # an @InitBinder name list that is not read
+# a binder call under one of these may not run (or run more than once): its list is not known to apply
+_BINDER_CONDITIONAL = {
+    "if_statement", "if_expression", "when_expression", "when_entry", "switch_expression", "switch_statement",
+    "switch_block_statement_group", "switch_rule", "ternary_expression", "conditional_expression", "elvis_expression",
+    "binary_expression", "for_statement", "enhanced_for_statement", "while_statement", "do_statement",
+    "do_while_statement", "try_statement", "try_with_resources_statement", "try_expression", "catch_clause",
+    "catch_block", "finally_clause", "finally_block", "lambda_expression", "lambda_literal", "annotated_lambda",
+    "anonymous_function", "function_declaration", "local_class_declaration", "class_body", "object_literal",
+    "labeled_statement", "labeled_expression"}
+_BINDER_JUMPS = {"return_statement", "return_expression", "throw_statement", "throw_expression", "jump_expression"}
+_COMMENTS = {"line_comment", "block_comment", "multiline_comment", "comment"}
+
+
+def _init_binder(clazz: JavaClass, method: JavaMethod) -> tuple[set[str] | str | None, dict[str, set[str]] | None]:
+    """An @InitBinder method: the model attribute names it is for (None: every one, _UNREAD: not read) and the field
+    lists it leaves set ({"allowed": .., "disallowed": ..}; None: not read, as a list built in code, a call that may
+    not run, or the binder handed on). Each setter replaces its list, as in Spring: the last call of a kind wins."""
+    raw = next(raw for name, raw, _ in method.annotations if name == "InitBinder")
+    inner = raw[raw.index("(") + 1:raw.rindex(")")] if "(" in raw and ")" in raw else ""
+    names: set[str] | str | None = set(_literal_strings(inner)) or None
+    if re.sub(r'"(?:\\.|[^"\\])*"|\bvalue\s*=|[\s{}\[\],]', "", inner):
+        names = _UNREAD                               # @InitBinder(SOME_CONSTANT)
+    binder = next((name for name, declared, _ in method.params if _simple(declared) in _BINDER_TYPES), None)
+    body = method.node.child_by_field_name("body") or next(
+        (item for item in method.node.named_children if item.type == "function_body"), None)
+    if binder is None or body is None:
+        return names, {}
+    # comments blanked in place: offsets stay those of the syntax tree
+    written = bytearray(clazz.source[body.start_byte:body.end_byte])
+    jumps = []
+    for node in _walk(body):
+        if node.type in _COMMENTS:
+            written[node.start_byte - body.start_byte:node.end_byte - body.start_byte] = \
+                b" " * (node.end_byte - node.start_byte)
+        elif node.type in _BINDER_JUMPS or node.type == "identifier" and _text(node, clazz.source) in {"return", "throw"}:
+            jumps.append(node.start_byte)
+    written = bytes(written)
+    lists: dict[str, set[str]] = {}
+    read = 0
+    for use in re.finditer(rb"\b" + re.escape(binder.encode()) + rb"\b", written):
+        at = body.start_byte + use.start()
+        node = body.descendant_for_byte_range(at, at + len(binder.encode()))
+        if node is None or node.type not in {"identifier", "simple_identifier"}:
+            continue                                  # the name inside a string
+        member = re.match(rb"\s*\??\.\s*(\w+)", written[use.end():])
+        if member is None:
+            return names, None                        # the binder handed to other code
+        kind = _BINDER_LISTS.get(member.group(1).decode())
+        if kind is None:
+            continue                                  # a validator, an editor, declarative binding: no field list
+        cursor = node.parent
+        while cursor is not None and cursor != body:
+            if cursor.type in _BINDER_CONDITIONAL:
+                return names, None                    # set under a condition, in a loop or a callback: may not apply
+            cursor = cursor.parent
+        if any(jump < at for jump in jumps):
+            return names, None                        # an early return may skip it
+        rest = written[use.end() + member.end():]
+        argument = re.match(rb"\s*\(" + _BINDER_LITERALS, rest) if member.group(1).startswith(b"set") else \
+            re.match(rb"\s*=\s*arrayOf\s*\(" + _BINDER_LITERALS, rest)
+        values = _literal_strings(argument.group(1).decode("utf-8", "replace")) if argument else []
+        if not values:
+            return names, None                        # a list built in code
+        lists[kind] = set(values)                     # setAllowedFields replaces the list: the last call wins
+        read += 1
+    if read != len(re.findall(rb"\b(?:set)?(?:[Aa]llowed|[Dd]isallowed)Fields\b", written)):
+        return names, None                            # a field list set some other way (apply { .. }, a helper)
+    return names, lists
+
+
+def _canonical_property(name: str) -> str:
+    """Spring's PropertyAccessorUtils.canonicalPropertyName: map['key'] and map["key"] are map[key]."""
+    return re.sub(r"\[(['\"])([^\]]*?)\1\]", r"[\2]", name)
+
+
+def _simple_match(pattern: str, value: str, ignore_case: bool = False) -> bool:
+    """Spring's PatternMatchUtils.simpleMatch: `*` stands for any text (none included), the rest is literal."""
+    if ignore_case:
+        pattern, value = pattern.lower(), value.lower()
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), value, re.S) is not None
+
+
+def _binder_names(path: tuple[str, ...], indexed: list[bool], index: str) -> list[str]:
+    """The request parameter names that may bind this field path: a step that holds a list, an array or a map (or
+    one whose type is not read) with or without an index (items[0].email, map[key])."""
+    names = [""]
+    for position, step in enumerate(path):
+        joined = [name + ("." if position else "") + step for name in names]
+        names = [*joined, *(name + index for name in joined)] if position >= len(indexed) or indexed[position] \
+            else joined
+    return names
+
+
+def _attribute_name(declared: str | None) -> str | None:
+    """Spring's default model attribute name for a parameter type (Member -> member, URLForm -> URLForm)."""
+    simple = _simple(declared)
+    if not simple or not re.fullmatch(r"[A-Za-z_]\w*", simple) or "<" in (declared or ""):
+        return None
+    return simple if len(simple) > 1 and simple[:2].isupper() else simple[0].lower() + simple[1:]
+
+
 class _Review:
     """One API handler: values, findings and what the model could not read."""
 
@@ -481,8 +662,80 @@ class _Review:
                 self.unresolved.add("request_type_unresolved")
                 continue
             if traces := self.dto_traces(dto, kind, owner.file, line, (), frozenset({dto.name})):
+                if kind == "ModelAttribute":       # form binding: @InitBinder field lists (a JSON body ignores them)
+                    traces = self.bound(owner, wire_name or _attribute_name(element), traces, dto)
                 seeded[name] = tuple(traces)
         return seeded, frozenset(bags)
+
+    def bound(self, controller: JavaClass, attribute: str | None, traces: list[_Trace],
+              dto: JavaClass | None = None) -> list[_Trace]:
+        """The request fields @InitBinder methods let Spring bind into the model attribute `attribute`: those of the
+        controller (and its superclasses) and of the @ControllerAdvice classes that take it. Several lists of one
+        kind are read the widest way (any allowed list keeps a field, a field is dropped only when every disallowed
+        list names it); a binder that is not read keeps every field, init_binder_unresolved."""
+        allowed, disallowed, unknown = [], [], False
+        classes, current, seen = [], controller, set()
+        while current is not None and (current.file, current.line) not in seen and len(seen) < _MAX_DTO_DEPTH:
+            seen.add((current.file, current.line))
+            classes.append((current, True))
+            current = self.resolve(current, current.superclass) if current.superclass else None
+        reachable = self.flows.reachable(self.module)
+        for clazz in self.flows.classes.values():
+            if clazz.module in reachable and any(name in _ADVICE_ANNOTATIONS for name, _, _ in clazz.annotations):
+                scope = _advice_scope(clazz, controller, self.flows.classes)
+                if scope is not False:
+                    classes.append((clazz, scope))
+        for clazz, scope in classes:
+            for methods in clazz.methods.values():
+                for method in methods:
+                    if not any(name == "InitBinder" for name, _, _ in method.annotations):
+                        continue
+                    names, lists = _init_binder(clazz, method)
+                    if lists == {} or isinstance(names, set) and attribute is not None and attribute not in names:
+                        continue                    # no field list, or a binder for another model attribute
+                    if lists is None or scope is None or names == _UNREAD or names is not None and attribute is None:
+                        unknown = True              # its lists, its advice scope or its names are not read
+                        continue
+                    if "allowed" in lists:
+                        allowed.append(lists["allowed"])
+                    if "disallowed" in lists:
+                        disallowed.append(lists["disallowed"])
+        if unknown:
+            self.unresolved.add("init_binder_unresolved")
+            return traces
+        kept = []
+        for trace in traces:
+            path = tuple(member.name for member in trace.path) or (trace.field,)
+            indexed = self.indexed_steps(dto, path)
+            # Spring's DataBinder.isAllowed: an allowed pattern must match the whole parameter name (its index matches
+            # any index here), a disallowed one (case ignored) leaves the indexes it does not name bound
+            if allowed and not any(
+                    _simple_match(re.sub(r"\[[^\]]*\]", "[]", _canonical_property(value)), name)
+                    for values in allowed for value in values for name in _binder_names(path, indexed, "[]")):
+                continue
+            if disallowed and all(all(any(_simple_match(_canonical_property(value), name, ignore_case=True)
+                                          for value in values) for name in _binder_names(path, indexed, "[\0]"))
+                                  for values in disallowed):
+                continue
+            kept.append(trace)
+        return kept
+
+    def indexed_steps(self, dto: JavaClass | None, path: tuple[str, ...]) -> list[bool]:
+        """For each step of a request field path: whether it holds a list, an array or a map (read by index or key).
+        Steps past what is read count as indexed."""
+        indexed, current = [], dto
+        for step in path:
+            if current is None:
+                break
+            declaring = next(((clazz, kind_) for clazz, name, kind_ in self.dto_fields(current) if name == step), None)
+            if declaring is None:
+                break
+            clazz, field_type = declaring
+            simple = _simple(field_type)
+            indexed.append(field_type.strip().endswith("[]") or simple in _CONTAINERS | _MAPS)
+            element = self.held_type(clazz, field_type)
+            current = self.resolve(clazz, element) if element else None
+        return indexed
 
     def dto_fields(self, dto: JavaClass) -> list[tuple[JavaClass, str, str]]:
         """(declaring class, field, type), the superclass chain included as far as its source is read."""
@@ -508,8 +761,7 @@ class _Review:
             annotations = declaring.field_annotations.get(field, ())
             if kind == "RequestBody" and (
                     _jackson_access(declaring, annotations) == {"READ_ONLY"}
-                    or any(annotation == "JsonIgnore" and not re.search(r"\bfalse\b", raw)
-                           for annotation, raw, _ in annotations)):
+                    or _json_ignored(annotations) and not _json_reincluded(declaring, field)):
                 continue
             path = (*prefix, self.write_only_member(declaring, field))
             label = ".".join(member.name for member in path)
@@ -788,6 +1040,11 @@ class _Review:
         return self.merge(tuple(out))
 
     @staticmethod
+    def map_keys(value: _Value) -> _Value:
+        """A map's keys: what was put without a literal key (the key and the value are not told apart there)."""
+        return tuple(trace for trace in value if not (trace.path and trace.path[0].entry))
+
+    @staticmethod
     def entry_values(value: _Value, key: str | None) -> _Value:
         """map.get(key): entries under that literal key, and values put without one (None: every value)."""
         out = []
@@ -920,12 +1177,16 @@ class _Review:
                 key = (_literal_strings(_text(arguments[0], source)) or [None])[0] \
                     if arguments[0].type == "string_literal" else None
                 return self.merge(self.entry_values(received, key), *values[1:])
+            if name in {"keySet", "sequencedKeySet"}:
+                return self.map_keys(received)
             if name in jdk.MAP_KEEP:
                 return self.rendered(received, "object_rendering_unresolved") if name == "toString" \
                     else self.entry_values(received, None)
             if name == "forEach" and arguments:
-                self.apply(arguments[0], self.entry_values(received, None), None, frame, depth,
-                           types=pair if len(pair) == 2 else ())
+                # (k, v): the key is never what was put under a literal key; a value put under another key may be either
+                values_of = self.entry_values(received, None)
+                self.apply(arguments[0], values_of, None, frame, depth, types=pair if len(pair) == 2 else (),
+                           arity=2, arguments=[self.map_keys(received), values_of])
                 return ()
             return () if name in jdk.MAP_TEST else None
         if kind == jdk.ENTRY:
@@ -959,12 +1220,12 @@ class _Review:
             if name in jdk.OPTIONAL_KEEP:
                 return self.merge(received, flowing)
             if name in jdk.OPTIONAL_MAP and function is not None:
-                return self.apply(function, received, element, frame, depth)
+                return self.apply(function, received, element, frame, depth, once=True)
             if name in jdk.OPTIONAL_SAME and function is not None:
-                self.apply(function, received, element, frame, depth)
+                self.apply(function, received, element, frame, depth, once=True)
                 return received
             if name in jdk.OPTIONAL_EACH:
-                results = [self.apply(item, received, element, frame, depth) for item in arguments]
+                results = [self.apply(item, received, element, frame, depth, once=True) for item in arguments]
                 return self.merge(received, *results) if name == "orElseGet" else ()
             return () if name in jdk.OPTIONAL_TEST else None
         if kind == jdk.REACTIVE:
@@ -1018,79 +1279,157 @@ class _Review:
         return None
 
     def apply(self, function: Node | None, elements: _Value, element: str | None, frame: _Frame, depth: int,
-              *, types: tuple | list = (), arity: int = 1) -> _Value:
-        """Run a lambda or method reference on the elements (each parameter stands for them) and return its result."""
+              *, types: tuple | list = (), arity: int = 1, arguments: list[_Value] | None = None,
+              once: bool = False) -> _Value:
+        """Run a lambda or method reference on the elements (each parameter stands for them, or for its own value
+        in `arguments`) and return its result. What a lambda assigns outside is joined into the frame; one handed to
+        code that may call it again (forEach, map) runs until that settles, `once` runs it a single time (Optional)."""
         if function is None:
             return ()
-        source = frame.owner.source
         if function.type == "lambda_expression":
-            fork = frame.branch()
-            for index, item in enumerate(self.lambda_parameters(function, source)):
-                fork.variables[item] = tuple(trace.step(frame.owner, frame.method, function) for trace in elements)
-                known = types[index] if index < len(types) else element
-                if known:
-                    fork.types[item] = known
-            body = function.child_by_field_name("body")
-            if body is None:
-                return ()
-            result = self.statements(body, fork, depth)[0] if body.type == "block" else self.expression(body, fork, depth)
-            frame.objects_invalidated |= fork.objects_invalidated
-            for item in frame.variables:           # what the body added to an outer local (list.add inside forEach)
-                if item in fork.variables:
-                    frame.variables[item] = self.merge(frame.variables[item], fork.variables[item])
-            return result
+            count = len(self.lambda_parameters(function, frame.owner.source))
+            given = [elements] * count if arguments is None else arguments
+            known = [types[index] if index < len(types) else element for index in range(count)]
+            return self.run_function(function, given, frame, depth, again=not once, types=known)
         if function.type == "method_reference":
-            return self.method_reference(function, elements, element, frame, depth, arity)
+            return self.method_reference(function, elements, element, frame, depth, arity, arguments)
         self.unresolved.add("call_target_unresolved")              # a function held in a variable: not read
         return ()
 
+    def run_function(self, function: Node, arguments: list[_Value] | None, frame: _Frame, depth: int, *,
+                     again: bool, types: list[str | None] | tuple = (),
+                     captured: tuple[tuple[str, _Value], ...] = ()) -> _Value:
+        """A lambda run on a copy of the frame, each parameter given its argument (None: not known, nothing traced);
+        what it assigns outside (list.add, an array element) is joined into the frame, which also stands for it not
+        having run. `again`: it may run any number of times, so it runs until that settles. `captured`: the locals
+        its body read where a local was given it (one of a block that has ended is still read). Its result."""
+        source = frame.owner.source
+        body = function.child_by_field_name("body")
+        names = self.lambda_parameters(function, source)
+        if body is None:
+            return ()
+
+        def run(fork: _Frame) -> tuple[_Value, bool]:
+            for name, value in captured:
+                fork.variables[name] = self.merge(fork.variables.get(name, ()), value)
+            for index, name in enumerate(names):
+                given = arguments[index] if arguments is not None and index < len(arguments) else ()
+                fork.variables[name] = tuple(trace.step(frame.owner, frame.method, function) for trace in given)
+                fork.callables.pop(name, None)
+                fork.created.discard(name)
+                if index < len(types) and types[index]:
+                    fork.types[name] = types[index]
+            result = self.statements(body, fork, depth)[0] if body.type == "block" else self.expression(body, fork, depth)
+            return result, True
+        if again:
+            return self.repeat(frame, run)
+        fork = frame.branch()
+        result, _ = run(fork)
+        self.join(frame, [fork])
+        return result
+
+    def call_function(self, held: _Held, values: list[_Value], frame: _Frame, holder: Node, depth: int) -> _Value:
+        """r.run() / f.apply(x) on a local holding a lambda or method reference: its body runs here, with these
+        arguments (typed as the local's type arguments say: Function<String, R>, BiConsumer<K, V>)."""
+        function = held.function
+        if function.type == "method_reference":
+            return self.method_reference(function, self.merge(*values), None, frame, depth, len(values), values)
+        if len(self.lambda_parameters(function, frame.owner.source)) != len(values):
+            self.unresolved.add("call_target_unresolved")
+            return self.run_function(function, None, frame, depth, again=True, captured=held.captured)
+        written = self.type_of(holder, frame) or ""
+        arguments = jdk.type_arguments(written) if not written.startswith("static:") else []
+        if _simple(written) in {"UnaryOperator", "BinaryOperator"} and arguments:
+            arguments = arguments * 2
+        return self.run_function(function, values, frame, depth, again=False, types=arguments[:len(values)],
+                                 captured=held.captured)
+
+    def run_held(self, name: str, frame: _Frame, depth: int) -> _Value:
+        """A local that may hold a lambda handed on (executor.execute(r), return r, this.task = r) or used in a way
+        not followed: each lambda it may hold may run there, any number of times, with arguments not known."""
+        results = [frame.variables.get(name, ())]
+        for held in frame.callables[name]:
+            if held.function is None:
+                continue
+            if held.function.type == "method_reference":
+                results.append(self.method_reference(held.function, (), None, frame, depth, 1))
+            else:
+                results.append(self.run_function(held.function, None, frame, depth, again=True, captured=held.captured))
+        return self.merge(*results)
+
+    def join_callables(self, names: Collection[str], tables: list[dict[str, tuple[_Held, ...]]]
+                       ) -> dict[str, tuple[_Held, ...]]:
+        """The functions each local may hold after paths join: every one any path holds (what each read merged); a
+        path holding none for the local stands for another value (_OTHER), so code reached through it runs as
+        before as well."""
+        joined: dict[str, tuple[_Held, ...]] = {}
+        for name in names:
+            if not any(name in table for table in tables):
+                continue
+            found: dict[Node | None, _Held] = {}
+            for table in tables:
+                for held in table.get(name, (_OTHER,)):
+                    prior = found.get(held.function)
+                    if prior is not None and prior.captured != held.captured:
+                        merged = dict(prior.captured)
+                        for item, value in held.captured:
+                            merged[item] = self.merge(merged.get(item, ()), value)
+                        held = _Held(held.function, tuple(sorted(merged.items(), key=lambda pair: pair[0])))
+                    found[held.function] = held
+            if any(function is not None for function in found):
+                joined[name] = tuple(found.values())
+        return joined
+
     def method_reference(self, function: Node, elements: _Value, element: str | None, frame: _Frame, depth: int,
-                         arity: int) -> _Value:
+                         arity: int, arguments: list[_Value] | None = None) -> _Value:
         owner, method, source = frame.owner, frame.method, frame.owner.source
+        # each parameter's value: the elements for all of them, or one value each
+        given = [elements] * arity if arguments is None else [*arguments[:arity], *[()] * (arity - len(arguments))]
+        flowing = self.merge(*given)
         left = function.named_children[0] if function.named_children else None
         name = _text(function, source).rsplit("::", 1)[-1].strip()
         written = _text(left, source) if left is not None else ""
         if left is not None and left.type == "this":
             found = self.class_method(owner, name, arity)
             if found is not None:
-                return self.invoke(*found, frame.receiver, [elements] * arity, frame, function, depth)
+                return self.invoke(*found, frame.receiver, given, frame, function, depth)
         elif left is not None and (left.type in {"type_identifier", "scoped_type_identifier", "generic_type"}
                                    or written[:1].isupper() and written not in frame.variables
                                    and _receiver_type(owner, method, left, source) is None):
             full = self.library_type(owner, written)
             if full == "java.lang.String":
                 if name in jdk.STRING_KEEP or name == "valueOf":
-                    return self.rendered(elements, "object_rendering_unresolved")
+                    return self.rendered(flowing, "object_rendering_unresolved")
                 if name in jdk.STRING_TEST:
                     return ()
             if full == "java.util.Objects":
                 if name in {"nonNull", "isNull", "hash", "hashCode", "equals"}:
                     return ()
                 if name in {"toString", "requireNonNull"}:
-                    return self.rendered(elements, "object_rendering_unresolved") if name == "toString" else elements
+                    return self.rendered(flowing, "object_rendering_unresolved") if name == "toString" else flowing
             target = self.resolve(owner, written) if full is None else None
             if target is not None and name == "new":
-                return self.construct(written, [elements] * arity, frame)     # Email::new
+                return self.construct(written, given, frame)     # Email::new
             if target is not None:
                 static = self.class_method(target, name, arity)
                 if static is not None and _is_static(static[1]):
-                    return self.invoke(*static, (), [elements] * arity, frame, function, depth)
+                    return self.invoke(*static, (), given, frame, function, depth)
                 instance = self.class_method(target, name, arity - 1)      # User::getEmail: the element is `this`
                 if instance is not None:
-                    return self.invoke(*instance, elements, [elements] * (arity - 1), frame, function, depth)
+                    return self.invoke(*instance, given[0] if given else (), given[1:], frame, function, depth)
                 field_name = self.getter_field(target, name) if arity == 1 else None
                 if field_name is not None:
-                    return _member(elements, field_name)                  # Lombok getter / record accessor
+                    return _member(flowing, field_name)                  # Lombok getter / record accessor
         elif left is not None:
             if (self.logger(owner, method, left) and name in _LOG_METHODS) or (
                     written in {"System.out", "System.err"} and name.startswith("print")):
-                for trace in self.rendered(elements, "log_object_rendering_unresolved"):
+                for trace in self.rendered(flowing, "log_object_rendering_unresolved"):
                     self.record(trace, {"kind": "log", "call": name}, frame, function)
                 return ()
             target = self.resolve(owner, self.type_of(left, frame) or "")
             found = self.class_method(target, name, arity) if target is not None else None
             if found is not None:
-                return self.invoke(*found, self.expression(left, frame, depth), [elements] * arity, frame, function, depth)
+                return self.invoke(*found, self.expression(left, frame, depth), given, frame, function, depth)
         self.unresolved.add("call_target_unresolved")
         return ()
 
@@ -1275,6 +1614,22 @@ class _Review:
                 return ()
             return tuple(self.dto_traces(dto, "RequestBody", owner.file, node.start_point.row + 1, (),
                                          frozenset({dto.name})))
+        if (receiver is not None and receiver.type == "identifier" and _text(receiver, owner.source) in frame.callables
+                and name not in _FUNCTION_DEFAULTS):
+            # each function a path may have left in the local runs here; another value it may hold (null, a
+            # parameter) is called as any other local is
+            local = _text(receiver, owner.source)
+            held = frame.callables[local]
+            values = [self.expression(item, frame, depth) for item in arguments]
+            result = self.merge(*(self.call_function(item, values, frame, receiver, depth)
+                                  for item in held if item.function is not None))
+            if all(item.function is not None for item in held):
+                return result
+            del frame.callables[local]
+            try:
+                return self.merge(result, self.call(node, frame, depth))
+            finally:
+                frame.callables[local] = held
         # the request handed whole to a method of the scan: that method reads it by key in turn
         handed = {index for index, item in enumerate(arguments)
                   if self.bag(item, frame)}
@@ -1390,6 +1745,16 @@ class _Review:
             return bool(arguments) and _Review.bag(arguments[0], frame)
         return node is not None and node.type == "identifier" and _text(node, frame.owner.source) in frame.bags
 
+    def keyed(self, node: Node | None, frame: _Frame) -> bool:
+        """A request value read under a literal key (body.get("user")), casts unwrapped."""
+        while node is not None and node.type in {"cast_expression", "parenthesized_expression"}:
+            node = node.child_by_field_name("value") if node.type == "cast_expression" else _first_expression(node)
+        if node is None or node.type != "method_invocation":
+            return False
+        arguments = invocation_arguments(node)
+        return (_text(node.child_by_field_name("name"), frame.owner.source) in _BAG_READS and bool(arguments)
+                and arguments[0].type == "string_literal" and self.bag(node.child_by_field_name("object"), frame))
+
     def publish(self, argument: Node, value: _Value, frame: _Frame, node: Node, depth: int) -> _Value:
         """publisher.publishEvent(event): Spring calls each @EventListener / @TransactionalEventListener method (and
         ApplicationListener.onApplicationEvent) of the scan whose parameter takes the event's type, now or later
@@ -1471,6 +1836,8 @@ class _Review:
             name = _text(node, source)
             if name in frame.bags:
                 self.unresolved.add("request_map_unresolved")   # the whole request map handed on: its keys are not read
+            if name in frame.callables:
+                return self.run_held(name, frame, depth)
             value = frame.variables.get(name)
             return value if value is not None else _member(frame.receiver, name)
         if kind == "field_access":
@@ -1488,17 +1855,31 @@ class _Review:
             self.expression(node.child_by_field_name("condition"), frame, depth)
             return self.merge(self.expression(node.child_by_field_name("consequence"), frame, depth),
                               self.expression(node.child_by_field_name("alternative"), frame, depth))
-        if kind == "unary_expression":
-            # Unary operators may read a value, but yield no raw personal value.
-            self.expression(node.child_by_field_name("operand"), frame, depth)
+        if kind in {"unary_expression", "update_expression"}:
+            # Unary operators and i++ / --i may read a value, but yield no raw personal value.
+            operand = node.child_by_field_name("operand") if kind == "unary_expression" else _first_expression(node)
+            self.expression(operand, frame, depth)
             return ()
         if kind == "assignment_expression":
-            value = self.expression(node.child_by_field_name("right"), frame, depth)
+            right = node.child_by_field_name("right")
             left = node.child_by_field_name("left")
             name = _text(left, source)
             operator = _text(node.child_by_field_name("operator"), source)
+            # a lambda given to a local runs where the local is called or handed on; given anywhere else (a field, an
+            # array element) it may run from there, so it runs here
+            local = left is not None and left.type == "identifier" and name in frame.variables and operator == "="
+            if local and _held(frame, right):
+                value = frame.variables.get(_text(right, source), ()) if right.type == "identifier" else ()
+            else:
+                value = self.expression(right, frame, depth)
             if left is not None and left.type == "identifier":
                 frame.nulls = frame.nulls - {name}            # reassigned: no longer the null it was given
+            if left is not None and left.type == "array_access":
+                # h[i] = v: the array local holds its elements together; an array others may hold is partial
+                self.expression(left.child_by_field_name("index"), frame, depth)
+                self.add_to(left.child_by_field_name("array"), self.merge(
+                    value, self.expression(left, frame, depth) if operator != "=" else ()), frame)
+                return value
             if left and left.type == "identifier" and name in frame.variables and operator == "=":
                 _created(frame, name, node.child_by_field_name("right"))
                 frame.variables[name] = tuple(trace.step(frame.owner, frame.method, node) for trace in value)
@@ -1538,6 +1919,7 @@ class _Review:
                 self.expression(rhs, fork, depth)
                 frame.variables = {name: self.merge(value, fork.variables[name]) for name, value in frame.variables.items()}
                 frame.receiver = self.merge(frame.receiver, fork.receiver)
+                frame.callables = self.join_callables(frame.variables, [frame.callables, fork.callables])
                 frame.objects_invalidated |= fork.objects_invalidated
                 return ()
             right = self.expression(rhs, frame, depth)
@@ -1555,21 +1937,14 @@ class _Review:
             values = node.child_by_field_name("value")
             return self.merge(*(self.expression(child, frame, depth) for child in (values.named_children if values else ())))
         if kind == "lambda_expression":
-            # the body may run later or not at all: follow it once on a copy of the frame, as a flow that may happen;
-            # what it returns is the lambda's value (() -> email handed to a call the model does not read)
-            body = node.child_by_field_name("body")
-            result: _Value = ()
-            if body is not None:
-                fork = frame.branch()
-                for name in _walk(node.child_by_field_name("parameters") or node.named_children[0]):
-                    if name.type == "identifier":
-                        fork.variables[_text(name, source)] = ()
-                if body.type == "block":
-                    result = self.statements(body, fork, depth)[0]
-                else:
-                    result = self.expression(body, fork, depth)
-                frame.objects_invalidated |= fork.objects_invalidated
-            return result
+            # handed to code the model does not read: the body may run later, any number of times, or not at all;
+            # what it assigns outside is joined into the frame, what it returns is the lambda's value
+            return self.run_function(node, None, frame, depth, again=True)
+        if kind == "array_access":
+            self.expression(node.child_by_field_name("index"), frame, depth)
+            return self.expression(node.child_by_field_name("array"), frame, depth)   # an array holds its elements
+        if kind == "array_initializer":
+            return self.merge(*(self.expression(child, frame, depth) for child in node.named_children))
         if kind.endswith("_literal") or kind in {"true", "false", "null_literal"} or kind in _QUIET:
             return ()
         self.unresolved.add("expression_unresolved")
@@ -1595,7 +1970,137 @@ class _Review:
             return returned, False
         frame.variables = {name: self.merge(*(fork.variables.get(name, ()) for fork in outcomes)) for name in frame.variables}
         frame.receiver = self.merge(*(fork.receiver for fork in outcomes))
+        frame.callables = self.join_callables(frame.variables, [fork.callables for fork in outcomes])
         return returned, True
+
+    @staticmethod
+    def settled(frame: _Frame) -> tuple:
+        """What a frame holds, the path each value took left out: a body run again that adds nothing new to it has
+        settled."""
+        def shape(value: _Value) -> frozenset:
+            return frozenset(replace(trace, via=()) for trace in value)
+        functions = {name: frozenset((held.function, frozenset((item, shape(value)) for item, value in held.captured))
+                                     for held in helds) for name, helds in frame.callables.items()}
+        return {name: shape(value) for name, value in frame.variables.items()}, shape(frame.receiver), functions
+
+    def join(self, frame: _Frame, forks: list[_Frame]) -> None:
+        """What forks that may each have run assigned, added to the frame (which also stands for none of them)."""
+        for name in frame.variables:
+            frame.variables[name] = self.merge(frame.variables[name], *(fork.variables.get(name, ()) for fork in forks))
+        frame.receiver = self.merge(frame.receiver, *(fork.receiver for fork in forks))
+        frame.callables = self.join_callables(frame.variables, [frame.callables, *(fork.callables for fork in forks)])
+        for fork in forks:
+            frame.objects_invalidated |= fork.objects_invalidated
+
+    def repeat(self, frame: _Frame, run: Callable[[_Frame], tuple[_Value, bool]]) -> _Value:
+        """A body that may run any number of times (a loop body, a lambda handed to code that may call it again): run
+        on a copy of the frame and joined into it until what it assigns no longer grows, `_LOOP_PASSES` times at
+        most; a body still growing then is partial (analysis_limit). Its results, merged."""
+        returned: _Value = ()
+        for _ in range(_LOOP_PASSES):
+            before = self.settled(frame)
+            fork = frame.branch()
+            result, continues = run(fork)
+            returned = self.merge(returned, result)
+            frame.objects_invalidated |= fork.objects_invalidated
+            if continues:
+                self.join(frame, [fork])
+            if self.settled(frame) == before:
+                return returned
+        self.unresolved.add("analysis_limit")
+        return returned
+
+    def loop_statement(self, statement: Node, frame: _Frame, depth: int, response) -> _Value:
+        """for / for-each / while / do: the body (then the update and the condition) any number of times."""
+        kind, source = statement.type, frame.owner.source
+        if kind == "enhanced_for_statement":
+            items = self.expression(statement.child_by_field_name("value"), frame, depth)
+            if (name := statement.child_by_field_name("name")) is not None:
+                frame.variables[_text(name, source)] = tuple(
+                    trace.step(frame.owner, frame.method, statement) for trace in items)
+        for item in statement.children_by_field_name("init") if kind == "for_statement" else ():
+            if item.type == "local_variable_declaration":
+                self.statements(item, frame, depth)
+            else:
+                self.expression(item, frame, depth)
+        condition = statement.child_by_field_name("condition")
+        if kind != "do_statement":
+            self.expression(condition, frame, depth)
+        updates = statement.children_by_field_name("update") if kind == "for_statement" else []
+
+        def run(fork: _Frame) -> tuple[_Value, bool]:
+            body = statement.child_by_field_name("body")
+            result, continues = self.statements(body, fork, depth, response=response) if body else ((), True)
+            if continues:
+                for item in (*updates, condition):
+                    self.expression(item, fork, depth)
+            return result, continues
+        return self.repeat(frame, run)
+
+    def joined(self, frame: _Frame, states: list[tuple[dict[str, _Value], _Value, dict]]) -> _Frame:
+        """A copy of the frame holding what any of these states (locals, receiver, functions held) held (only the
+        frame's own locals)."""
+        out = frame.branch()
+        out.variables = {name: self.merge(*(variables.get(name, ()) for variables, _, _ in states))
+                         for name in frame.variables}
+        out.receiver = self.merge(*(receiver for _, receiver, _ in states))
+        out.callables = self.join_callables(frame.variables, [functions for _, _, functions in states])
+        return out
+
+    def try_statement(self, statement: Node, frame: _Frame, depth: int, response) -> tuple[_Value, bool]:
+        """try / catch / finally. A catch block starts from what the frame held before the try or before any statement
+        of its body (the one that threw); finally runs once on what the blocks that complete leave (what follows
+        the try goes on from there) and once more on any state an exception or a return leaves it with (its sinks
+        count, its state does not go on)."""
+        source = frame.owner.source
+        state = (dict(frame.variables), frame.receiver, dict(frame.callables))
+        thrown: list = [state]
+        body = frame.branch()
+        body.watch = (*frame.watch, thrown)
+        resources = statement.child_by_field_name("resources")
+        for resource in (resources.named_children if resources is not None else ()):
+            name, value = resource.child_by_field_name("name"), resource.child_by_field_name("value")
+            if name is not None and value is not None:      # try (var in = open(..)): a local of the body
+                body.variables[_text(name, source)] = tuple(
+                    trace.step(frame.owner, frame.method, resource) for trace in self.expression(value, body, depth))
+            else:                                            # try (in): a resource declared before
+                self.expression(_first_expression(resource) if resource.type == "resource" else resource, body, depth)
+        returned, continues = self.statements(statement.child_by_field_name("body"), body, depth, response=response)
+        body.watch = frame.watch
+        outcomes, forks = [body] if continues else [], [body]
+        left = [*thrown, *((fork.variables, fork.receiver, fork.callables) for fork in outcomes)]
+        catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
+        entry = self.joined(frame, thrown)
+        for catch in catches:
+            fork = entry.branch()
+            fork.watch = (*frame.watch, left)
+            result, completes = self.statements(catch, fork, depth, response=response)
+            fork.watch = frame.watch
+            forks.append(fork)
+            returned = self.merge(returned, result)
+            if completes:
+                outcomes.append(fork)
+                left.append((fork.variables, fork.receiver, fork.callables))
+        final = next((child for child in statement.named_children if child.type == "finally_clause"), None)
+        block = next((child for child in final.named_children if child.type == "block"), None) if final else None
+        normal = None
+        if outcomes:
+            after = self.joined(frame, [(fork.variables, fork.receiver, fork.callables) for fork in outcomes])
+            normal = self.settled(after)
+            if block is not None:
+                result, completes = self.statements(block, after, depth, response=response)
+                returned = self.merge(returned, result)
+                outcomes = outcomes if completes else []
+                forks.append(after)
+            frame.variables, frame.receiver, frame.callables = after.variables, after.receiver, after.callables
+        abrupt = self.joined(frame, left) if block is not None else None
+        if abrupt is not None and self.settled(abrupt) != normal:
+            result, _ = self.statements(block, abrupt, depth, response=response)
+            returned = self.merge(returned, result)
+            forks.append(abrupt)
+        for fork in forks:
+            frame.objects_invalidated |= fork.objects_invalidated
+        return returned, bool(outcomes)
 
     @staticmethod
     def switch_arms(node: Node) -> list[Node]:
@@ -1624,13 +2129,28 @@ class _Review:
                 self.unresolved.add("analysis_limit")
                 break
             kind = statement.type
+            if frame.watch and kind not in {"line_comment", "block_comment", "empty_statement"}:
+                state = (dict(frame.variables), frame.receiver, dict(frame.callables))
+                for states in frame.watch:
+                    states.append(state)              # this statement may throw before it changes anything
             if kind == "local_variable_declaration":
                 for child in statement.named_children:
                     if child.type == "variable_declarator":
                         if self.bag(child.child_by_field_name("value"), frame):
                             frame.bags = frame.bags | {_text(child.child_by_field_name("name"), source)}
                             continue                   # var exchange = request.exchange(): read by key in turn
-                        value = self.expression(child.child_by_field_name("value"), frame, depth)
+                        if self.keyed(child.child_by_field_name("value"), frame) and _MAP_TYPES.search(
+                                _simple(_text(statement.child_by_field_name("type"), source))):
+                            # Map<String, String> user = (Map<String, String>) body.get("user"): read by key in turn
+                            frame.bags = frame.bags | {_text(child.child_by_field_name("name"), source)}
+                        else:
+                            frame.bags = frame.bags - {_text(child.child_by_field_name("name"), source)}
+                        initial = child.child_by_field_name("value")
+                        if _held(frame, initial):
+                            value = (frame.variables.get(_text(initial, source), ())
+                                     if initial.type == "identifier" else ())
+                        else:
+                            value = self.expression(initial, frame, depth)
                         _created(frame, _text(child.child_by_field_name("name"), source), child.child_by_field_name("value"))
                         frame.variables[_text(child.child_by_field_name("name"), source)] = tuple(
                             trace.step(frame.owner, frame.method, child) for trace in value)
@@ -1674,28 +2194,11 @@ class _Review:
                 if not continues:
                     return returned, False
             elif kind in {"for_statement", "enhanced_for_statement", "while_statement", "do_statement"}:
-                if kind == "enhanced_for_statement":
-                    items = self.expression(statement.child_by_field_name("value"), frame, depth)
-                    if (name := statement.child_by_field_name("name")) is not None:
-                        frame.variables[_text(name, source)] = tuple(
-                            trace.step(frame.owner, frame.method, statement) for trace in items)
-                else:
-                    self.expression(statement.child_by_field_name("condition"), frame, depth)
-                for _ in range(2):   # the second pass carries values assigned late in the body into the next iteration
-                    result, _ = self.branches(frame, depth, [statement.child_by_field_name("body")], response, may_skip=True)
-                    returned = self.merge(returned, result)
+                returned = self.merge(returned, self.loop_statement(statement, frame, depth, response))
             elif kind in {"try_statement", "try_with_resources_statement"}:
-                body = statement.child_by_field_name("body")
-                catches = [child.child_by_field_name("body") for child in statement.named_children if child.type == "catch_clause"]
-                result, continues = self.branches(frame, depth, [body], response, may_skip=False)
+                result, continues = self.try_statement(statement, frame, depth, response)
                 returned = self.merge(returned, result)
-                if catches:
-                    result, _ = self.branches(frame, depth, catches, response, may_skip=True)
-                    returned = self.merge(returned, result)
-                final = next((child for child in statement.named_children if child.type == "finally_clause"), None)
-                if final is not None:
-                    self.branches(frame, depth, [_first_expression(final)], response, may_skip=False)
-                if not continues and not catches:
+                if not continues:
                     return returned, False
             elif kind == "throw_statement":
                 self.expression(_first_expression(statement), frame, depth)
@@ -2090,9 +2593,11 @@ def _advice_scope(advice: JavaClass, controller: JavaClass, classes: dict) -> bo
     inner = _annotation_inner(raw).strip()
     if not inner:
         return True
-    pairs = re.findall(r"(\w+)\s*=\s*(\{[^}]*\}|[^,]+)", inner) if re.match(r"\w+\s*=", inner) else [("value", inner)]
+    pairs = re.findall(r"(\w+)\s*=\s*(\{[^}]*\}|\[[^\]]*\]|[^,]+)", inner) if re.match(r"\w+\s*=", inner) \
+        else [("value", inner)]
     for key, value in pairs:
-        items = [item.strip() for item in value.strip().strip("{}").split(",") if item.strip()]
+        # Java {"a", "b"}, Kotlin ["a", "b"]
+        items = [item.strip() for item in value.strip().strip("{}[]").split(",") if item.strip()]
         if key in ("value", "basePackages"):
             if not all(re.fullmatch(r'"[\w.$]+"', item) for item in items):
                 return None

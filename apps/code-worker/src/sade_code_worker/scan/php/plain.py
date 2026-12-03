@@ -478,21 +478,23 @@ def _fields(text: str, methods: list[str]) -> dict[str, tuple]:
     return result
 
 
-def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None, *, require_root: bool = False):
-    """(services by document root, [(document root, Route)], issues) for PHP files outside any Composer project.
-    require_root: only files under a document root Compose / a Dockerfile names or a web root folder (public, www, ...),
-    not the top-folder fallback; for Composer projects without a framework, which may be tooling, not a served app."""
+def plain_routes(files: dict[str, str], compose: ComposeIndex, scan_root: str | None, *,
+                 composer_dirs: tuple[str, ...] = ()):
+    """(services by document root, [(document root, Route)], issues) for PHP served file by file, with no Composer
+    project requiring a framework. Files inside `composer_dirs` (Composer projects without a framework, which may be
+    tooling, not a served app) count only under a document root Compose / a Dockerfile names or a web root folder
+    (public, www, ...), not the top-folder fallback."""
     php = {path: text for path, text in files.items() if path.endswith(".php")
            and (not scan_root or path.startswith(scan_root.rstrip("/") + "/"))}
     if not php:
         return {}, [], []
     sites = {site.directory: site for site in _compose_roots(files, compose)}
-    docker_roots = sorted(_dockerfile_roots(files), key=len, reverse=True) if require_root else []
+    docker_roots = sorted(_dockerfile_roots(files), key=len, reverse=True) if composer_dirs else []
     roots: dict[str, Site] = {}
     for path in php:
         root = next((directory for directory in sorted(sites, key=len, reverse=True)
                      if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
-        if root is None and require_root:
+        if root is None and any(directory == "." or path.startswith(directory + "/") for directory in composer_dirs):
             root = next((directory for directory in docker_roots
                          if path.startswith(directory.rstrip("/") + "/") or directory == "."), None)
             if root is None and PurePosixPath(_fallback_root(path)).name.lower() in ROOT_NAMES:

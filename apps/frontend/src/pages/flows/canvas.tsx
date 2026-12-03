@@ -55,9 +55,8 @@ export const UNRESOLVED_KIND_LABEL: Record<FlowEdgeKind, string> = {
   database: 'Database accesses',
 };
 
-// A chosen request or server lights its part and dims the rest; attack paths turn red.
-export type HighlightTone = 'trace' | 'attack';
-const ATTACK = 'var(--color-danger)';
+// Data flows keep the normal connection colours while unrelated paths fade.
+export type HighlightTone = 'trace' | 'data';
 // Public: orange, apart from the outside-target colour and from red.
 const PUBLIC = '#D97A00';
 
@@ -65,18 +64,17 @@ const PUBLIC = '#D97A00';
 type Decor = {
   dim: boolean;
   lit: boolean;
-  tone: HighlightTone;
   selected: boolean;
   focus: boolean;
 };
 
-type NodeData = { view: ViewNode; width: number; sameServer: boolean } & Decor;
+type NodeData = { view: ViewNode; width: number; sameServer: boolean; sensitive: boolean } & Decor;
 
 
 // The two marks, one look each.
 function SensitiveMark() {
   const t = useT();
-  return <span className="block size-3.5 rounded-full bg-danger ring-2 ring-card" role="img" aria-label={t('Sensitive')} title={t('Sensitive')} />;
+  return <span className="grid size-4 place-items-center rounded-full bg-sunk text-foreground ring-2 ring-card" role="img" aria-label={t('Sensitive')} title={t('Sensitive')}><Icon name="shield" className="size-3" /></span>;
 }
 function PublicMark() {
   const t = useT();
@@ -94,7 +92,7 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
   const v = data.view;
   const role = v.role;
   const strong = data.selected || data.focus;
-  const border = data.lit && data.tone === 'attack' ? ATTACK : data.lit || strong ? 'var(--primary)' : '#b9c0c4';
+  const border = data.lit || strong ? 'var(--primary)' : '#b9c0c4';
   const name = v.unresolvedDatabase ? t('Unresolved database')
     : v.externalGroup ? `${t('External')} (${v.externalGroup.members.length})`
     : v.isolatedGroup ? t('Unconnected services ({n})', { n: v.isolatedGroup.members.length }) : nodeLabel(v.node, t);
@@ -125,10 +123,10 @@ function CardNode({ data }: NodeProps<Node<NodeData, 'card'>>) {
       </span> : <span className={cn('min-w-0 truncate leading-4 font-semibold', data.focus && 'text-primary-text')} style={{ fontSize: NAME_PX, maxWidth: CARD.nameMax }} title={name}>
         {name}
       </span>}
-      {(publicMark || v.sensitive) && (
+      {(publicMark || data.sensitive) && (
         <span className="absolute -top-2 -right-2 flex gap-0.5">
           {publicMark && <PublicMark />}
-          {v.sensitive && <SensitiveMark />}
+          {data.sensitive && <SensitiveMark />}
         </span>
       )}
       <span className="sr-only">{t(ROLE_VIEW[role].label)}</span>
@@ -160,7 +158,6 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
   if (!data || data.points.length < 2) return null;
   const { look } = data;
   const strong = data.lit || data.selected;
-  const red = data.lit && data.tone === 'attack';
   const at = data.showCount ? countSpot(data.points) : null;
   return (
     <>
@@ -179,7 +176,7 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
           <div
             className="nodrag nopan pointer-events-none absolute rounded-sm px-2 py-0.5 text-[13px] leading-4 font-semibold whitespace-nowrap text-white tabular-nums shadow-[0_2px_6px_rgb(15_23_42/.25)] ring-2 ring-white"
             // Lines sit in raised layers (zIndex 1 to 3), so the count goes above all of them.
-            style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`, background: red ? ATTACK : 'var(--foreground)', zIndex: 10 }}
+            style={{ transform: `translate(-50%, -50%) translate(${at.x}px, ${at.y}px)`, background: 'var(--foreground)', zIndex: 10 }}
             data-count={id}
           >
             {look.label === null ? t('Calls unknown') : data.line.callsUnknown
@@ -195,12 +192,11 @@ const nodeTypes = { card: CardNode };
 const edgeTypes = { line: FlowLine };
 
 // A strip under the canvas, so it never covers part of the graph. Lines: outside targets, width by
-// calls, attack paths. Nodes: the two marks, then the same-server outline and explore focus when shown.
+// calls, selection. Nodes: the visible marks, same-server outline and explore focus.
 // Short English words in every language, like the node kinds (Service, DB, External).
 export const LEGEND = {
   external: 'To External',
   width: 'Call Volume',
-  attack: 'Sensitive data flow',
   sensitive: 'Sensitive',
   public: 'Public',
   sameServer: 'Same Server',
@@ -219,7 +215,7 @@ function kickerText(k: NodeKicker | undefined, t: ReturnType<typeof useT>): stri
   return [t('DB table'), ops, k.store].filter(Boolean).join(', ');
 }
 
-function Legend({ sameServer, focus, apiGraph }: { sameServer: boolean; focus: boolean; apiGraph: boolean }) {
+function Legend({ sameServer, focus, apiGraph, showSensitive }: { sameServer: boolean; focus: boolean; apiGraph: boolean; showSensitive: boolean }) {
   const t = useT();
   const item = 'flex items-center gap-1.5';
   return (
@@ -242,20 +238,14 @@ function Legend({ sameServer, focus, apiGraph }: { sameServer: boolean; focus: b
         </svg>
         {LEGEND.width}
       </span>
-      <span className={item} data-legend-line="attack">
-        <svg width="30" height="8" aria-hidden="true">
-          <line x1="1" y1="4" x2="29" y2="4" stroke={ATTACK} strokeWidth="2" />
-        </svg>
-        {LEGEND.attack}
-      </span>
       <span className={item} data-legend-line="selection">
         <svg width="30" height="8" aria-hidden="true"><line x1="1" y1="4" x2="29" y2="4" stroke="var(--primary)" strokeWidth="2" /></svg>
         {t('Selection')}
       </span>
-      <span className={item}>
+      {showSensitive && <span className={item}>
         <SensitiveMark />
         {LEGEND.sensitive}
-      </span>
+      </span>}
       <span className={item}>
         <PublicMark />
         {LEGEND.public}
@@ -309,6 +299,7 @@ export interface CanvasProps {
   focus: string | null;
   highlight: Highlight | null;
   tone: HighlightTone;
+  showSensitive: boolean;
   // A node id or a line id.
   selected: string | null;
   selectionNodes: readonly string[];
@@ -321,7 +312,7 @@ export interface CanvasProps {
   onClear: () => void;
 }
 
-function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear }: CanvasProps) {
+function Canvas({ view, lines, focus, highlight: given, tone: givenTone, showSensitive, selected, selectionNodes, revealRequest, sameServer, onSelectNode, onSelectLine, onClear }: CanvasProps) {
   const t = useT();
   // The node under the mouse, else the chosen node (while its panel is open), lights itself, its
   // neighbours and the lines between, over any other highlight. Every highlight (request, server,
@@ -364,8 +355,8 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
 
   const viewById = useMemo(() => new Map(view.nodes.map(n => [n.id, n])), [view]);
   const decor = useCallback(
-    (id: string, lit: boolean): Decor => ({ dim: highlight !== null && !lit, lit, tone, selected: selected === id, focus: focus === id }),
-    [highlight, tone, selected, focus],
+    (id: string, lit: boolean): Decor => ({ dim: highlight !== null && !lit, lit, selected: selected === id, focus: focus === id }),
+    [highlight, selected, focus],
   );
 
   const [nodes, setNodes] = useState<Node<NodeData>[]>([]);
@@ -389,12 +380,12 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
             { type: 'source' as const, position: Position.Right, x: width - 1, y: CARD.height / 2, width: 1, height: 1 },
           ],
           draggable: false,
-          data: { view: v, width, sameServer: sameServer?.has(v.id) ?? false, ...decor(v.id, highlight?.nodes.has(v.id) ?? false) },
+          data: { view: v, width, sameServer: sameServer?.has(v.id) ?? false, sensitive: showSensitive && v.sensitive, ...decor(v.id, highlight?.nodes.has(v.id) ?? false) },
           zIndex: 3,
         }];
       }),
     );
-  }, [layout, view, decor, highlight, sameServer]);
+  }, [layout, view, decor, highlight, sameServer, showSensitive]);
 
   // The first view. With a highlight (a data type's paths, a request), the lit nodes: the rest stay faded around them.
   const fit = useCallback(
@@ -485,7 +476,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
       if (!points) return [];
       const look = edgeLook(l);
       const lit = lineLit(l, highlight?.edges);
-      const color = lit && tone === 'attack' ? ATTACK : lit && !l.external ? 'var(--primary)' : look.color;
+      const color = lit && tone === 'trace' && !l.external ? 'var(--primary)' : look.color;
       const marker = { type: MarkerType.ArrowClosed, color, width: 12, height: 12, markerUnits: 'userSpaceOnUse' };
       return [{
         id: l.id,
@@ -549,7 +540,7 @@ function Canvas({ view, lines, focus, highlight: given, tone: givenTone, selecte
           </Panel>
         </ReactFlow>
       </div>
-      <Legend sameServer={(sameServer?.size ?? 0) > 0} focus={focus !== null} apiGraph={view.nodes.some(n => kickerOf(n.node))} />
+      <Legend sameServer={(sameServer?.size ?? 0) > 0} focus={focus !== null} apiGraph={view.nodes.some(n => kickerOf(n.node))} showSensitive={showSensitive} />
     </div>
   );
 }

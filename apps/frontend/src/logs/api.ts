@@ -230,8 +230,19 @@ export const logsApi = {
   mapping: () => logsFetch<MappingResponse>('/mapping'),
   saveMapping: (mapping: Record<string, Rule>, columns: string[], fileName: string) =>
     logsFetch<{ mapping: Mapping; updated_at: string; profile: string; changed: boolean }>('/mapping', json('PUT', { mapping, columns, file_name: fileName })),
-  sendCsv: (file: File) =>
-    logsFetch<CsvSent>(`/csv?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file }),
+  sendCsv: (file: File, access?: { environment: string; role: 'gateway' | 'app'; sourceIpColumn: string;
+                                    targetService?: string; upstreamStatusColumn?: string; verifiedForwarded?: boolean }) => {
+    const query = new URLSearchParams({ name: file.name });
+    if (access) {
+      query.set('access_environment', access.environment);
+      query.set('access_role', access.role);
+      query.set('access_source_ip_column', access.sourceIpColumn);
+      if (access.targetService) query.set('access_target_service', access.targetService);
+      if (access.upstreamStatusColumn) query.set('access_upstream_status_column', access.upstreamStatusColumn);
+      if (access.verifiedForwarded) query.set('access_verified_forwarded', 'true');
+    }
+    return logsFetch<CsvSent>(`/csv?${query}`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: file });
+  },
   linesMapping: () => logsFetch<LinesMappingResponse>('/lines/mapping'),
   saveLinesMapping: (mapping: LinesMapping) => logsFetch<{ mapping: LinesMapping; updated_at: string }>('/lines/mapping', json('PUT', { mapping })),
   sendLines: (file: File) =>

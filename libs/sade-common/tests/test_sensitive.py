@@ -124,6 +124,20 @@ def test_code_worker_config_carries_field_rules_and_lists_value_rules():
     assert [s["rule"] for s in skipped] == ["rule_2"]
 
 
+def test_impact_overrides_are_checked_and_leave_the_ruleset_alone():
+    base = {"enabled_types": sensitive.type_ids(), "custom_rules": []}
+    assert sensitive.impact_overrides(base, strict=True) == {}  # a payload saved before impacts
+    saved = {**base, "impacts": {"email": "high", "name": "low"}}
+    assert sensitive.impact_overrides(saved, strict=True) == {"email": "high", "name": "low"}
+    assert sensitive.effective(saved).version == sensitive.effective(base).version  # detection is unchanged
+    defaults = sensitive.default_impacts()
+    assert defaults["rrn"] == defaults["password"] == "high" and defaults["email"] == "medium"
+    for wrong in ({"nope": "high"}, {"email": "critical"}, ["email"]):
+        with pytest.raises(ValueError):
+            sensitive.impact_overrides({**base, "impacts": wrong}, strict=True)
+    assert sensitive.impact_overrides({**base, "impacts": {"nope": "high", "email": "x", "rrn": "low"}}) == {"rrn": "low"}
+
+
 def test_every_builtin_type_has_cases():
     """A type added to builtin.json without cases in fixtures/sensitive/cases.yaml fails here (CI)."""
     yaml = pytest.importorskip("yaml")

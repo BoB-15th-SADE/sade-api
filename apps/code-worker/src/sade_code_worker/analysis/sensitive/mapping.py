@@ -62,7 +62,8 @@ def mapping_payload(bundle, report):
             typed_paths = {json.dumps(d["target"]["path"], sort_keys=True) for d in decisions}
             if len(typed_paths) != 1:
                 issues.append(dict(code="MAPPING_FIELD_UNRESOLVED", artifact="code_inventory.json",
-                    at=target["schema_at"], detail="Typed paths cannot be collapsed into a single shared field key."))
+                    at=target["schema_at"], inventory_at=target["inventory_at"],
+                    detail="Typed paths cannot be collapsed into a single shared field key."))
                 continue
             payload.append(dict(service=api["service"], method=api["method"], path=api["path"],
                 direction=direction, part=part, field_path=list(path), status_code=status, mime_type=media,

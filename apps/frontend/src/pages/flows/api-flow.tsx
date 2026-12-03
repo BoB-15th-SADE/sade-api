@@ -1,5 +1,7 @@
 // API flow: one data type drawn API by API, in columns. Clients, the APIs that receive or return it (an API another
 // API calls sits one column further right), and where code takes the value: a table, an outside call, a log call.
+// A place is named from the traced sink, as the Table view's "Goes to" column names it (sinkLabel); reads and writes
+// of one place, and every code line of one logger call, share a node.
 // APIs that only take or return the value are grouped by the start of their path; a group lists its APIs beside the map.
 // A line's color is its strongest source (code, spec, log), the same colors as the layer switch. Picking a node keeps
 // its path lit and opens a short detail beside the map.
@@ -10,18 +12,27 @@ import {
   type Edge, type Node, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import type { DataFlowRow, DataFlowTable, DataFlowType, SourceName } from '../../api/types';
+import type { DataFlowRow, DataFlowTable, DataFlowType, PrivacySink, SourceName } from '../../api/types';
 import { Icon, type IconName } from '../../components/Icon';
 import { Method } from '../../components/values';
-import { useT } from '../../i18n/i18n';
+import { localize, useT, type Vars } from '../../i18n/i18n';
 import { askSadeAi } from '../assessments/ask';
+import { sinkLabel, sinkText, type SinkLabel } from '../api-detail/privacy-flow';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 type Kind = 'clients' | 'api' | 'group' | 'table' | 'external' | 'log' | 'more';
+// Text for t(): an English template and its values.
+export interface Text { text: string; vars?: Vars }
 interface FlowNodeData extends Record<string, unknown> {
   kind: Kind;
+  // `title`: the name as written (a path, a host, a table), in English when `label` names it through t().
   title: string;
+  label?: Text;
+  // `notes`: the sub line's words put through t() (what code does there, a guess), before the `sub` as written.
+  notes?: Text[];
+  // The code lines that reach a place, shown on hover.
+  places?: string[];
   method?: string;
   // The service an API (or every API of a group) belongs to, so equal paths of two services tell apart.
   service?: string;
@@ -47,7 +58,8 @@ export interface ApiInfo {
   tables: DataFlowTable[];
   file: string | null;
   line: number | null;
-  sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[]; fragment: boolean }[];
+  // `sink`: the sink the code trace wrote, when the row came from one; it names the place (Redis, a mail client ...).
+  sinks: { kind: 'table' | 'external' | 'log'; target: string; field: string | null; file: string | null; line: number | null; evidence: Evidence[]; fragment: boolean; sink: PrivacySink | null }[];
   calls: string[];
   replies: string[];
   routed: boolean;
@@ -98,7 +110,7 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
       // A store with no table: code stores the value but which table is not known (a guessed call has no evidence).
       const targets = (row.target ?? '').split(',').map(x => x.trim()).filter(Boolean);
       for (const target of targets.length ? targets : row.kind === 'store' ? [UNKNOWN_TABLE] : []) {
-        info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence, fragment: !!row.fragment });
+        info.sinks.push({ kind: row.kind === 'store' ? 'table' : row.kind, target, field: row.field, file: row.file, line: row.line, evidence: row.evidence, fragment: !!row.fragment, sink: row.sink ?? null });
       }
     } else if (row.kind === 'transfer' && row.direction === 'request' && row.target && !info.calls.includes(row.target)) {
       info.calls.push(row.target);
@@ -121,20 +133,62 @@ export const apiCount = (type: DataFlowType) => [...apisOf(type).values()].filte
 // Where code takes the value from one API: tables it stores it in (with what the API does to each), outside calls,
 // logs, other APIs it sends it to, and APIs it returns it to (`reply`). `at`: the code line, when known.
 // `guessed`: no evidence confirms it. `fragment`: only a part of the value goes there; the whole value too clears it.
-export interface Destination { kind: 'table' | 'external' | 'log' | 'call' | 'reply'; name: string; operations: string[]; calls: string[]; at: string | null; guessed: boolean; fragment: boolean }
+// `label`: the place named from the traced sink, the same words as the API details page; it already says read or
+// write, so the table's operations are left off. Rows without a sink keep the table, host or log line.
+export interface Destination { kind: 'table' | 'external' | 'log' | 'call' | 'reply'; name: string; label: SinkLabel | null; operations: string[]; calls: string[]; at: string | null; guessed: boolean; fragment: boolean }
 export function destinationsOf(api: ApiInfo): Destination[] {
   const out: Destination[] = [];
   for (const s of api.sinks) {
-    const name = s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
+    const label = s.sink ? sinkLabel(s.sink) : null;
+    const name = label ? label.key : s.kind === 'log' ? (fileLine(s.file, s.line) ?? s.target) : s.target;
     const known = out.find(d => d.kind === s.kind && d.name === name);
     if (known) { known.guessed &&= !s.evidence.length; known.fragment &&= s.fragment; continue; }
     const table = s.kind === 'table' ? api.tables.find(t => t.name === s.target) : undefined;
-    out.push({ kind: s.kind, name, operations: table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length, fragment: s.fragment });
+    out.push({ kind: s.kind, name, label, operations: label ? [] : table?.operations ?? [], calls: table?.calls ?? [], at: fileLine(s.file, s.line), guessed: !s.evidence.length, fragment: s.fragment });
   }
-  for (const c of api.calls) out.push({ kind: 'call', name: c, operations: [], calls: [], at: null, guessed: false, fragment: false });
-  for (const c of api.replies) out.push({ kind: 'reply', name: c, operations: [], calls: [], at: null, guessed: false, fragment: false });
+  for (const c of api.calls) out.push({ kind: 'call', name: c, label: null, operations: [], calls: [], at: null, guessed: false, fragment: false });
+  for (const c of api.replies) out.push({ kind: 'reply', name: c, label: null, operations: [], calls: [], at: null, guessed: false, fragment: false });
   return out;
 }
+
+// One node a sink of an API draws into, keyed by the place, not by the read or write or the code line. A traced sink
+// is named from its label: a database by engine and table, a mail send by its client, a log by its logger call.
+// `notes`: what code does there (lookup, store); `raw`: the sub line as written (an outside call's method, a log's
+// code line). A row without a sink keeps its table, host or log line, as the Table view does.
+type Sink = ApiInfo['sinks'][number];
+export interface Place { id: string; kind: Sink['kind']; title: string; label: Text | null; notes: Text[]; raw: string[]; guessed: boolean; at: string | null }
+const LOOKUP: Text = { text: 'Lookup' };
+const STORE: Text = { text: 'Store' };
+export function placeOfSink(s: Sink, api: ApiInfo): Place {
+  const at = fileLine(s.file, s.line);
+  const base = { kind: s.kind, guessed: !s.evidence.length, at, notes: [] as Text[], raw: [] as string[] };
+  const named = (id: string, label: Text, more: Partial<Place> = {}): Place =>
+    ({ ...base, id: `${s.kind}:${id}`, title: localize('en', label.text, label.vars), label, ...more });
+  const label = s.sink ? sinkLabel(s.sink) : null;
+  if (s.sink && label) {
+    const same = JSON.stringify([label.text, label.vars ?? {}]);
+    if (s.sink.kind === 'database') {
+      const db = String(label.vars?.db ?? 'DB');
+      const table = label.vars?.table != null ? String(label.vars.table) : null;
+      const op = label.text.startsWith('Read') ? LOOKUP : STORE;
+      return table ? named(JSON.stringify([db, table]), { text: '{db} table {table}', vars: { db, table } }, { notes: [op] })
+        : { ...base, id: `${s.kind}:${JSON.stringify([db, null])}`, title: db, label: null, notes: [op] };
+    }
+    if (s.sink.kind === 'log') return named(same, { text: label.text, vars: label.vars }, { raw: at ? [at] : [] });
+    // A mail send: its client. Any other outside call: its host, as the mapper's own outside calls are named.
+    if (s.sink.kind === 'http' && label.text.startsWith('Email sent')) return named(same, { text: label.text, vars: label.vars });
+    if (s.kind === 'external') {
+      const method = s.sink.method?.trim().toUpperCase();
+      return { ...base, id: `external:${s.target}`, title: s.target, label: null, raw: method ? [method] : [] };
+    }
+  }
+  if (s.kind === 'log') { const name = at ?? s.target; return { ...base, id: `log:${name}`, title: name, label: null }; }
+  if (s.kind === 'table') return { ...base, id: `table:${s.target}`, title: s.target, label: null, raw: api.tables.find(t => t.name === s.target)?.operations ?? [] };
+  return { ...base, id: `external:${s.target}`, title: s.target, label: null };
+}
+
+// The first two, then how many more.
+const fewOf = (all: string[]) => all.slice(0, 2).join(', ') + (all.length > 2 ? ` +${all.length - 2}` : '');
 
 // `groups`: each group node's APIs, by key.
 interface Graph { nodes: FlowNode[]; edges: Edge[]; groups: Map<string, string[]> }
@@ -148,10 +202,7 @@ export const prefixOf = (path: string) => {
   }
   return '/' + out.join('/');
 };
-const fieldsLine = (apis: ApiInfo[]) => {
-  const fields = [...new Set(apis.flatMap(a => a.fields.map(f => f.name)))];
-  return fields.slice(0, 2).join(', ') + (fields.length > 2 ? ` +${fields.length - 2}` : '');
-};
+const fieldsLine = (apis: ApiInfo[]) => fewOf([...new Set(apis.flatMap(a => a.fields.map(f => f.name)))]);
 
 export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
   // Calls between services carrying the type. A response goes back from the callee to the caller.
@@ -193,7 +244,7 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
   const destCol = 1 + apiCols;
 
   const nodes: FlowNode[] = [];
-  const add = (id: string, col: number, data: { kind: Kind; title: string; method?: string; service?: string; sub?: string; count?: number }) =>
+  const add = (id: string, col: number, data: { kind: Kind; title: string; label?: Text; notes?: Text[]; places?: string[]; method?: string; service?: string; sub?: string; count?: number }) =>
     nodes.push({ id, type: 'flow', position: { x: col * COL, y: 0 }, width: NODE_W, height: NODE_H, data: { ...data, dim: false, picked: false } });
   add('clients', 0, { kind: 'clients', title: 'Clients' });
 
@@ -213,20 +264,29 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
       line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
   };
 
-  const ends = new Map<string, number>();
+  // Each place once, whichever APIs and code lines reach it: a guess only while nothing confirms it.
+  const ends = new Map<string, Place & { places: string[] }>();
   for (const api of shown) {
     add(api.key, 1 + depth.get(api.key)!, { kind: 'api', title: api.path, method: api.method, service: api.service, sub: fieldsLine([api]) });
     fromClients(api.key, [api]);
     for (const sink of api.sinks) {
-      const id = `${sink.kind}:${sink.target}`;
-      if (!ends.has(id)) {
-        ends.set(id, nodes.length);
-        add(id, destCol, { kind: sink.kind, title: sink.kind === 'log' ? (fileLine(sink.file, sink.line) ?? sink.target) : sink.target,
-          sub: !sink.evidence.length ? 'Guessed' : sink.kind === 'table' ? api.tables.find(t => t.name === sink.target)?.operations.join(', ') || undefined
-            : sink.kind === 'external' ? 'Outside call' : 'Log' });
-      }
-      line(api.key, id, sink.evidence);
+      const place = placeOfSink(sink, api);
+      const end = ends.get(place.id) ?? { ...place, notes: [], raw: [], places: [] };
+      ends.set(place.id, end);
+      end.guessed &&= place.guessed;
+      for (const note of place.notes) if (!end.notes.some(n => n.text === note.text)) end.notes.push(note);
+      for (const raw of place.raw) if (!end.raw.includes(raw)) end.raw.push(raw);
+      if (place.at && !end.places.includes(place.at)) end.places.push(place.at);
+      line(api.key, place.id, sink.evidence);
     }
+  }
+  for (const end of ends.values()) {
+    // Lookup before store; an outside call with no method known says what it is.
+    const notes = [...end.notes].sort((a, b) => Number(a === STORE) - Number(b === STORE));
+    if (end.kind === 'external' && !end.label && !end.raw.length) notes.push({ text: 'Outside call' });
+    if (end.guessed) notes.push({ text: 'Guessed' });
+    add(end.id, destCol, { kind: end.kind, title: end.title, label: end.label ?? undefined, notes,
+      sub: end.raw.length ? fewOf(end.raw) : undefined, places: end.places });
   }
   for (const c of shownCalls) line(c.caller, c.callee, c.evidence, c.back);
   if (!showAll && ranked.length > MAX_APIS) {
@@ -269,6 +329,9 @@ const ICON: Record<Exclude<Kind, 'api' | 'more' | 'group'>, IconName> = { client
 
 // A group's box holds how many APIs it has, stacked to read as several.
 function FlowNodeView({ data }: NodeProps<FlowNode>) {
+  const t = useT();
+  const title = data.label ? t(data.label.text, data.label.vars) : data.title;
+  const sub = [...(data.notes ?? []).map(n => t(n.text, n.vars)), data.sub].filter(Boolean).join(', ');
   return (
     <div className={cn('flex flex-col items-center text-center transition-opacity', data.dim && 'opacity-25')} style={{ width: NODE_W }}>
       <div className={cn('relative flex h-10 min-w-10 items-center justify-center rounded-lg border bg-card px-2', data.kind === 'more' && 'border-dashed',
@@ -281,8 +344,8 @@ function FlowNodeView({ data }: NodeProps<FlowNode>) {
         <Handle type="source" position={Position.Right} className="!opacity-0" />
       </div>
       {data.service && <span className="mt-1 max-w-full truncate text-[11.5px] leading-tight text-muted-foreground" title={data.service}>{data.service}</span>}
-      <span className={cn(data.service ? 'mt-0.5' : 'mt-1.5', 'max-w-full truncate text-[12.5px] text-foreground', data.kind !== 'clients' && data.kind !== 'more' && 'font-mono')} title={data.title}>{data.title}</span>
-      {data.sub && data.kind !== 'more' && <span className="max-w-full truncate font-mono text-[11.5px] text-muted-foreground" title={data.sub}>{data.sub}</span>}
+      <span className={cn(data.service ? 'mt-0.5' : 'mt-1.5', 'max-w-full truncate text-[12.5px] text-foreground', data.kind !== 'clients' && data.kind !== 'more' && 'font-mono')} title={[title, ...(data.places ?? [])].join('\n')}>{title}</span>
+      {sub && data.kind !== 'more' && <span className="max-w-full truncate font-mono text-[11.5px] text-muted-foreground" title={[sub, ...(data.places ?? [])].join('\n')}>{sub}</span>}
     </div>
   );
 }
@@ -316,7 +379,7 @@ export function DestinationTag({ to }: { to: Destination }) {
   return (
     <span className="max-w-full" title={[to.at, to.calls.join(', ')].filter(Boolean).join('\n') || undefined}>
       <Tag icon={DESTINATION_ICON[to.kind]} className={to.guessed ? 'border-dashed' : undefined}>
-        <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{to.name}</span>
+        <span className="min-w-0 text-foreground [overflow-wrap:anywhere]">{to.label ? sinkText(t, to.label) : to.name}</span>
         {to.operations.map(op => <span key={op} className="whitespace-nowrap font-medium">{op}</span>)}
         {to.guessed && <span className="whitespace-nowrap">Guessed</span>}
         {to.fragment && <span className="whitespace-nowrap text-amber">{t('Part of the value')}</span>}
@@ -325,13 +388,16 @@ export function DestinationTag({ to }: { to: Destination }) {
   );
 }
 
-function Detail({ id, apis, groups, runId, onClose }: { id: string; apis: Map<string, ApiInfo>; groups: Map<string, string[]>; runId: string; onClose: () => void }) {
+// A place lists the APIs that reach it, each with its fields and code lines there.
+function Detail({ id, node, apis, groups, runId, onClose }: { id: string; node: FlowNodeData | undefined; apis: Map<string, ApiInfo>; groups: Map<string, string[]>; runId: string; onClose: () => void }) {
+  const t = useT();
   const api = apis.get(id);
   const members = groups.get(id)?.map(key => apis.get(key)!);
-  const users = [...apis.values()].filter(a => a.sinks.some(s => `${s.kind}:${s.target}` === id));
+  const users = [...apis.values()].map(a => ({ a, here: a.sinks.filter(s => placeOfSink(s, a).id === id) })).filter(u => u.here.length);
+  const name = node?.label ? t(node.label.text, node.label.vars) : node?.title ?? id;
   const head = api
     ? <span className="flex min-w-0 items-baseline gap-1.5"><Method method={api.method} /><span className="truncate font-mono" title={api.path}>{api.path}</span></span>
-    : <span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate font-mono">{id.slice(id.indexOf(':') + 1)}</span>{members && <span className="text-muted-foreground tabular-nums">{members.length}</span>}</span>;
+    : <span className="flex min-w-0 items-baseline gap-1.5"><span className="truncate font-mono" title={name}>{name}</span>{members && <span className="text-muted-foreground tabular-nums">{members.length}</span>}</span>;
   return (
     <aside className="h-full w-[300px] flex-none overflow-y-auto border-l border-line bg-card p-4 text-[13px]" aria-label="Details">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -376,16 +442,14 @@ function Detail({ id, apis, groups, runId, onClose }: { id: string; apis: Map<st
         </ul>
       ) : (
         <ul className="m-0 list-none space-y-1.5 p-0">
-          {users.map(a => {
-            const s = a.sinks.find(x => `${x.kind}:${x.target}` === id)!;
-            return (
-              <li key={a.key} className="flex flex-wrap items-baseline gap-1.5">
-                <Method method={a.method} /><span className="font-mono">{a.path}</span>
-                {s.field && <Tag><span className="font-mono">{s.field}</span></Tag>}
-                {fileLine(s.file, s.line) && <span className="font-mono text-[12px] text-muted-foreground">{fileLine(s.file, s.line)}</span>}
-              </li>
-            );
-          })}
+          {users.map(({ a, here }) => (
+            <li key={a.key} className="flex flex-wrap items-baseline gap-1.5">
+              <Method method={a.method} /><span className="font-mono">{a.path}</span>
+              {[...new Set(here.map(s => s.field).filter(Boolean))].map(field => <Tag key={field}><span className="font-mono">{field}</span></Tag>)}
+              {[...new Set(here.map(s => fileLine(s.file, s.line)).filter(Boolean))].map(at => <span key={at} className="font-mono text-[12px] text-muted-foreground">{at}</span>)}
+              {here.every(s => !s.evidence.length) && <span className="text-[12px] text-muted-foreground">{t('Guessed')}</span>}
+            </li>
+          ))}
         </ul>
       )}
     </aside>
@@ -469,7 +533,7 @@ function Canvas({ type, runId }: { type: DataFlowType; runId: string }) {
           <Background variant={BackgroundVariant.Dots} gap={20} size={1.4} color="var(--color-canvas-dot)" />
         </ReactFlow>
       </div>
-      {detail && <Detail id={detail} apis={apis} groups={laid.groups} runId={runId} onClose={() => setPicked(null)} />}
+      {detail && <Detail id={detail} node={laid.nodes.find(n => n.id === detail)?.data} apis={apis} groups={laid.groups} runId={runId} onClose={() => setPicked(null)} />}
     </div>
   );
 }

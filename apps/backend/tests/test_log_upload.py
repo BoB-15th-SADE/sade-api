@@ -168,6 +168,34 @@ def test_upload_sends_detections_and_logs_no_values(vector, fake_db, caplog, cap
     _no_values(caplog.text + out.out + out.err + res.text)
 
 
+def test_attested_csv_upload_passes_provenance_and_rejects_missing_required_mapping(vector, fake_db):
+    content = b"service,path,method,status,client_ip,upstream,upstream_status\nnginx,/api/items,GET,200,203.0.113.7,shop-api,200\n"
+    params = ("?access_environment=prod&access_role=gateway&access_source_ip_column=client_ip"
+              "&access_target_service=shop-api&access_upstream_status_column=upstream_status")
+    fake_db({"service.name": {"kind": "column", "column": "service"},
+             "url.path": {"kind": "column", "column": "path"}})
+    rejected = TestClient(app).post("/api/logs/csv" + params, content=content)
+    assert rejected.status_code == 400 and "http.request.method" in rejected.text
+    assert not vector
+
+    fake_db({"service.name": {"kind": "column", "column": "service"},
+             "url.path": {"kind": "column", "column": "path"},
+             "http.request.method": {"kind": "column", "column": "method"},
+             "http.response.status_code": {"kind": "fixed", "value": "200"},
+             "destination.address": {"kind": "column", "column": "upstream"}})
+    assert TestClient(app).post("/api/logs/csv" + params, content=content).status_code == 400
+
+    fake_db({"service.name": {"kind": "column", "column": "service"},
+             "url.path": {"kind": "column", "column": "path"},
+             "http.request.method": {"kind": "column", "column": "method"},
+             "http.response.status_code": {"kind": "column", "column": "status"},
+             "destination.address": {"kind": "column", "column": "upstream"}})
+    sent = TestClient(app).post("/api/logs/csv" + params, content=content)
+    assert sent.status_code == 200
+    assert vector[0]["access_context"] == {"environment": "prod", "role": "gateway", "source_ip_column": "client_ip",
+                                            "target_service": "shop-api", "upstream_status_column": "upstream_status"}
+
+
 def test_the_same_file_again_stores_nothing_new(vector, fake_db):
     fake_db(MAPPING)
     client = TestClient(app)

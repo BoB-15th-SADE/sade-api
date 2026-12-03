@@ -32,10 +32,23 @@ KNEX_CLIENTS = {"pg": "postgresql", "postgres": "postgresql", "postgresql": "pos
 CLIENTS = {"mongoose": ("mongoose", "mongodb"), "@nestjs/mongoose": ("mongoose", "mongodb"), "mongodb": ("mongodb", "mongodb"),
            "typeorm": ("typeorm", None), "@nestjs/typeorm": ("typeorm", None),
            "sequelize": ("sequelize", None), "sequelize-typescript": ("sequelize", None),
+           "@nestjs/sequelize": ("sequelize", None),
            "knex": ("knex", None), "pg": ("pg", "postgresql"), "mysql2": ("mysql2", "mysql"),
            "mysql2/promise": ("mysql2", "mysql"), "mysql": ("mysql2", "mysql"),
            "postgres": ("postgres", "postgresql"), "ioredis": ("redis", "redis"), "redis": ("redis", "redis")}
 CONNECTION_MODULES = frozenset(CLIENTS)
+# drizzle-orm entry points that fix the database kind: the driver adapters (drizzle-orm/postgres-js ...) and, as a
+# fallback when no adapter is imported, the dialect modules the tables and types come from (drizzle-orm/pg-core ...).
+# Other subpaths (drizzle-orm/sql, /relations, /migrator ...) say nothing about the kind and are ignored.
+DRIZZLE_DRIVERS = {**dict.fromkeys(("postgres-js", "node-postgres", "pglite", "neon-http", "neon-serverless",
+                                    "vercel-postgres", "xata-http", "pg-proxy", "aws-data-api/pg"), "postgresql"),
+                   **dict.fromkeys(("mysql2", "planetscale-serverless", "tidb-serverless", "mysql-proxy"), "mysql"),
+                   **dict.fromkeys(("better-sqlite3", "bun-sqlite", "libsql", "d1", "expo-sqlite", "op-sqlite",
+                                    "sql-js", "sqlite-proxy", "durable-sqlite"), "sqlite"),
+                   "singlestore": "singlestore", "gel": "gel"}
+DRIZZLE_DIALECTS = {"pg-core": "postgresql", "mysql-core": "mysql", "sqlite-core": "sqlite",
+                    "singlestore-core": "singlestore", "gel-core": "gel"}
+DRIZZLE_IMPORT = re.compile(rb"""["'`]drizzle-orm/(aws-data-api/[\w-]+|[\w-]+)""")
 CONSTRUCTORS = {"connect", "forRoot", "DataSource", "createConnection", "Sequelize", "knex", "Knex", "Pool",
                 "Client", "createPool", "initialize", "postgres", "sql", "Redis", "createClient", "MongoClient"}
 
@@ -80,6 +93,7 @@ def _node(system, host, port, name, evidence) -> dict | None:
 class DatabaseFinder:
     def __init__(self, adapter, files: dict[str, str], env: dict):
         self.a, self.ev, self.files, self.env = adapter, adapter.ev, files, env
+        self._drizzle: dict[tuple, set[str]] = {}
 
     def _const(self, value):
         value = self.ev.deref(value) if value is not None else None
@@ -92,17 +106,43 @@ class DatabaseFinder:
             return self._const(self.ev.obj_get(obj, key))
         return None
 
-    def find(self, directory: str, others: tuple[str, ...] = ()) -> list[Database]:
-        """Connections configured in the service package `directory`; `others` are the folders of the scan's other
-        service packages, whose connections belong to those services even when nested inside this one (a repository
-        root package with sample apps below it)."""
+    @staticmethod
+    def _owner(directory: str, others: tuple[str, ...]):
         nested = tuple(other for other in others if other != directory and (directory == "." or
                                                                              other.startswith(directory + "/")))
 
         def owned(path: str) -> bool:
             return (directory == "." or path.startswith(directory + "/")) and \
                 not any(path.startswith(other + "/") for other in nested)
+        return owned
 
+    def drizzle_systems(self, directory: str, others: tuple[str, ...] = (), extra: tuple[str, ...] = ()) -> set[str]:
+        """The database kinds the drizzle-orm driver adapters imported in the service package `directory` (and in the
+        `extra` files, where its connections are made) stand for; the dialect modules' kinds when no adapter is
+        imported. Two kinds (postgres-js in one branch, better-sqlite3 in the other) leave the kind open."""
+        key = (directory, others, extra)
+        if key in self._drizzle:
+            return self._drizzle[key]
+        owned = self._owner(directory, others)
+        drivers: set[str] = set()
+        dialects: set[str] = set()
+        for rel, f in sorted(self.a.ix.files.items()):
+            if not owned(rel) and rel not in extra:
+                continue
+            for match in DRIZZLE_IMPORT.finditer(f.src):
+                name = match.group(1).decode()
+                if name in DRIZZLE_DRIVERS:
+                    drivers.add(DRIZZLE_DRIVERS[name])
+                elif name in DRIZZLE_DIALECTS:
+                    dialects.add(DRIZZLE_DIALECTS[name])
+        self._drizzle[key] = drivers or dialects
+        return self._drizzle[key]
+
+    def find(self, directory: str, others: tuple[str, ...] = ()) -> list[Database]:
+        """Connections configured in the service package `directory`; `others` are the folders of the scan's other
+        service packages, whose connections belong to those services even when nested inside this one (a repository
+        root package with sample apps below it)."""
+        owned = self._owner(directory, others)
         found: list[Database] = []
         for path, content in sorted(self.files.items()):
             if not owned(path):

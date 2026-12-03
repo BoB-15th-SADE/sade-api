@@ -6,7 +6,8 @@ Per data type, six kinds of place, each one a fact from code, spec or logs:
 - store: code traces the field into a database write (privacy taint `database` sink, with its table). A read only looks
   a row up and is no store. A call taken for a database call by its name (`guessed`) has no table and no evidence.
 - external: code traces the field into a call to a host it resolved that is no service of ours (privacy taint `http`
-  sink), or the mapper saw the type on an outside call by its own field definitions (not `estimated`).
+  sink), or into a mail client's send (named by the client: the code worker names no host for it), or the mapper saw
+  the type on an outside call by its own field definitions (not `estimated`).
 - log: code traces the field into a log call (privacy taint `log` sink).
 Evidence is what confirms a row; an empty list is a guess (a candidate call neither resolved in code nor seen in logs).
 A store, external or log row is a `fragment` when only a part of the value reaches it (a substring, a masked copy).
@@ -26,6 +27,8 @@ KIND_ORDER = ("collect", "respond", "transfer", "store", "external", "log")
 OLD_NAMES = {"card_no": "card_number", "phone_no": "phone", "account_no": "account_number", "resident_no": "rrn"}
 TYPE_ORDER = list(dict.fromkeys(OLD_NAMES.get(k, k) for k in LABELS))
 CATEGORY = {type_id: category for type_id, _, category, _, _ in TYPE_DEFS}
+# Mail clients the code worker recognises (its MAIL_CALLS); nodemailer's send is written as method SMTP.
+MAIL_LIBRARIES = {"nodemailer", "@sendgrid/mail", "resend", "postmark", "mailgun.js", "@mailchimp/mailchimp_transactional"}
 
 
 # Call names of SQL builders, ORMs, document and key-value stores, by the common operation they perform. A name is
@@ -161,7 +164,7 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
             sink = trace.sink
             for lb in map(_label, trace.source.types):
                 traced = {**base, "evidence": ["code"], "field": trace.source.field, "direction": None,
-                          "file": sink.file, "line": sink.line, "fragment": bool(trace.fragment)}
+                          "file": sink.file, "line": sink.line, "fragment": bool(trace.fragment), "sink": sink}
                 if sink.kind == "database":
                     if sink.operation == "read":
                         continue  # the value only looks a row up: nothing is stored
@@ -175,6 +178,9 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
                 elif sink.kind == "http" and sink.target and sink.target not in services:
                     # Code resolved the host and it is no service of ours. No host: the address is unknown, maybe ours.
                     add(lb, kind="external", **{**traced, "direction": "request", "target": sink.target})
+                elif sink.kind == "http" and not sink.target and (sink.method == "SMTP" or sink.library in MAIL_LIBRARIES):
+                    # A mail send leaves for the mail provider: it goes outside though no host is named.
+                    add(lb, kind="external", **{**traced, "direction": "request", "target": sink.library or "SMTP"})
 
     for e in graph.edges:
         if e.get("kind") not in ("http", "grpc", "message"):

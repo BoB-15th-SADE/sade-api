@@ -532,6 +532,7 @@ class Extractor:
         try: docs = load_yaml_docs(text) if text else []
         except Exception: return
         base = PurePosixPath(rel).parent
+        unnamed = []     # (catalog row, compose name, image) of a container no build context names a service for
         for doc in docs:
             services = doc.get('services') if isinstance(doc, dict) else None
             if not isinstance(services, dict): continue
@@ -596,6 +597,14 @@ class Extractor:
                         folder_service = self.service_for_dir(folder)
                         if folder_service and folder_service != self.service_for_dir('' if ctx in ('.', '') else ctx):
                             service = folder_service
+                    args = build.get('args') if isinstance(build, dict) else None
+                    if not service and isinstance(args, (dict, list)):
+                        # one Dockerfile for a folder of services: context ./services, args SERVICE=order
+                        values = args.values() if isinstance(args, dict) else [str(a).split('=', 1)[-1] for a in args]
+                        found = {self.service_for_dir(str(PurePosixPath(ctx) / str(v)).lstrip('./'))
+                                 for v in values if isinstance(v, (str, int)) and str(v) and '/' not in str(v)
+                                 and '$' not in str(v)} - {None}
+                        service = found.pop() if len(found) == 1 else None
                     service = service or self.service_for_dir('' if ctx in ('.', '') else ctx)
                     if service and passthrough:
                         self.__dict__.setdefault('compose_passthrough_by_service', {}).setdefault(service, set()).update(passthrough)
@@ -612,6 +621,26 @@ class Extractor:
                             host_port = str(port.get('published', '') if isinstance(port, dict) else port).rsplit(':', 1)
                             if len(host_port) == 2 and host_port[0].split(':')[-1].isdigit():
                                 self.port_services.setdefault(int(host_port[0].split(':')[-1]), service)
+                        if isinstance(svc.get('image'), str):
+                            self.__dict__.setdefault('image_services', {}).setdefault(svc['image'], set()).add(service)
+                if not cat['service'] and isinstance(svc.get('image'), str):
+                    unnamed.append((cat, str(name), entry['names'], svc['image']))
+        # a second container of the same image (product-service-2 runs the image product-service-1 builds)
+        for cat, name, names, image in unnamed:
+            built = self.__dict__.get('image_services', {}).get(image) or set()
+            if len(built) == 1:
+                service = next(iter(built))
+                cat['service'] = service
+                for alias in {name} | names:
+                    if alias != service: self.aliases.setdefault(service, set()).add(alias)
+
+    def service_of_host(self, host):
+        """The code service a host name means: its own name or a Compose name, container_name or hostname."""
+        owners = {service for service, names in self.aliases.items() if host in names}
+        labels = {o['service'] for o in self.report.get('operations', [])}
+        if host in labels:
+            return host
+        return owners.pop() if len(owners) == 1 else None
 
     def config_server_file(self, rel):
         """Spring gateway/Zuul routes outside application*.yml: Spring Cloud Config repositories and config-server folders."""
@@ -1143,6 +1172,12 @@ class Extractor:
                 continue
             if host in upstreams and len(set(upstreams[host])) == 1:
                 host, port = upstreams[host][0]     # one server: name it; several stay under the upstream name
+            elif host in upstreams:
+                # several servers that are all one code service (instances of it): that service
+                servers = set(upstreams[host])
+                owners = {self.service_of_host(h) for h, _ in servers}
+                if len(owners) == 1 and None not in owners:
+                    host, port = owners.pop(), (next(iter({p for _, p in servers})) if len({p for _, p in servers}) == 1 else None)
             target = self.target(host, port, proxy['file'], proxy['line'], kind, url)
             if target is False: continue
             upstream = upstream_of(host, port)

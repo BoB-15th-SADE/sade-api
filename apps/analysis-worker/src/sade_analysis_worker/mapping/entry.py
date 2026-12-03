@@ -24,7 +24,7 @@ from .ip_spool import OriginAddressSpool
 from .model import CountCallsByPath, Json, MappingRetryableError
 from .priority import RULE_VERSION
 from .staging_logs import read_staging_logs
-from .store import new_run_id, read_settings, run_mapping
+from .store import new_run_id, read_data_impacts, read_settings, run_mapping
 
 log = logging.getLogger("sade_analysis_worker.mapping")
 
@@ -58,7 +58,8 @@ def map_available_inputs(
     run_id = run_id or new_run_id()
     settings, settings_version = read_settings(conn)
     loaded = read_folder(folder, run_id, settings, logs=logs == "folder")
-    inputs = dataclasses.replace(loaded.inputs, settings_version=settings_version)
+    impacts, _ = read_data_impacts(conn)
+    inputs = dataclasses.replace(loaded.inputs, settings_version=settings_version, data_impacts=impacts)
     counts, used, window = loaded.count_calls_by_path, dict(loaded.used), loaded.log_window
     if logs == "staging":
         staging = read_staging_logs(conn)
@@ -88,7 +89,8 @@ def map_available_inputs(
             current_log = read_staging_logs(tx)
             if current_log is not None:
                 current_used["log"] = current_log.used
-        if current_settings != settings or current_version != settings_version or current_used != used:
+        if (current_settings != settings or current_version != settings_version or current_used != used
+                or read_data_impacts(tx)[0] != impacts):
             raise MappingRetryableError("Folder/log/settings inputs changed during mapping")
 
     with OriginAddressSpool() as addresses:

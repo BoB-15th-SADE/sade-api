@@ -7,7 +7,7 @@ from .build import build_results
 from .ip_spool import OriginAddressSpool
 from .model import MappingInputs, MappingRetryableError, SpecUpload
 from .priority import RULE_VERSION
-from .store import new_run_id, read_settings, run_mapping
+from .store import new_run_id, read_data_impacts, read_settings, run_mapping
 
 
 @dataclass(frozen=True)
@@ -80,9 +80,11 @@ def read_staged(conn, inventory_id, rule_version, *, run_id, upload_ids=(), engi
         uploads.append(SpecUpload(service, document, labels, completeness, "staging.openapi_spec:" + identifier))
         used["uploads"].append({"id": identifier, "sha256": digest(document), "judgment": result})
     settings, version = read_settings(conn)
+    impacts, rules_version = read_data_impacts(conn)
+    used["data_impacts"] = {"rules_version": rules_version, "impacts": impacts}
     return StagedInputs(MappingInputs(run_id, code_inventory=bundle["inventory"], code_flow=bundle["flow"],
         generated_specs=tuple(bundle["openapi"][k] for k in sorted(bundle["openapi"])), code_sensitive=sensitive,
-        spec_uploads=tuple(uploads), settings=settings, settings_version=version, code_analysis=quality,
+        spec_uploads=tuple(uploads), settings=settings, settings_version=version, data_impacts=impacts, code_analysis=quality,
         code_input_ref="staging.code_inventory:" + str(inventory_id), code_flow_input_ref="staging.code_flow:" + str(flow_id)), used, version)
 
 
@@ -211,9 +213,14 @@ def read_main(conn, *, run_id, lock=False):
         used["log"] = {"id": str(identifier), "flow_id": str(flow_id), "sha256": digest([log_inventory, log_flow])}
     settings, version = read_settings(conn)
     used["settings"] = {"version": version, "sha256": digest(settings)}
-    used["input_scope"] = digest({"codes": [{k: v for k, v in c.items() if k not in {"judgment", "classification", "rule_version", "engine_version"}} for c in used["codes"]],
+    impacts, rules_version = read_data_impacts(conn)
+    used["data_impacts"] = {"rules_version": rules_version, "impacts": impacts}
+    scope = {"codes": [{k: v for k, v in c.items() if k not in {"judgment", "classification", "rule_version", "engine_version"}} for c in used["codes"]],
         "uploads": [{k: v for k, v in u.items() if k not in {"judgment", "classification", "rule_version", "engine_version"}} for u in used["uploads"]],
-        "log": used["log"], "settings": used["settings"]})
+        "log": used["log"], "settings": used["settings"]}
+    if impacts:  # left out when none, so runs from before impacts keep their scope
+        scope["data_impacts"] = impacts
+    used["input_scope"] = digest(scope)
     return StagedInputs(MappingInputs(run_id, code_bundles=tuple(codes), spec_uploads=tuple(uploads),
-        log_inventory=log_inventory, log_flow=log_flow, settings=settings, settings_version=version,
+        log_inventory=log_inventory, log_flow=log_flow, settings=settings, settings_version=version, data_impacts=impacts,
         log_input_ref="staging.log_inventory:" + str(log[0]) if log else None), used, version)

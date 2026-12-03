@@ -11,6 +11,11 @@ SESSION = {
     "@clerk/nextjs": {"auth", "currentUser"}, "iron-session": {"getIronSession"},
     "jose": {"jwtVerify"}, "jsonwebtoken": {"verify"},
 }
+# next/navigation helpers that end the request by throwing.
+THROWN = {"redirect": "credential_check", "permanentRedirect": "credential_check", "notFound": "credential_check",
+          "unauthorized": "401", "forbidden": "403"}
+FALSY = {"false", "null", "undefined"}
+NESTED = ("arrow_function", "function_declaration", "function_expression", "class_declaration")
 
 
 def rejection(node, frame):
@@ -51,7 +56,7 @@ def auth_evidence(adapter, ha, functions):
     checks, sources = set(), set()
     authorization = {}
     required = uncertain_use = False
-    seen = set()
+    seen = {}
 
     def export_path(value, depth=0):
         if depth > 8:
@@ -77,14 +82,105 @@ def auth_evidence(adapter, ha, functions):
         return None
 
     def inspect(fv, frame, skip, depth, mandatory):
+        """Walk one function. `mandatory` is True when a returned denial ends the request and "throw" when only
+        a thrown one does. Returns {"origin", "roles"} when the function returns a falsy value whenever the
+        credential is missing, so a truthy result implies the credential."""
         nonlocal required
         key = (fv.file.rel, fv.node.id, mandatory, tuple(sorted(frame.req)))
-        if depth > 3 or key in seen or len(seen) >= 32:
-            return
-        seen.add(key)
+        if key in seen:
+            return seen[key]
+        if depth > 3 or len(seen) >= 32:
+            return None
+        seen[key] = None
         src = fv.file.src
         body = fv.node.child_by_field_name("body")
-        aliases = {}
+        aliases, alias_roles, call_roles = {}, {}, {}
+        throw_only = mandatory == "throw"
+        guard = {}
+
+        def thrown(node):
+            if node is not None and node.type == "statement_block":
+                statements = [x for x in node.named_children if x.type != "comment"]
+                node = statements[-1] if statements else None
+            if node is None or node.type != "expression_statement" or not node.named_children:
+                return None
+            call = node.named_children[0]
+            if call.type == "await_expression" and call.named_children:
+                call = call.named_children[0]
+            if call.type != "call_expression":
+                return None
+            module, path = export_path(adapter.ev.ev(call.child_by_field_name("function"), frame.ctx))
+            return THROWN.get(path[-1]) if module == "next/navigation" and len(path) == 1 else None
+
+        def denial(node):
+            return thrown(node) if throw_only else rejection(node, frame) or thrown(node)
+
+        def falsy_return(node):
+            if node is not None and node.type == "statement_block":
+                statements = [x for x in node.named_children if x.type != "comment"]
+                node = statements[0] if len(statements) == 1 else None
+            if node is None or node.type != "return_statement":
+                return False
+            return not node.named_children or text(node.named_children[0], src) in FALSY
+
+        def returned_roles(node, found):
+            if node is None or node.type in NESTED:
+                return found
+            if node.type == "binary_expression" and text(node.child_by_field_name("operator"), src) in {"===", "=="}:
+                left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+                for member, other in ((left, right), (right, left)):
+                    if member is None or member.type != "member_expression" or other is None:
+                        continue
+                    prop = text(member.child_by_field_name("property"), src)
+                    value = string_value(other, src)
+                    if prop == "role" and isinstance(value, str):
+                        found.add(value)
+                    elif prop in {"isAdmin", "is_admin"} and text(other, src) == "true":
+                        found.add("admin")
+            for child in node.named_children:
+                returned_roles(child, found)
+            return found
+
+        def own_nodes(node, kind):
+            stack = [node]
+            while stack:
+                cur = stack.pop()
+                if cur.type in NESTED:
+                    continue
+                if cur.type == kind:
+                    yield cur
+                stack.extend(cur.named_children)
+
+        def catch_allows(node):
+            """A catch clause that can return a truthy value would let a failed credential read through."""
+            return any(not falsy_return(ret) for clause in own_nodes(node, "catch_clause")
+                       for ret in own_nodes(clause, "return_statement"))
+
+        def unwrap(node):
+            while node is not None and node.type in (
+                    "parenthesized_expression", "await_expression", "as_expression",
+                    "non_null_expression") and node.named_children:
+                node = node.named_children[0]
+            return node
+
+        def roles_of(test):
+            test = unwrap(test)
+            if test is not None and test.type == "unary_expression" and test.children[0].type == "!":
+                test = unwrap(test.named_children[-1])
+            if test is None:
+                return set()
+            if test.type == "identifier":
+                binding = adapter.ix.lookup(fv.file, test, text(test, src))
+                return alias_roles.get(binding.node.id, set()) if binding else set()
+            return call_roles.get(test.id, set())
+
+        def helper_frame(target, call):
+            sub = ha.frame_for(target)
+            args = adapter.ev.args_of(call)
+            sub.req = {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
+                       if p is not None and p.type == "identifier" and i < len(args)
+                       and text(args[i], src) in frame.req}
+            return sub
 
         def credential(node):
             if node is None:
@@ -108,8 +204,14 @@ def auth_evidence(adapter, ha, functions):
                 return origin
             if isinstance(callee, FuncV):
                 resolved = adapter.ev.ev(node, frame.ctx)
-                if isinstance(resolved, CallV):
-                    return library_read(resolved.callee)
+                if isinstance(resolved, CallV) and (origin := library_read(resolved.callee)):
+                    return origin
+            target = adapter.ev.deref(callee)
+            if isinstance(target, FuncV):
+                summary = inspect(target, helper_frame(target, node), set(), depth + 1, False)
+                if summary:
+                    call_roles[node.id] = summary["roles"]
+                    return summary["origin"]
             args = adapter.ev.args_of(node)
             if args and fn.type == "member_expression":
                 receiver = text(fn.child_by_field_name("object"), src)
@@ -125,8 +227,7 @@ def auth_evidence(adapter, ha, functions):
 
         def walk(n, linear):
             nonlocal required, uncertain_use
-            if n is None or n.id in skip or n.type in (
-                    "arrow_function", "function_declaration", "function_expression", "class_declaration"):
+            if n is None or n.id in skip or n.type in NESTED:
                 return
             if n.type == "statement_block":
                 for child in n.named_children:
@@ -136,22 +237,34 @@ def auth_evidence(adapter, ha, functions):
                         break
                     if child.type == "if_statement" and (
                             child.child_by_field_name("alternative") is not None or
-                            not rejection(child.child_by_field_name("consequence"), frame)):
+                            not denial(child.child_by_field_name("consequence"))):
                         linear = False
                     if child.type in ("try_statement", "switch_statement", "for_statement", "while_statement"):
                         linear = False
                 return
             if n.type == "variable_declarator":
-                origin = credential(n.child_by_field_name("value"))
+                value = n.child_by_field_name("value")
+                origin = credential(value)
                 if origin and n.parent.type == "lexical_declaration" and n.parent.children[0].type == "const":
                     aliases[n.id] = origin
+                    call = unwrap(value)
+                    if call is not None and call.id in call_roles:
+                        alias_roles[n.id] = call_roles[call.id]
             if n.type == "if_statement":
                 test = n.child_by_field_name("condition")
                 origin = missing_credential(test)
-                denied = rejection(n.child_by_field_name("consequence"), frame)
+                consequence = n.child_by_field_name("consequence")
+                denied = denial(consequence)
                 if origin and denied in {"401", "403", "credential_check"}:
                     checks.add((fv.file.rel, line_of(n), denied))
-                    required |= linear
+                    required |= linear and bool(mandatory)
+                    roles = roles_of(test) if linear and mandatory else set()
+                    if roles:
+                        authorization[(fv.file.rel, line_of(n), "role_check")] = {
+                            "name": "role_check", "kind": "authorization", "scope": "route", "basis": "source",
+                            "evidence": fv.file.evidence(n, "next-authorization"), "values": sorted(roles)}
+                if origin and linear and "origin" not in guard and falsy_return(consequence):
+                    guard["origin"] = origin
                 if denied == "403" and test is not None:
                     condition = test.named_children[0] if test.type == "parenthesized_expression" and test.named_children else test
                     if condition.type == "binary_expression" and text(condition.child_by_field_name("operator"), src) in {"!=", "!=="}:
@@ -188,20 +301,20 @@ def auth_evidence(adapter, ha, functions):
                     ancestor = n.parent
                     while ancestor is not None and ancestor != body and ancestor.type != "try_statement":
                         ancestor = ancestor.parent
-                    required |= linear and ancestor == body and n.parent.type in ("await_expression", "return_statement")
+                    required |= linear and bool(mandatory) and ancestor == body and n.parent.type in ("await_expression", "return_statement")
                 if origin:
                     sources.add(origin)
                     checks.add((fv.file.rel, line_of(n), "credential_read"))
                 elif n.type == "call_expression":
                     target = adapter.ev.deref(callee)
                     if isinstance(target, FuncV):
-                        sub = ha.frame_for(target)
-                        args = adapter.ev.args_of(n)
-                        sub.req = {text(p, target.file.src) for i, p, *_ in param_patterns(target.node)
-                                   if p is not None and p.type == "identifier" and i < len(args)
-                                   and text(args[i], src) in frame.req}
-                        # A helper's returned denial is effective only when the caller returns it.
-                        inspect(target, sub, set(), depth + 1, linear and n.parent.type == "return_statement")
+                        # A helper's returned denial is effective only when the caller returns it. A thrown one
+                        # (redirect(), notFound()) is also effective when the caller awaits it as a statement.
+                        statement = n.parent.type == "expression_statement" or (
+                            n.parent.type == "await_expression" and n.parent.parent is not None
+                            and n.parent.parent.type == "expression_statement")
+                        effective = True if n.parent.type == "return_statement" else "throw" if statement else False
+                        inspect(target, helper_frame(target, n), set(), depth + 1, (effective if mandatory is True else "throw" if effective and mandatory else False) if linear else False)
             for child in n.named_children:
                 walk(child, linear and n.type not in ("catch_clause", "ternary_expression", "switch_statement",
                                                        "for_statement", "while_statement", "binary_expression"))
@@ -223,7 +336,16 @@ def auth_evidence(adapter, ha, functions):
             return None
 
         if body is not None:
-            walk(body, mandatory)
+            walk(body, True)
+        result = None
+        if "origin" in guard and not catch_allows(body):
+            roles = set()
+            for ret in own_nodes(body, "return_statement"):
+                if ret.named_children:
+                    returned_roles(ret.named_children[0], roles)
+            result = {"origin": guard["origin"], "roles": roles}
+        seen[key] = result
+        return result
 
     for fv, skip in functions:
         if isinstance(fv, FuncV):

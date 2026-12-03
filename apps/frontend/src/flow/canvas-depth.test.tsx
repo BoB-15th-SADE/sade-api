@@ -20,7 +20,7 @@ it('relayouts changed SCC depth with unchanged node/line IDs, but not API highli
   const spy = vi.spyOn(layout, 'layoutGraph');
   const client = testQueryClient();
   const props = { focus: null, selected: null, selectionNodes: [], revealRequest: 0, sameServer: null,
-    tone: 'trace' as const, onSelectNode: vi.fn(), onSelectLine: vi.fn(), onClear: vi.fn() };
+    tone: 'trace' as const, showSensitive: false, onSelectNode: vi.fn(), onSelectLine: vi.fn(), onClear: vi.fn() };
   const tree = (view: typeof before, highlight: { nodes: Set<string>; edges: Set<string>; missing: string[] } | null = null) => (
     <Providers client={client}><FlowCanvas {...props} view={view} lines={drawnLines(view)} highlight={highlight} /></Providers>
   );

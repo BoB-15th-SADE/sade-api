@@ -40,7 +40,7 @@ def test_vector_test_uses_the_generated_identity_transform():
 
 def test_vrl_moves_detections_and_checks_the_type():
     text = log_mapping.vrl(log_mapping.identity())
-    assert text.splitlines()[:4] == ["row = object(.row) ?? {}", "detections = .detections", "priority_evidence = .priority_evidence", '. = {"log.source": "csv"}']
+    assert text.splitlines()[:5] == ["row = object(.row) ?? {}", "detections = .detections", "priority_evidence = .priority_evidence", "access_context = .access_context", '. = {"log.source": "csv"}']
     assert '."sade.detections" = labels' in text and "!is_string(v)" in text
     # detections are added after the empty-row check, so they never make an empty row look filled
     assert text.index("abort") < text.index('."sade.detections" = labels')
@@ -54,6 +54,23 @@ def test_lines_carry_the_profile_and_the_codes_next_to_the_row():
         assert item.pop("priority_evidence") == log_detection.priority_row(item["row"], ["body"])
     assert sent == [{"row": rows[0], "profile": "p1", "detections": ["email"]},
                     {"row": rows[1], "profile": "p1", "detections": []}]
+
+
+def test_csv_access_context_requires_explicit_provenance_and_direct_peer_column():
+    columns = ["client_ip", "x_forwarded_for", "upstream_status"]
+    assert log_mapping.csv_access_context({}, columns) == (None, None)
+    common = {"access_environment": "prod", "access_role": "gateway", "access_target_service": "shop-api",
+              "access_source_ip_column": "client_ip", "access_upstream_status_column": "upstream_status"}
+    context, err = log_mapping.csv_access_context(common, columns)
+    assert err is None and context == {"environment": "prod", "role": "gateway", "target_service": "shop-api",
+                                        "source_ip_column": "client_ip", "upstream_status_column": "upstream_status"}
+    assert log_mapping.csv_access_context({**common, "access_source_ip_column": "x_forwarded_for"}, columns)[1]
+    forwarded, err = log_mapping.csv_access_context({**common, "access_source_ip_column": "x_forwarded_for",
+                                                      "access_verified_forwarded": "true"}, columns)
+    assert err is None and forwarded["verified_forwarded"] is True
+    assert log_mapping.csv_access_context({**common, "access_upstream_status_column": "missing"}, columns)[1]
+    assert log_mapping.csv_access_context({**common, "access_target_service": "other service"}, columns)[1]
+    assert log_mapping.csv_access_context({"access_environment": "prod"}, columns)[1]
 
 
 def test_validate_keeps_known_rules_and_drops_unmapped_fields():

@@ -83,7 +83,10 @@ def r_importance(api, ctx):                                            # 3.1.1-1
     if api.priority.grade:
         return "pass", f"관리 우선순위 {api.priority.grade}로 평가됨"
     missing = len(api.priority.missing_inputs)
-    return "fail", f"중요도 미산정 (판단 근거 {missing}건 부족)" if missing else "중요도 미산정"
+    if missing:
+        # The rules had too little evidence to grade it; nobody skipped the assessment, so it is not a failure.
+        return "unknown", f"판단 근거 {missing}건이 부족해 중요도를 매길 수 없음"
+    return "fail", "중요도 미산정"
 
 
 def r_owner(api, ctx):                                                 # 3.1.3-1

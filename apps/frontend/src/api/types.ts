@@ -46,6 +46,8 @@ export type DataFlowRow = Schemas['DataFlowRow'];
 export type MissedFields = Schemas['MissedFields'];
 export type MissedField = Schemas['MissedField'];
 export type DataFlowTable = Schemas['DataFlowTable'];
+export type PrivacySink = Schemas['PrivacySink'];
+export type PrivacyTrace = Schemas['PrivacyTrace'];
 export type Problem = Schemas['Problem'];
 
 // ---------- parts ----------

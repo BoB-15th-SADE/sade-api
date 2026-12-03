@@ -102,9 +102,13 @@ describe('API details', () => {
           unresolved: ['call_target_unresolved'],
           findings: [{
             source: { field: 'emailContact', file: 'src/OrderController.java', line: 42 },
-            sink: { kind: 'log', file: 'src/OrderService.java', line: 61 },
+            sink: { kind: 'log', file: 'src/OrderService.java', line: 61, call: 'log.info' },
             via: [],
-          }],
+          }, ...[30, 12].map(line => ({
+            source: { field: 'emailContact', file: 'src/OrderController.java', line: 42 },
+            sink: { kind: 'database' as const, file: 'src/OrderCache.java', line, operation: 'write', repository: 'redis' },
+            via: [],
+          }))],
         },
       },
     } satisfies ApiDetail;
@@ -112,15 +116,23 @@ describe('API details', () => {
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
     const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
     const evidence = valueOf(info, '개인정보 흐름');
-    expect(evidence).toHaveTextContent('emailContact');
-    expect(evidence).toHaveTextContent('로그에 전달될 수 있음');
-    expect(evidence).toHaveTextContent('src/OrderService.java:61');
-    expect(evidence).toHaveTextContent('일부 값의 전달 경로는 추가 확인이 필요해요.');
+    const lines = within(evidence).getAllByRole('listitem').filter(li => li.parentElement?.parentElement === evidence);
+    expect(lines).toHaveLength(2);
+    // One line per place, no count after it: the first code line and how many more, the rest folded.
+    expect(lines[0]!.firstElementChild).toHaveTextContent(/^emailContact 값을 Redis에 저장$/);
+    expect(lines[0]).not.toHaveTextContent('코드');
+    expect(within(lines[0]!).getByText('src/OrderCache.java:12 외 1곳').tagName).toBe('SUMMARY');
+    expect(lines[0]!.querySelector('details')).not.toHaveAttribute('open');
+    expect(lines[0]).toHaveTextContent('src/OrderCache.java:30');
+    expect(lines[1]).toHaveTextContent('emailContact 값을 로그에 기록 (log.info)');
+    expect(lines[1]).toHaveTextContent('src/OrderService.java:61');
+    expect(lines[1]!.querySelector('details')).toBeNull();
+    expect(evidence).toHaveTextContent('일부 전달 경로 추가 확인 필요');
   });
 
   it.each([
-    ['complete', '확인한 범위에서 개인정보 흐름이 발견되지 않았어요.'],
-    ['not_analyzed', '추적할 수 있는 개인정보 입력이 없어요.'],
+    ['complete', '확인 범위에서 개인정보 흐름 없음'],
+    ['not_analyzed', '추적할 개인정보 입력 없음'],
   ] as const)('shows an empty privacy result as %s and identifies the matching deployment logs', async (status, text) => {
     const source = api('/api/orders', 'POST');
     const target = { ...source, code: { ...source.code!, privacy_taint: { status, findings: [], unresolved: [] },

@@ -106,22 +106,36 @@ def _location_ok(value):
         and type(value.get("line")) is int and value["line"] >= 1)
 
 
+# Scan issues that say nothing about who may call an API: types, fields and responses, the commit and its history,
+# the service name. Any other issue, wherever it points, may hide a guard (an unread plugin, middleware, security file or
+# route wrapper; a wrapper issue shared by many APIs is reported on the first of them only).
+NOT_ACCESS_ISSUES = frozenset({
+    "TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED", "RESPONSE_STATUS_UNRESOLVED",
+    "RESPONSE_HEADERS_UNRESOLVED", "EXCEPTION_RESPONSE_UNRESOLVED", "REQUEST_BODY_UNRESOLVED", "PARAMETERS_PARTIAL",
+    "PATH_PARAMETER_UNMATCHED", "COMMIT_UNKNOWN", "API_HISTORY_UNAVAILABLE", "SERVICE_NAME_FALLBACK",
+    "PLAIN_PHP_MAPPING"})
+
+
+def access_unread(ref) -> bool:
+    """Whether the scan left something unread that may decide who calls its APIs: any issue outside NOT_ACCESS_ISSUES.
+
+    Only "anyone may call it" waits on this. Protection found on the API itself is used whatever else is unread."""
+    issues = ((ref.inputs.code_inventory or {}).get("scan") or {}).get("issues") or []
+    return any(issue.get("code") not in NOT_ACCESS_ISSUES for issue in issues)
+
+
 def code_anonymous(ref):
-    """Interpret supported local declaration families; other scopes never cancel protection."""
+    """Interpret supported local declaration families; other scopes never cancel protection.
+
+    Found protection is used whatever else the scan missed. "Anyone may call it" also needs nothing unread about
+    this API's access (access_unread)."""
     inventory = ref.inputs.code_inventory or {}
     scan = inventory.get("scan") or {}
-    complete = scan.get("status") in ("completed", "complete", "done", "success")
+    if scan.get("status") not in ("completed", "complete", "done", "success", "partial"):
+        return None
+    open_ok = not access_unread(ref)
     code = ref.api.get("code") or {}
     if evidence := code.get("auth_evidence"):
-        issues = scan.get("issues") or []
-        # Issues that say nothing about who may call an API (types, responses, an upload's missing commit history,
-        # PHP mapped from file paths) leave the evidence usable.
-        if not complete and not (scan.get("status") == "partial" and issues and all(
-            issue.get("code") in ("TYPE_UNRESOLVED", "RESPONSES_UNRESOLVED", "MEDIA_TYPE_UNRESOLVED",
-                                  "RESPONSE_STATUS_UNRESOLVED", "COMMIT_UNKNOWN", "PLAIN_PHP_MAPPING")
-            for issue in issues
-        )):
-            return None
         mode = evidence.get("mode")
         checks = [check for check in evidence.get("checks") or [] if _location_ok(check)]
         declarations = [item for item in evidence.get("declarations") or [] if _location_ok(item.get("source"))]
@@ -131,13 +145,11 @@ def code_anonymous(ref):
         if mode == "required" and "request_ends_without_credential" in (evidence.get("conditions") or []) and \
                 declarations and any(check.get("kind") == "credential_check" for check in checks):
             return False
-        if declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
+        if open_ok and declarations and "credential_branch_skipped" in (evidence.get("conditions") or []):
             if mode == "anonymous" and not checks:
                 return True
             if mode == "optional" and any(check.get("kind") == "credential_read" for check in checks):
                 return True
-        return None
-    if not complete:
         return None
     data = code.get("access_declarations") or {}
     if data.get("schema_version") != "code-access-declarations-v1" or not data.get("items"):
@@ -175,6 +187,8 @@ def code_anonymous(ref):
         return None
     # A callee PermitAll cannot grant anonymous access to its caller.
     if decisions[0] and not any(v == {True} and scope.startswith(("handler", "route")) for (_, scope), v in families.items()):
+        return None
+    if decisions[0] and not open_ok:
         return None
     return decisions[0]
 
@@ -236,6 +250,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     if inputs.settings_version is not None and (type(inputs.settings_version) is not int or inputs.settings_version < 1):
         raise ValueError("Invalid priority settings snapshot version")
 
+    impact_of = type_impacts(inputs.data_impacts)
     window = (inputs.log_inventory or {}).get("sade.window") or {"from": None, "to": None}
     signals, context = dict.fromkeys(SIGNALS), dict.fromkeys(CONTEXT)
     evidence, reasons, input_refs, versions, missing = [], [], set(), set(), []
@@ -317,8 +332,13 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     # Negative classification must cover every relevant declared source of this API.
     classification_complete = []
     for ref in entry.codes:
-        classification_complete.append(ref.inputs.code_sensitive is not None and (ref.inputs.code_analysis or {}).get("status") == "completed"
-            and sources["code"] == "complete" and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
+        # Per API: its own fields were all read (comparable) and classified. Gaps elsewhere in the scan do not count.
+        analysis = ref.inputs.code_analysis or {}
+        classified = analysis.get("status") == "completed" or (
+            analysis.get("status") == "partial" and f"/apis/{ref.index}" in (analysis.get("classified_apis") or ()))
+        classification_complete.append(ref.inputs.code_sensitive is not None and classified
+            and ((ref.inputs.code_inventory or {}).get("scan") or {}).get("status") not in ("failed", "unsupported")
+            and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
     if entry.spec:
         classification_complete.append(entry.spec.upload.sensitive is not None and (entry.spec.upload.analysis or {}).get("status") == "completed"
             and flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method).comparable)
@@ -361,7 +381,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             ref_id = "staging.sensitive_result:" + str(entry.spec.upload.analysis["result_id"]) if (entry.spec.upload.analysis or {}).get("result_id") else "spec_sensitive:" + (entry.spec.upload.input_ref or entry.spec.upload.service)
             add("S", False, "spec", "declaration", ref_id, None, "COMPLETED_SENSITIVE_CLASSIFICATION_NEGATIVE")
     db_write, value_flow, dependency_count = static_relations(entry, api_edges, classified, field_evidence, add, missing,
-        bounded_negative=ladder)
+        bounded_negative=ladder, impacts=impact_of)
     mismatch = api["sade.mismatch"]
     ambiguous = any(flag for _, flag in entry.priority_logs)
     official_scope = [upload for upload in inputs.spec_uploads if exposure.names.group(upload.service) == entry.group]
@@ -575,7 +595,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
             missing.append("environment_or_route_ambiguous")
         typed = scoped
     labels = {e["type_id"] for e in typed}
-    impacts = {type_impacts().get(label, "unknown") for label in labels}
+    impacts = {impact_of.get(label, "unknown") for label in labels}
     coverage_ok = bool(classification_complete) and all(classification_complete) and len(entry.codes) <= 1
     for environments, ref_id, pointer in partial_inspections:
         if environment is None or environment in environments or None in environments:
@@ -587,7 +607,9 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         impact = "high"
     elif "medium" in impacts:
         impact = "medium"
-    elif coverage_ok and (signals["S"] is False or ladder and signals["S"] is None and
+    # A type rated low on the Data Types screen is still detected, but counts like a completed negative
+    # classification: with full coverage and nothing rated higher, the API is low impact.
+    elif coverage_ok and (signals["S"] is False or impacts == {"low"} or ladder and signals["S"] is None and
                           any(e["code"] == "COMPLETED_SENSITIVE_CLASSIFICATION_NEGATIVE" for e in evidence)):
         impact = "low"
     else:
@@ -674,7 +696,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         data_level = ("high" if "high" in impacts or scoped_credential else "medium" if "medium" in impacts
                       else "none" if impact == "low" else "unknown")
         a.update(data_level=data_level, sensitive_write=value_flow or None)
-        data_ids = [e["id"] for e in typed if type_impacts().get(e["type_id"]) == impact]
+        data_ids = [e["id"] for e in typed if impact_of.get(e["type_id"]) == impact]
         if value_flow:
             data_ids.extend(i for r in reasons if r["code"] == "VERIFIED_SENSITIVE_DB_VALUE_FLOW" for i in r["evidence_ids"])
         if scoped_credential:
@@ -732,5 +754,5 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
         return evaluate_priority_v5(result)
     result = evaluate_priority_v4(result, o_rules=sorted(set(o_rules)))
     from .priority_v4 import link_decision_reasons
-    link_decision_reasons(result, typed, [e for e in observed_responses if same_environment(e)])
+    link_decision_reasons(result, typed, [e for e in observed_responses if same_environment(e)], impact_of)
     return result

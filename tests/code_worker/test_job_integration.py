@@ -178,3 +178,40 @@ def test_permanent_source_failure_publishes_failed_artifacts_without_next_job(mo
         assert artifact[0] is None and artifact[1] == "failed"
         assert artifact[2]["scan"]["issues"][0]["code"] == "SCAN_FAILED"
         assert conn.execute("SELECT count(*) FROM ops.jobs WHERE parent_job_id=%s", (job_id,)).fetchone()[0] == 0
+
+
+def _upload_scan(conn, tmp_path, monkeypatch):
+    import zipfile
+    monkeypatch.setenv("SADE_CODE_UPLOAD_DIR", str(tmp_path))
+    upload_id, scan_id = str(uuid4()), str(uuid4())
+    with zipfile.ZipFile(tmp_path / f"{upload_id}.zip", "w") as archive:
+        archive.writestr("app/src/main/java/x/C.java",
+                         '@RestController class C { @GetMapping("/ok") String ok() { return "ok"; } }')
+    with conn.transaction():
+        job_id = jobs.enqueue(conn, "code_scan", {"source_id": "upload", "upload_id": upload_id,
+            "repo": "upload/app", "branch": None, "scan_root": None, "scan_id": scan_id}, created_by="backend")
+    return job_id, tmp_path / f"{upload_id}.zip"
+
+
+def test_an_upload_scan_retry_reads_the_zip_again_and_the_finished_scan_deletes_it(tmp_path, monkeypatch):
+    # The first attempt dies after reading the zip (a restart or an error); the retry must still find it.
+    scan = job_runner.scan_snapshot
+    calls = []
+
+    def first_attempt_dies(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("worker stopped")
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(job_runner, "scan_snapshot", first_attempt_dies)
+    with db.connect(autocommit=True) as conn:
+        job_id, upload = _upload_scan(conn, tmp_path, monkeypatch)
+        run_code_scan(conn, jobs.claim(conn, ["code_scan"], "first"))
+        assert conn.execute("SELECT status FROM ops.jobs WHERE id=%s", (job_id,)).fetchone()[0] == "queued"
+        assert upload.is_file()
+        conn.execute("UPDATE ops.jobs SET run_after=now() WHERE id=%s", (job_id,))
+        run_code_scan(conn, jobs.claim(conn, ["code_scan"], "second"))
+        assert conn.execute("SELECT status FROM ops.jobs WHERE id=%s", (job_id,)).fetchone()[0] == "done"
+        assert not upload.exists()
+

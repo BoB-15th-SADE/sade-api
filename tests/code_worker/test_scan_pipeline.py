@@ -901,3 +901,32 @@ def test_a_history_rate_limit_does_not_fail_the_scan():
     assert all(api["code"]["last_change"] is None for api in inventory["apis"])
     assert [i["code"] for i in inventory["scan"]["issues"]].count("API_HISTORY_UNAVAILABLE") == 1
     assert RateLimitedReader.calls == 1
+
+
+def test_webclient_from_a_bean_method_uses_its_configured_base_url():
+    snapshot = SourceSnapshot("acme/app", "https://github.com/acme/app", "d" * 40, None, {
+        "app/src/main/resources/application.yml": ("spring:\n  application:\n    name: app\n"
+                                                   "clients:\n  pg-url: http://pg-gateway:8080\n"),
+        "app/src/main/java/x/Config.java": '''@Configuration class Config {
+            @Bean WebClient pgClient(WebClient.Builder builder, @Value("${clients.pg-url}") String baseUrl) {
+                return builder.clone().baseUrl(baseUrl).build();
+            }
+            @Bean WebClient otherClient(WebClient.Builder builder) {
+                return builder.baseUrl("http://other-service").build();
+            }
+        }''',
+        "app/src/main/java/x/C.java": '''@RestController class C {
+            private final WebClient pg;
+            private final WebClient other;
+            C(@Qualifier("pgClient") WebClient pg, WebClient otherClient) { this.pg = pg; this.other = otherClient; }
+            @PostMapping("/pay") String pay() {
+                other.get().uri("/ping").retrieve().bodyToMono(String.class).block();
+                return pg.post().uri("/pg/v1/payments").retrieve().bodyToMono(String.class).block();
+            }
+        }''',
+    })
+    flow = scan_snapshot(snapshot, "webclient-bean")["code_flow.json"]
+    targets = {edge["http_call"]["path"]: flow["nodes"][edge["to"]]["host"] if edge["to"] else None
+               for edge in flow["edges"] if edge["kind"] == "http_call"}
+    # without @Qualifier the constructor parameter name picks the bean, as Spring does
+    assert targets == {"/pg/v1/payments": "pg-gateway", "/ping": "other-service"}

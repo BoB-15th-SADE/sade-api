@@ -13,6 +13,8 @@ from zipfile import BadZipFile, ZipFile
 
 import httpx
 
+from sade_common.node_evidence import scoped_artifact_name
+
 from sade_code_worker.github_source_reader import (
     BUILD_EVIDENCE_FILE, BUILD_INDEX_DECLARATION, CI_INPUT_FILE, SourceSnapshot,
 )
@@ -123,7 +125,17 @@ def _find_artifacts(reader: "GitHubSourceReader", prefix: str, commit: str | set
             # credential can list artifacts before describing the pinned ID as unavailable.
             reader._get(f"{prefix}?name={name}&per_page=1")
             return []
-        return [row] if matches(row) and row["id"] == artifact_id else []
+        if not isinstance(row, dict) or row.get("id") != artifact_id:
+            return []
+        actual = row.get("name")
+        if actual != name and not (isinstance(actual, str) and
+                                   re.fullmatch(re.escape(name) + r"--[A-Za-z0-9][A-Za-z0-9_.-]{0,127}--[a-f0-9]{32}", actual)):
+            return []
+        if row.get("expired") is True:
+            raise ExpiredArtifact()
+        if not _candidate(row, commit, actual) or (eligible is not None and not eligible(row)):
+            return []
+        return [row]
     found = []
     for page in range(1, MAX_INDEX_PAGES + 1):
         index = reader._get(f"{prefix}?name={name}&per_page={INDEX_PAGE_SIZE}&page={page}")
@@ -169,8 +181,14 @@ _UNVERIFIED = "The artifact could not be verified or read."
 _MISSING_TOKEN = "The SADE GitHub connection has no token. Use a token with repository access and Actions: Read."
 
 
+class ExpiredArtifact(ValueError):
+    pass
+
+
 def _read_problem(error: Exception, action: str) -> str:
     """Use safe diagnostics; HTTP bodies, credentials and signed URLs stay out of scan artifacts."""
+    if isinstance(error, ExpiredArtifact):
+        return "GitHub marked the requested artifact as expired. Publish evidence in a new workflow run."
     if isinstance(error, httpx.HTTPStatusError):
         response = error.response
         status = response.status_code
@@ -232,6 +250,18 @@ def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, exter
     for item in items:
         try:
             read = _read_zip(_download(reader, prefix, item), snapshot.scan_root, *place(item))
+            if item["name"] != name:
+                if len(read) != 1:
+                    raise ValueError("Expected one service-scoped report")
+                text = next(iter(read.values()))
+                if not _matches_external_source(text, snapshot):
+                    raise ValueError("Service-scoped evidence has a different source identity")
+                try:
+                    bound_name = scoped_artifact_name(name, json.loads(text))
+                except (KeyError, TypeError, AttributeError):
+                    raise ValueError("Invalid service-scoped report identity") from None
+                if bound_name != item["name"]:
+                    raise ValueError("Service-scoped artifact name does not match its report")
             if external:
                 bound = {path: report for path, report in read.items() if _matches_external_source(report, snapshot)}
                 if len(bound) != len(read):
@@ -255,7 +285,8 @@ def _read(reader, prefix, snapshot, name, limit, place, *, expected: bool, exter
             continue
         files.update(read)
     if artifact_id and not files and not problems:
-        problems.add(f"The requested {name} artifact {artifact_id} is missing, expired or contains no evidence.")
+        problems.add(f"The requested {name} artifact {artifact_id} is missing, inaccessible, "
+                     "does not match the source, or contains no usable evidence.")
     return files, problems
 
 

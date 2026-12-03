@@ -15,6 +15,16 @@ from sade_backend.services.results import Run, results_stale
 client = TestClient(app)
 
 
+def test_service_name_collision_survives_flow_response_filtering():
+    warning = {"name": "api", "scopes": [{"service": "api--a", "repository": "team/a", "scan_root": None},
+                                           {"service": "api--b", "repository": "team/b", "scan_root": None}],
+               "log_matching": "unassigned_without_explicit_scope"}
+    graph = flow.Graph.from_payload({"nodes": [], "edges": [], "sade.service_name_collisions": [warning]})
+    response = FlowResponse.model_validate(flow.truncate(flow.filter_layers(graph, [])).response())
+    assert response.service_name_collisions[0].name == "api"
+    assert response.service_name_collisions[0].scopes[0].repository == "team/a"
+
+
 def graph(edges: list[tuple[str, str]], counts: dict[tuple[str, str], int] | None = None) -> flow.Graph:
     ids = sorted({i for e in edges for i in e})
     return flow.Graph(

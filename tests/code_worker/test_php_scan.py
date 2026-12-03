@@ -43,17 +43,34 @@ def php_paths(files: dict[str, str]) -> frozenset[str]:
     return frozenset(path for path in files if path.endswith(".php") or path.endswith("composer.json"))
 
 
+def planned(files: dict[str, str]) -> SourceSnapshot:
+    """The snapshot a repository scan makes: PHP files and composer.json only as php_sources.plan reads them."""
+    read: list[str] = []
+    php_sources.plan(sorted(files), None, lambda path: read.append(path) or files[path])
+    return snapshot({path: text for path, text in files.items() if path in read or path not in php_paths(files)},
+                    frozenset(read))
+
+
 def test_php_file_selection():
     paths = ["composer.json", "vendor/x/composer.json", "vendor/x/a.php", "app/A.php", "tests/T.php",
              "resources/views/w.blade.php", "routes/api.php", "database/migrations/m.php", "storage/c.php",
              "svc/composer.json", "svc/src/C.php", "package.json", "src/Kernel.php"]
+    laravel = '{"require": {"laravel/framework": "^11"}}'
     read = []
-    php_sources.plan(paths, None, lambda path: read.append(path) or "x")
+    php_sources.plan(paths, None, lambda path: read.append(path) or laravel)
     assert read == ["composer.json", "svc/composer.json", "app/A.php", "routes/api.php", "src/Kernel.php",
                     "svc/src/C.php"]
     read = []
-    php_sources.plan(paths, "svc", lambda path: read.append(path) or "x")
+    php_sources.plan(paths, "svc", lambda path: read.append(path) or laravel)
     assert read == ["svc/composer.json", "svc/src/C.php"]
+    read = []                                           # a framework Composer does not list (CodeIgniter): as before
+    php_sources.plan(["ci/composer.json", "ci/app/C.php", "web/index.php"], None,
+                     lambda path: read.append(path) or '{"require": {"codeigniter4/framework": "^4"}}')
+    assert read == ["ci/composer.json", "ci/app/C.php"]
+    read = []                                           # Composer only for tooling: every PHP file, as without it
+    php_sources.plan(["tools/composer.json", "tools/check.php", "web/index.php", "vendor/v.php"], None,
+                     lambda path: read.append(path) or '{"require-dev": {"phpstan/phpstan": "^1"}}')
+    assert read == ["tools/composer.json", "tools/check.php", "web/index.php"]
     read = []
     php_sources.plan(["app/A.php", "index.php", "vendor/v.php"], None, lambda path: read.append(path) or "x")
     assert read == ["app/A.php", "index.php"]           # no composer.json: read as PHP without a framework
@@ -291,7 +308,7 @@ error_log("joined " . $email);
 ])
 def test_composer_tooling_without_a_web_root_is_not_a_php_app(files):
     # #38: a composer.json without a framework and without a web root is tooling; the result stays what it was
-    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    artifacts = scan_snapshot(planned(files), "scan-1")
     validate_artifacts(artifacts)
     inventory = artifacts["code_inventory.json"]
     assert inventory["apis"] == [] and inventory["scan"]["status"] == "completed"
@@ -325,12 +342,33 @@ def test_composer_tooling_without_a_web_root_is_not_a_php_app(files):
       ("POST", "/upload.php")}),
 ])
 def test_composer_app_without_a_framework_is_mapped_by_file_path(files, expected):
-    artifacts = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")
+    artifacts = scan_snapshot(planned(files), "scan-1")
     validate_artifacts(artifacts)
     inventory = artifacts["code_inventory.json"]
     assert {(api["method"], api["path"]) for api in inventory["apis"]} == expected
     assert all(api["code"]["framework"] == "php" for api in inventory["apis"])
     assert not [i for i in inventory["scan"]["issues"] if i["code"] == "FRAMEWORK_UNSUPPORTED"]
+
+
+@pytest.mark.parametrize("files, expected", [
+    # a tooling composer.json next to the served pages (PR #69 review)
+    ({"tools/composer.json": '{"require-dev": {"phpstan/phpstan": "^1"}}', "tools/check.php": "<?php echo 1;\n",
+      "web/index.php": "<?php\necho 'home';\n", "web/login.php": "<?php\n$e = $_POST['email'];\n"},
+     {("GET", "/index.php"), ("GET", "/login.php"), ("POST", "/login.php")}),
+    # pages in a folder without a web root name, Composer only for a build step
+    ({"build/composer.json": '{"require": {"php": "^8.2"}}', "build/release.php": "<?php\n$v = $_GET['v'];\n",
+      "pages/search.php": "<?php\n$q = $_GET['q'];\n"},
+     {("GET", "/search.php")}),
+    # a Dockerfile copies the pages; Composer for a QA tool beside them
+    ({"qa/composer.json": '{"require-dev": {"squizlabs/php_codesniffer": "^3"}}', "qa/run.php": "<?php echo 1;\n",
+      "Dockerfile": "FROM php:8.2-apache\nCOPY app /var/www/html\n", "app/contact.php": "<?php\n$m = $_POST['m'];\n"},
+     {("GET", "/contact.php"), ("POST", "/contact.php")}),
+])
+def test_php_outside_a_composer_project_is_read_as_without_composer(files, expected):
+    # the composer.json of a tool does not hide the served PHP files beside it; the tool's own files are not APIs
+    artifacts = scan_snapshot(planned(files), "scan-1")
+    validate_artifacts(artifacts)
+    assert {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]} == expected
 
 
 def test_php_without_a_framework_is_mapped_by_file_path():

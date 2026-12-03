@@ -19,7 +19,7 @@ from sade_code_worker.scan.node.engine.node_eval import (
     ArrV, BudgetExceeded, CallV, ClassV, Const, Ctx, ExtV, FuncV, InstV, MemberV, ObjV, Unknown, activate,
 )
 from sade_code_worker.scan.node.engine.node_index import FUNCTION_TYPES, line_of, param_patterns, pattern_names, string_value, text
-from sade_code_worker.scan.node.flow_sdks import ClientInitializations, direct_contentful_read
+from sade_code_worker.scan.node.flow_sdks import ClientInitializations, direct_contentful_read, sdk_host
 
 CALL_LIMIT = 100
 # One source function may now have multiple distinct request URL and adapter bindings.
@@ -101,6 +101,7 @@ class FlowTracer:
         self.a = adapter
         self.ev = adapter.ev
         self.ix = adapter.ix
+        self.compiler_calls = getattr(adapter, "compiler_calls", None)
         self._client_modules = set()
         for rel, module in self.ix.files.items():
             if self.ix.package_of(rel) not in adapter.config.get("next_app_roots", ()):
@@ -288,6 +289,9 @@ class FlowTracer:
                     if isinstance(insecure, Const) and isinstance(insecure.value, bool):
                         sink.url = ("http://" if insecure.value else "https://") + host
             return sink
+        if host := sdk_host(root):
+            # One edge per API call to the vendor host; the request path is the SDK's, not the code's.
+            return Sink("http", module, url="https://" + host, url_known=True, call=last)
         if module in HTTP_LIBRARIES and not (module == "global" and path != ("fetch",)):
             return self._http_sink(module, path, last, args, ctx, creator)
         family = DB_LIBRARIES.get(module) or ("drizzle" if module.startswith("drizzle-orm") else None)
@@ -647,13 +651,29 @@ class FlowTracer:
                 if fn is None:
                     continue
                 value = self._value(fn, ctx)
-                for indicator in self._health_indicators(fn, call, value, ctx):
+                compiler_proof = None
+                binding = self.compiler_calls.lookup(service, fv.file.rel, call) if self.compiler_calls else None
+                if binding:
+                    compiled, proof = binding
+                    previous = self.ev.deref(value) if value is not None and not isinstance(value, (MemberV, CallV)) else value
+                    if not isinstance(previous, FuncV) or previous.file.rel != compiled.file.rel or previous.node != compiled.node:
+                        # A compile-time alias or moduleSuffixes setting may differ from runtime resolution.
+                        if isinstance(previous, FuncV) and previous.node is not None:
+                            conditional = True
+                            self.result.issues.append({
+                                "code": "CALL_TARGET_SEVERAL", "at": "/edges",
+                                "detail": f"Call at {fv.file.rel}:{line_of(call)} resolves in source to "
+                                          f"{previous.file.rel}:{line_of(previous.node)} and in TypeScript to "
+                                          f"{compiled.file.rel}:{line_of(compiled.node)}. Runtime target unverified.",
+                            })
+                        value, compiler_proof = compiled, proof
+                for indicator in (() if compiler_proof else self._health_indicators(fn, call, value, ctx)):
                     self.result.graph_edges.add((self.function_id(fv, service), self.function_id(indicator, service),
                                                  line_of(call)))
                     queue.append((indicator, [*via, {"file": fv.file.rel, "line": line_of(call)}],
                                   self._ctx(indicator), (fv.file.rel, call.start_byte, signature[:2]), conditional))
                 site = (fv.file.rel, call.start_byte)
-                sink = self.sink(call, value, ctx)
+                sink = None if compiler_proof else self.sink(call, value, ctx)
                 where, said = (fv.file.rel, line_of(call)), text(fn, fv.file.src)[:120]
                 if sink is not None:
                     call_probe.note("node", "sink", *where, said)
@@ -675,9 +695,13 @@ class FlowTracer:
                         call_probe.note("node", "library", *where, said)
                         continue
                     call_probe.note("node", "followed", *where, said)
-                    self.result.graph_edges.add((self.function_id(fv, service), self.function_id(target, service),
-                                                 line_of(call)))
-                    queue.append((target, [*via, {"file": fv.file.rel, "line": line_of(call)}],
+                    link = (self.function_id(fv, service), self.function_id(target, service), line_of(call))
+                    self.result.graph_edges.add(link)
+                    site_ref = {"file": fv.file.rel, "line": line_of(call)}
+                    if compiler_proof:
+                        self.compiler_calls.applied.setdefault(link, {})[call.start_byte] = compiler_proof
+                        site_ref["handler"] = target.name
+                    queue.append((target, [*via, site_ref],
                                   *self._invocation(target, call, ctx), conditional))
                 elif isinstance(target, ClassV) or call.type == "new_expression" and isinstance(target, (ClassV, FuncV)):
                     call_probe.note("node", "followed", *where, said)

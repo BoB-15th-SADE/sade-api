@@ -2,7 +2,7 @@
 import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
 import type {
-  CheckItem, Checks, CustomRule, Finding, FindingSort, Findings, FindingStatus, Policy, PolicyPut, RuleTest, ScopeTest, SensitiveRules, SensitiveRulesPut,
+  CheckItem, Checks, CustomRule, DataImpact, Finding, FindingSort, Findings, FindingStatus, Policy, PolicyPut, RuleTest, ScopeTest, SensitiveRules, SensitiveRulesPut,
   Settings, Severity, Timeline,
 } from '../api/policy';
 import { FINDING_STATUSES, POLICY_CATEGORIES, SEVERITIES } from '../api/policy';
@@ -151,6 +151,7 @@ interface PolicyState {
   rulesVersion: number;
   rulesSavedAt: number;
   disabledTypes: Set<string>;
+  impacts: Record<string, DataImpact>;
   custom: (CustomRule & { id: string })[];
   settings: Settings;
   policies: Policy[];
@@ -186,6 +187,7 @@ function createState(): PolicyState {
     rulesVersion: 1,
     rulesSavedAt: 0,
     disabledTypes: new Set(),
+    impacts: {},
     custom: [{ id: 'custom-1', type_id: 'email', mode: 'field', names: ['cust_eml', 'receiver_email'], pattern: null, enabled: true }],
     settings: {
       version: 3, updated_at: hoursAgo(30), address_services: [], context_paths: [], gateway_rules: [], service_aliases: [{ alias: 'orders', service: 'order-service' }],
@@ -217,6 +219,10 @@ function appliedView() {
   };
 }
 
+// The backend's default (sade_common.sensitive.default_impacts): credentials and identity numbers high, the rest medium.
+const defaultImpact = (id: string, category: string): DataImpact =>
+  category === 'credential' || ['rrn', 'foreign_id', 'driver_license', 'passport'].includes(id) ? 'high' : 'medium';
+
 function rulesView(): SensitiveRules {
   return {
     version: state.rulesVersion,
@@ -225,6 +231,7 @@ function rulesView(): SensitiveRules {
     not_applied_to: ['code_scan'],
     types: TYPE_DEFS.map(([id, label, category, names]) => ({
       id, label, category, enabled: !state.disabledTypes.has(id), builtin: true,
+      impact: state.impacts[id] ?? defaultImpact(id, category), default_impact: defaultImpact(id, category),
       rules: [
         { id: `${id}-field`, mode: 'field' as const, names: names.split(' '), pattern: null, enabled: true, builtin: true },
         ...(VALUE_PATTERNS[id] ? [{ id: `${id}-value`, mode: 'value' as const, names: [], pattern: VALUE_PATTERNS[id]!, enabled: true, builtin: true }] : []),
@@ -396,6 +403,7 @@ export const policyHandlers = [
     if (body.base_version !== state.rulesVersion) return problem(409, 'Version conflict', 'The rules were changed by someone else. Reload and try again.');
     state.disabledTypes = new Set(TYPE_DEFS.map(([id]) => id).filter(id => !body.enabled_types.includes(id)));
     state.custom = body.custom_rules.map((r, i) => ({ ...r, id: `custom-${state.rulesVersion + 1}-${i + 1}` }));
+    if (body.impacts != null) state.impacts = { ...body.impacts };
     state.rulesVersion += 1;
     state.rulesSavedAt = Date.now();
     return HttpResponse.json(rulesView());

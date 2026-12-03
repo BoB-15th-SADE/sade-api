@@ -1,5 +1,7 @@
 """Common Spring patterns the Java privacy trace reads: each rule finds the flow (or drops the reason), and an
 unknown case of the same shape keeps its reason."""
+import pytest
+
 from tests.code_worker.test_taint_accuracy import POM, _flows, _scan, _taint
 
 _HEAD = """
@@ -301,3 +303,252 @@ def test_a_binding_error_shows_a_field_only_a_non_empty_value_can_fail():
                             "@jakarta.validation.constraints.NotBlank String phone; }", imports=_ADVICE_IMPORTS)
     assert ("email", ("email",), "log", "Errors.invalid") in flows
     assert not any(flow[0] == "phone" for flow in flows)
+
+
+# ----- @InitBinder field lists: form binding only, read or kept with a reason -----
+_FORM = "class Form { String email; String phone; }"
+_BINDER = "@InitBinder{names} void bind(org.springframework.web.bind.WebDataBinder binder) {{ {body} }}"
+_LOGS = "{ log.info(f.email); log.info(f.phone); }"
+
+
+def _bound(binder_names: str, body: str, parameter: str = "Form f", *types: str):
+    handler = _BINDER.format(names=binder_names, body=body) + f'\n@PostMapping("/x") void x({parameter}) ' + _LOGS
+    flows, taint = _app(handler, _FORM, *types)
+    return {flow[0] for flow in flows if flow[3] == "C.x"}, _reasons(taint)
+
+
+def test_an_allowed_field_list_keeps_only_those_form_fields():
+    fields, _ = _bound("", 'binder.setAllowedFields("email", "id");')
+    assert fields == {"email"}
+
+
+def test_a_disallowed_field_is_not_a_form_source():
+    fields, _ = _bound("", 'binder.setDisallowedFields("phone");')
+    assert fields == {"email"}
+
+
+def test_a_binder_named_for_another_attribute_does_not_apply():
+    assert _bound('("other")', 'binder.setAllowedFields("email");')[0] == {"email", "phone"}
+    assert _bound('("form")', 'binder.setAllowedFields("email");')[0] == {"email"}
+
+
+def test_a_request_body_ignores_the_binder_field_list():
+    fields, _ = _bound("", 'binder.setAllowedFields("email");', "@RequestBody Form f")
+    assert fields == {"email", "phone"}
+
+
+def test_an_advice_binder_applies_only_to_the_controllers_it_takes():
+    advice = ('@org.springframework.web.bind.annotation.ControllerAdvice{scope} class Binders {{ @InitBinder void '
+              'bind(org.springframework.web.bind.WebDataBinder b) {{ b.setAllowedFields("email"); }} }}')
+    handler = '@PostMapping("/x") void x(Form f) ' + _LOGS
+    flows, _ = _app(handler, _FORM, advice.format(scope=""))
+    assert {flow[0] for flow in flows} == {"email"}
+    flows, _ = _app(handler, _FORM, advice.format(scope='(basePackages = "other")'))
+    assert {flow[0] for flow in flows} == {"email", "phone"}
+
+
+def test_a_binder_list_that_is_not_read_keeps_every_field_with_a_reason():
+    for body in ('binder.setAllowedFields(FIELDS);', 'configure(binder);',
+                 'if (binder.getTarget() instanceof String) binder.setAllowedFields("email");',
+                 'if ("a".equals(binder.getObjectName())) binder.setDisallowedFields("phone"); '
+                 'else binder.setDisallowedFields("id");',
+                 'if (binder.getTarget() == null) return; binder.setDisallowedFields("phone");',
+                 'for (String f : new String[]{"phone"}) binder.setDisallowedFields(f);',
+                 'try { binder.setDisallowedFields("phone"); } catch (RuntimeException e) { }'):
+        fields, reasons = _bound("", body)
+        assert fields == {"email", "phone"}, body
+        assert "init_binder_unresolved" in reasons, body
+
+
+def test_a_binder_list_is_read_as_spring_applies_it():
+    for body, expected in (
+            ('binder.setDisallowedFields("phone"); binder.setDisallowedFields("id");', {"email", "phone"}),
+            ('binder.setDisallowedFields("id"); // binder.setDisallowedFields("phone");\n', {"email", "phone"}),
+            ('binder.setAllowedFields("e*");', {"email"}),
+            ('binder.setDisallowedFields("PHONE");', {"email"})):
+        fields, reasons = _bound("", body)
+        assert fields == expected, body
+        assert "init_binder_unresolved" not in reasons, body
+
+
+# ----- request data read by key: a headers object, a map read out of a map body -----
+def test_a_request_headers_object_is_read_by_key():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestHeader org.springframework.http.HttpHeaders headers) '
+                        '{ log.info(headers.getFirst("X-User-Email")); }')
+    assert {flow[0] for flow in flows} == {"X-User-Email"}
+    assert taint["status"] == "complete", taint
+
+
+def test_a_map_read_out_of_a_map_body_is_read_by_key():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Map<String, Object> body) { '
+                        'Map<String, String> user = (Map<String, String>) body.get("user"); log.info(user.get("email")); }')
+    assert {flow[0] for flow in flows} == {"email"}
+    assert taint["status"] == "complete", taint
+
+
+_EMAIL = ("email", ("email",), "log", "C.x")
+_DTO = "class Dto { String email; String nick; }"
+
+
+# ----- map entries: a key and a value -----
+def test_map_for_each_binds_the_key_and_the_value_apart():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put("e", d.email); m.forEach((k, v) -> log.info(k)); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put("e", d.email); m.forEach((k, v) -> log.info(v)); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_key_put_without_a_literal_may_be_either():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Map<String, String> m = new HashMap<>(); '
+                        'm.put(d.email, "v"); m.forEach((k, v) -> log.info(k)); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+# ----- loops -----
+def test_a_loop_carries_a_value_through_several_locals():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String prev = ""; String cur = ""; '
+                        'for (int i = 0; i < 3; i++) { log.info(prev); prev = cur; cur = d.email; } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_loop_that_does_not_settle_within_the_bound_is_partial():
+    names = [f"v{index}" for index in range(12)]
+    declared = " ".join(f'String {name} = "";' for name in names)
+    shifted = " ".join(f"{a} = {b};" for a, b in zip(names, names[1:]))
+    _, taint = _app(f'@PostMapping("/x") void x(@RequestBody Dto d) {{ {declared} '
+                    f'while (d.nick != null) {{ log.info({names[0]}); {shifted} {names[-1]} = d.email; }} }}', _DTO)
+    assert taint["status"] == "partial" and "analysis_limit" in _reasons(taint), taint
+
+
+# ----- try / catch / finally -----
+def test_a_catch_block_sees_what_the_try_had_not_yet_replaced():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { Integer.parseInt(d.nick); x = "safe"; } catch (Exception e) { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_catch_block_sees_what_the_try_assigned_before_it_threw():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = ""; '
+                        'try { if (d.nick != null) { x = d.email; Integer.parseInt(d.nick); x = ""; } } '
+                        'catch (Exception e) { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_finally_block_sees_the_state_an_exception_leaves():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { Integer.parseInt(d.nick); x = "safe"; } finally { log.info(x); } }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_code_after_a_finally_runs_only_when_the_try_completed():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String x = d.email; '
+                        'try { x = "safe"; Integer.parseInt(d.nick); } finally { log.info("done"); } log.info(x); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+
+
+# ----- lambdas: what they write outside, and lambdas held in locals -----
+def test_what_a_lambda_adds_to_an_outer_list_reaches_the_frame():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'List.of(1, 2).forEach(i -> acc.add(d.email)); log.info("{}", acc); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_held_in_a_local_runs_where_it_is_called():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); r.run(); log.info("{}", acc); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_held_in_a_local_has_not_run_before_it_is_called():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); log.info("{}", acc); r.run(); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+
+
+def test_a_function_held_in_a_local_is_called_with_its_arguments():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { '
+                        'java.util.function.Function<String, String> f = s -> s.trim(); '
+                        'java.util.function.Supplier<String> g = () -> d.nick; '
+                        'log.info(f.apply(d.email)); log.info(f.apply(g.get())); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_handed_on_from_a_local_may_run_there():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { List<String> acc = new ArrayList<>(); '
+                        'Runnable r = () -> acc.add(d.email); exec.execute(r); log.info("{}", acc); } '
+                        'private java.util.concurrent.Executor exec;', _DTO)
+    assert _EMAIL in flows, taint
+
+
+_ASSIGNED = {
+    "if_else": 'Runnable task; if (d.nick != null) task = () -> log.info(d.email); '
+               'else task = () -> log.warn(d.email); task.run();',
+    "one_branch": 'Runnable task = null; if (d.nick != null) task = () -> log.info(d.email); task.run();',
+    "switch": 'Runnable task = () -> {}; switch (d.nick) { case "a": task = () -> log.info(d.email); break; '
+              'default: break; } task.run();',
+    "try": 'Runnable task = () -> {}; try { task = () -> log.info(d.email); Integer.parseInt(d.nick); } '
+           'catch (Exception e) { } task.run();',
+    "loop_then_call": 'Runnable task = () -> {}; for (int i = 0; i < 3; i++) { task = () -> log.info(d.email); } '
+                      'task.run();',
+    "loop_call_first": 'Runnable task = () -> {}; for (int i = 0; i < 3; i++) { task.run(); '
+                       'task = () -> log.info(d.email); }',
+    "block_local": 'Runnable task = () -> {}; if (d.nick != null) { String e = d.email; task = () -> log.info(e); } '
+                   'task.run();',
+    "stored_in_field": 'Runnable task; if (d.nick != null) task = () -> log.info(d.email); else task = () -> {}; '
+                       'this.held = task;',
+    "straight_to_field": 'this.held = () -> log.info(d.email);',
+}
+
+
+@pytest.mark.parametrize("body", _ASSIGNED.values(), ids=_ASSIGNED.keys())
+def test_a_lambda_assigned_to_a_local_runs_from_every_path_that_may_hold_it(body):
+    # each lambda a join may leave in the local runs where it is called; one stored where it is not followed (a
+    # field) runs there
+    flows, taint = _app(f'@PostMapping("/x") void x(@RequestBody Dto d) {{ {body} }} private Runnable held;', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_a_lambda_assigned_to_a_local_and_never_called_gives_no_flow():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { Runnable task; '
+                        'task = () -> log.info(d.email); }', _DTO)
+    assert not flows and taint["status"] == "complete", taint
+
+
+def test_an_array_element_written_in_a_lambda_is_kept():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { String[] h = {""}; '
+                        'List.of(1).forEach(i -> h[0] = d.email); log.info(h[0]); }', _DTO)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_an_array_held_by_another_local_keeps_object_mutation_unresolved():
+    _, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d, @RequestParam String[] tags) '
+                    '{ String[] h = tags; h[0] = d.email; log.info(tags[0]); }', _DTO)
+    assert "object_mutation_unresolved" in _reasons(taint)
+
+
+def test_a_value_set_on_a_holder_in_if_present_is_not_dropped():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Dto d) { '
+                        'java.util.concurrent.atomic.AtomicReference<String> r = new java.util.concurrent.atomic.AtomicReference<>(); '
+                        'Optional.ofNullable(d.email).ifPresent(v -> r.set(v)); log.info(r.get()); }', _DTO)
+    assert _EMAIL in flows or taint["status"] == "partial", taint
+
+
+# ----- Jackson: an ignored field bound through an annotated setter -----
+_JACKSON = "import com.fasterxml.jackson.annotation.*;\n"
+
+
+def test_an_ignored_field_with_an_annotated_setter_is_still_a_request_field():
+    flows, taint = _app('@PostMapping("/x") void x(@RequestBody Hidden d) { log.info(d.getEmail()); }',
+                        'class Hidden { @JsonIgnore String email; String nick; '
+                        '@JsonProperty("email") public void setEmail(String e) { this.email = e; } '
+                        'public String getEmail() { return email; } }', imports=_JACKSON)
+    assert flows == {_EMAIL} and taint["status"] == "complete", taint
+
+
+def test_an_ignored_field_without_an_annotated_accessor_is_not_a_request_field():
+    flows, _ = _app('@PostMapping("/x") void x(@RequestBody Hidden d) { log.info(d.email); log.info(d.nick); }',
+                    'class Hidden { @JsonIgnore String email; String nick; '
+                    'public void setEmail(String e) { this.email = e; } }', imports=_JACKSON)
+    assert _EMAIL not in flows

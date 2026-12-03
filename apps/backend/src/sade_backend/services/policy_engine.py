@@ -23,7 +23,7 @@ import psycopg
 import yaml
 from psycopg import errors
 
-from sade_common.sensitive import compile_pattern
+from sade_common.sensitive import compile_pattern, default_impacts, impact_overrides
 
 from sade_backend import api_ref as api_refs
 from sade_backend.services import akto_adapter, log_detection
@@ -115,8 +115,12 @@ RULES_APPLY_TO = ("csv_upload", "syslog", "kafka", "code_scan")
 RULES_NOT_APPLIED_TO: tuple[str, ...] = ()
 
 
-def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]]) -> dict[str, Any]:
-    """Validated payload for ops.sensitive_rules. Raises InputError (422)."""
+def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]],
+                impacts: dict[str, str] | None = None) -> dict[str, Any]:
+    """Validated payload for ops.sensitive_rules. Raises InputError (422).
+
+    impacts keeps only the levels that differ from the default, so a type left out follows default_impacts().
+    """
     if len(set(enabled_types)) != len(enabled_types):
         raise InputError("enabled_types must be unique", ["body", "enabled_types"])
     unknown = [t for t in enabled_types if t not in TYPE_IDS]
@@ -143,13 +147,25 @@ def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]]) ->
                 raise InputError(str(e), [*loc, "pattern"]) from None
         rules.append({"type_id": rule["type_id"], "mode": rule["mode"], "names": names,
                       "pattern": pattern if rule["mode"] == "value" else None, "enabled": rule.get("enabled", True)})
-    return {"enabled_types": [t for t in TYPE_IDS if t in enabled_types], "custom_rules": rules}
+    defaults, changed = default_impacts(), {}
+    for type_id, level in (impacts or {}).items():
+        try:
+            impact_overrides({"impacts": {type_id: level}}, strict=True)
+        except ValueError as e:
+            raise InputError(str(e), ["body", "impacts", type_id]) from None
+        if level != defaults.get(type_id):
+            changed[type_id] = level
+    payload = {"enabled_types": [t for t in TYPE_IDS if t in enabled_types], "custom_rules": rules}
+    if changed:
+        payload["impacts"] = {t: changed[t] for t in TYPE_IDS if t in changed}
+    return payload
 
 
 def catalog(version: int, payload: dict[str, Any]) -> dict[str, Any]:
     """GET /rules/sensitive body: the 19 built-in types with their built-in and custom rules."""
     enabled = set(payload.get("enabled_types", TYPE_IDS))
     custom = payload.get("custom_rules", [])
+    defaults, impacts = default_impacts(), impact_overrides(payload)
     types = []
     for type_id, label, category, _sensitivity, names in log_detection.TYPE_DEFS:
         rules = [{"id": f"builtin:{type_id}:field", "mode": "field", "names": names.split(), "pattern": None,
@@ -161,7 +177,8 @@ def catalog(version: int, payload: dict[str, Any]) -> dict[str, Any]:
                    "enabled": r["enabled"], "builtin": False}
                   for i, r in enumerate(custom) if r["type_id"] == type_id]
         types.append({"id": type_id, "label": label, "category": category, "enabled": type_id in enabled,
-                      "builtin": True, "rules": rules})
+                      "builtin": True, "rules": rules, "impact": impacts.get(type_id, defaults[type_id]),
+                      "default_impact": defaults[type_id]})
     return {"version": version, "read_only": False, "applies_to": list(RULES_APPLY_TO),
             "not_applied_to": list(RULES_NOT_APPLIED_TO), "types": types}
 

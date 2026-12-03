@@ -151,6 +151,8 @@ jobs:
           cache: npm
           cache-dependency-path: apps/frontend/package-lock.json
       - run: npm ci
+      - name: Verify Node evidence collectors with the installed TypeScript compiler
+        run: node --test ../../deploy/integrations/node/*.test.mjs
       - run: npx vitest run --maxWorkers=2
       - run: npx tsc --noEmit
       - run: npm run build

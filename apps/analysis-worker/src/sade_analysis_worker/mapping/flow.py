@@ -16,6 +16,8 @@ IP_PREVIEW = 100
 ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
 # code_flow `database.technology` values that name the database kind itself (jpa or mybatis do not).
 ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB"}
+DEFAULT_DB_PORTS = {"mongodb": 27017, "mysql": 3306, "mariadb": 3306, "postgresql": 5432, "redis": 6379,
+                    "sqlserver": 1433, "cockroachdb": 26257}
 
 
 def address_unknown_system(edge: Json) -> str | None:
@@ -59,7 +61,12 @@ class FlowBuilder:
     def db_node_id(self, node_id: str, flow=None) -> str:
         flow = self.code_flow if flow is None else flow
         node = (flow.get("nodes") or {}).get(node_id) or {}
-        values = [node.get("system"), node.get("host"), node.get("port"), node.get("name")]
+        port = node.get("port")
+        if port is None and node.get("host") is not None:
+            # A connection without a port goes to the driver's default one: mongodb://localhost/test and
+            # localhost:27017/test are one database.
+            port = DEFAULT_DB_PORTS.get(node.get("system"))
+        values = [node.get("system"), node.get("host"), port, node.get("name")]
         if all(v is not None for v in values):
             system, host, port, name = values
             return f"db:{system}/{host}:{port}/{name}"
@@ -515,12 +522,21 @@ class FlowBuilder:
                         roles.setdefault(key, set()).add(referenced["access"])
                 for table in access["tables"] or []:
                     key = (table["name"], table.get("schema") or "")
-                    table_roles = roles.get(key) or {operation}
+                    # an access whose operation is unknown adds nothing to a table it reads or writes known
+                    table_roles = (roles.get(key) or {operation}) - {None} or {None}
                     role = "read_write" if "read_write" in table_roles or len(table_roles) > 1 else next(iter(table_roles))
                     tables.setdefault((key[0], key[1], role or ""), set()).add(api["sade.api_key"])
                 # write sends request fields, read returns response fields, unknown counts both
                 directions = {"read": {"response"}, "write": {"request"}}.get(operation, {"request", "response"})
                 labels |= {label for f in api["sade.fields"] if f["direction"] in directions for label in f["sensitive"]["labels"]}
+        for (name, schema, operation), by_api in list(tables.items()):
+            if operation:
+                continue
+            # an API's unknown-operation access to a table it also reads or writes known is that same access
+            known = set().union(*(apis for (n, s, o), apis in tables.items() if (n, s) == (name, schema) and o))
+            by_api -= known
+            if not by_api:
+                del tables[(name, schema, operation)]
         rows = [
             {"name": name, "schema": schema or None, "operation": operation or None, "by_api": sorted(by_api)}
             for (name, schema, operation), by_api in sorted(tables.items())

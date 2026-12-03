@@ -60,6 +60,21 @@ def test_without_a_connected_spec_the_spec_check_needs_evidence_instead_of_faili
     assert check["status"] == "unknown" and check["findings"][0]["status"] == "unknown"
 
 
+
+def test_an_api_the_rules_could_not_grade_for_lack_of_evidence_is_unknown_not_failed():
+    graded = _detail(api("order-service", "GET", "/orders", status="documented", sources="code+spec"))
+    graded = graded.model_copy(update={"priority": graded.priority.model_copy(update={"grade": "P3"})})
+    lacking = _detail(api("order-service", "GET", "/orders/{id}", status="documented", sources="code+spec"))
+    assert lacking.priority.grade is None and lacking.priority.missing_inputs
+    ungraded = _detail(api("order-service", "DELETE", "/orders/{id}", status="documented", sources="code+spec"))
+    ungraded = ungraded.model_copy(update={"priority": ungraded.priority.model_copy(update={"missing_inputs": []})})
+    check = _find(checks.evaluate([graded, lacking, ungraded]), "3.1.1-1")
+    assert check["counts"] == {"targets": 3, "fail": 1, "unknown": 1, "pass": 1}
+    by_path = {(f["method"], f["path"]): f for f in check["findings"]}
+    assert by_path[("GET", "/orders/{id}")]["status"] == "unknown"
+    assert "판단 근거 1건이 부족" in by_path[("GET", "/orders/{id}")]["evidence"]
+    assert by_path[("DELETE", "/orders/{id}")]["status"] == "fail"
+
 def test_a_public_api_answering_card_numbers_fails_response_minimisation():
     payload = api("order-service", "GET", "/orders/{id}", status="documented", sources="code+spec+log", calls=10,
                   minutes_ago=5, labels=("card_number",),

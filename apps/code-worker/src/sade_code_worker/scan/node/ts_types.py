@@ -73,6 +73,18 @@ class TypeIndex:
         if binding.kind in ("var", "decl") and binding.node is not None and binding.node.type == "variable_declarator":
             type_node = binding.node.child_by_field_name("type")
             return _unwrap(type_node), binding.file
+        if binding.kind == "import" and binding.spec and binding.imported not in ("default", "*", "cjs", ""):
+            # import { stripe } from './stripe' where `let stripe: Stripe | null = null` is set later
+            target_rel = self.ix.resolve_module(f.rel, binding.spec)
+            target = self.ix.files.get(target_rel) if target_rel else None
+            for node in target.root.named_children if target is not None else []:
+                inner = node.named_children[-1] if node.type == "export_statement" and node.named_children else node
+                if inner is None or inner.type not in ("lexical_declaration", "variable_declaration"):
+                    continue
+                for declarator in inner.named_children:
+                    if declarator.type == "variable_declarator" and \
+                            text(declarator.child_by_field_name("name"), target.src) == binding.imported:
+                        return _unwrap(declarator.child_by_field_name("type")), target
         return None, None
 
     def member_type(self, type_node, f, name):

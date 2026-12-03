@@ -31,6 +31,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                    routing_declaration: str | None = None) -> dict[str, dict]:
     from sade_code_worker.scan import routing_deferred, spring_view
     from sade_code_worker.scan.ci_inputs import read_compiler_inputs
+    from sade_code_worker.scan.node.compiler import compiler_reports
     spring_snapshot = spring_view(snapshot)
     compose = analyze_compose(snapshot.files)
     has_spring_source = any(SPRING_SOURCE.search(path) for path in spring_snapshot.files)
@@ -53,7 +54,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root,
                         requested_profiles=None if profiles_framework == "spring" else profiles,
                         packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
-                        deployment_databases=read_database_deployments(snapshot), dependency_data=snapshot.node_dependency_data)
+                        deployment_databases=read_database_deployments(snapshot), dependency_data=snapshot.node_dependency_data,
+                        compiler_reports=compiler_reports(snapshot))
     if on_progress:
         on_progress(0.8)
     analysis = merge(spring, node.analysis)

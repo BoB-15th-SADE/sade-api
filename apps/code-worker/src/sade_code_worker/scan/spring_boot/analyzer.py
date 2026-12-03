@@ -50,10 +50,12 @@ from sade_code_worker.scan.spring_boot.functional_routes import functional_route
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
+from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gateway_auth
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
+SECURITY_FILTER_LIBRARIES = {"spring-security", "spring-authorization-server"}
 
 
 def _controller_kinds(clazz: JavaClass, composed: dict) -> set[str]:
@@ -1662,7 +1664,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
-    security_rules = SecurityRules(classes, constants)
+    unread_auth = UnreadAuth(snapshot.files, classes)
+    security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
     jpa_index = JpaIndex(classes)
     composed = _composed_annotations(
@@ -2237,7 +2240,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                                 "detail": f"JDK HTTP request partly unresolved at {owner.file}:{call.start_point.row + 1}"})
                         continue
                     restclient = (_restclient_call(call, owner, current, classes, constants)
-                                  or _webclient_call(call, owner, current, constants))
+                                  or _webclient_call(call, owner, current, constants, classes))
                     if restclient:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
@@ -2511,7 +2514,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
                              or _restclient_call(call, clazz, method, classes, constants)
-                             or _webclient_call(call, clazz, method, constants))
+                             or _webclient_call(call, clazz, method, constants, classes))
                     if found is None:
                         continue
                     site = (clazz.file, call.start_byte)
@@ -2543,7 +2546,20 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                         "detail": f"No Controller path confirmed for call at {clazz.file}:{found.evidence[0]['line']}"})
     # APIs Spring Boot libraries register at runtime (Actuator, Data REST, API docs, Security pages, /error);
     # a controller that declares the same route wins.
+    service_applications: dict[str, list[ApplicationContext]] = {}
+    for application in applications:
+        service_applications.setdefault(_service_name(application.module, config, compose).lower(), []).append(application)
     for api, meta in library.generate(applications, {(a["service"]["name"], a["method"], a["path"]) for a in apis}):
+        # The application's URL rules take these requests like any other (an Actuator path on an exclude list).
+        # Login, logout and authorization-server endpoints are answered by security filters before those rules.
+        owners = service_applications.get(api["service"]["name"].lower()) or []
+        library_name = (api["code"].get("registration") or {}).get("library")
+        if len(owners) == 1 and api["path"] and library_name not in SECURITY_FILTER_LIBRARIES and (
+                auth_evidence := security_rules.evidence(
+                owners[0], owners[0].module, api["path"], api["method"], [],
+                servlet_path=bool(config.values(owners[0].module, "spring.mvc.servlet.path")),
+                boot_2=owners[0].source_file in boot_2_apps)):
+            api["code"]["auth_evidence"] = auth_evidence
         apis.append(api)
         openapi_meta.append(meta)
         api_history_eligible.append(False)
@@ -2576,6 +2592,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         edge["database"] = detail
     routing = analyze_routing(snapshot.files, apis, snapshot.repo.rsplit("/", 1)[-1], nodes, edges, flow_issues,
                               routing_declaration)
+    service_modules = {name: owners[0].module for name, owners in service_applications.items()
+                       if len({owner.module for owner in owners}) == 1}
+    apply_gateway_auth(apis, service_modules, security_rules, unread_auth)
     privacy = PrivacyFlows(classes, lambda owner, current, call, module: _call_targets(
         classes, gradle_reachable.get(module, {module}), owner, current, call, compiler_calls),
         _sinks(edges, nodes, sink_calls), sensitive_rules, lambda module: gradle_reachable.get(module, {module}),

@@ -85,19 +85,39 @@ def get_sensitive_rules() -> dict[str, Any]:
 @router.put("/rules/sensitive", response_model=RulesSaved,
             responses={202: {"model": RulesSaved}, **problems.responses(409, 422)})
 def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str, Any]:
-    """Store the enabled types and the whole custom rule list as a new version. `base_version` must be current.
+    """Store the enabled types, the whole custom rule list and the data impacts as a new version. `base_version` must
+    be current. `impacts` left out keeps the stored impacts; `{}` resets every type to its default impact.
 
-    In the same transaction one `sensitive_classify` job is queued for each code scan and uploaded spec the mapping
+    When the detection rules change (enabled types or custom rules, the same hash as sensitive.effective().version),
+    one `sensitive_classify` job is queued in the same transaction for each code scan and uploaded spec the mapping
     reads (`jobs`; 202 when there is one). Saving again before they start adds no more (jobs.md dedupe keys).
+    The same happens when the rules did not change but the code_scan classification is pending (failed, missing or
+    done with other rules), so any save re-runs it.
+    Each finished classification queues `mapping`, which recomputes priorities. When only the impacts change, or
+    there is nothing to classify (logs only), `mapping` is queued directly (also 202). Otherwise a save that
+    changes nothing queues nothing.
     """
     try:
-        payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules])
+        payload = engine.clean_rules(body.enabled_types, [r.model_dump() for r in body.custom_rules],
+                                     body.impacts or {})
     except engine.InputError as e:
         raise _invalid(e) from None
     try:
         with db.connection() as conn:
+            # The mapping holds this lock and then reads the rules; taking it first keeps the order the same.
+            recompute.lock_inputs(conn)
+            _, before = engine.current_rules(conn)
+            if body.impacts is None:
+                payload = keep_impacts(payload, before)
             saved = engine.catalog(*engine.save_rules(conn, body.base_version, payload))
-            queued = recompute.request_classify(conn)
+            new_rules = sensitive.effective(payload).version
+            rules_changed = sensitive.effective(before).version != new_rules
+            impacts_changed = sensitive.impact_overrides(before) != sensitive.impact_overrides(payload)
+            # A failed, missing or stale classification (e.g. built-in rules changed on deploy) is re-run too; one
+            # already queued is coalesced by its dedupe key.
+            reclassify = rules_changed or recompute.code_scan_applied(conn, new_rules)["state"] == "pending"
+            queued = recompute.request_classify(conn) if reclassify else []
+            remapping = not queued and impacts_changed and recompute.request_mapping(conn)
     except settings_service.VersionConflict as e:
         raise _conflict(e) from None
     # CSV uploads read the saved rules on each upload. Syslog and Kafka run them as VRL in their mapping transforms,
@@ -107,9 +127,18 @@ def put_sensitive_rules(body: SensitiveRulesPut, response: Response) -> dict[str
         logs.apply_saved_sources()
     except Exception:  # noqa: BLE001  the rules are saved either way
         log.exception("could not rewrite the stream transforms after saving Data Types rules")
-    if queued:
+    if queued or remapping:
         response.status_code = 202
     return {**saved, "jobs": queued}
+
+
+def keep_impacts(payload: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
+    """payload with the impacts stored in `before` (a PUT that leaves `impacts` out keeps them)."""
+    kept = {k: v for k, v in payload.items() if k != "impacts"}
+    stored = sensitive.impact_overrides(before)
+    if stored:
+        kept["impacts"] = stored
+    return kept
 
 
 @router.get("/rules/sensitive/applied", response_model=SensitiveRulesApplied)

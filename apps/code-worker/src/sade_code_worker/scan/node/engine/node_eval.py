@@ -1585,6 +1585,13 @@ class Evaluator:
         if tnode.type == 'type_annotation':
             tnode = tnode.named_children[0] if tnode.named_children else None
         if tnode is None: return None
+        if tnode.type == 'type_query':
+            # `typeof User` (@InjectModel(User) private userModel: typeof User): the class itself, not an instance
+            target = tnode.named_children[0] if tnode.named_children else None
+            if target is None or target.type != 'identifier': return None
+            b = self.ix.lookup(f, at, text(target, f.src))
+            v = self.binding_value(b, text(target, f.src), Ctx(f, {})) if b is not None else None
+            return v if isinstance(v, (ClassV, ExtV)) else None
         if tnode.type == 'generic_type':
             name_node = tnode.child_by_field_name('name')
         elif tnode.type in ('type_identifier', 'nested_type_identifier'):
