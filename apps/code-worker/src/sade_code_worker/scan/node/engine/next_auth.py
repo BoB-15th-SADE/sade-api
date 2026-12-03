@@ -57,6 +57,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
     """`wrapped_by`: callee of the exported call whose function argument is the handler (`export const GET = auth(...)`)."""
     checks, sources = set(), set()
     authorization = {}
+    ends = {}  # (file, line) -> guard that ends the request without a credential (redirect, notFound, auth.protect)
     required = uncertain_use = False
     seen = {}
 
@@ -267,6 +268,8 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                 if origin and denied in {"401", "403", "credential_check"}:
                     checks.add((fv.file.rel, line_of(n), denied))
                     required |= linear and bool(mandatory)
+                    if denied == "credential_check" and linear and mandatory:
+                        ends[(fv.file.rel, line_of(n))] = fv.name or "handler"
                     roles = roles_of(test) if linear and mandatory else set()
                     if roles:
                         authorization[(fv.file.rel, line_of(n), "role_check")] = {
@@ -310,7 +313,9 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
                     ancestor = n.parent
                     while ancestor is not None and ancestor != body and ancestor.type != "try_statement":
                         ancestor = ancestor.parent
-                    required |= linear and bool(mandatory) and ancestor == body and n.parent.type in ("await_expression", "return_statement")
+                    if linear and mandatory and ancestor == body and n.parent.type in ("await_expression", "return_statement"):
+                        required = True
+                        ends[(fv.file.rel, line_of(n))] = "auth.protect"
                 if origin:
                     sources.add(origin)
                     checks.add((fv.file.rel, line_of(n), "credential_read"))
@@ -362,5 +367,7 @@ def auth_evidence(adapter, ha, functions, wrapped_by=None):
     ambiguous = uncertain_use or authorization or "token_verification" in sources or any(
         kind != "credential_read" for _, _, kind in checks)
     return {"mode": "required" if required else "optional" if sources and not ambiguous else "unknown",
-            "conditions": sorted(sources), "declarations": [],
+            "conditions": sorted(sources | ({"request_ends_without_credential"} if ends else set())),
+            "declarations": [{"name": name, "values": [], "source": {"file": f, "line": line}}
+                             for (f, line), name in sorted(ends.items())],
             "checks": [{"file": f, "line": line, "kind": kind} for f, line, kind in sorted(checks)]}, list(authorization.values())
