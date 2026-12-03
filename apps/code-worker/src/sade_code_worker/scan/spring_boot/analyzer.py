@@ -1983,7 +1983,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     for native_call in kotlin_calls(body_node, owner.source):
                         call_node = native_call.node
                         call_ref = owner.source_ref(native_call.site_line)
-                        receiver_type = kotlin_receiver_type(owner, current, native_call.receiver, classes)
+                        receiver_type = kotlin_receiver_type(owner, current, native_call.receiver, classes,
+                                                             site=call_node, name=native_call.name)
                         target = _resolve_class(classes, owner, receiver_type) if receiver_type else None
                         method_name = native_call.name
                         if not method_name:

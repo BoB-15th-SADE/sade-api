@@ -235,16 +235,82 @@ def return_expressions(body: Node) -> Iterator[Node]:
             pending.extend(reversed(node.named_children))
 
 
+# scope functions whose lambda has the value they are given as `this`: with(x) { .. }, x.run { .. }, x.apply { .. }
+SCOPE_RECEIVER_CALLS = {"with", "run", "apply"}
+
+
+def _scope_receiver(literal: Node, source: bytes) -> Node | None:
+    """The value a scope function hands this lambda as `this`; None for any other lambda (its `this` is the outer one)."""
+    holder = literal.parent
+    call = holder.parent if holder is not None and holder.type == "annotated_lambda" else None
+    callee = next(iter(call.named_children), None) if call is not None and call.type == "call_expression" else None
+    if callee is None:
+        return None
+    if callee.type == "call_expression":                        # with(x) { .. }
+        inner = next(iter(callee.named_children), None)
+        arguments = child(callee, "value_arguments")
+        values = [item for item in arguments.named_children
+                  if item.type == "value_argument" and item.named_children] if arguments else []
+        if inner is not None and inner.type == "identifier" and text(inner, source) == "with" and len(values) == 1:
+            return values[0].named_children[-1]
+        return None
+    if callee.type == "navigation_expression" and len(callee.named_children) >= 2 and \
+            text(callee.named_children[-1], source) in SCOPE_RECEIVER_CALLS - {"with"}:
+        return callee.named_children[0]                         # x.run { .. }, x.apply { .. }
+    return None
+
+
+def _has_member(classes: dict, owner: JavaClass, type_name: str, name: str) -> bool | None:
+    """Whether a type of the scan has this member (or an extension of that name); None: not a type of the scan."""
+    from sade_code_worker.scan.spring_boot.java_mapping import _resolve_class
+    target = _resolve_class(classes, owner, type_name)
+    if target is None:
+        return None
+    if name in target.methods or name in target.fields:
+        return True
+    short = type_name.rsplit(".", 1)[-1]
+    return any(item.kind == "kotlin_file" and any(
+        (candidate.extension_receiver or "").rsplit(".", 1)[-1] == short for candidate in item.methods.get(name, ()))
+        for item in classes.values())
+
+
+def implicit_receiver(owner: JavaClass, method: JavaMethod, site: Node | None, classes: dict | None = None,
+                      name: str | None = None) -> tuple[str | None, bool]:
+    """What `this` (and a call written without a receiver) stands for at site, and whether it is the innermost one.
+
+    Inside with(x) { .. }, x.run { .. } or x.apply { .. } it is x, then the extension's receiver, then the class. A
+    call named `name` goes to the innermost one that has that member; a type the scan does not hold (String) may have
+    it, so it is taken as is."""
+    innermost = True
+    cursor = site.parent if site is not None else None
+    stop = (method.node.start_byte, method.node.end_byte, method.node.type)
+    while cursor is not None and (cursor.start_byte, cursor.end_byte, cursor.type) != stop:
+        if cursor.type in {"class_body", "object_literal"}:
+            break
+        if cursor.type == "lambda_literal" and (holder := _scope_receiver(cursor, owner.source)) is not None:
+            declared = receiver_type(owner, method, holder, classes)
+            if name is None or classes is None or declared is None or \
+                    _has_member(classes, owner, declared, name) is not False:
+                return declared, innermost
+            innermost = False
+        cursor = cursor.parent
+    return method.extension_receiver or owner.name, innermost
+
+
 def receiver_type(owner: JavaClass, method: JavaMethod, receiver: Node | None,
-                  classes: dict | None = None, _seen: frozenset[tuple[str, int, int, int]] = frozenset()) -> str | None:
+                  classes: dict | None = None, _seen: frozenset[tuple[str, int, int, int]] = frozenset(),
+                  site: Node | None = None, name: str | None = None) -> str | None:
+    """The declared type of a receiver. With no receiver, site (the call) and name tell what the implicit `this` is."""
     if receiver is None:
-        return method.extension_receiver or owner.name
+        return implicit_receiver(owner, method, site, classes, name)[0]
     key = (owner.file, method.node.start_byte, receiver.start_byte, receiver.end_byte)
     if key in _seen:
         return None
     _seen = _seen | {key}
     written = text(receiver, owner.source)
-    if written in {"this", "super"}:
+    if written == "this":
+        return implicit_receiver(owner, method, receiver, classes)[0]
+    if written == "super":
         return owner.name
     if receiver.type == "call_expression":
         call = next(calls(receiver, owner.source), None)
