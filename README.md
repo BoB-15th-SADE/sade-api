@@ -99,7 +99,7 @@ https://localhost:8443 에 접속한 뒤 Connect 메뉴에서 자료를 연결�
 | Express | ● | ● | ● | ◐ | ● | ● | ● |
 | NestJS | ● | ● | ● | ◐ | ● | ● | ● |
 | Fastify | ● | ● | ● | ● | ● | ● | ● |
-| Next.js (App Router, Pages Router) | ◐ | ◐ | ◐ | ● | ◐ | — | ● |
+| Next.js | ◐ | ◐ | ◐ | ● | ◐ | ◐ | ● |
 | Laravel | ● | ● | ◐ | ◐ | ● | ● | ● |
 | Symfony | ● | ● | ◐ | ◐ | ● | ● | ● |
 | Slim 4 | ● | ● | ◐ | ◐ | ● | ● | ◐ |
