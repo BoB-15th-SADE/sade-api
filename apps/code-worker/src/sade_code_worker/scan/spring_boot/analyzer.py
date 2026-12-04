@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
@@ -18,7 +19,7 @@ from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.ci_inputs import CompilerInput
 from sade_code_worker.scan.service_names import aliases as name_aliases, choose
-from sade_common.spring_project import _service_candidates, _service_name
+from sade_common.spring_project import _compose_matches_module, _service_candidates, _service_name
 from sade_common.spring_profiles import expand_groups
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
@@ -211,6 +212,7 @@ class Analysis:
     classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)   # CI enrichment reads them
     inactive_apis: list[dict] = field(default_factory=list)
     active_profiles: dict[str, dict] = field(default_factory=dict)
+    spring_service_aliases: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)
 
 
 def _exception_distance(thrown: str, handled: str, owner: JavaClass,
@@ -2625,8 +2627,17 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         if service in (requested_profiles or {}):
             row["requested_profiles"] = list(requested_profiles[service])
         profile_summary[module] = row
+    application_counts = Counter(app.module for app in applications)
+    service_counts = Counter(row["service"] for row in profile_summary.values())
+    service_aliases = {}
+    for module, row in profile_summary.items():
+        name = row["service"]
+        if (application_counts[module] <= 1 and service_counts[name] == 1
+                and sum(_compose_matches_module(service, module) for service in compose.services.values()) <= 1):
+            declared = name_aliases(name, _service_candidates(module, config, compose)) if application_counts[module] else ()
+            service_aliases[module] = (name, frozenset(alias["name"] for alias in declared))
     return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
                     server_urls, server_issues, openapi_meta,
                     openapi_constraints, definition_sources,
                     api_history_eligible, routing, graph.output(), privacy.output(), code_declarations, classes,
-                    inactive_apis=inactive_apis, active_profiles=profile_summary)
+                    inactive_apis=inactive_apis, active_profiles=profile_summary, spring_service_aliases=service_aliases)
