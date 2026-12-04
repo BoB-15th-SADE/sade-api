@@ -5,7 +5,12 @@
   "validators": ["card_luhn", "kr_birth_date"],
   "compound": {
     "about": "Taint sources only (Ruleset.source_types): a field name that is no rule name exactly still counts when its words end with a rule name's words (newEmail, userPhone), carrier words allowed after them (phoneNo, emailAddress). Never for exact_only names, never with a stop word outside the matched words (emailVerified, phoneCountryCode), never for a boolean or numeric declared type.",
-    "exact_only": ["name", "ci", "di", "pan"],
+    "exact_only_about": "Rule names that count only as the whole field name, whoever wrote them (built-in or a saved Data Types rule): name, ci, di, pan are too short or too common inside longer names (fileName, cardPan); id, key and the carrier and kind words below end countless names that are not the value (userId, orderId, orderNo, statusCode, primaryKey). address and addr stay out: they are the address type's own names and billingAddress, deliveryAddr must keep counting.",
+    "exact_only": ["name", "ci", "di", "pan",
+                   "id", "key", "type", "status", "code",
+                   "number", "no", "num", "nr", "value", "val", "list", "str", "string", "text", "raw", "plain", "input"],
+    "names_about": "More rule names for taint sources only (log detection and the VRL keep the type's fields): a word that names a type only when a carrier follows it. mail is email before address or addr (mailAddress, userMailAddr), so the carrier does not make it an address; mail alone (mailText, sendMail) is not.",
+    "names": {"email": ["mail_address", "mail_addr"]},
     "carriers": ["number", "no", "num", "nr", "address", "addr", "value", "val", "list", "str", "string", "text", "raw", "plain", "input"],
     "stop": ["verified", "verification", "confirmed", "count", "enabled", "exists", "masked", "hash", "hashed", "domain", "template",
              "id", "type", "status", "at", "sent", "code", "is", "has", "ip", "mac", "wallet", "host", "server", "remote", "contract",
