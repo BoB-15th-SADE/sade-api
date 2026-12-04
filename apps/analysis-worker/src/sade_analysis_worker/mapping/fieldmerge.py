@@ -69,11 +69,13 @@ def _fill_unknown_mime(rows, other_rows) -> dict[int, str]:
 
 def merge_fields(code: SourceFields | None, spec: SourceFields | None, compare: bool,
                  log_query_names: set[str] | None = None,
-                 log_body_fields: Mapping[tuple, str] | None = None) -> tuple[list[dict], list[dict] | None]:
+                 log_body_fields: Mapping[tuple, str] | None = None,
+                 log_body_labels: Mapping[tuple, set[str]] | None = None) -> tuple[list[dict], list[dict] | None]:
     """Result `sade.fields` and `sade.mismatch` for one API.
 
     `compare` is False when the API is under a partial scan issue. Mismatch is only computed when
     both code and spec are present and both resolved their fields; otherwise it is None.
+    `log_body_labels`: field_path -> types the logs detected by that body key's name.
     """
     sources = {name: s for name, s in (("code", code), ("spec", spec)) if s is not None}
     filled: dict[str, dict[int, str]] = {name: {} for name in sources}
@@ -143,6 +145,10 @@ def merge_fields(code: SourceFields | None, spec: SourceFields | None, compare: 
                 "sensitive_from": {"code": False, "spec": False, "log": False},
             }
         merged[key]["in"]["log"] = True
+        if found := (log_body_labels or {}).get(path):
+            merged[key]["sensitive"]["labels"] |= found
+            merged[key]["sensitive"]["field_matched"] = True
+            merged[key]["sensitive_from"]["log"] = True
 
     fields = []
     for field in merged.values():

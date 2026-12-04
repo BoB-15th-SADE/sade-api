@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from typing import Any, Callable, Mapping
 
+from sade_common import sensitive
 from sade_common.fields import Flattened, field_key, flatten_fields, openapi_operations
 from sade_common.paths import make_path_key
 
@@ -197,6 +198,7 @@ class InventoryBuilder:
         external_targets: set[str] | frozenset[str] = frozenset(),
     ):
         self.inputs = inputs
+        self.rules = sensitive.effective(inputs.data_types)  # the rules log detection applies (log_detection)
         self.external_targets = external_targets  # groups of outside targets seen only in callers' logs (#154)
         self.exposure = exposure
         self.addresses = addresses
@@ -871,6 +873,17 @@ class InventoryBuilder:
             quality["spec"] = entry.spec.upload.analysis
         return quality
 
+    def _log_body_labels(self, entry: Entry) -> dict[tuple, set[str]]:
+        """field_path -> types the logs found by that body key's name, as log detection matched it (rules.names by
+        name_key). A type the API's logs did not report is left out, so no field claims more than its logs found.
+        A key the masking replaced (`{key}`) has no name to match."""
+        found = {}
+        for _, _, path in entry.log_body_fields:
+            name = next((segment for segment in reversed(path) if segment != "[]"), "{key}")
+            if name != "{key}" and (labels := set(self.rules.field_types(name)) & (entry.log_labels or set())):
+                found[path] = labels
+        return found
+
     def _api(self, entry: Entry, partial: set[int]) -> Json:
         sources = {"code": entry.code is not None, "spec": entry.spec is not None, "log": entry.has_log}
         code_fields = spec_fields = None
@@ -889,7 +902,8 @@ class InventoryBuilder:
         if entry.spec:
             spec_fields = source_fields(flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method), self._spec_sensitive(entry))
         compare = not any(ref.index in self._partial_indexes(ref.inputs) for ref in entry.codes)
-        fields, mismatch = merge_fields(code_fields, spec_fields, compare, entry.log_query_names, entry.log_body_fields)
+        fields, mismatch = merge_fields(code_fields, spec_fields, compare, entry.log_query_names, entry.log_body_fields,
+                                        self._log_body_labels(entry))
 
         labels = {label for f in fields for label in f["sensitive"]["labels"]} | (entry.log_labels or set())
         if entry.code or entry.spec:
