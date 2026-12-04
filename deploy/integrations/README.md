@@ -32,7 +32,7 @@ The managed Maven collector retries dependency transfers that return HTTP 429, 5
 
 Use the `code-evidence` action for Spring Boot builds. To collect compiler evidence, configure a JDK 21 or newer that supports your project, then add the [Maven profile](spring/compiler/examples/maven-pom.xml) to the reactor or module POM. The action uses the project's Maven wrapper when available. It collects the compiler report and records the JAR produced by that compilation. The JAR path is available as the step's `jar` output.
 
-The Maven profile pins `io.github.bob15thsade:sade-javac-plugin:1.0.0`. Maven resolves the JAR from GitHub Packages using the `sade-packages` server in `settings.xml`. Use an internal Maven mirror by mapping that repository ID in your existing settings.
+The Maven profile pins `io.github.bob15thsade:sade-javac-plugin:1.0.1`. Maven resolves the JAR from GitHub Packages using the `sade-packages` server in `settings.xml`. Use an internal Maven mirror by mapping that repository ID in your existing settings.
 
 ```yaml
 - uses: actions/setup-java@v5
