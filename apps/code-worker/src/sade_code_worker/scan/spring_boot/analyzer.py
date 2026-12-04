@@ -36,7 +36,7 @@ from sade_code_worker.scan.spring_boot.spring_config import (
 from sade_code_worker.scan.spring_boot.java_mapping import (
     JavaClass, JavaMethod, JavaSymbols, _PARSER, _access, _annotation_attribute,
     _annotation_status,
-    _children, _composed_annotations, _definition_base, _enclosing_catches, _join_path,
+    _children, _composed_annotations, _definition_candidates, _enclosing_catches, _join_path,
     _literal_strings, _mapping, _openapi_constraints, _parameters, _parse_classes,
     _receiver_type, _resolve_class, _response, _status_values, _text, _thrown_exceptions, _walk, controller_mappings,
     implicit_json_allowed, mapping_conditions,
@@ -2609,13 +2609,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         edge.pop("_address_property_key", None)
         edge.pop("_service_name_hint", None)
     definition_sources = {}
-    for definition_name in definitions:
-        candidates = [clazz for clazz in classes.values()
-                      if definition_name == _definition_base(clazz, classes)
-                      or definition_name.startswith(_definition_base(clazz, classes) + "_")]
+    candidates_by_name = _definition_candidates(classes, definitions)
+    for definition_name, candidates in candidates_by_name.items():
         if len(candidates) == 1:
             definition_sources[definition_name] = candidates[0].source_ref()
-    openapi_constraints = _openapi_constraints(classes, definitions)
+    openapi_constraints = _openapi_constraints(classes, definitions, candidates_by_name)
     project_dto_schemas(apis, definitions, openapi_constraints, definition_sources)
     profile_summary = {}
     for module, pc in profile_cache.items():
