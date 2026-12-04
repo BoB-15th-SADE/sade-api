@@ -254,3 +254,93 @@ def test_a_dynamic_fastify_route_is_reported_not_guessed():
     assert set(_apis(artifacts)) == {("GET", "/ok")}
     codes = [issue["code"] for issue in artifacts["code_inventory.json"]["scan"]["issues"]]
     assert codes.count("API_MAPPING_UNRESOLVED") >= 2 and "FRAMEWORK_UNSUPPORTED" not in codes
+
+
+def test_autoload_follows_index_and_merged_prefix_once():
+    files = {
+        "package.json": json.dumps({"name": "shop", "scripts": {"start": "fastify start app.js"},
+                                    "dependencies": {"fastify": "5", "@fastify/autoload": "6"}}),
+        "app.js": """const path = require('node:path');
+module.exports = async function (app, opts) {
+  app.register(require('@fastify/autoload'), {
+    dir: path.join(__dirname, 'routes'), indexPattern: /.*plugin\\.(js|ts)$/,
+    options: Object.assign({prefix: '/default'}, opts, {prefix: '/api'})
+  });
+};""",
+        "routes/shop.plugin.js": "module.exports = async app => app.register(require('./shop.routes'));",
+        "routes/shop.routes.js": "module.exports = async app => app.get('/orders', async () => []);",
+        "routes/unused.js": "module.exports = async app => app.get('/unused', async () => []);",
+        "server.js": "const app = require('fastify')(); app.register(require('./app')); app.listen({port:3000});",
+    }
+    apis = _scan(files)["code_inventory.json"]["apis"]
+    assert [(api["method"], api["path"]) for api in apis] == [("GET", "/api/orders")]
+
+
+def test_dynamic_import_helper_keeps_namespace_prefix_and_skips_unused_modules():
+    files = {
+        "package.json": json.dumps({"name": "shop", "type": "module", "dependencies": {"fastify": "5"}}),
+        "app.js": """import Fastify from 'fastify'; const server = Fastify();
+server.register(async app => {
+  const add = async pending => {
+    const {default: plugin, prefix} = await pending;
+    app.register(plugin, {prefix});
+  };
+  await Promise.all([add(import('./orders.js')), add(import('./health.js'))]);
+}, {prefix:'/api'}); server.listen({port:3000});""",
+        "orders.js": "export const prefix = '/orders'; export default async app => app.get('/:id', async () => 1);",
+        "health.js": "export default async app => app.get('/health', async () => 1);",
+        "unused.js": "export default async app => app.get('/unused', async () => 1);",
+    }
+    assert set(_apis(_scan(files))) == {("GET", "/api/orders/{id}"), ("GET", "/api/health")}
+
+
+def test_required_properties_survive_inline_schema_projection_including_array_items():
+    files = {
+        "package.json": json.dumps({"name": "shop", "dependencies": {"fastify": "5"}}),
+        "app.js": """const app = require('fastify')();
+app.post('/contacts', {schema:{body:{type:'object',required:['email'],properties:{
+ email:{type:'string'}, phone:{type:'string'}, links:{type:'array',items:{
+ type:'object',required:['url'],properties:{url:{type:'string'}}}}}}}}, async () => true);
+app.listen({port:3000});""",
+    }
+    op = _scan(files)["OpenAPI/shop.json"]["paths"]["/contacts"]["post"]
+    body = op["requestBody"]["content"]["application/json"]["schema"]
+    assert body["required"] == ["email"]
+    assert body["properties"]["links"]["items"]["required"] == ["url"]
+
+
+def test_startup_promise_runs_registration_callback_without_following_an_unused_callback():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "shop", "main": "app.js", "dependencies": {"fastify": "5"}}),
+        "app.js": """const factory = require('./server');
+const load = () => new Promise(resolve => resolve());
+load().then(() => factory.start());""",
+        "server.js": """exports.start = () => { const app = require('fastify')();
+app.get('/ready', async () => true); app.listen({port:3000}); };
+exports.unused = () => { const app = require('fastify')(); app.get('/unused', async () => true); };""",
+    })
+    assert set(_apis(artifacts)) == {("GET", "/ready")}
+
+
+def test_runtime_prefix_override_is_reported_at_registration():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "shop", "dependencies": {"fastify": "5"}}),
+        "app.js": """const app = require('fastify')();
+app.register(async api => api.get('/order', async () => 1), Object.assign({prefix:'/fallback'}, readRuntimeOptions()));
+app.listen({port:3000});""",
+    })
+    assert not _apis(artifacts)
+    assert any(issue["code"] == "API_MAPPING_UNRESOLVED" and "app.js:2:" in issue["detail"]
+               for issue in artifacts["code_inventory.json"]["scan"]["issues"])
+
+
+def test_esm_autoload_is_relative_to_the_importing_module():
+    artifacts = _scan({
+        "package.json": json.dumps({"name": "shop", "type": "module", "dependencies": {"fastify": "5"}}),
+        "src/index.js": """import Fastify from 'fastify'; import autoload from '@fastify/autoload';
+import {join, dirname} from 'node:path'; import {fileURLToPath} from 'node:url';
+const dir = dirname(fileURLToPath(import.meta.url)); const app = Fastify();
+app.register(autoload, {dir: join(dir, 'routes')}); app.listen({port:3000});""",
+        "src/routes/users.js": "export default async app => app.get('/users', async () => []);",
+    })
+    assert set(_apis(artifacts)) == {("GET", "/users")}
