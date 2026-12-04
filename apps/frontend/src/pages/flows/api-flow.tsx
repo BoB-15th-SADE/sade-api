@@ -202,7 +202,7 @@ export const prefixOf = (path: string) => {
   }
   return '/' + out.join('/');
 };
-const fieldsLine = (apis: ApiInfo[]) => fewOf([...new Set(apis.flatMap(a => a.fields.map(f => f.name)))]);
+const fieldsLine = (apis: ApiInfo[]) => fewOf([...new Set(apis.flatMap(a => a.fields.map(f => f.name).filter(Boolean)))]);
 
 export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
   // Calls between services carrying the type. A response goes back from the callee to the caller.
@@ -360,8 +360,10 @@ export function Tag({ icon, children, className }: { icon?: IconName; children: 
   );
 }
 
-// A field and where it sits in the request or response.
+// A field and where it sits in the request or response. No name: the logs found the type in a value, not a field.
 export function FieldTag({ name, direction, part, icon = false }: { name: string; direction: 'request' | 'response'; part: string | null; icon?: boolean }) {
+  const t = useT();
+  if (!name) return <Tag>{t('Field unknown')}</Tag>;
   return (
     <Tag icon={icon ? (direction === 'request' ? 'enter' : 'back') : undefined}>
       <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{name}</span>
