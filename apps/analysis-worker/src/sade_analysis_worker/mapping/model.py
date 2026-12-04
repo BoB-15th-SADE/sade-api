@@ -63,6 +63,7 @@ class MappingInputs:
     code_bundles: Sequence["MappingInputs"] = ()
     settings_version: int | None = None  # version of this run's supplied settings snapshot
     data_impacts: Json = field(default_factory=dict)  # {type_id: high|medium|low} saved on Data Types; the rest default
+    data_types: Json | None = None  # ops.sensitive_rules payload saved on Data Types; None = the built-in rules only
     log_input_ref: str | None = None
     code_input_ref: str | None = None
     code_flow_input_ref: str | None = None

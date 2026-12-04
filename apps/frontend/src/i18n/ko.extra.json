@@ -153,6 +153,7 @@
   "View route map": "라우트 맵 보기",
   "Gateway configuration": "게이트웨이 설정",
   "Unknown service": "서비스 미확인",
+  "Field unknown": "필드 미확인",
   "Requested profiles": "요청한 프로필",
   "Active profiles": "적용된 프로필",
   "Additional profiles unconfirmed": "추가 프로필 미확인",

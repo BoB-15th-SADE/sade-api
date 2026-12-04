@@ -297,7 +297,7 @@ def test_entry_passes_exact_settings_version_to_build_and_result_run(monkeypatch
     source = inputs(client(), version=None)
     loaded = SimpleNamespace(inputs=source, count_calls_by_path=None, used={"log": {}}, log_window=None)
     monkeypatch.setattr(entry, "read_settings", lambda conn: (source.settings, 17))
-    monkeypatch.setattr(entry, "read_data_impacts", lambda conn: ({}, None))
+    monkeypatch.setattr(entry, "read_data_types", lambda conn: (None, None))
     monkeypatch.setattr(entry, "read_folder", lambda *a, **kw: loaded)
     built = Mock(return_value=({}, {}))
     monkeypatch.setattr(entry, "build_results", built)
@@ -318,7 +318,7 @@ def test_main_staging_carries_the_same_snapshot_version(monkeypatch):
     from sade_common import mapping_jobs
     monkeypatch.setattr(mapping_jobs, "selected_scans", lambda conn: [])
     monkeypatch.setattr(staging, "read_settings", lambda conn: (SETTINGS, 21))
-    monkeypatch.setattr(staging, "read_data_impacts", lambda conn: ({}, None))
+    monkeypatch.setattr(staging, "read_data_types", lambda conn: (None, None))
     conn = Mock()
     conn.execute.return_value = Mock()
     conn.execute.return_value.__iter__ = lambda self: iter([])
@@ -397,6 +397,6 @@ def test_explicit_staging_carries_settings_version(monkeypatch):
     monkeypatch.setattr(staging, "read_bundle", lambda *a, **kw: bundle)
     monkeypatch.setattr(staging, "_judgment", lambda *a, **kw: (None, {}, None))
     monkeypatch.setattr(staging, "read_settings", lambda conn: (SETTINGS, 22))
-    monkeypatch.setattr(staging, "read_data_impacts", lambda conn: ({}, None))
+    monkeypatch.setattr(staging, "read_data_types", lambda conn: (None, None))
     loaded = staging.read_staged(Connection(), "inventory-id", "rules", run_id="r")
     assert loaded.inputs.settings_version == loaded.settings_version == 22
