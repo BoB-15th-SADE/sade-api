@@ -104,7 +104,10 @@ def _identity_for(path: str):
 
         def kotlin_identity(source: str, *, line: int | None = None, handler: str | None = None,
                             identity: tuple | None = None):
-            classes, issues = parse_file(path, source)
+            try:
+                classes, issues = parse_file(path, source)
+            except Exception:                # a file the parser fails on gives no identity, as a parse issue does
+                return None
             if issues:
                 return None
             matches = []

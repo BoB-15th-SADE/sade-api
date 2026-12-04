@@ -38,6 +38,7 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
     _annotation_status,
     _children, _composed_annotations, _definition_candidates, _enclosing_catches, _join_path,
     _literal_strings, _mapping, _openapi_constraints, _parameters, _parse_classes,
+    _kotlin_enclosing_catches, _kotlin_status_values,
     _receiver_type, _resolve_class, _response, _status_values, _text, _thrown_exceptions, _walk, controller_mappings,
     implicit_json_allowed, mapping_conditions,
 )
@@ -241,7 +242,7 @@ def _handler_types(method: JavaMethod) -> list[str]:
     annotation = next((raw for name, raw, _ in method.annotations if name == "ExceptionHandler"), None)
     if annotation is None:
         return []
-    declared = re.findall(r"([A-Za-z_$][\w.$]*)\.class\b", annotation)
+    declared = re.findall(r"([A-Za-z_$][\w.$]*)(?:\.class|::class)\b", annotation)   # Java X.class, Kotlin X::class
     return declared or [type_name for _, type_name, _ in method.params]
 
 
@@ -310,6 +311,14 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
             return [], f"Multiple exception handlers match {thrown}"
         _, _, _, owner, method = selected[0]
         return _response(method, owner, classes, definitions) or [], None
+    if thrown.rsplit(".", 1)[-1] == "ResponseStatusException" and source_owner.language == "kotlin":
+        from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
+        expression = next(iter(throw_node.named_children), None)
+        call = next(kotlin_calls(expression, source_owner.source), None) if expression is not None else None
+        codes = _kotlin_status_values(call.arguments[0] if call and call.node == expression and call.arguments
+                                      else None, source_owner)
+        return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
+                 for code in codes], None)
     if thrown.rsplit(".", 1)[-1] == "ResponseStatusException":
         expression = next(iter(throw_node.named_children), None)
         args = expression.child_by_field_name("arguments") if expression else None
@@ -1951,10 +1960,13 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                      clazz, module))
             queue: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = [
                 (method_owner, method, [], frozenset())]
+            # Kotlin top-level functions reached from source (auditEmail(r.email), r.email.normalized()) wait until the
+            # rest is walked, so they take only what is left of the call limit and never push out a call followed before
+            later: list[tuple[JavaClass, JavaMethod, list[dict], frozenset[str]]] = []
             seen: set[tuple[str, int, frozenset[str]]] = set()
             thrown_facts: list[tuple[str | None, JavaClass, Node]] = []
-            while queue:
-                owner, current, via, caught_context = queue.pop(0)
+            while queue or later:
+                owner, current, via, caught_context = queue.pop(0) if queue else later.pop(0)
                 key = (owner.file, current.node.start_byte, caught_context)
                 if key in seen:
                     continue
@@ -1969,76 +1981,49 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                  else kotlin_child(current.node, "function_body"))
                 if body_node is None:
                     continue
-                thrown_facts.extend((type_name, owner, throw_node)
-                                    for type_name, throw_node, local_catches in _thrown_exceptions(current, owner)
-                                    if type_name is None or not any(
-                                        _exception_distance(type_name, caught, owner, classes) is not None
-                                        for caught in caught_context | local_catches))
+                try:                      # a Kotlin function the scan fails on costs only what it reads there
+                    thrown_facts.extend((type_name, owner, throw_node)
+                                        for type_name, throw_node, local_catches in _thrown_exceptions(current, owner)
+                                        if type_name is None or not any(
+                                            _exception_distance(type_name, caught, owner, classes) is not None
+                                            for caught in caught_context | local_catches))
+                except Exception as error:
+                    if owner.language != "kotlin":
+                        raise
+                    flow_issues.append({"code": "KOTLIN_ANALYSIS_ERROR", "at": "/edges",
+                                        "detail": f"{owner.file}:{current.node.start_point.row + 1}: exceptions thrown "
+                                                  f"in {current.name} are not read ({type(error).__name__})"})
                 next_via = via + [owner.source_ref(current.node.start_point.row + 1, current.name)]
                 if owner.language == "kotlin":
                     from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
                     from sade_code_worker.scan.spring_boot.kotlin_native import fluent_http as kotlin_fluent_http
                     from sade_code_worker.scan.spring_boot.kotlin_native import method_candidates as kotlin_candidates
                     from sade_code_worker.scan.spring_boot.kotlin_native import receiver_type as kotlin_receiver_type
-                    for native_call in kotlin_calls(body_node, owner.source):
-                        call_node = native_call.node
-                        call_ref = owner.source_ref(native_call.site_line)
-                        receiver_type = kotlin_receiver_type(owner, current, native_call.receiver, classes)
-                        target = _resolve_class(classes, owner, receiver_type) if receiver_type else None
-                        method_name = native_call.name
-                        if not method_name:
-                            continue
-                        binding = compiler_calls.get((owner.file, native_call.site_byte, method_name))
-                        if binding:
-                            target = binding.owner
-                        qualified_type = owner.imports.get(receiver_type, receiver_type)
-                        fluent = kotlin_fluent_http(native_call, owner, current, classes)
-                        if fluent:
-                            verb, library_name, address, base_url = fluent
-                            fact = HttpCallFact(verb, library_name, address, None, "", True,
-                                                [call_ref], base_url=base_url)
-                            covered_sites.add((owner.file, native_call.site_byte))
-                            edge_index = len(edges)
-                            _append_http_edge(fact, module, service_id, next_via, entry,
-                                              config, compose, nodes, edges, profile_cache.get(module))
-                            if len(edges) > edge_index:
-                                sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            continue
-                        if (qualified_type in {"jakarta.persistence.EntityManager", "javax.persistence.EntityManager"}
-                                and method_name in {"persist", "merge", "remove", "find", "refresh"}):
-                            entity_type = None
-                            if native_call.arguments:
-                                first_arg = native_call.arguments[0]
-                                argument_name = _text(first_arg, owner.source)
-                                entity_type = next((kind for name, kind, _ in current.params
-                                                    if name == argument_name), None)
-                                if entity_type is None and first_arg.type == "call_expression":
-                                    callee_name = _text(first_arg.named_children[0], owner.source)
-                                    entity_type = callee_name if callee_name[:1].isupper() else None
-                                if entity_type is None and "::class" in argument_name:
-                                    entity_type = argument_name.split("::class", 1)[0]
-                            entity = _resolve_class(classes, owner, entity_type) if entity_type else None
-                            fact = JpaCallFact("jpa", "read" if method_name in {"find", "refresh"} else "write",
-                                               None, None,
-                                               {"type_name": "EntityManager", "method_name": method_name},
-                                               entity, [call_ref])
-                            covered_sites.add((owner.file, native_call.site_byte))
-                            edge_index = len(edges)
-                            _append_jpa_edges(fact, call_ref, module, service_id, db_targets, db_evidence,
-                                              db_resolved, next_via, entry, nodes, edges, config, compose,
-                                              profile_cache.get(module))
-                            if len(edges) > edge_index:
-                                sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            continue
-                        http_methods = {"getForObject": "GET", "getForEntity": "GET",
-                                        "postForObject": "POST", "postForEntity": "POST",
-                                        "put": "PUT", "delete": "DELETE"}
-                        if (receiver_type == "RestTemplate" and method_name in http_methods
-                                and native_call.arguments and native_call.arguments[0].type == "string_literal"):
-                            address = _literal_strings(_text(native_call.arguments[0], owner.source))
-                            if address:
-                                fact = HttpCallFact(http_methods[method_name], "RestTemplate", address[0],
-                                                    None, "", True, [call_ref])
+                    from sade_code_worker.scan.spring_boot.kotlin_native import top_level_call as kotlin_top_level_call
+                    from sade_code_worker.scan.spring_boot.kotlin_native import extension_call as kotlin_extension_call
+                    from sade_code_worker.scan.spring_boot.kotlin_native import (
+                        shadowed_by_import as kotlin_shadowed_by_import)
+                    try:
+                        for native_call in kotlin_calls(body_node, owner.source):
+                            call_node = native_call.node
+                            call_ref = owner.source_ref(native_call.site_line)
+                            receiver_type = kotlin_receiver_type(owner, current, native_call.receiver, classes,
+                                                                 site=call_node, name=native_call.name)
+                            target = _resolve_class(classes, owner, receiver_type) if receiver_type else None
+                            method_name = native_call.name
+                            if not method_name:
+                                continue
+                            binding = compiler_calls.get((owner.file, native_call.site_byte, method_name))
+                            if binding:
+                                target = binding.owner
+                            qualified_type = owner.imports.get(receiver_type, receiver_type)
+                            fluent = kotlin_fluent_http(native_call, owner, current, classes)
+                            if fluent:
+                                # a URI the source does not give keeps the call, its path unknown (as in Java)
+                                fact = HttpCallFact(fluent.verb, fluent.library, fluent.address, None, "",
+                                                    fluent.address is not None,
+                                                    [call_ref, *(ref for ref in fluent.evidence if ref != call_ref)],
+                                                    base_url=fluent.base_url, base_property_key=fluent.base_property_key)
                                 covered_sites.add((owner.file, native_call.site_byte))
                                 edge_index = len(edges)
                                 _append_http_edge(fact, module, service_id, next_via, entry,
@@ -2046,122 +2031,187 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 if len(edges) > edge_index:
                                     sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
                                 continue
-                        if (qualified_type in {"org.springframework.jdbc.core.JdbcTemplate",
-                                               "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate"}
-                                and method_name in {"query", "queryForList", "queryForObject", "queryForMap",
-                                                    "update", "batchUpdate", "execute", "call", "stream"}):
-                            statement = (_text(native_call.arguments[0], owner.source).strip('"')
-                                         if native_call.arguments and native_call.arguments[0].type == "string_literal"
-                                         else None)
-                            statements = analyze_sql(statement) if statement else None
-                            operation = operation_of_statements(statements) if statements else None
-                            jdbc = JdbcCallFact(operation, physical_tables(statements) if statements else None,
-                                                {"language": "sql", "statement": statement} if statement else None,
-                                                call_ref, "jdbc_template",
-                                                {"type_name": receiver_type, "method_name": method_name},
-                                                statements=statements)
-                            covered_sites.add((owner.file, native_call.site_byte))
-                            edge_index = len(edges)
-                            _append_jdbc_edges(jdbc, module, service_id, db_targets, db_evidence, db_resolved,
-                                               next_via, entry, nodes, edges)
-                            if len(edges) > edge_index:
-                                sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            continue
-                        if target is None:
-                            continue
-                        matches = ([binding.method] if binding else
-                                   kotlin_candidates(target, method_name, len(native_call.arguments),
-                                                     native_call.argument_names))
-                        if not matches and not binding:
-                            extensions = [(candidate, item) for candidate in classes.values()
-                                          if candidate.kind == "kotlin_file" and candidate.module in
-                                          gradle_reachable.get(module, {module})
-                                          for item in candidate.methods.get(method_name, ())
-                                          if item.extension_receiver and
-                                          item.extension_receiver.rsplit(".", 1)[-1] == target.name and
-                                          item in kotlin_candidates(candidate, method_name,
-                                                                    len(native_call.arguments),
-                                                                    native_call.argument_names)]
-                            if len(extensions) == 1:
-                                target, extension = extensions[0]
-                                matches = [extension]
-                        mapper = mybatis_index.mapper_call(target, method_name, matches)
-                        if mapper:
-                            covered_sites.add((owner.file, native_call.site_byte))
-                            edge_index = len(edges)
-                            _append_mybatis_edges(mapper, call_ref, service_id, db_targets, db_evidence,
-                                                  db_resolved, next_via, entry, nodes, edges)
-                            if len(edges) > edge_index:
-                                sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            continue
-                        if any(name == "FeignClient" for name, _, _ in target.annotations):
-                            feign = _feign_call(target, matches[0], call_ref, constants) if len(matches) == 1 else None
-                            if feign is not None:
+                            if (qualified_type in {"jakarta.persistence.EntityManager", "javax.persistence.EntityManager"}
+                                    and method_name in {"persist", "merge", "remove", "find", "refresh"}):
+                                entity_type = None
+                                if native_call.arguments:
+                                    first_arg = native_call.arguments[0]
+                                    argument_name = _text(first_arg, owner.source)
+                                    entity_type = next((kind for name, kind, _ in current.params
+                                                        if name == argument_name), None)
+                                    if entity_type is None and first_arg.type == "call_expression":
+                                        callee_name = _text(first_arg.named_children[0], owner.source)
+                                        entity_type = callee_name if callee_name[:1].isupper() else None
+                                    if entity_type is None and "::class" in argument_name:
+                                        entity_type = argument_name.split("::class", 1)[0]
+                                entity = _resolve_class(classes, owner, entity_type) if entity_type else None
+                                fact = JpaCallFact("jpa", "read" if method_name in {"find", "refresh"} else "write",
+                                                   None, None,
+                                                   {"type_name": "EntityManager", "method_name": method_name},
+                                                   entity, [call_ref])
+                                covered_sites.add((owner.file, native_call.site_byte))
                                 edge_index = len(edges)
-                                _append_http_edge(feign, module, service_id, next_via, entry,
-                                                  config, compose, nodes, edges, profile_cache.get(module))
+                                _append_jpa_edges(fact, call_ref, module, service_id, db_targets, db_evidence,
+                                                  db_resolved, next_via, entry, nodes, edges, config, compose,
+                                                  profile_cache.get(module))
                                 if len(edges) > edge_index:
                                     sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            else:
-                                flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
-                                                    "detail": f"Feign call unresolved at {owner.file}:"
-                                                              f"{native_call.site_line}"})
-                            continue
-                        if entity_name := _repository_entity(target):
-                            entity = _resolve_class(classes, target, entity_name)
-                            tables, table_sources = _physical_table(entity, module, config, compose,
-                                                                    profile_cache.get(module))
-                            query, query_operation, query_source = _repository_query(target, matches)
-                            operation = query_operation if query_source else _operation(method_name)
-                            detail = {"technology": _repository_technology(target),
-                                      "execution": {"type_name": target.name, "method_name": method_name},
-                                      "operation": operation, "tables": tables,
-                                      "entity_type": entity_name,
-                                      "repository_call": {"type_name": target.name, "method_name": method_name},
-                                      "statements": _statement_details(query, operation, tables)}
-                            if query:
-                                detail["query"] = query
-                            covered_sites.add((owner.file, native_call.site_byte))
-                            edge_index = len(edges)
-                            for db_id, evidence in (db_targets or [(None, db_evidence)]):
-                                edge = {"from": service_id, "to": db_id, "kind": "database_access",
-                                        "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
-                                        "evidence": [call_ref, *table_sources, *([query_source] if query_source else []),
-                                                     *evidence], "via": next_via, "database": detail}
-                                if db_id:
-                                    edge["basis"] = "configured_address"
-                                if entry:
-                                    edge["entry_api"] = entry
-                                edges.append(edge)
-                            if len(edges) > edge_index:
-                                sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
-                            continue
-                        callees = [(target, matches, target)]
-                        bean_evidence = []
-                        if target.kind == "interface_declaration":
-                            chosen, bean_evidence, problem = _implementations(
-                                target, owner, current, native_call.receiver, classes,
-                                gradle_reachable.get(module, {module}), application, pctx, config, module)
-                            if not chosen:
-                                flow_issues.append({"code": problem or "CALL_TARGET_UNRESOLVED", "at": "/edges",
-                                                    "detail": f"Implementation of {target.name} unresolved at "
-                                                              f"{owner.file}:{native_call.site_line}"})
                                 continue
-                            if problem == "CALL_TARGET_SEVERAL":
-                                flow_issues.append({"code": problem, "at": "/edges",
-                                                    "detail": f"{len(chosen)} implementations of {target.name} at "
-                                                              f"{owner.file}:{native_call.site_line}; every one is followed"})
-                            callees = [(item, binding.overrides(item, classes) if binding else
-                                        kotlin_candidates(item, method_name, len(native_call.arguments),
-                                                          native_call.argument_names), item)
-                                       for item in chosen]
-                        for callee_owner, candidates, bean in callees:
-                            for callee in candidates:
-                                graph.call((owner, current), (callee_owner, callee), native_call.site_line,
-                                           service_name, compiler_resolved=binding is not None)
-                                queue.append((callee_owner, callee,
-                                              [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
-                                              caught_context))
+                            http_methods = {"getForObject": "GET", "getForEntity": "GET",
+                                            "postForObject": "POST", "postForEntity": "POST",
+                                            "put": "PUT", "delete": "DELETE"}
+                            if (receiver_type == "RestTemplate" and method_name in http_methods
+                                    and native_call.arguments and native_call.arguments[0].type == "string_literal"):
+                                address = _literal_strings(_text(native_call.arguments[0], owner.source))
+                                if address:
+                                    fact = HttpCallFact(http_methods[method_name], "RestTemplate", address[0],
+                                                        None, "", True, [call_ref])
+                                    covered_sites.add((owner.file, native_call.site_byte))
+                                    edge_index = len(edges)
+                                    _append_http_edge(fact, module, service_id, next_via, entry,
+                                                      config, compose, nodes, edges, profile_cache.get(module))
+                                    if len(edges) > edge_index:
+                                        sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
+                                    continue
+                            if (qualified_type in {"org.springframework.jdbc.core.JdbcTemplate",
+                                                   "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate"}
+                                    and method_name in {"query", "queryForList", "queryForObject", "queryForMap",
+                                                        "update", "batchUpdate", "execute", "call", "stream"}):
+                                statement = (_text(native_call.arguments[0], owner.source).strip('"')
+                                             if native_call.arguments and native_call.arguments[0].type == "string_literal"
+                                             else None)
+                                statements = analyze_sql(statement) if statement else None
+                                operation = operation_of_statements(statements) if statements else None
+                                jdbc = JdbcCallFact(operation, physical_tables(statements) if statements else None,
+                                                    {"language": "sql", "statement": statement} if statement else None,
+                                                    call_ref, "jdbc_template",
+                                                    {"type_name": receiver_type, "method_name": method_name},
+                                                    statements=statements)
+                                covered_sites.add((owner.file, native_call.site_byte))
+                                edge_index = len(edges)
+                                _append_jdbc_edges(jdbc, module, service_id, db_targets, db_evidence, db_resolved,
+                                                   next_via, entry, nodes, edges)
+                                if len(edges) > edge_index:
+                                    sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
+                                continue
+                            top_level = None
+                            shadowed = (native_call.receiver is None and binding is None and target is not None and
+                                        kotlin_shadowed_by_import(classes, owner, current, call_node, method_name))
+                            if native_call.receiver is None and binding is None and (
+                                    target is None or shadowed or
+                                    not kotlin_candidates(target, method_name, len(native_call.arguments),
+                                                          native_call.argument_names)):
+                                # auditEmail(r.email): a top-level function no implicit receiver has a member for
+                                top_level = kotlin_top_level_call(classes, owner, current, call_node, method_name,
+                                                                  len(native_call.arguments), native_call.argument_names,
+                                                                  gradle_reachable.get(module, {module}))
+                                target = top_level[0] if top_level else None if shadowed else target
+                            if target is None and binding is None and receiver_type and not shadowed:
+                                # r.email.normalized(): an extension of a type outside the scan (fun String.normalized())
+                                top_level = kotlin_extension_call(classes, owner, receiver_type, method_name,
+                                                                  len(native_call.arguments), native_call.argument_names,
+                                                                  gradle_reachable.get(module, {module}))
+                                target = top_level[0] if top_level else None
+                            if target is None:
+                                continue
+                            matches = ([binding.method] if binding else [top_level[1]] if top_level else
+                                       kotlin_candidates(target, method_name, len(native_call.arguments),
+                                                         native_call.argument_names))
+                            if not matches and not binding:
+                                extensions = [(candidate, item) for candidate in classes.values()
+                                              if candidate.kind == "kotlin_file" and candidate.module in
+                                              gradle_reachable.get(module, {module})
+                                              for item in candidate.methods.get(method_name, ())
+                                              if item.extension_receiver and
+                                              item.extension_receiver.rsplit(".", 1)[-1] == target.name and
+                                              item in kotlin_candidates(candidate, method_name,
+                                                                        len(native_call.arguments),
+                                                                        native_call.argument_names)]
+                                if len(extensions) == 1:
+                                    target, extension = extensions[0]
+                                    matches = [extension]
+                            mapper = mybatis_index.mapper_call(target, method_name, matches)
+                            if mapper:
+                                covered_sites.add((owner.file, native_call.site_byte))
+                                edge_index = len(edges)
+                                _append_mybatis_edges(mapper, call_ref, service_id, db_targets, db_evidence,
+                                                      db_resolved, next_via, entry, nodes, edges)
+                                if len(edges) > edge_index:
+                                    sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
+                                continue
+                            if any(name == "FeignClient" for name, _, _ in target.annotations):
+                                feign = _feign_call(target, matches[0], call_ref, constants) if len(matches) == 1 else None
+                                if feign is not None:
+                                    edge_index = len(edges)
+                                    _append_http_edge(feign, module, service_id, next_via, entry,
+                                                      config, compose, nodes, edges, profile_cache.get(module))
+                                    if len(edges) > edge_index:
+                                        sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
+                                else:
+                                    flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
+                                                        "detail": f"Feign call unresolved at {owner.file}:"
+                                                                  f"{native_call.site_line}"})
+                                continue
+                            if entity_name := _repository_entity(target):
+                                entity = _resolve_class(classes, target, entity_name)
+                                tables, table_sources = _physical_table(entity, module, config, compose,
+                                                                        profile_cache.get(module))
+                                query, query_operation, query_source = _repository_query(target, matches)
+                                operation = query_operation if query_source else _operation(method_name)
+                                detail = {"technology": _repository_technology(target),
+                                          "execution": {"type_name": target.name, "method_name": method_name},
+                                          "operation": operation, "tables": tables,
+                                          "entity_type": entity_name,
+                                          "repository_call": {"type_name": target.name, "method_name": method_name},
+                                          "statements": _statement_details(query, operation, tables)}
+                                if query:
+                                    detail["query"] = query
+                                covered_sites.add((owner.file, native_call.site_byte))
+                                edge_index = len(edges)
+                                for db_id, evidence in (db_targets or [(None, db_evidence)]):
+                                    edge = {"from": service_id, "to": db_id, "kind": "database_access",
+                                            "resolution": ("resolved" if db_resolved else "candidate") if db_id else "unresolved",
+                                            "evidence": [call_ref, *table_sources, *([query_source] if query_source else []),
+                                                         *evidence], "via": next_via, "database": detail}
+                                    if db_id:
+                                        edge["basis"] = "configured_address"
+                                    if entry:
+                                        edge["entry_api"] = entry
+                                    edges.append(edge)
+                                if len(edges) > edge_index:
+                                    sink_calls.setdefault((owner.file, native_call.site_byte), edge_index)
+                                continue
+                            callees = [(target, matches, target)]
+                            bean_evidence = []
+                            if target.kind == "interface_declaration":
+                                chosen, bean_evidence, problem = _implementations(
+                                    target, owner, current, native_call.receiver, classes,
+                                    gradle_reachable.get(module, {module}), application, pctx, config, module)
+                                if not chosen:
+                                    flow_issues.append({"code": problem or "CALL_TARGET_UNRESOLVED", "at": "/edges",
+                                                        "detail": f"Implementation of {target.name} unresolved at "
+                                                                  f"{owner.file}:{native_call.site_line}"})
+                                    continue
+                                if problem == "CALL_TARGET_SEVERAL":
+                                    flow_issues.append({"code": problem, "at": "/edges",
+                                                        "detail": f"{len(chosen)} implementations of {target.name} at "
+                                                                  f"{owner.file}:{native_call.site_line}; every one is followed"})
+                                callees = [(item, binding.overrides(item, classes) if binding else
+                                            kotlin_candidates(item, method_name, len(native_call.arguments),
+                                                              native_call.argument_names), item)
+                                           for item in chosen]
+                            for callee_owner, candidates, bean in callees:
+                                for callee in candidates:
+                                    graph.call((owner, current), (callee_owner, callee), native_call.site_line,
+                                               service_name, compiler_resolved=binding is not None)
+                                    # a callee's exception caught around this call is no response of the API
+                                    (later if top_level else queue).append(
+                                        (callee_owner, callee, [*next_via, *bean_evidence, *_bean_conditions(bean, target)],
+                                         caught_context | _kotlin_enclosing_catches(call_node, owner, current.node)))
+                    except Exception as error:
+                        flow_issues.append({"code": "KOTLIN_ANALYSIS_ERROR", "at": "/edges",
+                                            "detail": f"{owner.file}:{current.node.start_point.row + 1}: calls of "
+                                                      f"{current.name} are not read ({type(error).__name__})"})
                     continue
                 marked = None
                 for call in [*_walk(body_node), None]:

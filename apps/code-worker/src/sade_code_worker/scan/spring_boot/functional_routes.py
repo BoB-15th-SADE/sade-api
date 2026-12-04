@@ -65,6 +65,24 @@ def _combine(left, right, operator):
     return out
 
 
+def _allowed(methods: list[str] | None, outer: list[str] | None) -> list[str] | None:
+    """The HTTP methods a route answers: its own predicate's, narrowed by the enclosing nest's."""
+    if methods is None:
+        return outer
+    return methods if outer is None else [item for item in methods if item in outer]
+
+
+def _full_path(prefix: str, path: str | None) -> str:
+    return re.sub(r"\{\*([^}]+)\}", r"{\1}", _join_path(prefix, path or ""))   # {*path} catch-all
+
+
+def _nested(state: _State, alternative) -> _State:
+    path, methods, conditions = alternative
+    allowed = methods if state.methods is None else [item for item in state.methods if methods is None or item in methods]
+    return _State(state.owner, _join_path(state.prefix, path) if path else state.prefix, allowed,
+                  state.conditions + conditions, state.variables, state.documented)
+
+
 class _Reader:
     def __init__(self, owner: JavaClass, classes: dict, constants: JavaSymbols):
         self.owner, self.classes, self.constants = owner, classes, constants
@@ -110,18 +128,13 @@ class _Reader:
         if handler is None:
             self.problems.append((line, f"route handler `{self.text(handler_node)}` is not resolved"))
             return
-        allowed = methods if methods is not None else state.methods
-        if methods is not None and state.methods is not None:
-            allowed = [item for item in methods if item in state.methods]
-        full = re.sub(r"\{\*([^}]+)\}", r"{\1}", _join_path(state.prefix, path or ""))   # {*path} catch-all
+        allowed = _allowed(methods, state.methods)
+        full = _full_path(state.prefix, path)
         for method in allowed if allowed is not None else ["*"]:
             self.routes.append(FunctionalRoute(self.owner, method, full, line, handler, state.conditions + conditions))
 
     def nested(self, state: _State, alternative) -> _State:
-        path, methods, conditions = alternative
-        allowed = methods if state.methods is None else [item for item in state.methods if methods is None or item in methods]
-        return _State(state.owner, _join_path(state.prefix, path) if path else state.prefix, allowed,
-                      state.conditions + conditions, state.variables, state.documented)
+        return _nested(state, alternative)
 
     def predicate(self, node: Node):
         """RequestPredicate -> [(path or None, methods or None, conditions)]; None when not statically known."""
@@ -268,7 +281,11 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
     routes, problems = [], []
     for owner in classes.values():
         if owner.language == "kotlin":
-            found, unresolved = _kotlin_routes(owner, classes)
+            try:
+                found, unresolved = _kotlin_routes(owner, classes, constants)
+            except Exception as error:       # a class the reader fails on is reported; the other classes are read
+                found, unresolved = [], [(owner.line, f"Kotlin router DSL in {owner.name} is not read "
+                                                      f"({type(error).__name__})")]
             routes.extend(found)
             problems.extend((owner, line, reason) for line, reason in unresolved)
             continue
@@ -298,11 +315,17 @@ def functional_routes(classes: dict, constants: JavaSymbols) -> tuple[list[Funct
     return routes, problems
 
 
-def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRoute], list[tuple[int, str]]]:
-    """Spring Kotlin router/coRouter DSL, read from Kotlin call and lambda nodes."""
-    from sade_code_worker.scan.spring_boot.kotlin_native import calls, child, text, walk
+def _kotlin_routes(owner: JavaClass, classes: dict,
+                   constants: JavaSymbols) -> tuple[list[FunctionalRoute], list[tuple[int, str]]]:
+    """Spring Kotlin router/coRouter DSL, read from Kotlin call and lambda nodes.
 
-    routes, problems = [], []
+    A router is read where it is written: a function body, a property initializer or getter, or a top-level
+    property of the file. Every DSL statement that may add a route is either read or reported."""
+    from sade_code_worker.scan.spring_boot.kotlin_native import _parameter, child, text, walk
+    from sade_code_worker.scan.spring_boot.kotlin_native import this_scopes as kotlin_this_scopes
+
+    routes: list[FunctionalRoute] = []
+    problems: list[tuple[int, str]] = []
     spring_functions = {
         "org.springframework.web.reactive.function.server.router",
         "org.springframework.web.reactive.function.server.coRouter",
@@ -314,109 +337,281 @@ def _kotlin_routes(owner: JavaClass, classes: dict) -> tuple[list[FunctionalRout
         imported.update(name for name in ("router", "coRouter") if name not in owner.imports)
     if "org.springframework.web.servlet.function" in owner.wildcard_imports and "router" not in owner.imports:
         imported.add("router")
-    if not imported:
+    if not imported or owner.node is None:
         return routes, problems
+    source = owner.source
+    read: set[tuple[int, int]] = set()         # byte spans of the router calls already read
+
+    def written(node, limit=None):
+        value = text(node, source)
+        return value if limit is None else " ".join(value.split())[:limit]
 
     def arguments(node):
         args = child(node, "value_arguments")
         return [part.named_children[-1] for part in args.named_children
                 if part.type == "value_argument" and part.named_children] if args else []
 
-    def literal(node):
-        if node is None or node.type != "string_literal":
+    def router_lambda(node):
+        """The DSL lambda of `router { }` / `coRouter { }` (an imported Spring function), else None."""
+        if node.type != "call_expression" or not node.named_children:
             return None
-        values = re.findall(r'"((?:\\.|[^"\\])*)"', text(node, owner.source))
-        return values[0] if len(values) == 1 and "$" not in values[0] else None
+        if written(node.named_children[0]) not in imported:
+            return None
+        return child(node, "annotated_lambda")
 
-    def condition_call(node):
-        return node is not None and node.type == "call_expression" and bool(node.named_children) and \
-            text(node.named_children[0], owner.source) in _CONDITIONS
+    def statements(node):
+        body = child(node, "lambda_literal") if node.type == "annotated_lambda" else node
+        return [item for item in (body.named_children if body else ())
+                if item.type != "lambda_parameters" and "comment" not in item.type]
 
-    def route_body(lam, method, prefix="", conditions=()):
-        body = child(lam, "lambda_literal") if lam.type == "annotated_lambda" else lam
-        if body is None:
+    def adds_routes(node):
+        """Whether a statement the reader does not follow could add routes: a verb, nest or add call in it."""
+        for item in walk(node):
+            if item.type == "call_expression" and item.named_children:
+                callee = written(item.named_children[0])
+                if callee.rsplit(".", 1)[-1] in (*_VERBS, "nest") or callee == "add":
+                    return True
+        return False
+
+    def path_value(node):
+        return constants.kotlin_value(node, source, owner)
+
+    def predicate(node):
+        """A DSL RequestPredicate -> [(path or None, methods or None, conditions)]; None when not statically known."""
+        if node.type == "parenthesized_expression" and node.named_children:
+            return predicate(node.named_children[0])
+        if node.type == "infix_expression" and len(node.named_children) == 3:
+            left, operator, right = node.named_children
+            if written(operator) not in ("and", "or"):
+                return None
+            first, second = predicate(left), predicate(right)
+            return None if first is None or second is None else _combine(first, second, written(operator))
+        if node.type == "call_expression" and node.named_children and child(node, "annotated_lambda") is None:
+            name = written(node.named_children[0])
+            args = arguments(node)
+            if name in _VERBS and len(args) == 1:
+                path = path_value(args[0])
+                return [(path, [name], [])] if path is not None else None
+            if name == "path" and len(args) == 1:
+                path = path_value(args[0])
+                return [(path, None, [])] if path is not None else None
+            if name == "method" and args:
+                methods = re.findall(r"HttpMethod\.([A-Z]+)", " ".join(written(item) for item in args))
+                return [(None, methods, [])] if len(methods) == len(args) else None
+            if name in _CONDITIONS:
+                return [(None, None, [written(node, 160)])]
+            return None
+        path = path_value(node)                 # "/api" and accept(..): a string is a path predicate
+        return [(path, None, [])] if path is not None else None
+
+    def handler(node, state):
+        """A handler reference or lambda -> (class, method); None when it is not resolved."""
+        if node.type in ("annotated_lambda", "lambda_literal"):
+            body = child(node, "lambda_literal") if node.type == "annotated_lambda" else node
+            return owner, JavaMethod(f"lambda@{body.start_point.row + 1}", "void", body, [], [],
+                                     captured_types=dict(state.variables),
+                                     this_scopes=kotlin_this_scopes(body, source))
+        receiver, separator, name = written(node).rpartition("::")
+        receiver, name = receiver.strip(), name.strip()
+        if not separator or not re.fullmatch(r"\w+", name):
+            return None
+        bound = re.fullmatch(r"this@(\w+)", receiver)
+        if receiver in ("", "this") or bound and bound[1] == owner.name:
+            targets = [owner]
+            if not receiver:                    # ::fn: a member, else a top-level function of the file or package
+                holders = [item for item in classes.values() if item.kind == "kotlin_file" and item is not owner
+                           and item.module == owner.module and item.package == owner.package and name in item.methods]
+                same_file = [item for item in holders if item.file == owner.file]
+                targets.extend(same_file or (holders if len(holders) == 1 else []))
+        elif bound:
+            targets = [_resolve_class(classes, owner, bound[1])]
+        elif re.fullmatch(r"\w+", receiver) and receiver in state.variables:
+            targets = [_resolve_class(classes, owner, state.variables[receiver])]
+        else:
+            targets = []
+        for target in targets:
+            candidates = target.methods.get(name, []) if target else []
+            if len(candidates) > 1:
+                candidates = [item for item in candidates if len(item.params) == 1]
+            if len(candidates) == 1:
+                return target, candidates[0]
+            if candidates:
+                return None
+        return None
+
+    def add(state, alternatives, handler_node, verb, line, label):
+        found = handler(handler_node, state) if handler_node is not None else None
+        if found is None:
+            text_of = written(handler_node, 80) if handler_node is not None else "(none)"
+            problems.append((line, f"Kotlin {label} handler `{text_of}` is not resolved"))
             return
-        for statement in body.named_children:
-            if statement.type != "call_expression":
+        added = set()
+        for path, methods, conditions in alternatives:
+            if path is None and not state.prefix:
+                problems.append((line, f"Kotlin {label} route has no known path"))
                 continue
-            callee = next(iter(statement.named_children), None)
+            allowed = _allowed(_allowed([verb] if verb else None, methods), state.methods)
+            for method in allowed if allowed is not None else ["*"]:
+                full = _full_path(state.prefix, path)
+                if (method, full) in added:     # (GET("") or GET("/")): one route
+                    continue
+                added.add((method, full))
+                routes.append(FunctionalRoute(owner, method, full, line, found, [*state.conditions, *conditions]))
+
+    def verb_route(name, args, trailing, state, line):
+        handler_node = trailing if trailing is not None else (args[-1] if args else None)
+        matchers = args if trailing is not None else args[:-1]
+        if handler_node is None or not matchers:
+            # GET { } / GET(::h): every GET under the enclosing nest; its path is the nest's own pattern
+            if handler_node is not None and state.prefix:
+                return add(state, [("", None, [])], handler_node, name, line, name)
+            problems.append((line, f"Kotlin {name} route has no path"))
+            return
+        if len(matchers) > 2:
+            problems.append((line, f"Kotlin {name} route arguments are not read statically"))
+            return
+        alternatives = predicate(matchers[0])
+        if alternatives is None:
+            problems.append((line, f"Kotlin {name} path is not a constant"))
+            return
+        if len(matchers) == 2:              # GET(path, predicate, handler)
+            extra = predicate(matchers[1])
+            alternatives = (_combine(alternatives, extra, "and") if extra is not None else
+                            [(path, methods, [*conditions, written(matchers[1], 160)])
+                             for path, methods, conditions in alternatives])
+            if alternatives is None:
+                problems.append((line, f"Kotlin {name} route has two path patterns"))
+                return
+        add(state, alternatives, handler_node, name, line, name)
+
+    def route_body(lam, state):
+        for statement in statements(lam):
+            route_statement(statement, state)
+
+    def route_statement(statement, state):
+        line = statement.start_point.row + 1
+        if statement.type == "if_expression" and statement.named_children:
+            # if (c) { GET(..) } [else ..]: the route is registered only when c holds; the condition is kept with it
+            condition, *branches = statement.named_children
+            shown = written(condition, 160)
+            for index, branch in enumerate(branches):
+                marker = f"if ({shown})" if index == 0 else f"if (!({shown}))"
+                branch_state = replace(state, conditions=[*state.conditions, marker])
+                for item in (statements(branch) if branch.type in ("block", "control_structure_body") else [branch]):
+                    route_statement(item, branch_state)
+            return
+        if statement.type == "when_expression":
+            # when (x) { 1 -> GET(..) else -> .. }: as with if, each branch's routes keep that branch's condition
+            subject = child(statement, "when_subject")
+            head = f"when {written(subject, 80)} " if subject is not None else "when "
+            for entry in statement.named_children:
+                parts = [item for item in entry.named_children if "comment" not in item.type]
+                if entry.type != "when_entry" or not parts:
+                    continue
+                *tests, body = parts
+                branch_state = replace(state, conditions=[
+                    *state.conditions, head + (", ".join(written(item, 80) for item in tests) or "else")])
+                for item in (statements(body) if body.type in ("block", "control_structure_body") else [body]):
+                    route_statement(item, branch_state)
+            return
+        if statement.type != "call_expression" or not statement.named_children:
+            if adds_routes(statement):
+                problems.append((line, f"Kotlin router DSL statement `{written(statement, 80)}` is not read statically"))
+            return
+        callee = statement.named_children[0]
+        trailing = child(statement, "annotated_lambda")
+        argument_call = statement
+        if callee.type == "call_expression" and trailing is not None:
+            argument_call, callee = callee, callee.named_children[0] if callee.named_children else None
             if callee is None:
+                return
+        args = arguments(argument_call)
+        name = written(callee).rsplit(".", 1)[-1] if callee.type in ("identifier", "navigation_expression") else None
+        if name == "nest" and trailing is not None:
+            receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
+            alternatives = predicate(receiver) if receiver is not None else None
+            if alternatives is None:
+                problems.append((line, f"Kotlin nest path or predicate `{written(receiver, 80) if receiver else ''}` "
+                                       "is not known"))
+                return
+            for alternative in alternatives:
+                route_body(trailing, _nested(state, alternative))
+            return
+        if name in _VERBS and callee.type == "identifier":
+            return verb_route(name, args, trailing, state, line)
+        if name is None or argument_call is not statement and name in (*_CONDITIONS, "path", "method"):
+            # (GET("/a") or GET("/b")) { .. }, "/p" { .. }, accept(X) { .. }: a request predicate invoked with a handler
+            matcher = callee if argument_call is statement else argument_call
+            alternatives = predicate(matcher)
+            handler_node = trailing if trailing is not None else (args[0] if len(args) == 1 else None)
+            if alternatives is None:
+                problems.append((line, f"Kotlin route predicate `{written(matcher, 80)}` is not read statically"))
+                return
+            return add(state, alternatives, handler_node, None, line, "route")
+        if name == "add" and len(args) == 1 and (inner := router_lambda(args[0])) is not None:
+            read.add((args[0].start_byte, args[0].end_byte))
+            return route_body(inner, state)
+        if name in _IGNORED:
+            return
+        if callee.type == "identifier" or adds_routes(statement):
+            problems.append((line, f"Kotlin router DSL call {name or written(callee, 40)} is not read statically"))
+
+    ctor = child(owner.node, "primary_constructor") if owner.kind != "kotlin_file" else None
+    parameters = child(ctor, "class_parameters")
+    ctor_types = {}
+    for param in parameters.named_children if parameters else ():
+        if param.type == "class_parameter":
+            pname, ptype, _ = _parameter(param, source)
+            if pname:
+                ctor_types[pname] = ptype
+
+    def read_routers(node, variables):
+        state = _State(owner, "", None, [], variables)
+        for item in walk(node):
+            if (item.start_byte, item.end_byte) in read:
                 continue
-            trailing = child(statement, "annotated_lambda")
-            argument_call = statement
-            if callee.type == "call_expression" and trailing is not None:
-                argument_call = callee
-                callee = next(iter(callee.named_children), None)
-                if callee is None:
-                    continue
-            name = text(callee, owner.source).rsplit(".", 1)[-1]
-            args = arguments(argument_call)
-            if name == "nest" and trailing:
-                receiver = callee.named_children[0] if callee.type == "navigation_expression" else (args[0] if args else None)
-                nested = literal(receiver)
-                if nested is not None:
-                    route_body(trailing, method, _join_path(prefix, nested), conditions)
-                elif condition_call(receiver):
-                    route_body(trailing, method, prefix, (*conditions, text(receiver, owner.source)))
-                else:
-                    problems.append((statement.start_point.row + 1, "Kotlin nest path or predicate is not known"))
-                continue
-            if name not in _VERBS:
-                if name not in _IGNORED:
-                    problems.append((statement.start_point.row + 1,
-                                     f"Kotlin router DSL call {name} is not read statically"))
-                continue
-            if not args:
-                problems.append((statement.start_point.row + 1, f"Kotlin {name} route has no path"))
-                continue
-            path = literal(args[0])
-            if path is None:
-                predicate = args[0]
-                if not prefix or not condition_call(predicate):
-                    problems.append((statement.start_point.row + 1, f"Kotlin {name} path is not a constant"))
-                    continue
-                path = ""
-                route_conditions = [*conditions, text(predicate, owner.source)]
-            else:
-                route_conditions = list(conditions)
-            handler_node = args[-1] if len(args) >= 2 else trailing
-            handler = None
-            if handler_node is not None and "::" in text(handler_node, owner.source):
-                receiver, _, method_name = text(handler_node, owner.source).partition("::")
-                declared = owner.fields.get(receiver) or next(
-                    (kind for name_, kind, _ in method.params if name_ == receiver), None)
-                target = _resolve_class(classes, owner, declared) if declared else None
-                candidates = target.methods.get(method_name, ()) if target else ()
-                if len(candidates) == 1:
-                    handler = (target, candidates[0])
-            elif trailing is not None:
-                lambda_body = child(trailing, "lambda_literal")
-                if lambda_body is not None:
-                    handler = (owner, JavaMethod(f"lambda@{lambda_body.start_point.row + 1}", "void",
-                                                 lambda_body, [], [], captured_types={
-                                                     **owner.fields,
-                                                     **{name: kind for name, kind, _ in method.params}}))
-            if handler is None:
-                problems.append((statement.start_point.row + 1,
-                                 f"Kotlin {name} handler is not resolved"))
-                continue
-            routes.append(FunctionalRoute(owner, name, _join_path(prefix, path),
-                                          statement.start_point.row + 1, handler, route_conditions))
+            lam = router_lambda(item)
+            if lam is not None:
+                read.add((item.start_byte, item.end_byte))
+                route_body(lam, state)
 
     for methods in owner.methods.values():
         for method in methods:
             body = child(method.node, "function_body")
-            if body is None:
+            if body is not None:
+                read_routers(body, {**owner.fields, **{name: kind for name, kind, _ in method.params}})
+    # val route = coRouter { .. } (or a getter): the property belongs to the class, its initializer sees the constructor
+    body = owner.node if owner.kind == "kotlin_file" else child(owner.node, "class_body", "enum_class_body")
+    companion = child(body, "companion_object") if body is not None else None
+    for group in (body, child(companion, "class_body")):
+        for member in group.named_children if group is not None else ():
+            if member.type == "property_declaration":
+                read_routers(member, {**ctor_types, **owner.fields})
+
+    # Anything left (an init block, a secondary constructor, a top-level property of a file with no top-level
+    # function) is reported, so a router is never dropped without a word.
+    def unread(node):
+        for item in node.named_children:
+            if item.type in ("class_declaration", "object_declaration") or (item.start_byte, item.end_byte) in read:
                 continue
-            for node in walk(body):
-                if node.type != "call_expression":
-                    continue
-                callee = next(iter(node.named_children), None)
-                if callee is None or text(callee, owner.source) not in imported:
-                    continue
-                lam = child(node, "annotated_lambda")
-                if lam is not None:
-                    route_body(lam, method)
+            if router_lambda(item) is not None:
+                read.add((item.start_byte, item.end_byte))
+                problems.append((item.start_point.row + 1,
+                                 f"Kotlin {written(item.named_children[0])} {{ }} outside a function or property "
+                                 "is not read statically"))
+            unread(item)
+
+    unread(owner.node)
+    root = owner.node.parent
+    if owner.kind != "kotlin_file" and root is not None and root.type == "source_file" and \
+            next((item for item in root.named_children if item.type in ("class_declaration", "object_declaration")),
+                 None) == owner.node and \
+            not any(item.kind == "kotlin_file" and item.file == owner.file for item in classes.values()):
+        # no file holder: the first top-level class reports the file's top-level router properties
+        for member in root.named_children:
+            if member.type == "property_declaration" and any(router_lambda(item) is not None for item in walk(member)):
+                problems.append((member.start_point.row + 1,
+                                 "Kotlin router in a top-level property is not read statically"))
     return routes, problems
 
 
