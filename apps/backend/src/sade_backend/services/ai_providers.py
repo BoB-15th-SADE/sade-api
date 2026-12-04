@@ -2,6 +2,7 @@
 import ipaddress
 import json
 import os
+import re
 from urllib.parse import urlsplit
 from typing import Type
 from pydantic import BaseModel
@@ -152,6 +153,9 @@ def _error_code(exc: Exception) -> str:
 
 
 MAX_MODELS = 300
+# Gemini reports generateContent for image and speech models too, and OpenAI lists carry no capability at all,
+# so models that cannot chat are left out by name.
+NOT_CHAT = re.compile(r'image|veo|tts|audio|embed|whisper|dall-e|moderation|transcribe|realtime|nano-banana|sora')
 
 
 def list_models(provider: str, credential: dict, region: str = 'us-east-1', base_url: str = '',
@@ -192,4 +196,4 @@ def list_models(provider: str, credential: dict, region: str = 'us-east-1', base
         raise
     except Exception as exc:
         raise ProviderError(_error_code(exc)) from None
-    return sorted(dict.fromkeys(ids))[:MAX_MODELS]
+    return sorted(dict.fromkeys(x for x in ids if not NOT_CHAT.search(x.lower())))[:MAX_MODELS]

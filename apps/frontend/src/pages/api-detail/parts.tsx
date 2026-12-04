@@ -139,7 +139,7 @@ export function Exposure({ api }: { api: ApiDetail }) {
                 <TableCell className={cn(mono, i > 0 && 'first:pl-3')}>{u.url}</TableCell>
                 <TableCell className={evidence}>
                   {t(BASE_URL_FROM[u.from])}
-                  {u.calls !== null && `, ${t('{n} calls', { n: u.calls.toLocaleString('en-US') })}`}
+                  {u.calls !== null && `, ${t(u.calls === 1 ? '1 call' : '{n} calls', { n: u.calls.toLocaleString('en-US') })}`}
                 </TableCell>
               </TableRow>
             ))
@@ -315,7 +315,7 @@ function History({ api }: { api: ApiDetail }) {
   return (
     <div className="border-t border-line" role="group" aria-label={t('API History')}>
       <KeyValueList lined>
-      <KeyValue label={t('First Found')}>
+      <KeyValue label={t('First found by SADE')}>
         <Time value={h.first_found_at} why="Found before the history was kept" />
       </KeyValue>
       <KeyValue label={t('Last Call')}>

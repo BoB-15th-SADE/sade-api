@@ -25,7 +25,7 @@ function ProfileOrder({ names, candidates, onChange }: {
   return <div className="grid gap-3">
     {names.length > 0 && <ol aria-label={t('Activation order')} className="grid gap-1">{names.map((item, i) =>
       <li key={item} className="flex items-center gap-2 rounded border px-2 py-1 text-sm">
-        <span className="text-muted-foreground">{i + 1}</span><code className="mr-auto break-all">{item}</code>
+        <span className="text-muted-foreground">{i + 1}</span><code className="mr-auto [overflow-wrap:anywhere]">{item}</code>
         <Button size="xs" variant="ghost" disabled={i === 0} aria-label={t('Move {name} earlier', { name: item })} onClick={() => move(i, -1)}>↑</Button>
         <Button size="xs" variant="ghost" disabled={i === names.length - 1} aria-label={t('Move {name} later', { name: item })} onClick={() => move(i, 1)}>↓</Button>
         <Button size="xs" variant="ghost" aria-label={t('Remove {name}', { name: item })} onClick={() => onChange(names.filter(n => n !== item))}>{t('Remove')}</Button>
@@ -47,7 +47,7 @@ export function SpringProfiles({ preview, profiles, onChange }: {
   return <>
     {preview?.services.filter(candidate => !candidate.service).map((candidate, i) => <div key={i} className="grid gap-1 rounded border p-3 text-sm">
       <strong>{t('Unknown service')} <code className="ml-1">{candidate.module}</code></strong>
-      {candidate.profiles.map(profile => <div key={profile.name} className="break-all"><code>{profile.name}</code>
+      {candidate.profiles.map(profile => <div key={profile.name} className="[overflow-wrap:anywhere]"><code>{profile.name}</code>
         <span className="ml-2 font-mono text-xs text-muted-foreground">{profile.sources.join(', ')}</span></div>)}
       <p className="text-xs text-muted-foreground">{t('Enter the service name to set its profiles.')}</p>
     </div>)}
@@ -55,7 +55,7 @@ export function SpringProfiles({ preview, profiles, onChange }: {
       const manual = Object.hasOwn(profiles, service);
       const candidates = preview?.services.filter(s => s.service === service) ?? [];
       return <div key={service} className="grid gap-2 rounded border p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="break-all text-sm">{service}</strong>
+        <div className="flex flex-wrap items-center justify-between gap-2"><div><strong className="[overflow-wrap:anywhere] text-sm">{service}</strong>
           {candidates.length > 0 && <div className="font-mono text-xs text-muted-foreground">{candidates.map(s => s.module).join(', ')}</div>}</div>
           <select aria-label={t('Profile selection for {name}', { name: service })} className="rounded border bg-card px-2 py-1 text-sm" value={manual ? 'manual' : 'auto'}
             onChange={e => { const next = { ...profiles }; if (e.target.value === 'manual') next[service] = []; else delete next[service]; onChange(next); }}>

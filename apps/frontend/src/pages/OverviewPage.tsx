@@ -3,12 +3,12 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useRun } from '../api/run';
 import { ApiError } from '../api/client';
 import { useApiPage, useAssetOverview, useSensitiveTypes } from '../api/hooks';
-import { gradesInRun, EXPOSURES, type AssetOverview } from '../api/types';
+import { gradesInRun, EXPOSURES, type ApiListItem, type AssetOverview } from '../api/types';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { Hint, Method, Time, Tag } from '../components/values';
 import { Icon } from '../components/Icon';
 import { PriorityBadge, priorityReason, reasonOrder } from '../components/priority';
-import { useLang, useT } from '../i18n/i18n';
+import { useLang, useT, type T } from '../i18n/i18n';
 import { PageHead } from '../layout/Shell';
 import { Card } from './policy/OverviewCard';
 import { CountChart } from './overview/Charts';
@@ -26,6 +26,14 @@ const chartColors = {
   navy: '#043b86', blue: '#4278bc', teal: '#27857c', purple: '#8662b0',
   amber: '#bd811b', red: '#ca4d57', slate: '#8294ab', unknown: '#b8c2cf', pending: '#d5dde7',
 };
+// The rule label repeats across rows, so each row also names what this API itself carries: its sensitive labels,
+// an API-linked DB write, and sensitive data seen in its responses. At most three, already stored on the API.
+function basisOf(api: ApiListItem, t: T): string[] {
+  const a = api.priority?.assessment;
+  return [...api.sensitive_labels.slice(0, 2), ...(a?.sort.db_write ? [t('DB write')] : []),
+    ...(a?.sensitive_response.includes('observed') ? [t('Sensitive data seen in responses')] : [])].slice(0, 3);
+}
+
 function TopPriorityApis({ runId, hasApis }: { runId: string; hasApis: boolean }) {
   const t = useT(), reduce = useReducedMotion();
   const query = useApiPage(runId, { sort: 'priority', priority_status: ['evaluated', 'provisional'] }, 1, 5);
@@ -42,6 +50,7 @@ function TopPriorityApis({ runId, hasApis }: { runId: string; hasApis: boolean }
           <TableCell><div className="flex flex-col items-start gap-1">
             <div className="flex flex-wrap gap-1">{api.priority?.matched_rules.length ? reasonOrder(api.priority).slice(0, 2).map(code => <Tag key={code} hint={code}>{priorityReason(api.priority!, code, t)}</Tag>) :
               <span className="text-[13px] text-muted-foreground">{t('No priority evidence recorded')}</span>}</div>
+            {basisOf(api, t).length > 0 && <span className="text-[13px] text-muted-foreground">{basisOf(api, t).join(', ')}</span>}
             <SourceBadges sources={api.sources} />
           </div></TableCell>
         </TableRow>)}</TableBody>

@@ -66,8 +66,8 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
       <Fact label="Sensitive Data">{api.sensitive_labels.length || analysisState(api) === 'completed' ? <SensitiveValue api={api} />
         : <NoValue why={ANALYSIS_LOOK[analysisState(api)].hint ?? 'Not analysed yet'} />}</Fact>
       <Fact label="Calls">
-        <span className="tabular-nums">{api.usage.reason === 'ok' ? t('{n} calls', { n: api.usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY[api.usage.reason].label)}</span>
-        {api.usage.last_seen && <div className="mt-0.5 text-[13px] text-muted-foreground">{t('Last')}: <Time value={api.usage.last_seen} why="Not recorded" /></div>}
+        <span className="tabular-nums">{api.usage.reason === 'ok' ? t(api.usage.calls === 1 ? '1 call' : '{n} calls', { n: api.usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY[api.usage.reason].label)}</span>
+        {api.usage.last_seen && <div className="mt-0.5 text-[13px] text-muted-foreground">{t('Last call')}: <Time value={api.usage.last_seen} why="Not recorded" /></div>}
       </Fact>
     </div>
   );
@@ -122,7 +122,7 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
           <TableCell className="whitespace-nowrap font-mono text-xs" title={site?.file}>
             {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer noopener" className="underline decoration-input underline-offset-[3px] hover:decoration-foreground">{place}</a> : place}
           </TableCell>
-          <TableCell className="max-w-[260px] break-all font-mono text-xs text-muted-foreground">
+          <TableCell className="max-w-[260px] [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
             {d.database ?? t('Database not identified')}
             {d.conditional_call && <div className="font-sans">{t('Conditional call candidate')}</div>}
           </TableCell>
@@ -287,7 +287,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
         {statuses.length > 0 && <KeyValue label={t('Status Codes')} className="flex flex-wrap gap-1">{statuses.map(([status, n]) => (
           <Tag key={status} tone={status.startsWith('2') ? 'ok' : status.startsWith('5') ? 'danger' : 'amber'}><span className={mono}>{status}</span> {n.toLocaleString('en-US')}</Tag>
         ))}</KeyValue>}
-        {api.history.first_found_at && <KeyValue label={t('First Found')}><Time value={api.history.first_found_at} why="Not recorded" /></KeyValue>}
+        {api.history.first_found_at && <KeyValue label={t('First found by SADE')}><Time value={api.history.first_found_at} why="Not recorded" /></KeyValue>}
       </KeyValueList>
     </Section>
   );

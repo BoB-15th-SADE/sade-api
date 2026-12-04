@@ -181,7 +181,7 @@ function FlowLine({ id, data, markerEnd, markerStart }: EdgeProps<Edge<LineData,
             data-count={id}
           >
             {look.label === null ? t('Calls unknown') : data.line.callsUnknown
-              ? t('{n} known calls; additional calls unknown', { n: look.label }) : t('{n} calls', { n: look.label })}
+              ? t('{n} known calls; additional calls unknown', { n: look.label }) : t(data.line.count === 1 ? '1 call' : '{n} calls', { n: look.label })}
           </div>
         </EdgeLabelRenderer>
       )}
@@ -526,8 +526,9 @@ function Canvas({ view: whole, lines, focus, highlight: given, tone: givenTone, 
           onEdgeMouseEnter={(_, e) => setHovered(e.id)}
           onEdgeMouseLeave={() => setHovered(null)}
           onPaneClick={onClear}
-          // Only user moves come with an event; fitting from code does not.
-          onMoveStart={event => {
+          // Only user moves come with an event; fitting from code does not. onMove, not onMoveStart: a click on a
+          // node starts a pan gesture without moving, and must not stop the refit when the details panel opens.
+          onMove={event => {
             if (event) userMoved.current = true;
           }}
           nodesDraggable={false}

@@ -28,7 +28,7 @@ export function Note({ children, error = false }: { children: ReactNode; error?:
   return <p role={error ? 'alert' : 'status'} className={cn('rounded-md px-4 py-3 text-[14px]', error ? 'border-error-border bg-error-bg text-danger' : 'bg-sunk text-muted-foreground')}>{children}</p>;
 }
 export function JsonView({ value }: { value: unknown }) {
-  return <pre className="max-h-[55vh] overflow-auto rounded-lg bg-sunk p-4 font-mono text-xs whitespace-pre-wrap break-all">{JSON.stringify(value, null, 2)}</pre>;
+  return <pre className="max-h-[55vh] overflow-auto rounded-lg bg-sunk p-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{JSON.stringify(value, null, 2)}</pre>;
 }
 export function Download({ href, name }: { href: string; name: string }) {
   return <a className="font-mono text-xs text-primary-text underline underline-offset-4" href={href} target="_blank" rel="noreferrer">{name}</a>;

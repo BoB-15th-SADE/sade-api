@@ -206,7 +206,7 @@ describe('API details', () => {
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
     const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
-    expect(valueOf(info, '처음 발견')).toHaveTextContent('2026-09-01');
+    expect(valueOf(info, 'SADE 최초 발견')).toHaveTextContent('2026-09-01');
     expect(screen.getByLabelText('핵심 정보').querySelector('[data-fact="Calls"]')).toHaveTextContent(shown);
     // Never a fake 0 or 1970.
     expect(info.textContent).not.toMatch(/1970/);
@@ -218,7 +218,7 @@ describe('API details', () => {
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`);
     const info = (await screen.findByRole('heading', { name: 'Basic Info' })).closest('section')!;
-    expect(within(info).queryByText('First Found')).toBeNull();
+    expect(within(info).queryByText('First found by SADE')).toBeNull();
   });
 
   it('keeps the absence of review signals distinct from safety', async () => {
