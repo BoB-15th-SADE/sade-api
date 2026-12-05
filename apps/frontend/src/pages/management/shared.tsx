@@ -25,7 +25,7 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   return <label className="flex flex-col gap-1.5 text-sm"><span className="font-medium">{t(label)}</span>{children}</label>;
 }
 export function Note({ children, error = false }: { children: ReactNode; error?: boolean }) {
-  return <p role={error ? 'alert' : 'status'} className={cn('rounded-md px-4 py-3 text-[14px]', error ? 'border-error-border bg-error-bg text-danger' : 'bg-sunk text-muted-foreground')}>{children}</p>;
+  return <div role={error ? 'alert' : 'status'} className={cn('rounded-md px-4 py-3 text-[14px]', error ? 'border-error-border bg-error-bg text-danger' : 'bg-sunk text-muted-foreground')}>{children}</div>;
 }
 export function JsonView({ value }: { value: unknown }) {
   return <pre className="max-h-[55vh] overflow-auto rounded-lg bg-sunk p-4 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{JSON.stringify(value, null, 2)}</pre>;
