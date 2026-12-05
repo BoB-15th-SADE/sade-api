@@ -150,6 +150,10 @@ def code_anonymous(ref):
                 return True
             if mode == "optional" and any(check.get("kind") == "credential_read" for check in checks):
                 return True
+        # Next.js: the handler and every helper it calls were read on a path no middleware covers, and nothing in
+        # them reads or checks a credential (scan/node/engine/next_auth.py).
+        if open_ok and mode == "anonymous" and not checks and not evidence.get("conditions"):
+            return True
         return None
     data = code.get("access_declarations") or {}
     if data.get("schema_version") != "code-access-declarations-v1" or not data.get("items"):
