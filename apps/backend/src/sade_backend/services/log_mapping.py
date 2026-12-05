@@ -295,7 +295,7 @@ def _rule_lines(mapping: dict) -> list[str]:
             prefix = True
     if prefix:
         lines += [
-            'p = to_string(."url.path") ?? ""',
+            f'p = to_string({_field("url.path")}) ?? ""',
             "if match(p, r'^[A-Za-z][A-Za-z0-9+.-]*://') {",
             "  u, err = parse_url(p)",
             '  if err == null { p = to_string(u.path) }',
@@ -329,6 +329,13 @@ def _profiles(mapping_or_profiles: dict) -> dict:
     return mapping_or_profiles
 
 
+def _field(name: str) -> str:
+    """A mapped field read so VRL cannot know its type. A field the mapping never fills is null and one it fills with a
+    fixed value is a string, so `to_string(."<field>") ?? ""` would be a compile error (E651, unnecessary error
+    coalescing) and vector would refuse the whole CSV transform."""
+    return f"(get(., [{vrl_string(name)}]) ?? null)"
+
+
 def _csv_access_lines() -> list[str]:
     """A CSV observation requires upload provenance and row-level evidence, never just an external IP."""
     return [
@@ -354,12 +361,12 @@ def _csv_access_lines() -> list[str]:
         '    ac_pick = if ac_public != null { ac_public } else { ac_first }',
         '    ac_ip = string(ac_pick) ?? ""',
         '  }',
-        '  ac_status = to_int(."http.response.status_code") ?? null',
-        '  ac_service = to_string(."service.name") ?? ""',
-        '  ac_path = to_string(."url.path") ?? ""',
+        f'  ac_status = to_int({_field("http.response.status_code")}) ?? null',
+        f'  ac_service = to_string({_field("service.name")}) ?? ""',
+        f'  ac_path = to_string({_field("url.path")}) ?? ""',
         '  if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {',
         '    if ac_role == "app" && ac_service != "" {',
-        '      ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""',
+        f'      ac_route = to_string({_field("http.route")}) ?? ""',
         '      if ac_route == "" { ac_route = ac_path }',
         '      ac_matched = match(ac_route, r\'^/[A-Za-z0-9._~/:{}-]{0,511}$$\')',
         '      ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",',
@@ -368,7 +375,7 @@ def _csv_access_lines() -> list[str]:
         '      ac_target = to_string(access_context.target_service) ?? ""',
         '      ac_up_col = to_string(access_context.upstream_status_column) ?? ""',
         '      ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null',
-        '      ac_dest = to_string(."destination.address") ?? ""',
+        f'      ac_dest = to_string({_field("destination.address")}) ?? ""',
         '      if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {',
         '        ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",',
         '          "target": true, "target_conflict": false, "no_upstream": false,',
