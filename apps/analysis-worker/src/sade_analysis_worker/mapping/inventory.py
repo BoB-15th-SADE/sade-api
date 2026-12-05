@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field, replace
 from collections import Counter
 import json
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from sade_common import sensitive
 from sade_common.fields import Flattened, field_key, flatten_fields, openapi_operations
@@ -196,8 +196,17 @@ class InventoryBuilder:
         exposure: ExposureJudge,
         addresses: "AddressBuilder",
         external_targets: set[str] | frozenset[str] = frozenset(),
+        scoped_names: Mapping[str, Sequence[str]] | None = None,
     ):
         self.inputs = inputs
+        # A service name several scanned repositories declare (mapping/scopes.py): their code got scoped names, and a
+        # log of that name is matched per API to the one repository whose code has the API (_find).
+        self._scoped = {names.group(name): [names.group(item) for item in scoped]
+                        for name, scoped in (scoped_names or {}).items()}
+        self._log_resolved: set[str] = set()   # scoped groups at least one log API was matched to
+        # Declared APIs of several such repositories that one log API matched: called, but which one is unknown.
+        self._ambiguous_logs: dict[int, list[Entry]] = {}
+        self._undetermined: set[str] = set()
         self.rules = sensitive.effective(inputs.data_types)  # the rules log detection applies (log_detection)
         self.external_targets = external_targets  # groups of outside targets seen only in callers' logs (#154)
         self.exposure = exposure
@@ -406,6 +415,19 @@ class InventoryBuilder:
                 candidates = self._candidates(log.group, log.method, observed_key, fixed_first)
                 if candidates:
                     return observed_key, candidates, rewrite
+        if scoped := self._scoped.get(log.group):
+            # Per API: the repository whose code declares this method and path. When several do (copies of one
+            # repository), which one was called cannot be told, so the log stays apart.
+            for fixed_first in (True, False):
+                for observed_key, rewrite in variants:
+                    found = {group: candidates for group in scoped
+                             if (candidates := self._candidates(group, log.method, observed_key, fixed_first))}
+                    if len(found) == 1:
+                        self._log_resolved.update(found)
+                        return observed_key, next(iter(found.values())), rewrite
+                    if found:
+                        self._ambiguous_logs[id(log)] = [entry for entries in found.values() for entry in entries]
+                        return log.path_key, [], None
         return log.path_key, [], None
 
     def _forward(self, log: LogApi) -> tuple[Entry, str, Callable[[str], str] | None] | None:
@@ -446,7 +468,13 @@ class InventoryBuilder:
             if rewrite is not None and rewrite(log.template) != log.template:
                 extras = replace(extras, external_path=log.template)
 
-            if len(candidates) == 1:
+            if ambiguous := self._ambiguous_logs.get(id(log)):
+                # Declared, so not Shadow; called, so not "not called"; by which repository, unknown. The calls stay
+                # on a log-only API of the logged name, which _status keeps out of Shadow.
+                self._undetermined.update(entry.key for entry in ambiguous)
+                self._attach_log_only(log, row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"), extras)
+                self._undetermined.add(self._entry(log.group, log.method, log.path_key).key)
+            elif len(candidates) == 1:
                 self._attach(candidates[0], row.get("sade.calls") or 0, row.get("sade.status_counts") or {}, row.get("sade.first_seen"), row.get("sade.last_seen"), extras)
             elif candidates:
                 self._split(log, observed_key, candidates, rewrite, extras)
@@ -708,10 +736,11 @@ class InventoryBuilder:
 
     def _status(self, entry: Entry, sources: dict[str, bool]) -> str:
         has_spec = self.names.has(entry.group, "spec")
-        has_code = self.names.has(entry.group, "code")
+        # A log-only API of a name several repositories declare is in none of them: still undeclared code.
+        has_code = self.names.has(entry.group, "code") or entry.group in self._scoped
         if sources["spec"]:
             return "documented"
-        if (has_code or has_spec) and sources["log"] and not sources["code"]:
+        if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined:
             statuses = set(entry.usage.status_counts)
             if statuses and statuses <= NOT_FOUND_STATUSES:
                 return "unknown"
@@ -925,7 +954,9 @@ class InventoryBuilder:
 
         if entry.usage.calls > 0:
             reason = "ok"
-        elif not self.names.has(entry.group, "log"):
+        elif entry.key in self._undetermined:
+            reason = "undetermined"
+        elif not self.names.has(entry.group, "log") and entry.group not in self._log_resolved:
             reason = "no_logs_for_service"
         else:
             reason = "not_called"
@@ -965,6 +996,7 @@ class InventoryBuilder:
                 "last_seen": entry.usage.last_seen,
                 "status_counts": dict(sorted(entry.usage.status_counts.items())),
                 "reason": reason,
+                **({"undetermined": "same_name_repositories"} if reason == "undetermined" else {}),
                 **({"auth_observed": dict(sorted(entry.auth_observed.items()))} if entry.auth_observed else {}),
             },
             "sade.log_via": [{"service": service, "calls": calls, "matched_by": matched_by}

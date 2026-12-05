@@ -14681,7 +14681,8 @@
             "enum": [
               "ok",
               "no_logs_for_service",
-              "not_called"
+              "not_called",
+              "undetermined"
             ],
             "title": "Reason",
             "type": "string"
@@ -14692,6 +14693,18 @@
             },
             "title": "Status Counts",
             "type": "object"
+          },
+          "undetermined": {
+            "anyOf": [
+              {
+                "const": "same_name_repositories",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undetermined"
           }
         },
         "required": [
@@ -14726,10 +14739,23 @@
             "enum": [
               "ok",
               "no_logs_for_service",
-              "not_called"
+              "not_called",
+              "undetermined"
             ],
             "title": "Reason",
             "type": "string"
+          },
+          "undetermined": {
+            "anyOf": [
+              {
+                "const": "same_name_repositories",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undetermined"
           }
         },
         "required": [
@@ -16424,7 +16450,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {
@@ -16991,7 +17017,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "pattern": "^(ok|not_called|no_logs_for_service)(,(ok|not_called|no_logs_for_service))*$",
+                  "pattern": "^(ok|not_called|no_logs_for_service|undetermined)(,(ok|not_called|no_logs_for_service|undetermined))*$",
                   "type": "string"
                 },
                 {

@@ -195,6 +195,8 @@ def r_first_found(api, ctx):                                           # 3.2.4-1
 def r_last_called(api, ctx):                                           # 3.2.4-2
     if api.usage.reason == "no_logs_for_service":
         return "unknown", "선택한 분석에 이 서비스의 로그가 없습니다."
+    if api.usage.reason == "undetermined":
+        return "unknown", "같은 서비스 이름의 저장소 여러 곳이 이 API를 선언해 로그로는 어느 쪽 호출인지 알 수 없습니다."
     if api.usage.reason == "not_called" and api.usage.calls == 0:
         return None
     observed = api.usage.last_seen
