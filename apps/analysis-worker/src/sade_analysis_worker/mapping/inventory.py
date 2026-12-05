@@ -9,6 +9,7 @@ from sade_common import sensitive
 from sade_common.fields import Flattened, field_key, flatten_fields, openapi_operations
 from sade_common.paths import make_path_key
 
+from .classified import code_fields_classified
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
@@ -863,7 +864,10 @@ class InventoryBuilder:
             qualities = [dict(context.code_analysis or {"status": "unknown"}) for context in contexts]
             priority = ("failed", "running", "pending", "partial", "unknown", "not_analyzed", "completed")
             code = next(q for state in priority for q in qualities if q.get("status") == state).copy()
-            code.pop("classified_apis", None)   # read per API by priority; not repeated on every API
+            # Per API, as priority reads it: a gap elsewhere in the scan does not make this API partial.
+            if code.get("status") == "partial" and all(code_fields_classified(ref) for ref in entry.codes):
+                code["status"] = "completed"
+            code.pop("classified_apis", None)   # read per API above; not repeated on every API
             if len(entry.codes) > 1:
                 code["declaration_variants"] = True
                 if code.get("status") == "completed":

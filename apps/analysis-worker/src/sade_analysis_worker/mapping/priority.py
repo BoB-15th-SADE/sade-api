@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import PurePosixPath
 import re
 
+from .classified import code_fields_classified
 from .exposure import code_way_in
 from .priority_v4 import comparable_sort_usage, evaluate_priority_v4, static_relations, type_impacts
 from .priority_v5 import RULE_VERSION, evaluate_priority_v5
@@ -333,12 +334,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     classification_complete = []
     for ref in entry.codes:
         # Per API: its own fields were all read (comparable) and classified. Gaps elsewhere in the scan do not count.
-        analysis = ref.inputs.code_analysis or {}
-        classified = analysis.get("status") == "completed" or (
-            analysis.get("status") == "partial" and f"/apis/{ref.index}" in (analysis.get("classified_apis") or ()))
-        classification_complete.append(ref.inputs.code_sensitive is not None and classified
-            and ((ref.inputs.code_inventory or {}).get("scan") or {}).get("status") not in ("failed", "unsupported")
-            and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
+        classification_complete.append(code_fields_classified(ref))
     if entry.spec:
         classification_complete.append(entry.spec.upload.sensitive is not None and (entry.spec.upload.analysis or {}).get("status") == "completed"
             and flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method).comparable)
