@@ -743,8 +743,9 @@ async def upload_csv(request: Request):
     except vector_client.VectorUnavailable:
         return error(502, "vector is not running. Check the vector container and try again.")
     if not loaded:
-        return error(503, "vector has not loaded the saved mapping yet, so no row was sent. Check the vector container "
-                          "logs and send again.")
+        return error(503, f"vector has not loaded the saved mapping yet, so no row was sent. If the vector container log "
+                          f"shows a configuration error for {component}, vector rejected the transform built from this "
+                          "mapping and waiting will not help; otherwise send again in a few seconds.")
     # Any file can be sent at any time, and every row is sent. ClickHouse keeps one row per log line (content_hash,
     # 202611091200_logs_dedupe.sql), so the same file again, an export that overlaps an earlier one, or lines that
     # also came from Kafka or syslog are stored once. Sending again after a failure is safe for the same reason.
@@ -856,8 +857,9 @@ async def upload_lines(request: Request):
     except vector_client.VectorUnavailable:
         return error(502, "vector is not running. Check the vector container and try again.")
     if not loaded:
-        return error(503, "vector has not loaded the saved mapping yet, so no line was sent. Check the vector container "
-                          "logs and send again.")
+        return error(503, f"vector has not loaded the saved mapping yet, so no line was sent. If the vector container log "
+                          f"shows a configuration error for {component}, vector rejected the transform built from this "
+                          "mapping and waiting will not help; otherwise send again in a few seconds.")
     split = line_upload.split(lines, mapping, days)
     time_mapped = bool(mapping.get("@timestamp"))
     file_name = str(name or "")[:256]
