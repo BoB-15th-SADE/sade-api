@@ -1,7 +1,8 @@
 // What a reviewer should look at first in one API: collected review signals, then what could
 // not be checked. Pure, so API details, the Inventory panel and the tests read the same list.
 import type { ApiDetail, ApiField } from '../../api/types';
-import { accessScopeLook, AUTH, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
+import { analysisState } from '../../api/analysis';
+import { accessScopeLook, ANALYSIS_LOOK, AUTH, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
 
 export type FindingTone = 'danger' | 'caution' | 'unknown';
 export interface Finding {
@@ -84,8 +85,13 @@ export function apiFindings(api: ApiDetail): Finding[] {
   if (SHOW_DECLARED_AUTH && api.access.auth_summary === 'unknown') {
     out.push({ key: 'auth_unknown', tone: 'unknown', title: 'Could not tell if auth is required', detail: AUTH.unknown.hint! });
   }
+  // No labels read as "none found" only when the classification finished; a run known to be incomplete says so
+  // (analysisState, as Inventory shows it). Historic rows without completeness metadata stay quiet.
+  const state = analysisState(api);
   if (api.sensitive_state !== 'analyzed') {
     out.push({ key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data not analyzed', detail: SENSITIVE_EMPTY[api.sensitive_state].hint! });
+  } else if (!api.sensitive_labels.length && (['partial', 'failed', 'running', 'pending'] as const).some(s => s === state)) {
+    out.push({ key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data analysis not finished', detail: ANALYSIS_LOOK[state].hint ?? ANALYSIS_LOOK[state].text });
   }
   return out;
 }
