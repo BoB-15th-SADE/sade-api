@@ -141,8 +141,51 @@ def test_failure_detail_keeps_function_without_exception_value():
     assert 'private-source-value' not in detail
 
 
+def http_bundle(target_api=None):
+    """A linked HTTP call whose target API was not matched: linking.py and the Spring analyzer point
+    TARGET_API_UNRESOLVED at /edges/N/target_api, which the edge does not carry."""
+    bundle = database_bundle()
+    flow = bundle['flow']
+    edge = {**flow['edges'][0], 'kind': 'http_call', 'http_call': {'method': 'GET', 'path': '/items/1'}}
+    del edge['database']
+    if target_api:
+        edge['target_api'] = target_api
+    flow['edges'] = [edge]
+    flow['scan']['issues'][1] = {'code': 'TARGET_API_UNRESOLVED', 'at': '/edges/0/target_api',
+                                 'detail': 'No Slim route matches the call'}
+    return bundle
+
+
+def test_an_unmatched_target_api_diagnostic_does_not_fail_classification():
+    # issue #138: the PHP linker's TARGET_API_UNRESOLVED made every classification of that scan fail in pointer
+    bundle = http_bundle()
+    original = copy.deepcopy(bundle)
+    with pytest.raises(ValueError, match='JSON Pointer'):
+        validate_bundle(bundle)  # The producer contract remains invalid.
+    report, _ = analyze(bundle, {}, '2026-11-09T00:00:00Z')
+    payload = _for_storage(bundle, report)
+    assert report['coverage']['classified_apis'] == ['/apis/0'] and any(p['labels'] for p in payload)
+    assert any(i['code'] == 'INPUT_DIAGNOSTIC_LOCATION_INVALID' and 'target API' in i['detail']
+               for i in report['issues'])
+    assert bundle == original
+
+
+@pytest.mark.parametrize('change', ['other_code', 'not_http', 'edge_missing'])
+def test_a_target_api_location_is_only_excused_for_its_own_diagnostic(change):
+    bundle = http_bundle()
+    issue, edge = bundle['flow']['scan']['issues'][1], bundle['flow']['edges'][0]
+    if change == 'other_code':
+        issue['code'] = 'EDGE_UNRESOLVED'
+    elif change == 'not_http':
+        edge['kind'] = 'database_access'
+    else:
+        issue['at'] = '/edges/9/target_api'
+    with pytest.raises(ValueError):
+        analyze(bundle, {}, '2026-11-09T00:00:00Z')
+
+
 @pytest.mark.parametrize('at', ['/edges/99/database/query', '/nodes/missing',
-    '/edges/0/entry_api/path', '/edges/0/database/query/statement'])
+    '/edges/0/entry_api/path', '/edges/0/database/query/statement', '/edges/0/target_api/path'])
 def test_other_invalid_diagnostic_locations_still_reject(at):
     bundle = database_bundle()
     bundle['flow']['scan']['issues'][1]['at'] = at
