@@ -43,7 +43,7 @@ export const isGroup = (x: NavLink | NavGroup): x is NavGroup => 'subs' in x;
 
 // Every page id with its title, including Settings in the sidebar footer.
 // csv, syslog and kafka are the steps behind Log Sources; they have no menu entry of their own.
-export const PAGE_TITLES: Record<string, string> = { settings: 'Service names', 'ai-settings': 'Configuration', csv: 'Upload CSV', syslog: 'Syslog', kafka: 'Kafka',
+export const PAGE_TITLES: Record<string, string> = { settings: 'Service names', 'ai-settings': 'Configuration', csv: 'Upload log files', syslog: 'Syslog', kafka: 'Kafka',
   datatypes: 'Data Types', scoperules: 'Access Scope', policies: 'Policies', score: 'Score', findings: 'Score' };
 const collect = (items: (NavLink | NavGroup)[]) =>
   items.forEach(x => (isGroup(x) ? collect(x.subs) : (PAGE_TITLES[x.id] = x.label)));
