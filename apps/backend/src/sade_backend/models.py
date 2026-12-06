@@ -452,8 +452,9 @@ def _zombie(usage: dict[str, Any], stored: dict[str, Any]) -> bool | None:
         return None
     if last - first < timedelta(days=ZOMBIE_DAYS):
         return None
-    called = _time(stored.get("last_called_at"))
-    return called is None or called < last - timedelta(days=ZOMBIE_DAYS)
+    calls = [t for t in (_time(stored.get("last_called_at")), _time(usage.get("last_seen")) if usage.get("calls") else None) if t]
+    last = max([last, *calls])
+    return not calls or max(calls) < last - timedelta(days=ZOMBIE_DAYS)
 
 
 class ApiHistory(Model):
