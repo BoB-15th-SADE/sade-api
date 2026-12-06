@@ -173,7 +173,7 @@ Fastify, Next.js, Laravel, Symfony, Slim은 새로 해석하지 않는다. 기�
 
 | 정책 | 무엇에 따라 정하나 | 규칙 |
 |---|---|---|
-| 호출하는 쪽 (`CALLER_RULES`) | 호출 프레임워크의 선언 | URL에 호스트가 없을 때만: OpenFeign `name=`(서비스 후보, API는 고르지 않음), 주소를 읽는 설정 키의 단어(`GENERIC_KEY_PARTS` 제외, API가 맞을 때만 연결) |
+| 호출하는 쪽 (`CALLER_RULES`) | 호출 프레임워크의 선언 | URL에 호스트가 없을 때만: OpenFeign `name=`(서비스 후보, API는 고르지 않음), 기존 분석기가 주소를 읽은 속성 키(`@Value` 등, `Call.property_key`)의 단어(`GENERIC_KEY_PARTS` 제외, API가 맞을 때만 연결). OpenFeign url 자리표시자는 여기에 해당하지 않는다(선언된 URL을 못 풀면 연결하지 않음, X2) |
 | 대상 서비스 쪽 (`TARGET_RULES`) | 대상 프레임워크 | 포트 없는 URL은 80/443, Compose 포트가 없으면 `server.port`, 포트를 모르면 연결하지 않음, 매칭은 전체 요청 경로(context-path 포함)로 하고 답은 서비스 경로로 |
 | 공통 (`COMMON_RULE = "spring"`) | 모든 프레임워크에 하나 | 호출자의 Compose 네트워크 안의 서비스 키·별칭만 이름으로 닿는다(OTEL_SERVICE_NAME은 주소가 아니다). Compose 밖 호출자는 연결하지 않고 주소만 남기며, 사유에 "호출자 배포 정보 없음"과 같은 이름의 서비스를 적는다. 자기 서비스로 가는 호출도 남긴다. `node` 규칙(스캔 전체 이름, 자기 서비스 제외)은 4단계의 linking.py 재현에만 쓴다 |
 

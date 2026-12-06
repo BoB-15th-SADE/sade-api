@@ -236,18 +236,43 @@ def test_a_spring_target_is_matched_by_the_full_request_path_and_answers_with_it
 
 
 def test_the_caller_rule_links_an_openfeign_name_without_an_api_and_a_property_key_only_through_one():
-    def spring(url, hint=None, suffix=""):
-        return Call(f"shop:{url}", "shop", "spring", HERE, "GET", url, suffix=suffix, service_hint=hint)
+    def spring(url, hint=None, suffix="", key=None):
+        return Call(f"shop:{url}", "shop", "spring", HERE, "GET", url, suffix=suffix, service_hint=hint,
+                    property_key=key)
     apis = [{"service": {"name": "member-service"}, "method": "GET", "path": "/api/members/{id}", "code": {}}]
     target = Target("member-service", {"member-service"}, {8081}, framework="spring", compose="member")
     feign, by_key, no_api = link_calls(
         [spring([ConfigRef("feign.url")], hint="member-service"),
-         spring([ConfigRef("member.url")], suffix="/api/members/1"),
-         spring([ConfigRef("member.url")], suffix="/nowhere")], [target], apis, lambda _: {})
+         spring([ConfigRef("member.url")], suffix="/api/members/1", key="member.url"),
+         spring([ConfigRef("member.url")], suffix="/nowhere", key="member.url")], [target], apis, lambda _: {})
     assert (feign.service, feign.basis, feign.target_api) == ("member-service", "service_name", None)
     assert (by_key.service, by_key.basis, by_key.target_api) == \
         ("member-service", "api_match", {"method": "GET", "path": "/api/members/{id}"})
     assert no_api.service is None
+
+
+FEIGN_DEFAULT = '@FeignClient(name="target-service", url="${TARGET_URL:http://router:8765}")'
+FEIGN_CONFIG_MISSING = ("  cloud:\n    openfeign:\n      client:\n        config:\n"
+                        "          target-service:\n            url: ${MISSING_URL}\n")
+
+
+@pytest.mark.parametrize("annotation, options, expected", [
+    # X1: the placeholder default when the deployment does not set it, the Compose value when it does
+    (FEIGN_DEFAULT, {}, "router"),
+    (FEIGN_DEFAULT, {"compose_env": "    environment:\n      TARGET_URL: http://target:8081\n"}, "target"),
+    # X2: a declared URL that does not resolve links nothing; the url placeholder is no property naming a service
+    ('@FeignClient(name="target-service", url="${MISSING_URL}")', {}, None),
+    ('@FeignClient(name="target-service")', {"caller_config": FEIGN_CONFIG_MISSING}, None),
+])
+def test_an_openfeign_declared_url_links_as_the_existing_output(monkeypatch, annotation, options, expected):
+    from .test_scan_pipeline import _feign_url_flow
+    monkeypatch.setenv("SADE_IR_SHADOW", "all")
+    REPORTS.clear()
+    flow = _feign_url_flow(annotation, **options)
+    edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
+    assert (flow["nodes"][edge["to"]]["name"] if edge["to"] else None) == expected
+    report, = REPORTS
+    assert report["diffs"] == [] and report["stage5"]["links"] == []     # the new path links the same
 
 
 def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks(monkeypatch):

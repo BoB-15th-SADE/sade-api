@@ -108,6 +108,7 @@ class Call:
     path_known: bool = True                           # False: a vendor SDK picks the request path, not the code
     suffix: str = ""                                  # a path the client appends to the configured address
     service_hint: str | None = None                   # a service name a load balancer resolves (OpenFeign name=)
+    property_key: str | None = None                   # the property the analyzer reads the address from (@Value)
 
 
 @dataclass

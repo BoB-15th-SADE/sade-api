@@ -201,7 +201,8 @@ class SpringRecorder:
         call = Call(f"{service_name}:{where['file']}:{where['line']}:{fact.method}:{url!r}:{fact.suffix}", service_name,
                     "spring",
                     Location(where["file"], where["line"]), fact.method, url, fact.library, base, status,
-                    path_known=fact.path_known, suffix=fact.suffix or "", service_hint=edge.get("_service_name_hint"))
+                    path_known=fact.path_known, suffix=fact.suffix or "", service_hint=edge.get("_service_name_hint"),
+                    property_key=fact.property_key or fact.base_property_key or None)
         self.edge_calls[id(edge)] = self.ledger.call(call).id
 
     def _resolve_feign(self, service_name, module, key, fact, config, compose, profiles) -> None:
@@ -209,8 +210,9 @@ class SpringRecorder:
             return
         if fact.library == "OpenFeign" and not fact.property_key:
             from sade_code_worker.scan.spring_boot.analyzer import _resolve_feign_property
-            value, _, _ = _resolve_feign_property(key, module, config, compose, profiles)
-            self.ledger.config(service_name, key, value)
+            value, _, declared = _resolve_feign_property(key, module, config, compose, profiles)
+            if value is not None or declared:     # an undeclared key stays unset: the source default applies (X1)
+                self.ledger.config(service_name, key, value)
         else:
             self._resolve(service_name, module, key, config, compose, profiles)
 

@@ -34,16 +34,16 @@
 
 - 전환 때 고칠 기존 고정값: `test_known_misses.py`의 버그 후보 1 xfail(strict) 3개가 통과로 바뀐다 → 표시 제거. spring_shop·polyglot_shop·link_rules_shop 스냅샷.
 
-**목록 밖 차이 (Spring 전환을 막음, 고치지 않고 보고)**
+**목록 밖 차이 X1·X2: 해결됨 (2026-12-06, 새 경로를 고침)**
 
-그림자 5단계에서만 보이고 4단계 비교에는 잡히지 않는다(4단계는 Spring 연결 대상을 기존 연결기의 선택에서 가져온다). 새 계산기가 기존 테스트가 고정한 동작과 다르다.
+두 건 모두 기존 출력이 맞고 새 경로가 틀렸다(Spring은 `url=`이 있으면 그 URL로 보내고, 값이 없으면 `name=` 로드밸런싱으로 넘어가지 않는다). 개발용 테스트로만 고쳤다(`test_an_openfeign_declared_url_links_as_the_existing_output`).
 
-| # | 테스트 | 기존 (테스트가 고정) | 새 계산기 | 사유 문구 |
-|---|---|---|---|---|
-| X1 | `test_feign_annotation_url_resolves_default_and_compose_override` (Compose 값 없음) | `${TARGET_URL:http://router:8765}`의 기본값 → router | OpenFeign `name=`으로 target-service `/item` | "TARGET_URL has no single value" |
-| X2 | `test_feign_unresolved_declared_url_does_not_fall_back_to_name` (둘 다) | 선언된 URL을 못 풀면 연결하지 않음(EDGE_UNRESOLVED) | OpenFeign `name=`으로 target-service `/item` | "…target-service.url has no single value" |
+| # | 테스트 | 원인 | 고친 것 |
+|---|---|---|---|
+| X1 | `test_feign_annotation_url_resolves_default_and_compose_override` (Compose 값 없음) | Spring 어댑터가 선언되지 않은 키(`TARGET_URL`)도 값 None으로 Config에 넣어, 값 계산기가 "선언됐지만 값이 하나로 정해지지 않음"으로 보고 소스 기본값을 쓰지 않았다 | 기존 분석기가 선언된 키로 본 경우에만 Config를 남긴다(`spring_boot/ir_facts.py` `_resolve_feign`). 이제 기본값 router(partial) |
+| X2 | `test_feign_unresolved_declared_url_does_not_fall_back_to_name` (둘 다) | 호출하는 쪽 규칙의 "주소를 읽는 설정 키" 읽기가 URL 조각의 아무 ConfigRef나 썼다. OpenFeign url 자리표시자(`target-service.url`, `TARGET_URL`)의 단어가 서비스 이름과 겹쳐 연결됐다 | 기존 분석기처럼 주소를 읽은 속성(`@Value` 등, `Call.property_key`)만 쓴다(`ir/links.py` `_property_key`). OpenFeign url은 해당 없음 |
 
-원인 후보: (1) Spring 자리표시자의 소스 기본값이 값 계산기에서 값이 되지 않는다. (2) 호출하는 쪽 규칙(`CALLER_RULES["spring"]`)이 "URL에 호스트가 없을 때"뿐 아니라 "URL을 못 풀었을 때"도 `name=`으로 간다. Spring 전환 전에 고치거나, 기존 동작을 바꿀지 결정이 필요하다.
+고친 뒤 그림자 전체 테스트에서 Spring 호출자의 5단계 연결 차이는 S1·S2·S3·S4 네 건뿐이다(S5는 sink).
 
 ## PHP (Laravel·Symfony·Slim, 3순위)
 

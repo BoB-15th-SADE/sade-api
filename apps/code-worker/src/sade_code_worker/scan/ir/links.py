@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from sade_code_worker.scan.api_matching import match_target_api
 
 from . import policy
-from .facts import RESOLVED, UNRESOLVED, Call, ConfigRef, Literal
+from .facts import RESOLVED, UNRESOLVED, Call, Literal
 from .values import join_url, resolve
 
 
@@ -136,7 +136,9 @@ def _port_ok(target: Target, scheme: str | None, port: int | None) -> bool:
 
 
 def _property_key(call) -> str | None:
-    return next((part.key for part in call.url + (call.base or []) if isinstance(part, ConfigRef)), None)
+    """The property the analyzer reads the address from, as its linker does (_address_property_key); an OpenFeign url
+    placeholder is not one: a declared URL that does not resolve links nothing (X2)."""
+    return call.property_key
 
 
 def _by_property(key: str, targets: list[Target]) -> list[Target]:
