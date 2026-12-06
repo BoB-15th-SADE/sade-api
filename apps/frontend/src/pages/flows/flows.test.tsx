@@ -493,8 +493,7 @@ describe('Flows explore', () => {
   it('shows an error for a focus the graph does not have', async () => {
     renderApp('/flows?focus=svc:nope');
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Node not found');
-    expect(alert).toHaveTextContent('HTTP 404');
+    expect(alert).toHaveTextContent('svc:nope is not in the graph for these layers');
     expect(screen.getByRole('button', { name: /Show All/ })).toBeInTheDocument();
   });
 
@@ -1021,7 +1020,7 @@ describe('Flow usability', () => {
     renderApp(`/flows?focus=${CACHE_DB}`);
     await screen.findByText('Request traces are unavailable in this response.');
     fireEvent.click(screen.getByRole('button', { name: 'Log' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 404');
+    expect(await screen.findByRole('alert')).toHaveTextContent('is not in the graph for these layers');
     expect(screen.getByText('Focus is unavailable in this run or selected layers. Change layers or show all.')).toBeInTheDocument();
     expect(screen.getByRole('group', { name: 'Layers' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Direction' })).toBeInTheDocument();

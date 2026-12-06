@@ -154,7 +154,7 @@ export function MapTables({ fields, source, value, fill = [] }: {
   const rows = (list: LogField[]) => list.map(f => {
     const miss = fill.includes(f.name) && f.group === 'required';
     return (
-      <tr key={f.name} data-field={f.name} className={cn('border-b border-line last:border-b-0', miss && 'bg-primary-soft')}>
+      <tr key={f.name} data-field={f.name} className={cn('border-b border-line last:border-b-0', miss && 'bg-primary-soft [box-shadow:inset_4px_0_0_var(--color-primary)]')}>
         <td className="w-[30%] px-4 py-2.5 align-middle">
           <span className="block font-mono text-[13.5px] font-medium [overflow-wrap:anywhere]">{f.name}</span>
           {fieldHint(f) && <span className="block text-[12.5px] leading-snug text-muted-foreground">{fieldHint(f)}</span>}

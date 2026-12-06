@@ -97,7 +97,7 @@ function Connect({ hasConnections }: { hasConnections: boolean }) {
         <Field label={environment === 'github' ? 'GitHub organization URL or user URL' : environment === 'ghe' ? 'GHE.com address' : 'Enterprise Server address'}><Input type="url" value={base} onChange={e => setBase(e.target.value)} required placeholder={environment === 'github' ? 'https://github.com/OWNER' : environment === 'ghe' ? 'https://company.ghe.com' : 'https://github.company.com'} /></Field>
         <Field label={environment === 'github' ? 'Access token (optional)' : 'Access token'}><Input type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} required={environment !== 'github'} maxLength={1000} placeholder="github_pat_…" /></Field></div>
       {environment === 'github' && !token.trim() && <Note>{t('Without a token, only public repositories can be scanned.')}</Note>}
-      {save.error && <ErrorState error={save.error} what="connection" flush message={environment === 'github' && !token.trim() && save.error instanceof ApiError && save.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} />}<Button className="justify-self-end" type="submit" disabled={save.isPending || !base.trim() || (environment !== 'github' && !token.trim())}>{t(save.isPending ? 'Connecting…' : 'Check and connect')}</Button>
+      {save.error && <ErrorState error={save.error} what="connection" title="Could not connect" flush message={environment === 'github' && !token.trim() && save.error instanceof ApiError && save.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} />}<Button className="justify-self-end" type="submit" disabled={save.isPending || !base.trim() || (environment !== 'github' && !token.trim())}>{t(save.isPending ? 'Connecting…' : 'Check and connect')}</Button>
     </form></motion.div>}</AnimatePresence>
   </Section>;
 }
@@ -170,7 +170,7 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
         </div>
       </div>
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
-      {upload.error && <ErrorState error={upload.error} what="upload" flush />}
+      {upload.error && <ErrorState error={upload.error} what="upload" title="Could not upload the code" flush />}
     </form>
     {byName.size > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label={t('Uploaded code scans')}>
       {[...byName].map(([label, scans]) => <UploadRow key={label} label={label} scans={scans} onDetails={onDetails} />)}
@@ -193,27 +193,47 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
   return <li className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
     <span className="grid gap-0.5"><span className="font-medium">{label}
       {scans.length > 1 && <span className="ml-2 text-xs font-normal text-muted-foreground">{t('{n} uploads', { n: scans.length })}</span>}</span>
-      <ScanCounts scan={latest} /></span>
-    <span className="flex flex-wrap items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
+      <ScanCounts scan={latest} reason={false} /></span>
+    <span className="flex flex-wrap items-center gap-2"><Tag tone={noApi(latest) ? 'amber' : STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
       <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
       <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
     {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
       <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
-      {remove.error && <ErrorState error={remove.error} what="upload" flush />}
+      {remove.error && <ErrorState error={remove.error} what="upload" title="Could not remove the uploaded code" flush />}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
         <Button variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
     </div></Editor>}
+    <NoApiReason scan={latest} />
   </li>;
 }
 
-// How far reading the source has gone, in files, and the APIs a finished scan found.
-function ScanCounts({ scan }: { scan: Scan }) {
+// A finished scan that found no API, and why, from what it read. "Files found" counts only files the scanner reads (the
+// sources of a supported framework, build and deployment files), so none found means the code is in a language or
+// layout it does not read; files found but no API means no route of a supported framework was recognized in them.
+const noApi = (scan: Scan) => scan.status === 'done' && scan.api_count === 0;
+const SUPPORTED = 'Supported: Spring Boot (Java, Kotlin), Express, NestJS, Fastify, Next.js, Laravel, Symfony, Slim and PHP.';
+function noApiReason(scan: Scan): string | null {
+  if (!noApi(scan)) return null;
+  const files = scan.fetch ?? scan.files;
+  return files && files.identified > 0
+    ? 'Files were read, but no route of a supported framework was found in them.'
+    : 'No source file of a supported framework was found, so no API could be read.';
+}
+function NoApiReason({ scan }: { scan: Scan }) {
+  const t = useT(), reason = noApiReason(scan);
+  return reason && <span className="basis-full text-xs text-amber" data-no-api-reason="">{t(reason)} {t(SUPPORTED)}</span>;
+}
+
+// How far reading the source has gone, in files, and the APIs a finished scan found (and, with none, why, unless the
+// caller shows the reason on a line of its own).
+function ScanCounts({ scan, reason = true }: { scan: Scan; reason?: boolean }) {
   const t = useT(), files = scan.fetch ?? scan.files;
   if (!files && scan.api_count == null) return null;
   return <p className="m-0 flex flex-wrap gap-x-4 text-xs tabular-nums text-muted-foreground" data-scan-counts="">
     {files && <span>{t('{identified} files found, {read} read', { identified: files.identified, read: files.read })}</span>}
     {!!scan.fetch?.unread && <span className="text-amber">{t('{n} files could not be read', { n: scan.fetch.unread })}</span>}
     {scan.api_count != null && <span>{t('{n} APIs', { n: scan.api_count })}</span>}
+    {reason && <NoApiReason scan={scan} />}
   </p>;
 }
 
@@ -238,8 +258,10 @@ function ScanSource({ scan }: { scan: Scan }) {
 
 function ScanCell({ scan, onDetails }: { scan: Scan; onDetails: (scan: Scan) => void }) {
   const t = useT(), percent = scan.status === 'done' ? 100 : scan.progress, terminal = ['failed','superseded'].includes(scan.status);
-  return <Button variant="ghost" className="h-auto flex-col gap-1 py-1.5" disabled={!scan.scan_id} onClick={() => onDetails(scan)}>
-    <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-1.5 rounded-full', scan.status === 'done' ? 'bg-ok' : scan.status === 'failed' ? 'bg-danger' : ACTIVE.includes(scan.status) ? 'bg-primary' : 'bg-faint')} />{t(scan.status)}{!terminal && ` (${percent}%)`}</span>
+  const reason = noApiReason(scan);
+  return <Button variant="ghost" className="h-auto flex-col gap-1 py-1.5" disabled={!scan.scan_id} onClick={() => onDetails(scan)} title={reason ? `${t(reason)} ${t(SUPPORTED)}` : undefined}>
+    <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-1.5 rounded-full', reason ? 'bg-amber' : scan.status === 'done' ? 'bg-ok' : scan.status === 'failed' ? 'bg-danger' : ACTIVE.includes(scan.status) ? 'bg-primary' : 'bg-faint')} />{t(scan.status)}{!terminal && ` (${percent}%)`}</span>
+    {reason && <span className="text-xs text-amber">{t('{n} APIs', { n: 0 })}</span>}
     {!terminal && scan.status !== 'done' && <Bar value={percent} className="h-1 w-16" />}
   </Button>;
 }
@@ -412,7 +434,7 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       </div>
     </Editor>}
 
-    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
+    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" title="Could not disconnect" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
 }
 
