@@ -1,8 +1,7 @@
 """Stage 1c of the shared-IR refactor: a Spring + Node.js + PHP repository (fixtures/ir/polyglot_shop).
 
-Requirement: one language's analyzer raising must not take the other languages' results with it.
-Cases the current code does not meet are xfail(strict=True): they record today's behavior, and the day the
-behavior is fixed they fail (XPASS) so the marker is removed on purpose, not forgotten.
+Requirement: one language's analyzer raising must not take the other languages' results with it. The failure is
+reported as a LANGUAGE_ANALYSIS_FAILED issue (scan status partial); a scan with no other language still fails.
 """
 
 import pytest
@@ -34,27 +33,39 @@ def test_mixed_repo_keeps_php_results():
     assert PHP <= _keys(scan("polyglot_shop"))
 
 
-@pytest.mark.xfail(strict=True, raises=RuntimeError,
-                   reason="scan_with_node does not isolate a Node.js analyzer failure: the whole scan raises")
-def test_node_failure_keeps_spring_results(monkeypatch):
+def _failure(artifacts: dict, language: str) -> None:
+    for name in ("code_inventory.json", "code_flow.json"):
+        scan = artifacts[name]["scan"]
+        assert scan["status"] == "partial"
+        assert [issue["detail"].split(" analysis failed")[0] for issue in scan["issues"]
+                if issue["code"] == "LANGUAGE_ANALYSIS_FAILED"] == [f"The {language}"]
+
+
+def test_node_failure_keeps_spring_and_php_results(monkeypatch):
     monkeypatch.setattr(languages, "analyze_node", _raise)
     artifacts = scan("polyglot_shop")
-    assert SPRING in _keys(artifacts)
-    assert artifacts["code_inventory.json"]["scan"]["status"] == "partial"
+    keys = _keys(artifacts)
+    assert SPRING in keys and PHP <= keys and not NODE & keys
+    _failure(artifacts, "Node.js")
 
 
-@pytest.mark.xfail(strict=True, raises=RuntimeError,
-                   reason="scan_with_node does not isolate a Spring analyzer failure: the whole scan raises")
-def test_spring_failure_keeps_node_results(monkeypatch):
+def test_spring_failure_keeps_node_and_php_results(monkeypatch):
     monkeypatch.setattr(languages, "analyze", _raise)
     artifacts = scan("polyglot_shop")
-    assert NODE <= _keys(artifacts)
-    assert artifacts["code_inventory.json"]["scan"]["status"] == "partial"
+    keys = _keys(artifacts)
+    assert NODE <= keys and PHP <= keys and SPRING not in keys
+    _failure(artifacts, "Spring")
 
 
-@pytest.mark.xfail(strict=True, raises=RuntimeError,
-                   reason="scan_with_node does not isolate a PHP analyzer failure: the whole scan raises")
 def test_php_failure_keeps_spring_and_node_results(monkeypatch):
     monkeypatch.setattr(php, "analyze_php", _raise)
-    keys = _keys(scan("polyglot_shop"))
-    assert SPRING in keys and NODE <= keys
+    artifacts = scan("polyglot_shop")
+    keys = _keys(artifacts)
+    assert SPRING in keys and NODE <= keys and not PHP & keys
+    _failure(artifacts, "PHP")
+
+
+def test_a_scan_whose_only_analyzer_fails_still_fails(monkeypatch):
+    monkeypatch.setattr(languages, "analyze_node", _raise)
+    with pytest.raises(RuntimeError, match="on purpose"):
+        scan("express_shop")

@@ -41,15 +41,27 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     compose = analyze_compose(snapshot.files)
     has_spring_source = any(SPRING_SOURCE.search(path) for path in spring_snapshot.files)
     compiler_inputs, problems = (), set()
+    failed: list[dict] = []           # one issue per language analyzer that raised; the others' results are kept
+
+    def isolated(language: str, run: Callable[[], object]):
+        try:
+            return run()
+        except Exception as error:   # noqa: BLE001 - any analyzer bug; re-raised below when nothing else ran
+            failed.append({"language": language, "error": error})
+            return None
+
     spring = None
     if has_spring_source:
         config = analyze_application_config(spring_snapshot.files)
         compiler_inputs, build, problems = read_compiler_inputs(spring_snapshot, build)
         with routing_deferred():
-            spring = analyze(spring_snapshot, config, compose,
-                             (lambda fraction: on_progress(0.1 + 0.4 * fraction)) if on_progress else None,
-                             sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
-                             requested_profiles=profiles, routing_declaration=routing_declaration)
+            spring = isolated("Spring", lambda: analyze(
+                spring_snapshot, config, compose,
+                (lambda fraction: on_progress(0.1 + 0.4 * fraction)) if on_progress else None,
+                sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
+                requested_profiles=profiles, routing_declaration=routing_declaration))
+        if spring is None:
+            compiler_inputs = ()   # the compiler enrichment reads the Spring classes
     if on_progress:
         on_progress(0.5)
     taken = set()
@@ -58,23 +70,34 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
             value["name"] for value in spring.nodes.values() if value.get("kind") == "service"}
     node = None
     if packages:
-        node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root,
-                            requested_profiles=None if profiles_framework == "spring" else profiles,
-                            packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
-                            deployment_databases=read_database_deployments(snapshot),
-                            dependency_data=snapshot.node_dependency_data, compiler_reports=compiler_reports(snapshot))
+        node = isolated("Node.js", lambda: analyze_node(
+            snapshot.files, compose, scan_root=snapshot.scan_root,
+            requested_profiles=None if profiles_framework == "spring" else profiles,
+            packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
+            deployment_databases=read_database_deployments(snapshot),
+            dependency_data=snapshot.node_dependency_data, compiler_reports=compiler_reports(snapshot)))
     php = None
     if php_snapshot is not None:
         from sade_code_worker.scan.php import analyze_php
-        php = analyze_php(php_snapshot.files, analyze_compose(php_snapshot.files), scan_root=php_snapshot.scan_root,
-                          requested_profiles=None if profiles_framework == "spring" else profiles,
-                          sensitive_rules=sensitive_rules)
-        if spring is not None or node is not None:
+        php = isolated("PHP", lambda: analyze_php(
+            php_snapshot.files, analyze_compose(php_snapshot.files), scan_root=php_snapshot.scan_root,
+            requested_profiles=None if profiles_framework == "spring" else profiles,
+            sensitive_rules=sensitive_rules))
+        if php is not None and (spring is not None or node is not None):
             # every analyzer starts its flow issues with the Compose issues: keep one copy
             php.flow_issues = php.flow_issues[len(compose.issues):]
     if on_progress:
         on_progress(0.8)
     analysis = merge(merge(spring, node.analysis if node else None), php, "php")
+    if analysis is None:   # every language analyzer raised: the scan fails as it did before
+        raise failed[0]["error"]
+    for item in failed:
+        error = item["error"]
+        issue = {"code": "LANGUAGE_ANALYSIS_FAILED", "at": "/repo",
+                 "detail": f"The {item['language']} analysis failed and its APIs and calls are missing from this "
+                           f"result: {type(error).__name__}: {str(error).splitlines()[0][:300] if str(error) else ''}"}
+        analysis.inventory_issues.append(issue)
+        analysis.flow_issues.append(dict(issue))
     from sade_code_worker.scan.linking import link_services
     link_services(analysis, node, compose)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
