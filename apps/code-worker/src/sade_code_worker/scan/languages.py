@@ -112,8 +112,6 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                            f"result: {type(error).__name__}: {str(error).splitlines()[0][:300] if str(error) else ''}"}
         analysis.inventory_issues.append(issue)
         analysis.flow_issues.append(dict(issue))
-    from sade_code_worker.scan.linking import link_services
-    link_services(analysis, node, compose)
     ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None),
                getattr(php, "ir_ledger", None)]
     if any(ledgers):
@@ -148,14 +146,15 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     return artifacts
 
 
-def _shared_ir(analysis, compose, ledgers) -> None:
-    """Shadow mode compares, never changes the analysis; then a switched language's links and sinks are written."""
+def _shared_ir(analysis, compose, ledgers, replay: bool = True) -> None:
+    """Shadow mode compares the routes, never changes the analysis; then the shared IR writes the call links and sinks.
+    replay=False: a Spring-only scan (ir/output.py)."""
     from sade_code_worker.scan.ir import shadow_requested
     if shadow_requested():
         from sade_code_worker.scan.ir.shadow import run
         run(analysis, compose, *ledgers)
     from sade_code_worker.scan.ir.output import apply
-    apply(analysis, compose, *ledgers)
+    apply(analysis, compose, *ledgers, replay=replay)
 
 
 def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
