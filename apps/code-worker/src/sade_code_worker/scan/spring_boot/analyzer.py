@@ -1235,8 +1235,8 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     if entry:
         edge["entry_api"] = entry
     edges.append(edge)
-    from sade_code_worker.scan.spring_boot import ir_facts
-    if (recorder := ir_facts.current()) is not None:
+    from sade_code_worker.scan.ir import SPRING_RECORDER
+    if (recorder := SPRING_RECORDER.get()) is not None:
         recorder.call(fact, module, nodes[service_id]["name"] if service_id in nodes else service_id, edge, config,
                       compose, profiles)
 
@@ -1625,8 +1625,13 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             routing_declaration: str | None = None) -> Analysis:
     """requested_profiles: {service_name: ["prod", …]} from the scan request.
     routing_declaration: sade-routing.yml text entered with the scan request (replaces the repository's file)."""
-    from sade_code_worker.scan.spring_boot import ir_facts
-    ir = ir_facts.start()           # shared-IR shadow mode: None unless SADE_IR_SHADOW names spring
+    from sade_code_worker.scan.ir import SPRING_RECORDER, enabled
+    if enabled("spring"):           # shared-IR shadow mode; off, the IR modules are not even imported
+        from sade_code_worker.scan.spring_boot import ir_facts
+        ir = ir_facts.start()
+    else:
+        ir = ir_facts = None
+        SPRING_RECORDER.set(None)
     generated, generated_issues = generated_sources(snapshot.files)
     extra = [(path, text, module, True) for path, text, module in generated]
     classes, parse_issues = _parse_classes(
@@ -2389,10 +2394,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             if query_source and query is None:
                                 flow_issues.append({"code": "QUERY_UNRESOLVED", "at": f"/edges/{len(edges)-1}/database/query",
                                                     "detail": f"Repository query unresolved at {query_source['file']}:{query_source['line']}"})
-                    elif http_fact := ir_facts.kept(_http_call(target_name, target_method, call, owner),
-                                                    ir_facts.rest_template_call, target_name, target_method, call,
-                                                    owner, current, classes, module, service_name,
-                                                    config, compose, profile_cache.get(module)):
+                    elif http_fact := (ir_facts.kept(_http_call(target_name, target_method, call, owner),
+                                                     ir_facts.rest_template_call, target_name, target_method, call,
+                                                     owner, current, classes, module, service_name,
+                                                     config, compose, profile_cache.get(module))
+                                       if ir is not None else _http_call(target_name, target_method, call, owner)):
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         _append_http_edge(http_fact, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))

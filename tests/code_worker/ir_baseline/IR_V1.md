@@ -172,6 +172,9 @@
 - 기존 경로가 버리던 호출이 연결된다: polyglot_shop `MemberController.java:17` → bff `/api/carts/{id}`(정답과 같음). 메서드 매개변수를 `Param`으로 기록해서 경로 매칭이 된다.
 - target_api 표기: 새 경로도 기존처럼 서비스 경로(`/api/members/{id}`)를 쓴다. 정답은 전체 요청 경로(`/member/api/members/{id}`)라서 기존 버그 후보 2와 같은 차이가 남는다.
 
+**꺼져 있을 때 비용**
+
+- 그림자가 꺼져 있으면 IR 모듈을 import하지 않는다. 남는 것은 플래그를 읽는 `ir/__init__.py`와 출력 문구에 쓰는 `ir/policy.py`뿐이다(`test_shadow_mode_off_imports_no_ir_module`).
 
 ## 7. 표현하지 못하는 것 (Next.js·PHP 점검 결과, v1 후보)
 

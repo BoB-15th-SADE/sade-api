@@ -10,13 +10,13 @@ ConfigRef. The auth judgement is copied from the finished APIs (after gateway ru
 import re
 from contextvars import ContextVar
 
-from sade_code_worker.scan.ir import enabled
+from sade_code_worker.scan.ir import SPRING_RECORDER, enabled
 from sade_code_worker.scan.ir.facts import (PARTIAL, UNRESOLVED, Call, ConfigRef, Ledger, Literal, Location, Mount,
                                             Param, Route, Status, Unknown)
 from sade_code_worker.scan.ir.paths import chain_key
 
 _PLACEHOLDER = re.compile(r"\$\{([^{}]+)\}")
-_CURRENT: ContextVar["SpringRecorder | None"] = ContextVar("spring_ir_recorder", default=None)
+_CURRENT: ContextVar["SpringRecorder | None"] = SPRING_RECORDER
 
 
 def start() -> "SpringRecorder | None":

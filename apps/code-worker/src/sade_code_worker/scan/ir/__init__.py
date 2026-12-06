@@ -7,6 +7,11 @@ or all. Unset or empty: off, and no adapter records anything.
 """
 
 import os
+from contextvars import ContextVar
+
+# The Spring analyzer's recorder (spring_boot/ir_facts.py) while one scan runs in shadow mode. Kept here so the analyzer
+# can ask for it without importing the IR modules when shadow mode is off.
+SPRING_RECORDER: ContextVar = ContextVar("spring_ir_recorder", default=None)
 
 ADAPTERS = ("express", "koa", "nestjs", "spring")
 _GROUPS = {"node": ("express", "koa", "nestjs"), "all": ADAPTERS}

@@ -296,3 +296,19 @@ def test_a_node_sink_to_a_php_service_takes_the_linked_service_name(monkeypatch)
             "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
             "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
 
+
+def test_shadow_mode_off_imports_no_ir_module(monkeypatch):
+    # off, a scan pays nothing for the IR: only the flag reader and the wording policy (used by the output) load
+    import subprocess
+    import sys
+    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
+    code = ("import sys\nfrom code_worker.ir_baseline_harness import scan\n"
+            "for name in ('spring_shop', 'express_shop', 'polyglot_shop'):\n    scan(name)\n"
+            "print(sorted(m for m in sys.modules if m.startswith('sade_code_worker.scan.ir') or m.endswith('ir_facts')))")
+    from pathlib import Path
+    tests = Path(__file__).resolve().parents[1]
+    import os
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tests), *sys.path])}
+    out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env,
+                         cwd=tests.parent).stdout
+    assert out.strip() == "['sade_code_worker.scan.ir', 'sade_code_worker.scan.ir.policy']"
