@@ -1,7 +1,7 @@
 """Stage 2 of the shared-IR refactor: the language-independent stages do not depend on the Spring analyzer.
 
 Every import of sade_code_worker.scan.spring_boot from a module outside it is listed here by kind. The common stages
-(the shared model, service linking, API matching, artifact building, build reports, library routes, API history, the
+(the shared model, API matching, artifact building, build reports, library routes, API history, the
 gateway route map, the shared IR and its calculators, and the Node.js / PHP analyzers' result type) import none; what
 is left is the Spring dispatch itself, the language layer handing the Spring adapter's readers to common stages, and
 helpers the PHP analyzer and the config repository borrow. A new import fails this test.
@@ -14,7 +14,7 @@ import sade_code_worker
 
 ROOT = Path(sade_code_worker.__file__).parent
 SPRING = "sade_code_worker.scan.spring_boot"
-COMMON = ("scan/model.py", "scan/api_matching.py", "scan/linking.py", "scan/artifact_builder.py",
+COMMON = ("scan/model.py", "scan/api_matching.py", "scan/artifact_builder.py",
           "scan/build_reports.py", "scan/library_routes.py", "scan/node/__init__.py", "scan/php/__init__.py",
           "scan/api_provenance.py", "scan/routing/gateway_routes.py", "scan/routing/__init__.py")
 

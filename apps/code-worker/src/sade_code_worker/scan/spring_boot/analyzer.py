@@ -969,10 +969,12 @@ def _zuul_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, dic
                        "detail": f"Gateway payload behavior unresolved in {path.file}"})
 
 
-def _link_http_services(classes: dict[tuple[str, str], JavaClass], config: ConfigIndex,
-                        compose: ComposeIndex, apis: list[dict], api_conditions: list[dict], nodes: dict[str, dict],
-                        edges: list[dict], issues: list[dict],
-                        server_urls: dict[str, dict], server_issues: dict[str, list]) -> None:
+def _link_route_services(classes: dict[tuple[str, str], JavaClass], config: ConfigIndex,
+                         compose: ComposeIndex, apis: list[dict], api_conditions: list[dict], nodes: dict[str, dict],
+                         edges: list[dict], issues: list[dict],
+                         server_urls: dict[str, dict], server_issues: dict[str, list]) -> None:
+    """Gateway route edges (_gateway_edges, _zuul_edges) whose URI host is a Compose service of this scan: linked to
+    that service and its API. HTTP call edges are linked by the shared IR (scan/ir/output.py)."""
     modules = {clazz.module for clazz in classes.values()} | {fact.module for fact in config.facts}
     node_modules = {}
     for module in modules:
@@ -992,47 +994,17 @@ def _link_http_services(classes: dict[tuple[str, str], JavaClass], config: Confi
         elif len(matches) == 1:
             compose_modules[service.key] = matches[0]
     for index, edge in enumerate(edges):
-        if edge["kind"] not in {"http_call", "route"}:
+        if edge["kind"] != "route":
             continue
         endpoint = nodes[edge["to"]] if edge["to"] is not None else None
-        if endpoint is not None and endpoint["kind"] != "http_endpoint":
+        if endpoint is None or endpoint["kind"] != "http_endpoint":
             continue
-        service_name = edge.get("_service_name_hint")
-        if service_name and "${" not in service_name and endpoint is None:
-            matches = [node_id for node_id, node in nodes.items()
-                       if node["kind"] == "service" and node["name"] == service_name]
-            if len(matches) == 1:
-                edge["to"] = matches[0]
-                edge["resolution"] = "candidate"
-                edge["basis"] = "service_name"
-                continue
-            if len(matches) > 1:
-                issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": f"/edges/{index}",
-                               "detail": "Multiple services match the declared service name"})
-                continue
         caller_module = node_modules.get(edge["from"])
         caller = _compose_for_module(caller_module, compose) if caller_module else None
         if caller is None:
             continue
-        candidates = compose.host_candidates(caller.key, endpoint["host"]) if endpoint else set()
-        by_address = bool(candidates)
-        if not candidates and endpoint is None and edge["kind"] == "http_call":
-            property_key = edge.get("_address_property_key", "")
-            parts = {part.lower() for part in re.split(r"[._-]+", property_key) if part}
-            generic = {"url", "uri", "base", "host", "endpoint", "address", "api", "client", "clients",
-                       "service", "services"}
-            parts -= generic
-            for candidate_key in compose.services:
-                module = compose_modules.get(candidate_key)
-                if not module:
-                    continue
-                name = _service_name(module, config, compose)
-                identifiers = {candidate_key.lower(), name.lower(), PurePosixPath(module).name.lower()}
-                identifiers |= {name.removesuffix("-service").lower()}
-                if parts & identifiers:
-                    candidates.add(candidate_key)
         matched = []
-        for candidate_key in candidates:
+        for candidate_key in compose.host_candidates(caller.key, endpoint["host"]):
             target = compose.services[candidate_key]
             module = compose_modules.get(candidate_key)
             if not module:
@@ -1041,51 +1013,44 @@ def _link_http_services(classes: dict[tuple[str, str], JavaClass], config: Confi
             target_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + target_name).strip("_")
             if target_id not in nodes:
                 continue
-            if by_address and endpoint is not None:
-                port = endpoint["port"] or (443 if endpoint["scheme"] == "https" else 80)
-                declared_ports = {internal for _, internal in target.ports}
-                if not declared_ports:
-                    declared_ports = {int(fact.value) for fact in config.values(module, "server.port")
-                                      if fact.profile is None and str(fact.value).isdigit()}
-                if port not in declared_ports:
-                    continue
+            port = endpoint["port"] or (443 if endpoint["scheme"] == "https" else 80)
+            declared_ports = {internal for _, internal in target.ports}
+            if not declared_ports:
+                declared_ports = {int(fact.value) for fact in config.values(module, "server.port")
+                                  if fact.profile is None and str(fact.value).isdigit()}
+            if port not in declared_ports:
+                continue
             matched.append((target_id, target))
         if len(matched) != 1:
             if len(matched) > 1:
                 issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": f"/edges/{index}",
                                "detail": "Multiple services match the declared HTTP address or property"})
-                if endpoint is None:
-                    edge["target_candidates"] = [{"to": target_id} for target_id, _ in matched]
             continue
         target_id, target = matched[0]
-        if by_address:
-            edge["to"] = target_id
-            edge["resolution"] = "resolved"
-            edge["basis"] = "configured_address"
-            source = {"file": target.file, "line": target.line}
-            if source not in edge["evidence"]:
-                edge["evidence"].append(source)
+        edge["to"] = target_id
+        edge["resolution"] = "resolved"
+        edge["basis"] = "configured_address"
+        source = {"file": target.file, "line": target.line}
+        if source not in edge["evidence"]:
+            edge["evidence"].append(source)
         target_name = nodes[target_id]["name"]
         if target_name in server_issues:
             continue
-        if edge["kind"] == "http_call":
-            method, path = edge["http_call"]["method"], edge["http_call"]["path"]
-        else:
-            route = edge["route"]
-            match = route["match"]
-            if match is None or match["kind"] != "exact" or not match["methods"] or len(match["methods"]) != 1:
+        route = edge["route"]
+        match = route["match"]
+        if match is None or match["kind"] != "exact" or not match["methods"] or len(match["methods"]) != 1:
+            continue
+        method, path = match["methods"][0], match["path"]
+        rewrite = route["rewrite"]
+        if rewrite is None:
+            continue
+        if rewrite["kind"] == "set_path":
+            path = rewrite["path"]
+        elif rewrite["kind"] == "replace_prefix":
+            prefix = rewrite["from"]
+            if not (path == prefix or path.startswith(prefix + "/")):
                 continue
-            method, path = match["methods"][0], match["path"]
-            rewrite = route["rewrite"]
-            if rewrite is None:
-                continue
-            if rewrite["kind"] == "set_path":
-                path = rewrite["path"]
-            elif rewrite["kind"] == "replace_prefix":
-                prefix = rewrite["from"]
-                if not (path == prefix or path.startswith(prefix + "/")):
-                    continue
-                path = rewrite["to"] + path[len(prefix):]
+            path = rewrite["to"] + path[len(prefix):]
         server = server_urls.get(target_name)
         if server and path:
             prefix = server["url"].rstrip("/")
@@ -1094,20 +1059,10 @@ def _link_http_services(classes: dict[tuple[str, str], JavaClass], config: Confi
                     path = "/"
                 elif path.startswith(prefix + "/"):
                     path = path[len(prefix):]
-                elif endpoint is not None:
+                else:
                     continue
         target_api, reason = match_target_api(method, path, apis, target_name, api_conditions)
         if target_api:
-            if not by_address:
-                edge["to"] = target_id
-                edge["resolution"] = "candidate"
-                edge["basis"] = "api_match"
-                source = {"file": target.file, "line": target.line}
-                if source not in edge["evidence"]:
-                    edge["evidence"].append(source)
-                if endpoint:
-                    hint = edge.get("target_hint") or "Property " + edge.get("_address_property_key", "")
-                    edge["target_hint"] = hint + "; configured host " + endpoint["host"]
             edge["target_api"] = target_api
         elif reason:
             issues.append({"code": "TARGET_API_UNRESOLVED", "at": f"/edges/{index}/target_api",
@@ -1224,8 +1179,6 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     edge = {"from": service_id, "to": target_id, "kind": "http_call",
             "resolution": "resolved" if target_id else "unresolved",
             "evidence": evidence, "via": via, "http_call": detail}
-    if fact.property_key or fact.base_property_key:
-        edge["_address_property_key"] = fact.property_key or fact.base_property_key
     if target_id:
         edge["basis"] = "configured_address" if fact.property_key or fact.base_property_key or configured_feign_url else "code_reference"
     if fact.hint:
@@ -1626,7 +1579,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     """requested_profiles: {service_name: ["prod", …]} from the scan request.
     routing_declaration: sade-routing.yml text entered with the scan request (replaces the repository's file)."""
     from sade_code_worker.scan.ir import SPRING_RECORDER, enabled
-    if enabled("spring"):           # shared-IR shadow mode; off, the IR modules are not even imported
+    if enabled("spring"):           # always true since stage 9: the IR links the calls
         from sade_code_worker.scan.spring_boot import ir_facts
         ir = ir_facts.start()
     else:
@@ -2635,8 +2588,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             seen_apis[identity] = index
     _gateway_edges(config, compose, nodes, edges, flow_issues)
     _zuul_edges(config, compose, nodes, edges, flow_issues)
-    _link_http_services(classes, config, compose, apis, api_conditions, nodes, edges, flow_issues,
-                        server_urls, server_issues)
+    linked_at = len(flow_issues)
+    _link_route_services(classes, config, compose, apis, api_conditions, nodes, edges, flow_issues,
+                         server_urls, server_issues)
+    linked_at = (linked_at, len(flow_issues))   # where the HTTP call link issues go, among the route ones (ir/output.py)
     for edge in edges:
         if edge["kind"] != "database_access" or not edge.get("to"):
             continue
@@ -2664,7 +2619,6 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(1.0)
     for edge in edges:
-        edge.pop("_address_property_key", None)
         edge.pop("_service_name_hint", None)
     definition_sources = {}
     candidates_by_name = _definition_candidates(classes, definitions)
@@ -2689,4 +2643,5 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if ir is not None:
         ir.sites(sink_calls, edges)
         result.ir_ledger = ir.finish(apis)      # not a dataclass field: the analysis and its digest stay the same
+        result.ir_ledger.linked_at = linked_at
     return result

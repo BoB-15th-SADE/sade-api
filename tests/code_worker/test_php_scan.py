@@ -227,9 +227,9 @@ def test_http_calls_between_the_scan_s_services_are_linked():
         "kind": "http_endpoint", "scheme": "https", "host": "partner.example.com", "port": None, "evidence": None}
 
 
-def test_a_caller_outside_compose_keeps_only_the_address(monkeypatch):
+def test_a_caller_outside_compose_keeps_only_the_address():
     """EXPECTED_CHANGES P1 (decision 2): without Compose the caller has no deployment, so a service of the same name
-    is not linked; the old path (SADE_IR_OUTPUT_PHP=0, kept until stage 9) still links it by name."""
+    is not linked."""
     files = {**ORDERS, **INVENTORY}
     flow = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")["code_flow.json"]
     linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
@@ -240,12 +240,6 @@ def test_a_caller_outside_compose_keeps_only_the_address(monkeypatch):
     at = f"/edges/{flow['edges'].index(linked)}"
     assert {"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "the caller has no deployment information "
             "(not in Compose); services of that name: inventory"} in flow["scan"]["issues"]
-
-    monkeypatch.setenv("SADE_IR_OUTPUT_PHP", "0")
-    flow = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")["code_flow.json"]
-    linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
-    assert flow["nodes"][linked["to"]]["name"] == "inventory"
-    assert linked["target_api"] == {"method": "GET", "path": "/items/{id}"}
 
 
 PLAIN = {
