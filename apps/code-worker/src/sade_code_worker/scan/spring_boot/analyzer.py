@@ -26,7 +26,10 @@ from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
-from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
+from sade_code_worker.scan.spring_boot.http_client import (
+    HttpCallFact, HttpServiceProxies, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
+    _webclient_call,
+)
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
@@ -1213,6 +1216,9 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     url = fact.address
     service_name_hint = fact.service_name
     configured_feign_url = False
+    if fact.library == "HttpServiceProxyFactory" and url and "${" in url:
+        url, sources = resolve_config_text(url, config, compose, module, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
     if fact.library == "OpenFeign":
         if url is not None:
             url, sources = _resolve_feign_annotation_url(url, module, config, compose, profiles)
@@ -1229,6 +1235,9 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     base_url = fact.base_url
     if fact.base_property_key:
         base_url, sources = resolve_property(config, compose, module, fact.base_property_key, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
+    elif fact.library == "HttpServiceProxyFactory" and base_url and "${" in base_url:
+        base_url, sources = resolve_config_text(base_url, config, compose, module, profiles)
         evidence.extend(source for source in sources if source not in evidence)
     if url and base_url and _relative_address(url):
         url = base_url.rstrip("/") + "/" + url.lstrip("/")
@@ -1254,6 +1263,8 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
             detail["path"] = parsed.path or "/"
         elif fact.address and _relative_address(fact.address) and "${" not in fact.address:
             detail["path"] = "/" + (fact.address.rstrip("/") + fact.suffix).lstrip("/")
+        elif fact.library == "HttpServiceProxyFactory" and url and _relative_address(url) and "${" not in url:
+            detail["path"] = "/" + url.lstrip("/")
         elif fact.suffix.startswith("/"):
             detail["path"] = fact.suffix
     target_id = None
@@ -1267,7 +1278,7 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     edge = {"from": service_id, "to": target_id, "kind": "http_call",
             "resolution": "resolved" if target_id else "unresolved",
             "evidence": evidence, "via": via, "http_call": detail}
-    if fact.property_key or fact.base_property_key:
+    if (fact.property_key or fact.base_property_key) and (target_id or fact.library != "HttpServiceProxyFactory"):
         edge["_address_property_key"] = fact.property_key or fact.base_property_key
     if target_id:
         edge["basis"] = "configured_address" if fact.property_key or fact.base_property_key or configured_feign_url else "code_reference"
@@ -1700,6 +1711,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
+    http_proxies = HttpServiceProxies(project_classes, constants)
     unread_auth = UnreadAuth(snapshot.files, classes)
     security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
@@ -2394,6 +2406,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             continue
                         _append_http_edge(feign, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
+                    elif target and (proxy := http_proxies.call(target, matches, call_ref, owner, current,
+                                                               receiver, module, application)):
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
+                        covered_sites.add((owner.file, call.start_byte))
+                        _append_http_edge(proxy, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                        if edges[-1]["to"] is None or any(edges[-1]["http_call"][key] is None for key in ("method", "path")):
+                            flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
+                                                "detail": f"HTTP service proxy request partly unresolved at {owner.file}:{site_line}"})
                     elif target and expression_types.declaring(target, target_method) is not None:
                         bean_evidence = []
                         callees = [(target, matches, target)]
