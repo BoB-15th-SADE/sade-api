@@ -218,6 +218,7 @@ function noApiReason(scan: Scan, unresolved?: boolean): string | null {
   const files = scan.fetch ?? scan.files;
   if (!noApi(scan) || !files) return null;
   if (files.identified === 0) return 'No source file of a supported framework was found, so no API could be read.';
+  if (files.read === 0) return 'The files found could not be read, so no API could be read.';
   if (unresolved === undefined) return 'No API was recognized in the files read. Scan details show why.';
   return unresolved ? null : 'Files were read, but no route of a supported framework was found in them.';
 }
