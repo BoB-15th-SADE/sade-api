@@ -7,7 +7,7 @@ Three policies, by whose circumstances a step depends on (decision 6, policy.py)
            declares no port (server.port), matching by the full request path (context-path)
   common   which services a host names and whether a call to its own service counts: "spring" (the caller's Compose
            networks, policy.COMMON_RULE) or "node" (every service name and Compose key); the default is "node", the
-           rule linking.py uses, for the stage-4 replay
+           rule of the deleted linking.py, replayed by ir/output.py for what the output kept of it
 Several candidates link nothing. The API is chosen by the injected match policy (api_matching.match_target_api).
 """
 
@@ -156,8 +156,10 @@ def _by_property(key: str, targets: list[Target]) -> list[Target]:
     return found
 
 
-def _choose_api(match, method, path, apis: list[dict], target: Target):
-    """The target rule's matching: by the full request path where the framework serves one (context-path)."""
+def _choose_api(match, method, path, apis: list[dict], target: Target, bare: bool = False):
+    """The target rule's matching: by the full request path where the framework serves one (context-path). bare: a
+    call without an address (caller rule) may send the service's own path, its configured base carrying the
+    context-path: matched by that path when the full one matches nothing, as the Spring linker did."""
     rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
     own = [api for api in apis if api["service"]["name"] == target.name]
     if not rule.full_path or not any(api.get("full_path") for api in own):
@@ -165,6 +167,8 @@ def _choose_api(match, method, path, apis: list[dict], target: Target):
     listed = [{**api, "path": (api.get("full_path") or [None])[0] or api["path"], "service_path": api["path"]}
               for api in own]
     found, reason = match(method, path, listed, target.name, [api.get("request_conditions") or {} for api in listed])
+    if found is None and bare:
+        return match(method, path, own, target.name, [api.get("request_conditions") or {} for api in own])
     if found is None:
         return None, reason
     declared = next(api for api in listed if api["method"] == found["method"] and api["path"] == found["path"])
@@ -225,6 +229,6 @@ def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], matc
         link.ambiguous = True
         return
     if found:
-        target_api, reason = _choose_api(match, call.method, link.path, apis, found[0])
+        target_api, reason = _choose_api(match, call.method, link.path, apis, found[0], bare=True)
         if target_api is not None:
             link.service, link.target_api, link.basis = found[0].name, target_api, "api_match"

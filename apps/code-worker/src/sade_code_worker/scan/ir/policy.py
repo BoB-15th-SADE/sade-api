@@ -80,7 +80,7 @@ NO_CALLER_RULE, NO_TARGET_RULE = CallerRule(), TargetRule()
 
 # the common rule: which services a host names, and the call to its own service. Decision 6: the Spring rule for every
 # framework (Compose resolves a name only to a service key or alias of a shared network; OTEL_SERVICE_NAME is no
-# address). "node" stays for the stage-4 replay of linking.py, which the existing output still uses.
+# address). "node" stays for the replay of the deleted linking.py (ir/output.py _replay).
 COMMON_RULE = "spring"
 COMMON_RULES = {
     "spring": "a host is a Compose service key or network alias in the caller's networks; a caller outside Compose "

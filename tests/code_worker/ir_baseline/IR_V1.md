@@ -1,6 +1,10 @@
 # 공통 IR v1 (4단계 확정본, 6단계 어댑터 추가)
 
-코드: `apps/code-worker/src/sade_code_worker/scan/ir/`. 지금은 섀도 모드로만 동작한다. 새 경로를 계산해서 기존 출력과 비교만 하고, 출력은 기존 경로가 그대로 쓴다.
+코드: `apps/code-worker/src/sade_code_worker/scan/ir/`.
+
+**9단계(기존 연결 코드 제거) 이후**: HTTP 호출 연결과 개인정보 HTTP sink는 IR만 쓴다(`ir/output.py`). Node.js·Spring·PHP의 기존 연결 코드(`scan/linking.py`, Spring `_link_http_services`의 HTTP 호출 부분)는 지웠고, 분석기는 연결하지 않은 edge만 만든다. 어댑터는 항상 기록하고, `SADE_IR_OUTPUT_<언어>` 플래그는 무시한다(0으로 꺼도 기존 경로가 없다). 섀도 모드는 경로(routes) 비교만 남았다. 아래 1·6·6-1절의 호출 비교와 언어별 어댑터 목록은 9단계 전 기록이다.
+
+출력이 바뀌지 않도록 IR 쪽으로 옮긴 기존 동작: (1) 기존 이름 규칙(`linking.py`, 링크 계산기 `common="node"`)이 서비스로 연결했을 주소만 호출은 basis `configured_address`와 사유가 있으면 `SERVICE_TARGET_UNVERIFIED`를 남긴다(Spring 단독 스캔은 그 규칙을 쓴 적이 없어 제외). (2) 서비스·속성 키로 연결한 호출의 resolution은 `candidate`, Spring→Spring 연결 edge의 evidence에 대상 Compose 줄. (3) 주소 없는 속성 키 호출(호출자 규칙)은 전체 요청 경로가 안 맞으면 서비스 경로로 맞춘다(`links._choose_api(bare=True)`, nashtech-garage/yas).
 
 ## 1. 켜고 끄기
 
