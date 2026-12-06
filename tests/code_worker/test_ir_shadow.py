@@ -402,7 +402,8 @@ def test_a_link_by_service_name_is_written_as_a_candidate():
     # Spring analyzer writes it)
     from types import SimpleNamespace
     from sade_code_worker.scan.ir.links import Link
-    from sade_code_worker.scan.ir.output import _rewrite
+    from sade_code_worker.scan.ir.output import _Context, _write
+    context = _Context(folders={}, replay={}, other=set(), compose_of={}, compose=None)
     analysis = SimpleNamespace(nodes={"service_a": {"kind": "service", "name": "a"},
                                       "service_b": {"kind": "service", "name": "b"}}, flow_issues=[])
     edge = {"from": "service_a", "to": None, "kind": "http_call", "resolution": "unresolved",
@@ -410,6 +411,6 @@ def test_a_link_by_service_name_is_written_as_a_candidate():
     call = Call("a:A.java:3", "a", "spring", Location("A.java", 3), "GET", [Literal("/x")])
     for basis in ("service_name", "api_match", "configured_address"):
         link = Link(call, None, None, None, "/x", service="b", target_api={"method": "GET", "path": "/x"}, basis=basis)
-        assert _rewrite(analysis, 0, edge, link)
+        assert _write(analysis, 0, edge, link, context)
         assert (edge["to"], edge["basis"], edge["resolution"]) == (
             "service_b", basis, "resolved" if basis == "configured_address" else "candidate")
