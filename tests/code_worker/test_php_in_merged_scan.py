@@ -37,3 +37,28 @@ def test_php_adds_no_second_copy_of_the_compose_issues():
         return [issue for issue in artifacts["code_flow.json"]["scan"]["issues"] if issue["code"] == "COMPOSE_PARSE"]
     without_php = compose_issues(_scan(drop="billing/", extra=BROKEN_COMPOSE))
     assert without_php and compose_issues(_scan(extra=BROKEN_COMPOSE)) == without_php
+
+
+PLAIN_CLASH = {
+    "docker-compose.yml": "services:\n  orders:\n    image: php:8.3-apache\n    volumes:\n      - ./legacy:/var/www/html\n",
+    "orders-java/pom.xml": "<project><modelVersion>4.0.0</modelVersion><groupId>c</groupId><artifactId>orders</artifactId>"
+                           "<version>1</version>\n<dependencies><dependency><groupId>org.springframework.boot</groupId>"
+                           "<artifactId>spring-boot-starter-web</artifactId></dependency></dependencies></project>\n",
+    "orders-java/src/main/resources/application.yml": "spring:\n  application:\n    name: orders\n",
+    "orders-java/src/main/java/c/OrderController.java":
+        'package c;\nimport org.springframework.web.bind.annotation.*;\n@RestController\npublic class OrderController {\n'
+        '    @GetMapping("/orders/{id}")\n    public String get(@PathVariable Long id) { return "o"; }\n}\n',
+    "legacy/invoice.php": "<?php\n$id = $_GET['id'];\necho json_encode(['id' => $id]);\n",
+}
+
+
+def test_plain_php_keeps_a_compose_name_another_language_uses():
+    # Known issue 11, pinned: decision 8 covers Composer projects only. A PHP site served file by file keeps its Compose
+    # key although the Spring service has the same name, so the scan has two service nodes named `orders`.
+    artifacts = scan_snapshot(SourceSnapshot("fixture/plain", "https://github.com/fixture/plain", "f" * 40, None,
+                                             PLAIN_CLASH, php_paths=frozenset({"legacy/invoice.php"})), "plain")
+    assert _routes(artifacts) == {("orders", "GET", "/invoice.php"), ("orders", "GET", "/orders/{id}")}
+    assert sorted(node["name"] for node in artifacts["code_flow.json"]["nodes"].values()
+                  if node.get("kind") == "service") == ["orders", "orders"]
+    assert not [issue for issue in artifacts["code_inventory.json"]["scan"]["issues"]
+                if issue["code"] == "SERVICE_NAME_FALLBACK"]

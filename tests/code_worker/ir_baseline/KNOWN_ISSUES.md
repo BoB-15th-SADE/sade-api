@@ -11,6 +11,9 @@
 | 6 | Spring과 Node.js 분석기가 각자 Compose 이슈를 flow issue 앞에 넣어, 두 언어가 함께 있으면 같은 Compose 이슈가 두 번 나온다 | Compose 오류가 있는 Spring + Node 저장소 | 기록만(기존 출력 유지). PHP는 3단계에서 한 벌만 더하지 않도록 했다 |
 | 7 | PHP 서비스 이름이 다른 언어 서비스와 겹쳐도 바꾸지 않는다. Node.js는 `taken_names`로 피한다. 겹치면 PHP 라우트가 다른 서비스 이름으로 나오고, 같은 이름의 서비스 노드가 둘이 되어 그 이름으로 가는 호출이 `SERVICE_TARGET_AMBIGUOUS`로 연결을 잃는다 | name_clash_shop (PHP `acme/orders`↔Spring `orders`, PHP `acme/bff`↔Node `bff`) | 결정 8로 해결: Node와 같은 규칙(`SERVICE_NAME_FALLBACK`, 폴더 경로, 그것도 겹치면 `-php`)을 Composer 프로젝트에 적용. Compose 키로 이름을 정하는 plain PHP 사이트는 그대로다 |
 | 8 | web 스타터가 있는 Spring 모듈인데 `/error`가 나오지 않았다. 원인: Boot가 등록하는 라이브러리 API(`/error`, Actuator, Security 페이지 등)는 `@SpringBootApplication` 클래스를 찾은 모듈에만 만든다(`spring_boot/library_endpoints.py:382` `LibraryEndpoints.generate`가 applications만 돈다. 호출은 `analyzer.py:2602`). 컨트롤러는 그 클래스 없이도 목록에 오른다. security 유무와는 무관하다(3단계 보고에서 security 때문이라고 쓴 것은 틀렸다) | polyglot_shop member-service | 표본 문제로 해소: 실행 가능한 앱이면 메인 클래스가 있어야 하므로 표본에 `MemberApplication.java`를 넣었다(정답 CHANGELOG 참고). 스캐너는 바꾸지 않았다. 메인 클래스 없는 모듈을 앱으로 볼지는 정하지 않은 채 둔다 |
+| 9 | 결정 8로 이름이 바뀐 PHP 서비스의 런타임 로그가 선언한 이름(OTel service.name)을 쓰면, 매퍼(`mapping/names.py`)가 그 로그를 같은 이름의 다른 서비스에 붙인다. 같은 API가 폴더 이름 아래 코드만, 다른 서비스 아래 로그만으로 두 번 나온다. 결정 8 전에는 두 코드 서비스가 하나로 합쳐져 코드와 로그가 만났다. PHP 서비스 노드는 선언한 이름을 별칭(`aliases`)으로도 남기지 않는다. 매퍼는 다른 코드 서비스 이름과 같은 별칭은 어차피 쓰지 않는다(Node도 같다) | name_clash_shop + 로그 `orders GET /invoices/{id}` | 기록만. `test_service_rename_mapping.py`가 지금 동작을 고정한다 |
+| 10 | 같은 파일을 다른 순서로 넣으면 Spring 출력이 달라진다: API·이슈(`at` 위치 포함)·call graph·privacy flow 순서, 서비스 노드 evidence. GitHub 리더는 경로를 정렬해 넘기므로 실제 스캔에서는 드러나지 않았고, 정렬하지 않은 입력(테스트의 rglob 순서, Windows↔Linux)에서 드러났다 | spring_shop (다른 IR 표본은 같은 출력) | 기록만. `test_known_misses.py` xfail(strict) |
+| 11 | Composer 프로젝트가 아닌 PHP(웹 루트에서 파일 단위로 읽는 plain PHP)는 결정 8 규칙을 적용하지 않는다. Compose 키나 폴더 이름이 다른 언어 서비스 이름과 같아도 그대로 쓴다 | `test_php_in_merged_scan.py` 고정 테스트 | 기록만 |
 
 ## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
 

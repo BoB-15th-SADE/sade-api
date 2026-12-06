@@ -7,7 +7,7 @@ resolved still becomes a Call fact (partial + reason) instead of disappearing. T
 
 import pytest
 
-from .ir_baseline_harness import scan, view
+from .ir_baseline_harness import NAMES, scan, snapshot, view
 
 ORDER = "order-service/src/main/java/shop/order/OrderController.java"
 POLY_MEMBER = "member-service/src/main/java/poly/member/MemberController.java"
@@ -32,3 +32,20 @@ def test_spring_resttemplate_card_number_flow_is_kept():
 @pytest.mark.xfail(strict=True, reason=REASON)
 def test_polyglot_spring_call_to_the_node_bff_is_kept():
     assert (POLY_MEMBER, 17) in _call_sources("polyglot_shop")
+
+
+# ---------- bug candidate 10: output order follows the input file order ----------
+
+ORDER_REASON = "Spring output (API, issue, call-graph and privacy-flow order, node evidence) follows the input file order " \
+               "(bug candidate 10)"
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=ORDER_REASON)) if name == "spring_shop" else name
+    for name in NAMES])
+def test_the_same_files_in_another_order_give_the_same_output(name):
+    import dataclasses
+    from sade_code_worker.scan import scan_snapshot
+    original = snapshot(name)
+    reordered = dataclasses.replace(original, files=dict(reversed(list(original.files.items()))))
+    assert scan_snapshot(reordered, f"ir-{name}") == scan_snapshot(original, f"ir-{name}")
