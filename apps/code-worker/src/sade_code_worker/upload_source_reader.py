@@ -14,7 +14,8 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
-from sade_code_worker import php_sources
+from sade_code_worker import php_sources, pyrs_sources
+from sade_code_worker.languages_enabled import python_enabled, rust_enabled
 from sade_code_worker.github_source_reader import (EXTERNAL_CONFIG_PREFIX, GitHubSourceReader, SourceSnapshot,
                                                    _fetch_report, _read_order, _skipped_issue)
 
@@ -129,8 +130,12 @@ class UploadSourceReader:
                 else (frozenset(), [])
             php_paths, php_issues = self._rules._node_phase(sorted(members), scan_root, files, fetch,
                                                             php_sources.plan) if not only else (frozenset(), [])
+            pyrs_paths, pyrs_issues = self._rules._node_phase(sorted(members), scan_root, files, fetch,
+                                                              pyrs_sources.plan) \
+                if not only and (python_enabled() or rust_enabled()) else (frozenset(), [])
         if on_progress:
             on_progress(1.0)
         return SourceSnapshot(repo, f"upload://{repo}", None, scan_root, files, issues, blob_shas, node_paths, node_issues,
                               php_paths=php_paths, php_issues=php_issues,
+                              pyrs_paths=pyrs_paths, pyrs_issues=pyrs_issues,
                               fetch=_fetch_report("upload", wanted, files))

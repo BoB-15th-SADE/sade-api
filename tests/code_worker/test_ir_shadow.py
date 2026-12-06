@@ -28,7 +28,7 @@ def test_every_adapter_records_and_the_old_output_flags_are_ignored(monkeypatch)
     for language in ("NODE", "SPRING", "PHP"):
         monkeypatch.setenv(f"SADE_IR_OUTPUT_{language}", "0")
     assert enabled_adapters() == {"express", "koa", "nestjs", "fastify", "nextjs", "spring", "laravel", "symfony",
-                                  "slim"}
+                                  "slim", "fastapi", "rust"}
     text = json.dumps(scan("link_rules_shop"), ensure_ascii=False, indent=1) + "\n"
     assert text == (BASELINE / "snapshots" / "link_rules_shop.json").read_text(encoding="utf-8")
 

@@ -15,7 +15,11 @@ OBSERVE_FALLBACK = ("http", "route", "database")  # order for a log call on a co
 IP_PREVIEW = 100
 ORIGIN_FIELDS = {"ip_counts", "ip_counts_complete", "unattributed_count"}
 # code_flow `database.technology` values that name the database kind itself (jpa or mybatis do not).
-ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB"}
+ADDRESS_UNKNOWN_SYSTEMS = {"mongodb": "MongoDB", "redis": "Redis"}
+# database technologies of the FastAPI / Rust adapters: their technology and execution reach the API rows
+PASSED_TECHNOLOGIES = {"sqlalchemy", "sqlmodel", "psycopg", "asyncpg", "redis"}
+# HTTP clients of the FastAPI / Rust adapters: a call of theirs without a basis names an address, not a service
+UNVERIFIED_HOST_LIBRARIES = {"httpx", "requests", "reqwest"}
 DEFAULT_DB_PORTS = {"mongodb": 27017, "mysql": 3306, "mariadb": 3306, "postgresql": 5432, "redis": 6379,
                     "sqlserver": 1433, "cockroachdb": 26257}
 
@@ -92,7 +96,7 @@ class FlowBuilder:
             node["system"] = system
         return node_id
 
-    def _code_node(self, node_id: str) -> str | None:
+    def _code_node(self, node_id: str, *, by_name: bool = True) -> str | None:
         node = self.code_nodes.get(node_id)
         if not node:
             return None
@@ -107,7 +111,7 @@ class FlowBuilder:
             service = self.address_services.get(address) or self.address_services.get(host)
             if service:
                 return self._service(service)
-            if self.names.known(host):
+            if by_name and self.names.known(host):
                 return self._service(host)
             return self._other(f"ext:{address}", "external", address, "code")
         return None
@@ -147,7 +151,8 @@ class FlowBuilder:
                     self._record_unresolved_http(source, edge)
                 continue
             else:
-                target = self._code_node(edge["to"])
+                target = self._code_node(edge["to"], by_name="basis" in edge or (edge.get("http_call") or {})
+                                         .get("library") not in UNVERIFIED_HOST_LIBRARIES)
             if target is None:
                 continue
             line = self.edges.setdefault((source, target, kind), {"code": None, "observed": False, "count": 0})

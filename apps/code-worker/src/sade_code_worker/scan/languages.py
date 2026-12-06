@@ -100,26 +100,46 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         if php is not None and (spring is not None or node is not None):
             # every analyzer starts its flow issues with the Compose issues: keep one copy
             php.flow_issues = php.flow_issues[len(compose.issues):]
+    python = rust = None
+    names = taken | ({settings.name for settings in node.services.values()} if node else set()) | (
+        {node_["name"] for node_ in php.nodes.values() if node_.get("kind") == "service"} if php else set())
+    if python_rust_present(original, "python"):
+        from sade_code_worker.scan.python import analyze_fastapi
+        python = isolated("Python", lambda: analyze_fastapi(
+            original.files, compose, scan_root=original.scan_root, taken_names=names,
+            compose_issues=not (spring or node or php)))
+        if python is not None:
+            names |= {node_["name"] for node_ in python.nodes.values() if node_.get("kind") == "service"}
+    if python_rust_present(original, "rust"):
+        from sade_code_worker.scan.rust import analyze_rust
+        rust = isolated("Rust", lambda: analyze_rust(
+            original.files, compose, scan_root=original.scan_root, taken_names=names,
+            compose_issues=not (spring or node or php or python)))
     if on_progress:
         on_progress(0.8)
-    analysis = merge(merge(spring, node.analysis if node else None), php, "php")
+    analysis = merge(merge(merge(merge(spring, node.analysis if node else None), php, "php"), python, "python"),
+                     rust, "rust")
     if analysis is None:   # every language analyzer raised: the scan fails as it did before
         raise failed[0]["error"]
     for item in failed:
         error = item["error"]
+        message = str(error).splitlines()[0][:300] if str(error) else ""
+        if item["language"] in ("Python", "Rust"):             # new adapters: no secret in a message (ir/sanitize)
+            from sade_code_worker.scan.ir.sanitize import safe_text
+            message = safe_text(message)
         issue = {"code": "LANGUAGE_ANALYSIS_FAILED", "at": "/repo",
                  "detail": f"The {item['language']} analysis failed and its APIs and calls are missing from this "
-                           f"result: {type(error).__name__}: {str(error).splitlines()[0][:300] if str(error) else ''}"}
+                           f"result: {type(error).__name__}: {message}"}
         analysis.inventory_issues.append(issue)
         analysis.flow_issues.append(dict(issue))
     ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None),
-               getattr(php, "ir_ledger", None)]
+               getattr(php, "ir_ledger", None), getattr(python, "ir_ledger", None), getattr(rust, "ir_ledger", None)]
     if any(ledgers):
         _shared_ir(analysis, compose, ledgers)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
                                        extra=node.gateway if node else None, code_routes=read_gateway_routes)
-    if php_snapshot is not None:
+    if php_snapshot is not None or snapshot is not original:
         snapshot = original
     enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source,
@@ -127,7 +147,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
                                           else frozenset())
     if on_progress:
         on_progress(0.9)
-    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues, *snapshot.php_issues])
+    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues, *snapshot.php_issues,
+                                                 *snapshot.pyrs_issues])
     artifacts = build_artifacts(full, scan_id, analysis, build_evidence=build_evidence, requested_profiles=profiles)
     if snapshot.node_dependency_data:
         imports = [{"importer": importer, "specifier": spec, "mode": mode, "repository": record.repo,
@@ -184,8 +205,25 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
     return artifacts
 
 
+def python_rust_present(snapshot: SourceSnapshot, language: str | None = None) -> bool:
+    """A FastAPI project (Python switched on) or a reqwest crate (Rust switched on) in the snapshot; always False while
+    both are off, so the scan takes the path it took before."""
+    from sade_code_worker.languages_enabled import python_enabled, rust_enabled
+    if language in (None, "python") and python_enabled():
+        from sade_code_worker.scan.python import fastapi_projects
+        if fastapi_projects(snapshot.files, snapshot.scan_root):
+            return True
+    if language in (None, "rust") and rust_enabled():
+        from sade_code_worker.scan.rust import reqwest_crates
+        if reqwest_crates(snapshot.files, snapshot.scan_root):
+            return True
+    return False
+
+
 def php_view(snapshot: SourceSnapshot) -> SourceSnapshot:
-    """The snapshot as the PHP analyzer reads it: without the files only the Node.js phase added."""
+    """The snapshot as the PHP analyzer reads it: without the files only the Node.js (or Python / Rust) phase added."""
+    from sade_code_worker.scan import without_pyrs
+    snapshot = without_pyrs(snapshot)
     return dataclasses.replace(
         snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.node_paths},
         blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},

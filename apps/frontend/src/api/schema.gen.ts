@@ -2044,6 +2044,7 @@ export interface components {
       entity_type: string | null;
       /** Evidence */
       evidence: components["schemas"]["Evidence"][];
+      execution?: components["schemas"]["RepositoryCall"] | null;
       /** Operation */
       operation: ("read" | "write" | "read_write") | null;
       repository_call: components["schemas"]["RepositoryCall"] | null;
@@ -2058,6 +2059,8 @@ export interface components {
       system: string | null;
       /** Tables */
       tables: components["schemas"]["DbTable"][] | null;
+      /** Technology */
+      technology?: string | null;
     };
     /** DbEntryOrigin */
     DbEntryOrigin: {

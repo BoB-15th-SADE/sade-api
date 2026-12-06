@@ -1090,17 +1090,18 @@
               "minLength": 1
             },
             "language": {
-              "description": "Source language of the handler. Absent on Java / Spring APIs (the original scanner).",
+              "description": "Source language of the handler. Absent on Java / Spring APIs (the original scanner); python for FastAPI.",
               "enum": [
                 "java",
                 "kotlin",
                 "javascript",
                 "typescript",
-                "php"
+                "php",
+                "python"
               ]
             },
             "framework": {
-              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework.",
+              "description": "Web framework that registers the API. Absent on Spring APIs; express, nestjs, fastify or node-http (built-in http.createServer) for Node.js; laravel, symfony or slim for PHP, php for PHP files served without a framework; fastapi for Python.",
               "enum": [
                 "spring",
                 "express",
@@ -1111,7 +1112,8 @@
                 "laravel",
                 "symfony",
                 "slim",
-                "php"
+                "php",
+                "fastapi"
               ]
             },
             "access": {

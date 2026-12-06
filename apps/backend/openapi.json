@@ -4464,6 +4464,16 @@
             "title": "Evidence",
             "type": "array"
           },
+          "execution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RepositoryCall"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "operation": {
             "anyOf": [
               {
@@ -4537,6 +4547,17 @@
               }
             ],
             "title": "Tables"
+          },
+          "technology": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technology"
           }
         },
         "required": [

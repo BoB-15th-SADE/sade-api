@@ -148,6 +148,8 @@
             ],
             "entity_type": "<string | null>",
             "repository_call": { "type_name": "<string>", "method_name": "<string>" },   // 없으면 null
+            "technology": "<sqlalchemy | sqlmodel | psycopg | asyncpg | redis>",   // 12-07 선택: FastAPI 어댑터 접근만. code_flow database.technology 그대로
+            "execution": { "type_name": "<string>", "method_name": "<string>" },   // 12-07 선택: technology와 함께. 실행한 호출(Redis 명령 등)
             "resolution": "<'resolved' | 'candidate' | 'unresolved'>",
             "evidence": [ { "file": "<string>", "line": "<int | null>", "handler": "<string | null>" } ]
           }

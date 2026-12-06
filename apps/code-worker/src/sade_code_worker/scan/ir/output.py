@@ -33,6 +33,8 @@ import logging
 import re
 from collections import deque
 
+from . import IR_EMITTED
+
 LOG = logging.getLogger(__name__)
 OUTPUT_REPORTS: deque = deque(maxlen=20)
 
@@ -72,6 +74,9 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         source = context.compose_line(link)
         if source and source not in edge["evidence"]:
             edge["evidence"].append(source)
+        if context.strict(link):
+            _strict(edge, link, at, issues)
+            return True
         if link.target_api:
             edge["target_api"] = link.target_api
         elif link.reasons and link.basis != "service_name":     # a name the load balancer resolves: no API chosen
@@ -94,6 +99,22 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
     elif named and link.reasons:
         issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "; ".join(link.reasons)})
     return True
+
+
+def _strict(edge: dict, link, at: str, issues: list) -> None:
+    """Decision G6-1: a link is resolved only when the service, its port and one API all match. An address that names
+    the service but no API (or only by its default port) is a candidate for the service, never for another API."""
+    if link.target_api:
+        edge["target_api"] = link.target_api
+    else:
+        edge["resolution"] = "candidate"
+        reasons = [reason for reason in link.reasons if not reason.startswith("no port of ")]
+        issues.append({"code": "TARGET_API_UNRESOLVED", "at": at,
+                       "detail": reasons[-1] if reasons else "No API of the service matches the request"})
+    if link.weak:
+        edge["resolution"] = "candidate"
+        issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at,
+                       "detail": next(reason for reason in link.reasons if reason.startswith("no port of "))})
 
 
 def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) -> bool:
@@ -130,10 +151,18 @@ def _add(analysis, link, context, issues: list) -> bool:
                           **({"library": call.library} if call.library else {})}}
     if call.entry_api:
         edge["entry_api"] = call.entry_api
+    if call.framework in IR_EMITTED and not edge["via"]:
+        del edge["via"]                                  # the classifier's contract: via has at least one item
     analysis.edges.append(edge)
     index = len(analysis.edges) - 1
     if (link.service or link.host) and _write(analysis, index, edge, link, context, issues):
-        if not link.service:
+        if not link.service and call.framework in IR_EMITTED:
+            # decision G2 option A: an address alone is no service link; the Mapper draws it as that address
+            edge.pop("basis", None)
+            if link.reasons and not link.ambiguous:
+                issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
+                               "detail": "; ".join(link.reasons)})
+        elif not link.service:
             configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
             edge["basis"] = "configured_address" if configured else "code_reference"
         return True
@@ -147,9 +176,14 @@ def _add(analysis, link, context, issues: list) -> bool:
 class _Context:
     folders: dict          # service -> source folder (the http_endpoint node id)
     replay: dict           # Call id -> the service the old name rule links it to (None: none)
-    other: set             # Node.js and PHP services (the rest are the Spring analyzer's)
+    other: set             # Node.js, PHP, Python and Rust services (the rest are the Spring analyzer's)
     compose_of: dict       # service -> the Compose service key that runs it
     compose: object
+    python: set = dataclasses.field(default_factory=set)       # FastAPI services
+
+    def strict(self, link) -> bool:
+        """The FastAPI target rule (G6-1) applies: a FastAPI or Rust call, or a call reaching a FastAPI service."""
+        return link.call.framework in IR_EMITTED or link.service in self.python
 
     def compose_line(self, link) -> dict | None:
         """The Spring linker's evidence: a Spring call reaching a Spring service by its address or property names the
@@ -170,7 +204,8 @@ def _replay(merged, analysis, compose) -> dict:
     targets = [dataclasses.replace(target, framework=None) for target in
                targets_from(merged) + _other_targets(analysis, compose, {item.service for item in merged.configs})]
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + computed_apis(merged)
-    calls = sorted(merged.calls.values(), key=lambda call: call.id)
+    calls = sorted((call for call in merged.calls.values() if call.framework not in IR_EMITTED),
+                   key=lambda call: call.id)
     return {link.call.id: link.service for link in link_calls(calls, targets, apis, merged.settings)}
 
 
@@ -243,10 +278,12 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
             folders={item.service: str(item.value) for item in merged.configs
                      if item.key in ("directory", "module") and item.value is not None},
             replay=_replay(merged, analysis, compose) if replay else {},
-            other={item.service for item in merged.configs if item.key == "language" and item.value in ("node", "php")},
+            other={item.service for item in merged.configs
+                   if item.key == "language" and item.value in ("node", "php", "python", "rust")},
             compose_of={target.name: target.compose for target in targets_from(merged) + _other_targets(
                 analysis, compose, {item.service for item in merged.configs}) if target.compose},
-            compose=compose)
+            compose=compose,
+            python={item.service for item in merged.configs if item.key == "language" and item.value == "python"})
         by_key: dict[tuple, list] = {}
         for link in links:
             where = link.call.location
@@ -260,8 +297,11 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
         sites = []
         for key, found in sorted(by_key.items(), key=lambda item: str(item[0])):
             # a dropped call has no edge of its own: each one (start byte, entry API) gets a new edge, in Call id order
-            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")), key=lambda link: link.call.id)
-            kept = [link for link in found if not link.call.id.endswith(":dropped")]
+            # so does a FastAPI or Rust call: the IR writes its edge (decision G6)
+            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")
+                              or link.call.framework in IR_EMITTED), key=lambda link: link.call.id)
+            kept = [link for link in found if not (link.call.id.endswith(":dropped")
+                                                   or link.call.framework in IR_EMITTED)]
             sites.append((key, kept, dropped, [] if not kept else [
                 (index, edge, kept[0] if len(kept) == 1 else _same_request(edge, kept, nodes))
                 for index, edge in by_site.get(key, [])]))

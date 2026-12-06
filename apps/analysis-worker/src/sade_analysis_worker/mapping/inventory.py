@@ -13,7 +13,7 @@ from .classified import code_fields_classified
 from .addresses import AddressBuilder
 from .exposure import ExposureJudge
 from .fieldmerge import merge_fields, source_fields
-from .flow import address_unknown_db_id, address_unknown_system
+from .flow import PASSED_TECHNOLOGIES, address_unknown_db_id, address_unknown_system
 from .hosts import REQUEST_HOST
 from .model import CountCallsByPath, Json, MappingInputs, MappingRetryableError, SpecUpload
 from .names import ServiceNames
@@ -899,6 +899,8 @@ class InventoryBuilder:
                     **({"statements": database["statements"]} if database.get("statements") is not None else {}),
                     "entity_type": database.get("entity_type"),
                     "repository_call": database.get("repository_call"),
+                    **({key: database[key] for key in ("technology", "execution") if key in database}
+                       if database.get("technology") in PASSED_TECHNOLOGIES else {}),
                     "resolution": edge.get("resolution") if resolved else "unresolved",
                     "evidence": [{"file": e.get("file"), "line": e.get("line"), "handler": e.get("handler")} for e in edge.get("evidence") or []],
                 }

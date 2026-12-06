@@ -758,6 +758,11 @@
             "jpa",
             "hibernate",
             "mongodb",
+            "sqlalchemy",
+            "sqlmodel",
+            "psycopg",
+            "asyncpg",
+            "redis",
             null
           ]
         },

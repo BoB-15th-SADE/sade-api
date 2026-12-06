@@ -217,6 +217,9 @@ class DbAccess(Model):
     statements: list[DbStatement] | None = Field(default=None, exclude_if=lambda v: v is None)
     entity_type: str | None
     repository_call: RepositoryCall | None
+    # FastAPI / Rust adapters only: the database library and the call made (a Redis command has no table)
+    technology: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    execution: RepositoryCall | None = Field(default=None, exclude_if=lambda v: v is None)
     resolution: Literal["resolved", "candidate", "unresolved"]
     evidence: list[Evidence]
 

@@ -197,7 +197,7 @@
       },
 
       "database": {                         // kind=database_access일 때 필수
-        "technology": "<jdbc|jdbc_template|mybatis|jpa|hibernate|mongodb|null>", // 선택: 확인된 접근 기술. 미확인이면 null
+        "technology": "<jdbc|jdbc_template|mybatis|jpa|hibernate|mongodb|sqlalchemy|sqlmodel|psycopg|asyncpg|redis|null>", // 선택: 확인된 접근 기술. 미확인이면 null. redis는 tables=[](테이블 미사용 확인)와 execution{type_name, method_name}(명령)을 함께 쓴다
         "execution": {                     // 선택: 실제 DB 접근 호출
           "type_name": "<string>",         // 필수: 클래스·인터페이스명
           "method_name": "<string>"        // 필수: 실행 메서드명

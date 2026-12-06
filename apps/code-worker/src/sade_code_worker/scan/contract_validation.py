@@ -133,9 +133,9 @@ def validate_inventory(value: dict) -> None:
         _require("line" in code, base + "/code/line")
         _line(code["line"], base + "/code/line")
         _string(code.get("handler"), base + "/code/handler", True)
-        _require(code.get("language", "java") in {"java", "kotlin", "javascript", "typescript", "php"}, base + "/code/language")
+        _require(code.get("language", "java") in {"java", "kotlin", "javascript", "typescript", "php", "python"}, base + "/code/language")
         _require(code.get("framework", "spring") in {"spring", "express", "nestjs", "node-http", "fastify", "nextjs",
-                                                       "laravel", "symfony", "slim", "php"},
+                                                       "laravel", "symfony", "slim", "php", "fastapi"},
                  base + "/code/framework")
         access = _list(code.get("access"), base + "/code/access", True)
         for a_index, item in enumerate(access or []):
@@ -286,7 +286,8 @@ def validate_flow(value: dict) -> None:
         else:
             _require(edge["to"] is None or nodes[edge["to"]]["kind"] == "database", where + "/to")
             if "technology" in detail:
-                _require(detail["technology"] in {"jdbc", "jdbc_template", "mybatis", "jpa", "hibernate", "mongodb", None},
+                _require(detail["technology"] in {"jdbc", "jdbc_template", "mybatis", "jpa", "hibernate", "mongodb", "sqlalchemy", "sqlmodel",
+                                                 "psycopg", "asyncpg", "redis", None},
                          where + "/database/technology")
             if "execution" in detail:
                 call = _dict(detail["execution"], where + "/database/execution")

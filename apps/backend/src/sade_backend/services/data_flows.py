@@ -122,7 +122,7 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
         ops: dict[str, set[str]] = defaultdict(set)
         calls: dict[str, set[str]] = defaultdict(set)
         for d in (code.db_access if code else []):
-            call = d.repository_call.method_name if d.repository_call else None
+            call = (d.repository_call or d.execution).method_name if d.repository_call or d.execution else None
             op = operation(call, d.operation)
             statement_tables = [(statement, table) for statement in d.statements or []
                                 for table in statement.tables or [] if table.name]

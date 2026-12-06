@@ -48,6 +48,7 @@ class Link:
     basis: str | None = None                              # configured_address | service_name | api_match
     ambiguous_by: str | None = None                       # without an address: service_name | property_key
     candidates: list[str] = field(default_factory=list)   # the services a property key names (ambiguous_by)
+    weak: bool = False                                    # reached only by the target's assumed default port
 
 
 def endpoint(url: str | None):
@@ -132,6 +133,8 @@ def _port_ok(target: Target, scheme: str | None, port: int | None) -> bool:
     if port is None and rule.default_port:
         port = 443 if scheme == "https" else 80
     declared = target.ports or (target.config_ports if rule.port_key else set())
+    if not declared and rule.assumed_port:
+        return port == rule.assumed_port
     if rule.ports_required:
         return port in declared
     return port is None or not declared or port in declared
@@ -206,6 +209,11 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             continue
         target = by_name[next(iter(candidates))]
         link.service, link.basis = target.name, "configured_address"
+        rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
+        if rule.assumed_port and not (target.ports or target.config_ports):
+            link.weak = True
+            link.reasons.append(f"no port of {target.name} is declared (Compose ports or the server command); "
+                                f"{rule.assumed_port} is only the server default")
         link.target_api, reason = _choose_api(match, call.method, path if value.text is not None else None, apis,
                                               target)
         if reason:

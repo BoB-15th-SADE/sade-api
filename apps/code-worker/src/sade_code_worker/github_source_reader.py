@@ -19,7 +19,8 @@ import yaml
 from sade_common import routing_declaration
 from sade_common.spring_project import EXTERNAL_CONFIG_PREFIX
 
-from sade_code_worker import node_sources, php_sources
+from sade_code_worker import node_sources, php_sources, pyrs_sources
+from sade_code_worker.languages_enabled import python_enabled, rust_enabled
 
 BUILD_EVIDENCE_FILE = "sade-build-evidence.json"
 CI_INPUT_FILE = "sade-ci-input.json"      # deploy/integrations/spring/ci_scan.py package output
@@ -85,6 +86,10 @@ class SourceSnapshot:
     # the Spring and Node.js paths, so their input stays what it was
     php_paths: frozenset[str] = frozenset()
     php_issues: list[dict[str, str]] = field(default_factory=list)
+    # files only the Python / Rust phase read (pyrs_sources.plan, after the PHP phase, only for a language switched on)
+    # and its own read issues: left out of the Spring, Node.js and PHP paths
+    pyrs_paths: frozenset[str] = frozenset()
+    pyrs_issues: list[dict[str, str]] = field(default_factory=list)
     workflow_evidence_files: frozenset[str] = frozenset()
 
 
@@ -429,11 +434,15 @@ class GitHubSourceReader:
                     else (frozenset(), [])
                 php_paths, php_issues = self._node_phase(sorted(members), scan_root, files, fetch,
                                                          php_sources.plan) if not only else (frozenset(), [])
+                pyrs_paths, pyrs_issues = self._node_phase(sorted(members), scan_root, files, fetch,
+                                                           pyrs_sources.plan) \
+                    if not only and (python_enabled() or rust_enabled()) else (frozenset(), [])
                 if on_progress:
                     on_progress(1.0)
                 return SourceSnapshot(repo, f"https://github.com/{repo}", commit.lower(), scan_root,
                                       files, issues, blob_shas, node_paths, node_issues,
                                       php_paths=php_paths, php_issues=php_issues,
+                                      pyrs_paths=pyrs_paths, pyrs_issues=pyrs_issues,
                                       fetch=_fetch_report("archive", wanted, files))
         except (tarfile.TarError, EOFError, OSError):
             return None
@@ -560,6 +569,10 @@ class GitHubSourceReader:
             sorted(entries), scan_root, files,
             lambda path, issues, skipped: fetch(entries[path], issues, skipped),
             php_sources.plan) if not only else (frozenset(), [])
+        pyrs_paths, pyrs_issues = self._node_phase(
+            sorted(entries), scan_root, files,
+            lambda path, issues, skipped: fetch(entries[path], issues, skipped),
+            pyrs_sources.plan) if not only and (python_enabled() or rust_enabled()) else (frozenset(), [])
         if on_progress:
             on_progress(1.0)
         parsed = urlparse(self.base)
@@ -572,4 +585,5 @@ class GitHubSourceReader:
         return self._node_dependencies(SourceSnapshot(repo, repo_url, commit.lower(), scan_root, files, issues, blob_shas,
                                                       node_paths, node_issues,
                                                       php_paths=php_paths, php_issues=php_issues,
+                                                      pyrs_paths=pyrs_paths, pyrs_issues=pyrs_issues,
                                                       fetch=_fetch_report("api", [e["path"] for e in wanted], files)))
