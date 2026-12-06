@@ -15,13 +15,12 @@ export function savePref(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* keep working without storage */ }
 }
 
-// Page numbers to show: first, last, and two around the current one, with null for a gap.
+// At most seven slots, filling the window near either end; null marks an omitted range.
 export function pageList(page: number, pages: number): (number | null)[] {
-  const keep = new Set([1, pages, page - 1, page, page + 1].filter(n => n >= 1 && n <= pages));
-  const sorted = [...keep].sort((a, b) => a - b);
-  const out: (number | null)[] = [];
-  sorted.forEach((n, i) => { if (i && n - sorted[i - 1]! > 1) out.push(null); out.push(n); });
-  return out;
+  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+  if (page <= 3) return [1, 2, 3, 4, 5, null, pages];
+  if (page >= pages - 2) return [1, null, pages - 4, pages - 3, pages - 2, pages - 1, pages];
+  return [1, null, page - 1, page, page + 1, null, pages];
 }
 
 // Client-side paging state. `reset` changes (a filter, a search) send the list back to page 1.
@@ -56,14 +55,16 @@ export function Pager({ page, size, total, setPage, setSize, label, canNext, alw
         </select>
       </label>}
       {/* Room for the widest range of this total (e.g. 188-188 / 188), so the buttons beside it never move. */}
-      <span className="inline-block text-right text-muted-foreground tabular-nums" style={{ minWidth: `${String(total).length * 3 + 6}ch` }}>{t('{from}-{to} of {total}', { from, to, total })}</span>
-      <div className="flex items-center gap-1">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label={t('Previous page')}>‹</Button>
-        {canNext === undefined && pageList(page, pages).map((n, i) => n === null
-          ? <span key={`gap${i}`} className="px-1 text-muted-foreground">…</span>
-          : <Button key={n} variant={n === page ? 'default' : 'ghost'} size="sm" className="min-w-8 tabular-nums" aria-current={n === page ? 'page' : undefined}
-              aria-label={t('Page {n}', { n })} onClick={() => setPage(n)}>{n}</Button>)}
-        <Button variant="outline" size="sm" disabled={!next} onClick={() => setPage(page + 1)} aria-label={t('Next page')}>›</Button>
+      <span className="inline-block shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums" style={{ width: `${String(total).length * 3 + 6}ch` }}>{t('{from}-{to} of {total}', { from, to, total })}</span>
+      <div className="flex shrink-0 items-center gap-1">
+        <Button variant="outline" size="icon-sm" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label={t('Previous page')}>‹</Button>
+        {canNext === undefined && <div className="grid shrink-0 gap-1" style={{ gridTemplateColumns: `repeat(7, max(2rem, ${String(pages).length + 2}ch))` }}>
+          {pageList(page, pages).map((n, i) => n === null
+            ? <span key={`gap${i}`} className="flex h-8 items-center justify-center text-muted-foreground">…</span>
+            : <Button key={n} variant={n === page ? 'default' : 'ghost'} size="sm" className="w-full min-w-0 px-0 tabular-nums" aria-current={n === page ? 'page' : undefined}
+                aria-label={t('Page {n}', { n })} onClick={() => setPage(n)}>{n}</Button>)}
+        </div>}
+        <Button variant="outline" size="icon-sm" disabled={!next} onClick={() => setPage(page + 1)} aria-label={t('Next page')}>›</Button>
       </div>
     </nav>
   );
