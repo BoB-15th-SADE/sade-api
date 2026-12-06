@@ -60,7 +60,6 @@ from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
-SECURITY_FILTER_LIBRARIES = {"spring-security", "spring-authorization-server"}
 
 
 def _controller_kinds(clazz: JavaClass, composed: dict) -> set[str]:
@@ -2594,11 +2593,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         # Login, logout and authorization-server endpoints are answered by security filters before those rules.
         owners = service_applications.get(api["service"]["name"].lower()) or []
         library_name = (api["code"].get("registration") or {}).get("library")
-        if len(owners) == 1 and api["path"] and library_name not in SECURITY_FILTER_LIBRARIES:
+        if len(owners) == 1 and api["path"] and library_name != "spring-authorization-server":
             auth_evidence, openapi_security = security_rules.evidence(
                 owners[0], owners[0].module, api["path"], api["method"], [],
                 servlet_path=bool(config.values(owners[0].module, "spring.mvc.servlet.path")),
-                boot_2=owners[0].source_file in boot_2_apps)
+                boot_2=owners[0].source_file in boot_2_apps,
+                filter_handler=api["code"]["handler"] if library_name == "spring-security" else None)
             if auth_evidence:
                 api["code"]["auth_evidence"] = auth_evidence
             if openapi_security:

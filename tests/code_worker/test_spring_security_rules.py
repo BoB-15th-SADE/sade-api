@@ -130,6 +130,16 @@ def test_openapi_leaves_a_callback_configurer_unconfirmed():
     assert operation["x-sade-required-roles"] == ["ADMIN"]
 
 
+@pytest.mark.parametrize("customizer", ["AbstractHttpConfigurer::disable", "this::configureLogin", "c -> c.disable()"])
+def test_openapi_leaves_opaque_or_disabled_oauth2_login_unconfirmed(customizer):
+    chain = LAMBDA_CHAIN.replace("return http.build();", f"return http.oauth2Login({customizer}).build();")
+    doc = next(doc for name, doc in _artifacts(chain).items() if name.startswith("OpenAPI/"))
+    operation = doc["paths"]["/orders"]["post"]
+    assert operation["x-sade-authentication"] == "required"
+    assert "x-sade-authentication-mechanism" not in operation
+    assert "security" not in operation
+
+
 def test_unreadable_rule_stops_the_decision_for_later_rules():
     auth = _auth("""
 @Configuration class SecurityConfig {

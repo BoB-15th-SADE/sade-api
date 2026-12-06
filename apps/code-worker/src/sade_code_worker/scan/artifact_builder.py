@@ -318,6 +318,9 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
                            "detail": "Security requirements are not confirmed by the scanned source"})
             continue
         operation = document["paths"][path][method]
+        mechanism = security.get("mechanism")
+        if mechanism:
+            operation["x-sade-authentication-mechanism"] = mechanism
         if security["mode"] == "anonymous":
             operation["security"] = []
             continue
@@ -329,7 +332,9 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
         if not (scheme := security.get("scheme")):
             operation["x-sade-authentication"] = security["mode"]
             issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
-                           "detail": "The authentication scheme is not confirmed by the scanned source"})
+                           "detail": ("OAuth2 login is configured; the session credential accepted by the API is unconfirmed"
+                                      if mechanism == "oauth2-login" else
+                                      "The authentication scheme is not confirmed by the scanned source")})
             continue
         key = next((name for name, value in schemes.items() if value == scheme), None)
         if key is None:

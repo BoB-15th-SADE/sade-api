@@ -105,6 +105,9 @@ class SecurityChain:
     exact_ant_paths: frozenset[str] = frozenset()
     scheme: dict | None = None
     custom_authentication: bool = False
+    oauth2_login: dict | None = None
+    default_login_page: bool = False
+    logout: dict | None = None
 
     def selects(self, path: str, *, boot_2: bool = False) -> int | None:
         if not self.known:
@@ -298,31 +301,83 @@ def _resource_server_mode(configurer: Node, source: bytes) -> str | None:
     return mode if mode in {"jwt", "opaqueToken"} and _with_defaults(_arguments(call), source) else None
 
 
-def _chain_authentication(method: JavaMethod, source: bytes, builders: set[str]) -> tuple[dict | None, bool]:
-    configurers = []
+def _direct_configurer(node: Node, method: JavaMethod) -> bool:
+    parent = node.parent
+    while parent is not None and parent != method.node:
+        if parent.type in CONTROL_FLOW or parent.type in {"lambda_expression", "class_body", "method_declaration"}:
+            return False
+        parent = parent.parent
+    return True
+
+
+def _logout_declaration(node: Node, source: bytes, file: str) -> dict | None:
+    """Read a fixed logout URL and simple setters whose execution does not replace the request matcher."""
+    path, settings = "/logout", []
+    args = _arguments(node)
+    if not args:
+        following = _following_calls(node)
+        if following and _name(following[0], source) != "and":
+            return None
+    elif not _with_defaults(args, source):
+        if len(args) != 1 or args[0].type != "lambda_expression":
+            return None
+        body = args[0].child_by_field_name("body")
+        params = args[0].child_by_field_name("parameters")
+        if body is None or body.type != "method_invocation" or params is None:
+            return None
+        if _receivers(body, source)[-1:] != [_text(params, source).strip("() ")]:
+            return None
+        for call in [*reversed(_receiver_calls(body)), body]:
+            name, values = _name(call, source), _arguments(call)
+            if name == "permitAll" and not values:
+                continue
+            if len(values) != 1:
+                return None
+            value = _text(values[0], source)
+            if name == "logoutUrl" and re.fullmatch(r'"/[A-Za-z0-9._~/-]*"', value):
+                path = value[1:-1]
+            elif name in {"clearAuthentication", "invalidateHttpSession"} and value in {"true", "false"}:
+                settings.append(f"{name}({value})")
+            elif name in {"logoutSuccessHandler", "logoutSuccessUrl"}:
+                settings.append(f"{name}(...)")
+            else:
+                return None
+    return {"name": "logout(...)", "values": [path, *settings],
+            "source": {"file": file, "line": node.child_by_field_name("name").start_point.row + 1}}
+
+
+def _chain_authentication(chain: SecurityChain, method: JavaMethod, source: bytes, builders: set[str]) -> None:
+    configurers, logout = [], []
+    default_login_page = True
     for node in _walk(method.node):
         if node.type != "method_invocation" or not (receivers := _receivers(node, source)) or receivers[-1] not in builders:
             continue
         name = _name(node, source)
         if name in CUSTOM_AUTHENTICATION:
-            return None, True
+            chain.custom_authentication = True
+            return
         if name in AUTHENTICATION_CONFIGURERS:
             configurers.append(node)
-    if len(configurers) != 1:
-        return None, False
+        elif name == "logout":
+            logout.append(node)
+        elif name == "exceptionHandling":
+            default_login_page = False
+    if len(configurers) != 1 or not _direct_configurer(configurers[0], method):
+        return
     configurer = configurers[0]
-    parent = configurer.parent
-    while parent is not None and parent != method.node:
-        if parent.type in CONTROL_FLOW or parent.type in {"lambda_expression", "class_body", "method_declaration"}:
-            return None, False
-        parent = parent.parent
     name = _name(configurer, source)
     if name == "httpBasic" and _with_defaults(_arguments(configurer), source) and not any(
             _name(call, source) == "disable" for call in _following_calls(configurer)):
-        return {"type": "http", "scheme": "basic"}, False
-    if name == "oauth2ResourceServer" and (mode := _resource_server_mode(configurer, source)):
-        return {"type": "http", "scheme": "bearer", **({"bearerFormat": "JWT"} if mode == "jwt" else {})}, False
-    return None, False
+        chain.scheme = {"type": "http", "scheme": "basic"}
+    elif name == "oauth2ResourceServer" and (mode := _resource_server_mode(configurer, source)):
+        chain.scheme = {"type": "http", "scheme": "bearer", **({"bearerFormat": "JWT"} if mode == "jwt" else {})}
+    elif name == "oauth2Login" and (args := _arguments(configurer)) and _with_defaults(args, source):
+        chain.oauth2_login = {"name": "oauth2Login(...)", "values": [],
+                              "source": {"file": chain.owner.file,
+                                         "line": configurer.child_by_field_name("name").start_point.row + 1}}
+        chain.default_login_page = default_login_page
+        if len(logout) == 1 and _direct_configurer(logout[0], method):
+            chain.logout = _logout_declaration(logout[0], source, chain.owner.file)
 
 
 def _method_security_kinds(annotations: list[tuple[str, str, int]]) -> set[str]:
@@ -409,7 +464,7 @@ class SecurityRules:
                               order_known=order_known)
         builders = {name for name, param_type, _ in method.params
                     if param_type.rsplit(".", 1)[-1] in {"HttpSecurity", "ServerHttpSecurity"}}
-        chain.scheme, chain.custom_authentication = _chain_authentication(method, source, builders)
+        _chain_authentication(chain, method, source, builders)
         scopes: list[tuple[int, str, tuple[str, ...], frozenset[str], bool]] = []
         scope_matchers: set[tuple[int, int]] = set()
         stored_matchers: set[tuple[int, int]] = set()
@@ -842,8 +897,27 @@ class SecurityRules:
             return "anonymous", [item for _, found in layers for item in found], chain, spring_rule
         return "unknown", [item for layer_mode, found in layers if layer_mode == "unknown" for item in found], chain, spring_rule
 
+    @staticmethod
+    def _filter_authentication(chain: SecurityChain | None, handler: str, path: str, method: str
+                               ) -> tuple[dict | None, dict | None]:
+        """Framework filters can handle these requests before URL authorization runs."""
+        if chain is None or chain.oauth2_login is None:
+            return None, None
+        login_paths = {"spring-security:oauth2-authorization": "/oauth2/authorization/*",
+                       "spring-security:oauth2-callback": "/login/oauth2/code/*"}
+        if chain.default_login_page:
+            login_paths["spring-security:login-page"] = "/login"
+        if method == "GET" and (pattern := login_paths.get(handler)) and path_matches(pattern, path):
+            return ({"mode": "anonymous", "declarations": [chain.oauth2_login], "conditions": [], "checks": []},
+                    {"mode": "anonymous", "mechanism": "oauth2-login"})
+        if chain.logout and handler == "spring-security:logout" and method == "POST" and path == chain.logout["values"][0]:
+            return ({"mode": "anonymous", "declarations": [chain.logout], "conditions": [], "checks": []},
+                    {"mode": "anonymous"})
+        return None, None
+
     def evidence(self, application, module: str, path: str | None, method: str, access_declarations: list[dict],
-                 *, servlet_path: bool = False, boot_2: bool = False) -> tuple[dict | None, dict | None]:
+                 *, servlet_path: bool = False, boot_2: bool = False, filter_handler: str | None = None
+                 ) -> tuple[dict | None, dict | None]:
         """auth_evidence for one API. An undecided method declaration must not become a verdict downstream.
         With spring.mvc.servlet.path set, matchers see a path the API path does not carry: URL rules are not read."""
         if not path:
@@ -857,9 +931,13 @@ class SecurityRules:
         chain, rule = None, None
         if not servlet_path:
             decided, found, chain, rule = self._url_evidence(mine, module, path, method, boot_2=boot_2)
+            if filter_handler:
+                return self._filter_authentication(chain, filter_handler, path, method)
             if decided in ("required", "anonymous"):
                 mode = decided
                 declarations.extend(found)
+        elif filter_handler:
+            return None, None
         enabled = {kind for clazz, kinds in self.method_security if mine(clazz) for kind in kinds}
         checks: dict[str, list[dict]] = {}
         for item in access_declarations:
@@ -905,8 +983,12 @@ class SecurityRules:
             if item["name"] == "PreAuthorize" and len(values := item["arguments"]) == 1:
                 if role := re.fullmatch(r"hasRole\(\s*['\"]([A-Za-z0-9_.:-]+)['\"]\s*\)", values[0]):
                     roles.add(role[1])
-        return auth, {"mode": "required", "scheme": chain.scheme if chain and rule else None,
-                      **({"roles": sorted(roles)} if roles else {})}
+        security = {"mode": "required", "scheme": chain.scheme if chain and rule else None,
+                    **({"roles": sorted(roles)} if roles else {})}
+        if chain and rule and chain.oauth2_login:
+            declarations.append(chain.oauth2_login)
+            security["mechanism"] = "oauth2-login"
+        return auth, security
 
 
 def _exact_ant_paths(matcher: Node, source: bytes, patterns: tuple[str, ...] | None) -> frozenset[str]:
