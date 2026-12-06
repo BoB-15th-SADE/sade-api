@@ -27,6 +27,37 @@ const tab = (name: string) => pressTab(screen.getByRole('tab', { name }));
 const items = (name: string) => within(screen.getByRole('list', { name })).getAllByRole('listitem');
 
 describe('flow node perspectives', () => {
+  it('shows direction counts without redundant totals and keeps connection actions distinct', () => {
+    const graph = { ...FLOW_GRAPH, edges: FLOW_GRAPH.edges.map(e => e.source === ORDER && e.target === ORDERS_DB
+      ? { ...e, observed: false, count: 0, labels: ['account_number'], labels_estimated: true } : e) };
+    const view = setup(ORDER, graph, 120);
+    expect(screen.getByRole('button', { name: 'Explore nearby connections' })).toBeInTheDocument();
+    const incoming = screen.getByRole('list', { name: 'Incoming' });
+    const section = incoming.closest('section')!;
+    expect(within(section).getByRole('heading')).toHaveTextContent(`Incoming · ${within(incoming).getAllByRole('listitem').length}`);
+    expect(section).not.toHaveTextContent(/\d+ of \d+/);
+    const outgoing = screen.getByRole('list', { name: 'Outgoing' });
+    const row = within(outgoing).getByRole('button', { name: 'store' }).closest('li')!;
+    expect(within(row).getByText('Calls unknown')).toBeInTheDocument();
+    expect(within(row).getByText('Data store')).toBeInTheDocument();
+    expect(within(row).queryByText('Sensitive data:')).toBeNull();
+    expect(within(row).queryByText('account_number')).toBeNull();
+    expect(within(row).queryByText('Estimated')).toBeNull();
+    const details = within(row).getByRole('button', { name: 'View Outgoing connection with store' });
+    expect(details).toHaveTextContent('View Details');
+    fireEvent.click(details);
+    expect(view.onConnection).toHaveBeenCalledWith(ORDERS_DB);
+  });
+
+  it('keeps bounded lists informative while showing only part of their contents', () => {
+    const hosts = Array.from({ length: 45 }, (_, i) => `host-${i}`);
+    setup(ORDER, { ...FLOW_GRAPH, nodes: FLOW_GRAPH.nodes.map(n => n.id === ORDER ? { ...n, hosts } : n) });
+    tab('Hosts');
+    const section = screen.getByRole('list', { name: 'Hosts' }).closest('section')!;
+    expect(within(section).getByRole('heading')).toHaveTextContent('Hosts · 45');
+    expect(section).toHaveTextContent('20 of 45');
+  });
+
   it.each([ORDER, GATEWAY, CLIENTS, ORDERS_DB, PG])('keeps type/name and Source visible for %s without eager API reads', async id => {
     const requests = recordRequests();
     const view = setup(id);

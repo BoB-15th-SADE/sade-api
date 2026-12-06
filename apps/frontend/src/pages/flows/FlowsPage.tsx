@@ -484,13 +484,13 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
             />}
           </div>
           {panel && onService && (
-            <div className="relative min-h-0 border-l bg-card shadow-[-16px_0_32px_-24px_rgb(15_23_42/.28)] max-[1000px]:border-t max-[1000px]:border-l-0">
+            <div className="relative min-h-0 border-l bg-card shadow-[-16px_0_32px_-24px_rgb(15_23_42/.28)] max-[1000px]:min-h-[560px] max-[1000px]:border-t max-[1000px]:border-l-0">
               <PanelResizer width={panelWidth} onWidth={setPanelWidth} />
-              <aside className="h-full overflow-y-auto text-[14px]" aria-label={t('Details')}>
-                <div className="sticky top-0 z-10 border-b border-line bg-card px-5 py-2">
+              <aside className="flex h-full min-h-0 flex-col overflow-hidden text-[14px]" aria-label={t('Details')}>
+                <div className="shrink-0 border-b border-line bg-card px-5 py-2">
                   <Button size="sm" variant="outline" disabled={selectionNodes.length === 0} onClick={() => setRevealRequest(n => n + 1)}><Icon name="fit" />{t('Show Selection')}</Button>
                 </div>
-                {panel}
+                <div className="min-h-0 flex-1 overflow-y-auto">{panel}</div>
               </aside>
             </div>
           )}

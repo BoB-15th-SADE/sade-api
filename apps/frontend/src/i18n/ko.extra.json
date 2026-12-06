@@ -1580,6 +1580,8 @@
   "Could not lay out the graph.": "그래프를 그리지 못했습니다.",
   "Laying out the graph…": "그래프를 그리는 중…",
   "Explore Connections": "연결 보기",
+  "Explore nearby connections": "주변 연결 탐색",
+  "View Details": "상세 보기",
   "View in Inventory": "Inventory에서 보기",
   "View Relations": "관계 보기",
   "View Connection": "연결선 보기",
