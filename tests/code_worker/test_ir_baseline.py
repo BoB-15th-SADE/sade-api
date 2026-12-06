@@ -92,6 +92,15 @@ def test_a_route_turning_anonymous_is_caught():
     assert anonymous_gains(before, before) == []
 
 
+def test_a_call_to_an_unlinked_endpoint_at_the_service_host_is_not_a_link():
+    answer = {"routes": [], "privacy_sinks": [], "calls": [{"file": "a.js", "line": 2, "method": "GET",
+                                                           "target": {"service": "t", "method": "GET", "path": "/b"}}]}
+    seen = {"routes": {}, "privacy_sinks": [], "calls": [
+        {"sources": [["a.js", 2]], "target": "t", "target_kind": "http_endpoint", "resolution": "unresolved",
+         "target_api": None, "method": "GET", "path": "/b"}]}
+    assert compare(answer, seen) == ["call target: a.js:2 GET answer=service t scanner=http_endpoint t (unresolved)"]
+
+
 def test_the_comparison_catches_each_kind_of_difference():
     answer = {"routes": [{"service": "s", "method": "GET", "path": "/a", "file": "a.js", "line": 1, "auth": "anonymous"}],
               "calls": [{"file": "a.js", "line": 2, "method": "GET",
@@ -101,7 +110,7 @@ def test_the_comparison_catches_each_kind_of_difference():
                                  "target": {"service": "t", "method": "GET", "path": "/b"}}]}
     seen = {"routes": {"s GET /a": {"file": "a.js", "line": 1, "auth": "unknown", "active": True},
                        "s GET /x": {"file": "a.js", "line": 9, "auth": "unknown", "active": True}},
-            "calls": [{"sources": [["a.js", 2]], "target": "t", "resolution": "resolved",
+            "calls": [{"sources": [["a.js", 2]], "target": "t", "target_kind": "service", "resolution": "resolved",
                        "target_api": {"method": "GET", "path": "/c"}, "method": "GET", "path": "/c"}],
             "privacy_sinks": [{"kind": "http", "file": "a.js", "line": 2, "target": None}]}
     assert compare(answer, seen) == [

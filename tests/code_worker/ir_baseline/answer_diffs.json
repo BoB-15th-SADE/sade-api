@@ -4,6 +4,17 @@
   "route auth: users-api GET /health answer=anonymous scanner=none_declared",
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
+ "polyglot_shop": [
+  "call missing: member-service/src/main/java/poly/member/MemberController.java:17 GET",
+  "call target: bff/src/app.js:15 POST answer=service billing scanner=http_endpoint billing (resolved)",
+  "call target: bff/src/app.js:9 GET answer=service billing scanner=http_endpoint billing (resolved)",
+  "route auth: bff GET /api/carts/{id} answer=anonymous scanner=none_declared",
+  "route auth: bff POST /api/checkout answer=anonymous scanner=none_declared",
+  "route auth: member-service GET /members/{id} answer=anonymous scanner=none_declared",
+  "route missing: billing GET /api/invoices/{id}",
+  "route missing: billing POST /api/invoices",
+  "route missing: member-service GET /error"
+ ],
  "spring_shop": [
   "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",
   "call target_api: order-service/src/main/java/shop/order/OrderController.java:23 GET answer=GET /member/api/members/{id} scanner=GET /api/members/{id}",

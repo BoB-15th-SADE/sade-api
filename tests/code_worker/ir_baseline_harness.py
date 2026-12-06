@@ -157,7 +157,10 @@ def compare(answer: dict, seen: dict) -> list[str]:
         target = call["target"]
         want = target.get("service") or target.get("external_host")
         for item in found:
-            if item["target"] != want:
+            if target.get("service") and item["target_kind"] != "service":   # a plain endpoint at that host is not a link
+                differences.append(f"call target: {label} answer=service {want} scanner={item['target_kind']} "
+                                   f"{item['target']} ({item['resolution']})")
+            elif item["target"] != want:
                 differences.append(f"call target: {label} answer={want} scanner={item['target']} ({item['resolution']})")
             elif target.get("service"):
                 got = item["target_api"] or {"method": item["method"], "path": item["path"]}

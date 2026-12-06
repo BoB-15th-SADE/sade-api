@@ -15,3 +15,8 @@
 
 - context-path(`/member`)를 붙인 전체 요청 경로는 그대로 둔다. 인벤토리는 서비스 기준 경로(`/api/members`)를 내고, 전체 요청 경로는 4단계 공통 계산기가 따로 계산해 서비스 연결과 개인정보 sink 대상에 쓴다. 그때 이 정답과 대조한다.
 - `OrderController.java:25`의 RestTemplate 호출과 cardNumber 흐름은 스캐너가 놓치는 것이 맞다(기존 버그 후보 1). 정답은 그대로 두고 `test_known_misses.py`의 xfail로 남긴다.
+
+## 2026-12-06 polyglot_shop.json 새로 작성 (개발용, 3단계 전)
+
+PHP 편입 뒤의 결과를 보기 전에 원본 코드만 읽고 썼다. 1단계에서 이 표본의 Spring·Node.js 부분 출력은 이미 봤으므로, 3단계 판단에서 새 정보는 PHP 라우트와 언어 간 연결뿐이다.
+같은 때 비교 규칙도 고쳤다: 정답이 서비스 연결인데 스캐너가 같은 호스트의 일반 엔드포인트(http_endpoint)를 가리키면 이제 차이로 센다. 예전에는 이름만 비교해 맞음으로 쳤다. express_shop·spring_shop 차이 목록은 그대로다.
