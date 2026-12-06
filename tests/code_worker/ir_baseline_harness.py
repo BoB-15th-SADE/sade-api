@@ -160,6 +160,9 @@ def compare(answer: dict, seen: dict) -> list[str]:
             if target.get("service") and item["target_kind"] != "service":   # a plain endpoint at that host is not a link
                 differences.append(f"call target: {label} answer=service {want} scanner={item['target_kind']} "
                                    f"{item['target']} ({item['resolution']})")
+            elif target.get("external_host") and item["target_kind"] == "service":   # a link where only the address is
+                differences.append(f"call target: {label} answer=host {want} scanner=service {item['target']} "
+                                   f"({item['resolution']})")
             elif item["target"] != want:
                 differences.append(f"call target: {label} answer={want} scanner={item['target']} ({item['resolution']})")
             elif target.get("service"):

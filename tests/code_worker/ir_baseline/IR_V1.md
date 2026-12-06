@@ -142,7 +142,7 @@
 - target_api는 기존 연결기가 고른 서비스 안에서 전체 요청 경로로 찾는다.
 - OpenFeign `name=` 후보에는 API를 고르지 않는다.
 
-**호스트 → 서비스 결정은 아직 Spring과 Node 규칙이 다르다.** 5단계에서 세 정책으로 나눴다(아래 6-1). 공통 규칙은 아직 정하지 않았다.
+**호스트 → 서비스 결정은 아직 Spring과 Node 규칙이 다르다.** 5단계에서 세 정책으로 나눴고(아래 6-1), 공통 규칙은 Spring 방식으로 정했다(결정 6).
 
 ## 6-1. 5단계 그림자: 연결 정책과 개인정보 sink 후처리
 
@@ -154,9 +154,9 @@
 |---|---|---|
 | 호출하는 쪽 (`CALLER_RULES`) | 호출 프레임워크의 선언 | URL에 호스트가 없을 때만: OpenFeign `name=`(서비스 후보, API는 고르지 않음), 주소를 읽는 설정 키의 단어(`GENERIC_KEY_PARTS` 제외, API가 맞을 때만 연결) |
 | 대상 서비스 쪽 (`TARGET_RULES`) | 대상 프레임워크 | 포트 없는 URL은 80/443, Compose 포트가 없으면 `server.port`, 포트를 모르면 연결하지 않음, 매칭은 전체 요청 경로(context-path 포함)로 하고 답은 서비스 경로로 |
-| 공통 (`COMMON_RULES`) | 둘 중 하나로 정해야 함 | `spring`: 호출자의 Compose 네트워크 안의 서비스 키·별칭만, Compose 밖 호출자는 연결 없음, 자기 서비스 유지 / `node`: 스캔 전체의 서비스 이름·Compose 키, 다른 후보가 있으면 자기 서비스 제외 |
+| 공통 (`COMMON_RULE = "spring"`) | 모든 프레임워크에 하나 | 호출자의 Compose 네트워크 안의 서비스 키·별칭만 이름으로 닿는다(OTEL_SERVICE_NAME은 주소가 아니다). Compose 밖 호출자는 연결하지 않고 주소만 남기며, 사유에 "호출자 배포 정보 없음"과 같은 이름의 서비스를 적는다. 자기 서비스로 가는 호출도 남긴다. `node` 규칙(스캔 전체 이름, 자기 서비스 제외)은 4단계의 linking.py 재현에만 쓴다 |
 
-- 보고서 `stage5.links[공통]`: 기존 출력과 다른 호출만, `stage5.rules_differ`: 두 공통 규칙이 다른 호출만.
+- 보고서 `stage5.links`: 기존 출력과 다른 호출만, 사유(`reasons`)와 함께. `stage5.common`: 쓴 공통 규칙.
 - 후보가 둘 이상이면 연결하지 않는다(`ambiguous`).
 
 **개인정보 sink 후처리 (`sinks.py`)**
@@ -164,13 +164,13 @@
 - 키는 (file, 호출 start_byte). 흐름의 sink는 (file, line)만 가지므로, 그 줄의 Call 사실이 하나일 때만 start_byte를 정한다.
 - 그 줄에 Call 사실이 없으면 `kept_no_call`, 여럿이면 `kept_several_calls`: 기존 값을 그대로 두고 건수만 센다.
 - 대상이 모호하거나 주소를 모르면 채우지 않고 사유를 남긴다(`not_filled`).
-- 그 밖에는 연결된 서비스(없으면 외부 호스트), 메서드, 요청 경로로 채운다. 기존과 같으면 `unchanged`, 다르면 `filled`.
+- 그 밖에는 연결된 서비스와 그 API의 서비스 기준 경로(Inventory 행을 가리키는 값, 결정 6), 연결이 없으면 외부 호스트와 요청 경로로 채운다. 기존과 같으면 `unchanged`, 다르면 `filled`. 매칭은 전체 요청 경로로 한다.
 - Spring은 `analyzer._sinks`의 (file, start_byte) 표를 그대로 쓰도록 Call 사실의 위치에 start_byte를 넣었다(`SpringRecorder.sites`).
 
 **기존 경로와 달라지는 점 (출력 전환 때 생길 차이)**
 
 - 기존 경로가 버리던 호출이 연결된다: polyglot_shop `MemberController.java:17` → bff `/api/carts/{id}`(정답과 같음). 메서드 매개변수를 `Param`으로 기록해서 경로 매칭이 된다.
-- target_api 표기: 새 경로도 기존처럼 서비스 경로(`/api/members/{id}`)를 쓴다. 정답은 전체 요청 경로(`/member/api/members/{id}`)라서 기존 버그 후보 2와 같은 차이가 남는다.
+- target_api는 서비스 기준 경로(`/api/members/{id}`)로 기존과 같다. 개인정보 sink는 지금 출력이 전체 요청 경로(`/member/api/members`)를 쓰므로, 전환 때 서비스 기준 경로로 바뀐다(결정 6, 의도된 변화).
 
 **꺼져 있을 때 비용**
 

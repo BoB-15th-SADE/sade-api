@@ -46,7 +46,7 @@
   {"from_service": "batch", "file": "batch/src/app.js", "line": 7,
    "call": "axios.get", "method": "GET", "url": "http://members:8081/members/{id}",
    "target": {"external_host": "members", "method": "GET", "path": "/members/{id}"},
-   "conditions": ["경우 5 (판단 보류): batch는 Compose에 없어 배포를 알 수 없다. Compose 네트워크 밖이면 members를 찾지 못한다는 해석으로 적었다"]}
+   "conditions": ["경우 5 (결정 6-2로 확정): batch는 Compose에 없어 배포 정보가 없다. 연결하지 않고 주소만 남긴다. 사유: 호출자 배포 정보 없음, 같은 이름의 서비스 members"]}
  ],
  "privacy_sinks": []
 }

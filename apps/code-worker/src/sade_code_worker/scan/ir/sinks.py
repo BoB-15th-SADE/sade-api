@@ -6,7 +6,8 @@ A flow's sink names its call by file and line; the one Call fact on that line gi
   kept, counted     no Call fact with a start byte on that line (another language's call, or one no adapter records),
                     or several (the line alone does not say which call)
   not filled        the link is ambiguous, or the address is unresolved: no target, and the reason
-  filled            otherwise: the linked service, else the external host
+  filled            otherwise: the linked service and the path of the API it reaches (the service's own path, the one
+                    its Inventory row carries; decision 6), else the external host and the request path
 """
 
 from dataclasses import dataclass, field
@@ -27,8 +28,8 @@ class SinkReport:
 
 def proposed(links) -> tuple[dict | None, str | None]:
     """The sink fields one call site's links give, or the reason they give none."""
-    found = {(link.service or link.host, link.call.method, link.path) for link in links
-             if not link.ambiguous and (link.service or link.host)}
+    found = {(link.service or link.host, link.call.method, (link.target_api or {}).get("path") or link.path)
+             for link in links if not link.ambiguous and (link.service or link.host)}
     if any(link.ambiguous for link in links):
         return None, "several services match the address"
     if not found:

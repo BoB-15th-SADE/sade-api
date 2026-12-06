@@ -5,7 +5,9 @@
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
  "link_rules_shop": [
-  "call target: reports/src/app.js:7 GET answer=orders scanner=order-svc (resolved)",
+  "call target: batch/src/app.js:7 GET answer=host members scanner=service members (resolved)",
+  "call target: members/src/main/java/rules/members/MemberController.java:23 GET answer=host order-svc scanner=service order-svc (resolved)",
+  "call target: reports/src/app.js:7 GET answer=host orders scanner=service order-svc (resolved)",
   "route auth: batch POST /jobs/members/{id} answer=anonymous scanner=none_declared",
   "route auth: catalog GET /featured answer=anonymous scanner=none_declared",
   "route auth: catalog GET /items answer=anonymous scanner=none_declared",
@@ -38,19 +40,9 @@
  ],
  "spring_shop": [
   "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",
-  "call target_api: order-service/src/main/java/shop/order/OrderController.java:23 GET answer=GET /member/api/members/{id} scanner=GET /api/members/{id}",
-  "call target_api: order-service/src/main/java/shop/order/OrderController.java:24 POST answer=POST /member/api/members scanner=POST /api/members",
   "privacy missing: order-service POST /api/orders cardNumber -> http order-service/src/main/java/shop/order/OrderController.java:25",
-  "route auth: order-service POST /logout answer=anonymous scanner=none_declared",
-  "route extra: member-service GET /api/members/{id}",
-  "route extra: member-service GET /debug/members",
-  "route extra: member-service GET /error",
-  "route extra: member-service POST /api/members",
-  "route extra: member-service POST /logout",
-  "route missing: member-service GET /member/api/members/{id}",
-  "route missing: member-service GET /member/debug/members",
-  "route missing: member-service GET /member/error",
-  "route missing: member-service POST /member/api/members",
-  "route missing: member-service POST /member/logout"
+  "privacy target path: order-service POST /api/orders email -> http order-service/src/main/java/shop/order/OrderController.java:24 answer=POST /api/members scanner=POST /member/api/members",
+  "route auth: member-service POST /logout answer=anonymous scanner=none_declared",
+  "route auth: order-service POST /logout answer=anonymous scanner=none_declared"
  ]
 }

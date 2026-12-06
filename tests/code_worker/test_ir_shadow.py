@@ -231,19 +231,22 @@ def test_the_caller_rule_links_an_openfeign_name_without_an_api_and_a_property_k
     assert no_api.service is None
 
 
-def test_the_two_common_rules_part_only_where_compose_networks_decide(monkeypatch):
+def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks(monkeypatch):
+    # decision 6: the Spring rule for every framework. Existing output (linking.py, the Node rule) in the comments
     monkeypatch.setenv("SADE_IR_SHADOW", "all")
     REPORTS.clear()
     scan("link_rules_shop")
     report, = REPORTS
-    differ = {row["call"]: (row["spring"], row["node"]) for row in report["stage5"]["rules_differ"]}
+    assert report["stage5"]["common"] == policy.COMMON_RULE == "spring"
+    links = {row["call"]: (row["new"], row["reasons"]) for row in report["stage5"]["links"]}
     member = "members members/src/main/java/rules/members/MemberController.java"
-    assert differ == {
-        f"{member} 18 GET": ([("service", "order-svc", "/orders/{id}")], [("host", "order-api", None)]),   # alias
-        f"{member} 23 GET": ([("host", "order-svc", None)], [("service", "order-svc", "/orders/{id}")]),   # OTel name
-        "catalog catalog/src/app.js 9 GET": ([("ambiguous", "shop-api", None)], [("host", "shop-api", None)]),
-        "reports reports/src/app.js 7 GET": ([("host", "orders", None)], [("service", "order-svc", "/orders/{id}")]),
-        "batch batch/src/app.js 7 GET": ([("host", "members", None)], [("service", "members", "/members/{id}")]),
+    assert links == {
+        # case 1 (alias order-api) links as the existing output does: not listed
+        f"{member} 23 GET": ([("host", "order-svc", None)], []),           # OTel name, no address (existing: linked)
+        "catalog catalog/src/app.js 9 GET": ([("ambiguous", "shop-api", None)], []),   # shared alias (existing: host)
+        "reports reports/src/app.js 7 GET": ([("host", "orders", None)], []),           # other network (existing: linked)
+        "batch batch/src/app.js 7 GET": ([("host", "members", None)], [                 # outside Compose (existing: linked)
+            "the caller has no deployment information (not in Compose); services of that name: members"]),
     }
 
 
@@ -252,10 +255,9 @@ def test_stage5_links_a_call_the_existing_path_drops(monkeypatch):
     REPORTS.clear()
     scan("polyglot_shop")
     report, = REPORTS
-    for common in policy.COMMON_RULES:
-        assert report["stage5"]["links"][common] == [{
-            "call": "member-service member-service/src/main/java/poly/member/MemberController.java 17 GET",
-            "existing": [], "new": [("service", "bff", "/api/carts/{id}")]}]
+    assert report["stage5"]["links"] == [{
+        "call": "member-service member-service/src/main/java/poly/member/MemberController.java 17 GET",
+        "existing": [], "new": [("service", "bff", "/api/carts/{id}")], "reasons": []}]
 
 
 # ---------- stage 5: privacy sink post-processing ----------
@@ -291,10 +293,22 @@ def test_a_node_sink_to_a_php_service_takes_the_linked_service_name(monkeypatch)
     scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
                                  php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))), "x")
     report, = REPORTS
-    for common in policy.COMMON_RULES:
-        assert report["stage5"]["sinks"][common]["filled"] == [{
-            "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
-            "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
+    assert report["stage5"]["sinks"]["filled"] == [{
+        "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
+        "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
+
+
+def test_a_sink_to_a_spring_service_names_its_inventory_row_not_the_full_request_path(monkeypatch):
+    # decision 6: matched by the full request path (context-path /member), shown as the service and its own path; the
+    # existing sink shows the full request path, so this changes when the output switches (stage 7)
+    monkeypatch.setenv("SADE_IR_SHADOW", "all")
+    REPORTS.clear()
+    scan("spring_shop")
+    report, = REPORTS
+    assert report["stage5"]["sinks"]["filled"] == [{
+        "sink": "register order-service/src/main/java/shop/order/OrderController.java:24",
+        "before": {"target": "member-service", "method": "POST", "path": "/member/api/members"},
+        "after": {"target": "member-service", "method": "POST", "path": "/api/members"}}]
 
 
 def test_shadow_mode_off_imports_no_ir_module(monkeypatch):

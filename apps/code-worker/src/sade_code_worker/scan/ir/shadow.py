@@ -205,27 +205,23 @@ def _link_rows(links) -> dict[tuple, set]:
 
 
 def stage5(ledger, analysis, compose, frameworks, ir_apis) -> dict:
-    """Stage 5, shadow: links under each common rule against the existing edges, and the privacy sinks from them."""
+    """Stage 5, shadow: links under the common rule (policy.COMMON_RULE) against the existing edges, and the privacy
+    sinks from them."""
     calls = sorted(ledger.calls.values(), key=lambda call: call.id)
     targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
     legacy = _legacy_rows(analysis)
     flows = (getattr(analysis, "privacy_flows", None) or {}).get("flows") or []
-    result, rows = {"calls": len(calls), "links": {}, "sinks": {}}, {}
-    for common in policy.COMMON_RULES:
-        links = link_calls(calls, targets, apis, ledger.settings, common=common, compose=compose)
-        rows[common] = _link_rows(links)
-        result["links"][common] = [
-            {"call": " ".join(map(str, key)), "existing": sorted(legacy.get(key, set()), key=str),
-             "new": sorted(rows[common][key], key=str)}
-            for key in sorted(rows[common], key=str) if rows[common][key] != legacy.get(key, set())]
-        result["sinks"][common] = post_process(flows, links).as_json()
-    result["rules_differ"] = [
-        {"call": " ".join(map(str, key)), **{common: sorted(rows[common].get(key, set()), key=str)
-                                              for common in policy.COMMON_RULES}}
-        for key in sorted(set().union(*rows.values()), key=str)
-        if len({repr(sorted(rows[common].get(key, set()), key=str)) for common in policy.COMMON_RULES}) > 1]
-    return result
+    links = link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose)
+    rows, reasons = _link_rows(links), {}
+    for link in links:
+        where = link.call.location
+        reasons.setdefault((link.call.service, where.file, where.line, link.call.method), set()).update(link.reasons)
+    return {"calls": len(calls), "common": policy.COMMON_RULE,
+            "links": [{"call": " ".join(map(str, key)), "existing": sorted(legacy.get(key, set()), key=str),
+                       "new": sorted(rows[key], key=str), "reasons": sorted(reasons[key])}
+                      for key in sorted(rows, key=str) if rows[key] != legacy.get(key, set())],
+            "sinks": post_process(flows, links).as_json()}
 
 
 def compare(ledger, analysis, compose=None) -> dict:

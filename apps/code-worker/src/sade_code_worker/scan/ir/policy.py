@@ -78,10 +78,13 @@ CALLER_RULES = {"spring": CallerRule(service_name=True, property_key=True)}
 TARGET_RULES = {"spring": TargetRule(default_port=True, port_key="server.port", ports_required=True, full_path=True)}
 NO_CALLER_RULE, NO_TARGET_RULE = CallerRule(), TargetRule()
 
-# the common rule, one for every framework once decided: which services a host names, and the call to its own service
+# the common rule: which services a host names, and the call to its own service. Decision 6: the Spring rule for every
+# framework (Compose resolves a name only to a service key or alias of a shared network; OTEL_SERVICE_NAME is no
+# address). "node" stays for the stage-4 replay of linking.py, which the existing output still uses.
+COMMON_RULE = "spring"
 COMMON_RULES = {
     "spring": "a host is a Compose service key or network alias in the caller's networks; a caller outside Compose "
-              "reaches nothing; a call to its own service is kept",
+              "reaches nothing (the reason names the services of that name); a call to its own service is kept",
     "node": "a host is a service name or Compose key anywhere in the scan; a call to its own service is dropped when "
             "another candidate remains",
 }

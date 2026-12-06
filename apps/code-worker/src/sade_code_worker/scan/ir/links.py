@@ -6,7 +6,8 @@ Three policies, by whose circumstances a step depends on (decision 6, policy.py)
   target   how the target framework is reached: the port a URL without one means, the setting read when Compose
            declares no port (server.port), matching by the full request path (context-path)
   common   which services a host names and whether a call to its own service counts: "spring" (the caller's Compose
-           networks) or "node" (every service name and Compose key); the default is "node", the rule linking.py uses
+           networks, policy.COMMON_RULE) or "node" (every service name and Compose key); the default is "node", the
+           rule linking.py uses, for the stage-4 replay
 Several candidates link nothing. The API is chosen by the injected match policy (api_matching.match_target_api).
 """
 
@@ -182,8 +183,14 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             link.state = UNRESOLVED
             _caller_rule(link, call, targets, apis, match)
             continue
-        candidates = {name for name in _named(host, by_name.get(call.service), targets, common, compose)
+        caller = by_name.get(call.service)
+        candidates = {name for name in _named(host, caller, targets, common, compose)
                       if _port_ok(by_name[name], scheme, port)}
+        if common == "spring" and (compose is None or caller is None or caller.compose is None):
+            # decision 6, case 5: without the caller's deployment no name resolves; say which services carry it
+            same = sorted(target.name for target in targets if host.lower() in target.hosts)
+            link.reasons.append("the caller has no deployment information (not in Compose)"
+                                + (f"; services of that name: {', '.join(same)}" if same else ""))
         if common == "node" and call.service in candidates and len(candidates) > 1:
             candidates.discard(call.service)
         if len(candidates) != 1:

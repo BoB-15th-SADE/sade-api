@@ -49,3 +49,19 @@ PHP 서비스 이름 충돌(버그 후보 7)을 담은 표본이다. 스캐너 �
 | 수정 | 이유 |
 |---|---|
 | Node 호출 3건의 줄 번호 8·10·8 → 7·9·7 | 결과를 보고 다시 세어 보니 처음에 줄을 잘못 셌다(호출은 각 핸들러의 첫 줄). 대상은 바꾸지 않았다 |
+
+## 2026-12-06 결정 6 반영: 서비스 기준 경로, 경우 5 확정, 정답 비교 규칙 (개발용, 5단계 보고 후 결정)
+
+| 수정 | 이유 |
+|---|---|
+| spring_shop.json의 경로 9곳 `/member/...` → 서비스 기준 경로(`/api/members/{id}`, `/api/members`, `/debug/members`, `/error`, `/logout`). 라우트 5개, 호출 target 2개, 개인정보 entry_api·target 2개 | 결정 6-3: target_api와 개인정보 sink 대상은 Inventory 행을 가리키는 값이므로 "서비스 이름 + 서비스 기준 경로"로 쓴다. 매칭은 계속 전체 요청 경로(context-path 포함)로 한다. context-path는 각 라우트의 `conditions`(`server.servlet.context-path=/member`)와 호출의 `url`에 그대로 남겼다. 1단계 기록("전체 요청 경로는 그대로 둔다")을 이 결정으로 바꾼다 |
+| link_rules_shop.json 경우 5를 판단 보류 → 확정 | 결정 6-2: Compose 밖 호출자는 연결하지 않고 주소만 남긴다. 사유는 "호출자 배포 정보 없음"과 같은 이름의 서비스(members). 대상(`external_host: members`)은 처음 쓴 그대로다 |
+| 비교 규칙: 정답이 주소만(`external_host`)인데 스캐너가 같은 이름의 서비스로 연결하면 차이로 센다 | 이전에는 이름만 비교해 "서비스 연결"과 "주소만"을 구분하지 못했다. 고친 뒤 link_rules_shop의 갈린 세 곳(경우 2·4·5)이 차이 목록에 잡힌다 |
+
+차이 목록(`answer_diffs.json`) 변화:
+
+- spring_shop: `route missing`/`route extra` 10줄과 `call target_api` 2줄이 빠졌다(같은 API를 다른 표기로 적었던 것).
+- spring_shop: 새로 2줄 생겼다.
+  - `route auth: member-service POST /logout`: 경로 표기가 달라 `route missing`에 가려져 있던 기존 차이다. order-service `/logout`과 같은 종류.
+  - `privacy target path: ... answer=POST /api/members scanner=POST /member/api/members`: 지금 출력의 sink는 전체 요청 경로를 쓴다. 7단계 전환 때 바뀌는 의도된 차이다(5단계 그림자의 sink 후처리는 이미 `/api/members`를 낸다).
+- link_rules_shop: `call target` 1줄 → 3줄. 경우 2(`MemberController.java:23`), 4(`reports/src/app.js:7`), 5(`batch/src/app.js:7`).
