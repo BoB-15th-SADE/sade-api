@@ -12,7 +12,7 @@ matching services give SERVICE_TARGET_AMBIGUOUS, a path no API serves gives TARG
 import re
 
 from sade_code_worker.scan.compose_config import ComposeIndex
-from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
+from sade_code_worker.scan.api_matching import match_target_api
 
 
 def _slug(value: str) -> str:

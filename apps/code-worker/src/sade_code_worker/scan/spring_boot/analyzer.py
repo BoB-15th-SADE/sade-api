@@ -46,7 +46,8 @@ from sade_code_worker.scan.spring_boot.dto_schemas import project_dto_schemas
 from sade_code_worker.scan.spring_boot.library_endpoints import LibraryEndpoints
 from sade_code_worker.scan.routing import analyze_routing
 from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFlows
-from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
+from sade_code_worker.scan.api_matching import match_target_api
+from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
@@ -191,27 +192,9 @@ def _single_setting(module: str, config: ConfigIndex, *keys: str) -> tuple[str |
 
 
 @dataclass
-class Analysis:
-    apis: list[dict]
-    definitions: dict[str, dict]
-    nodes: dict[str, dict]
-    edges: list[dict]
-    inventory_issues: list[dict]
-    flow_issues: list[dict]
-    server_urls: dict[str, dict[str, str]] = field(default_factory=dict)
-    server_issues: dict[str, list[dict[str, str]]] = field(default_factory=dict)
-    openapi_meta: list[dict[str, Any]] = field(default_factory=list)
-    openapi_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
-    definition_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
-    api_history_eligible: list[bool] = field(default_factory=list)
-    routing: dict[str, Any] = field(default_factory=dict)
-    call_graph: dict[str, Any] = field(default_factory=dict)
-    privacy_flows: dict[str, Any] = field(default_factory=dict)
-    # (module, declaration, source locations, request bindings, reason) per annotated mapping: code_evidence.json
-    code_declarations: list[tuple] = field(default_factory=list)
-    classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)   # CI enrichment reads them
-    inactive_apis: list[dict] = field(default_factory=list)
-    active_profiles: dict[str, dict] = field(default_factory=dict)
+class SpringAnalysis(Analysis):
+    """The shared Analysis plus the parsed Java / Kotlin classes, which only the Spring CI enrichment reads."""
+    classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)
 
 
 def _exception_distance(thrown: str, handled: str, owner: JavaClass,
@@ -2673,8 +2656,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         if service in (requested_profiles or {}):
             row["requested_profiles"] = list(requested_profiles[service])
         profile_summary[module] = row
-    return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
-                    server_urls, server_issues, openapi_meta,
-                    openapi_constraints, definition_sources,
-                    api_history_eligible, routing, graph.output(), privacy.output(), code_declarations, classes,
-                    inactive_apis=inactive_apis, active_profiles=profile_summary)
+    return SpringAnalysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
+                          server_urls, server_issues, openapi_meta,
+                          openapi_constraints, definition_sources,
+                          api_history_eligible, routing, graph.output(), privacy.output(), code_declarations,
+                          inactive_apis=inactive_apis, active_profiles=profile_summary, classes=classes)

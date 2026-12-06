@@ -1,4 +1,7 @@
-"""Choose a uniquely supported Spring MVC declaration for a known request."""
+"""Choose the one API declaration a known request reaches, for every language's service links.
+
+The rules are the Spring MVC ones the Spring linker used first (literal segments beat {variables}, an exact method
+beats "*"); the reason texts are kept word for word because they reach the Flow issues."""
 
 
 def _path_score(pattern: str, path: str) -> tuple[int, int] | None:

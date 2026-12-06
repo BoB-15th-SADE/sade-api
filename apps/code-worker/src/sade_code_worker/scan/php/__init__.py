@@ -22,7 +22,7 @@ from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
 from sade_code_worker.scan.php import handlers, routes
 from sade_code_worker.scan.php.source import Index, array_items, arguments, string_value, walk
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 SUPPORTED = {"laravel/framework": "laravel", "symfony/framework-bundle": "symfony", "slim/slim": "slim"}
 UNSUPPORTED = {

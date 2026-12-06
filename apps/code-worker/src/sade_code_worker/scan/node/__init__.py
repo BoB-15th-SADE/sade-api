@@ -18,7 +18,7 @@ from sade_code_worker.scan.node import convert
 from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.node.detect import NodePackage, node_packages
 from sade_code_worker.scan.node.settings import ServiceSettings, resolve_services
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 ENGINE_TIMEOUT_SECONDS = 600
 SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml|prisma)$|(?:^|/)\.env(?:\..+)?$")

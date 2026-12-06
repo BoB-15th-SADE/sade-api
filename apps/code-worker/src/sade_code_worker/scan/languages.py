@@ -15,7 +15,8 @@ from sade_code_worker.scan.database_deployments import read_database_deployments
 from sade_code_worker.scan.node import analyze_node
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.routing import analyze_routing
-from sade_code_worker.scan.spring_boot.analyzer import Analysis, analyze
+from sade_code_worker.scan.model import Analysis
+from sade_code_worker.scan.spring_boot.analyzer import analyze
 from sade_code_worker.scan.spring_boot.ci_enrichment import enrich_code_artifact
 from sade_code_worker.scan.spring_boot.code_declarations import build_code_artifact
 from sade_code_worker.scan.spring_boot.spring_config import analyze_application_config
