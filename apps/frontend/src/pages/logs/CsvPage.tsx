@@ -1,6 +1,6 @@
 import { FileSpreadsheet } from 'lucide-react';
 import { matchesExtension, UploadZone } from '../../components/upload-zone';
-// Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
+// Upload log files: Choose files → Pick columns → Done (stored rows, then the analysis).
 // Several files can be uploaded together (a company may export gateway, service and outbound-call logs apart).
 // Files with the same columns share one mapping; each mapping is saved for its header shape.
 // Log line files (JSON lines such as Caddy's access log, nginx or Apache access logs) take the same steps with keys
@@ -125,7 +125,7 @@ export function CsvPage() {
       <Link to="/logs"><Icon name="back" /></Link>
     </Button>
   );
-  const head = <PageHead title={t('Upload CSV')} back={back} />;
+  const head = <PageHead title={t('Upload log files')} back={back} />;
   if (fieldsQ.isError || mappingQ.isError || linesQ.isError)
     return (
       <>
