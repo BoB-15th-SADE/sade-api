@@ -360,7 +360,9 @@ export function CsvPage() {
     const needed = missingAll().filter(f => fields.find(x => x.name === f.name)?.group === 'required');
     if (needed.length) {
       setGroups(gs => gs.map((x, i) => ({ ...x, highlight: needed.filter(f => f.fileGroup === i).map(f => f.name) })));
-      setError(t('Pick a column for the highlighted fields.'));
+      // Name the fields: a file without such a column (one app's log has no service name) needs a fixed value instead.
+      setError(t('Pick a column for {fields}. If the file has no such column, choose "Fixed value" and type the value, such as the service name.',
+        { fields: [...new Set(needed.map(f => f.name))].join(', ') }));
       return;
     }
     for (const [index, choice] of accessChoices.entries()) {
@@ -540,7 +542,8 @@ export function CsvPage() {
           </p>}
           {nothingNew && <Note>{t('All rows of these files were stored before, so nothing new was stored.')}</Note>}
           {sent && sent.unconfirmed > 0 && <Note tone="danger">{t('{n} rows were not found in ClickHouse after sending, so whether they are stored is unknown. If the vector container log shows an error, fix it and send the files again; rows already stored are not stored twice.', { n: count(sent.unconfirmed) })}</Note>}
-          {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}</Note>}
+          {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}
+            <span className="block">{t('To keep older logs, raise SADE_LOG_RETENTION_DAYS in the server .env and restart SADE, then send the files again.')}</span></Note>}
           {kind === 'csv' && sent && sent.empty > 0 && <Help>{t('{n} rows had no value in any mapped column, so they are not stored.', { n: sent.empty })}</Help>}
           {kind === 'lines' && sent && sent.unparsed > 0 && <Note>{t('{n} lines are neither JSON nor an nginx or Apache access log, so they are not stored.', { n: sent.unparsed })}</Note>}
           {kind === 'lines' && sent && sent.notRequest > 0 && <Help>{t('{n} lines hold no request (no method, path or call), so they are not stored.', { n: sent.notRequest })}</Help>}
