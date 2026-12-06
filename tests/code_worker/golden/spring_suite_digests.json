@@ -804,10 +804,6 @@
  "tests/code_worker/test_jpa_direct_access.py::test_unrelated_methods_and_unexecuted_query_are_ignored": [
   "scan:32a6fa3def6dac84d80756a95a7454d9450baef0634e33862ca8a35f9cc29ef1"
  ],
- "tests/code_worker/test_kotlin_ci_proof.py::test_kotlin_proof_keeps_source_and_compiler_scans_separate": [
-  "scan:09b3b01c42c003bcff9627de6d42d4ea0fb35327a2a248697755a4f52c8c73ef",
-  "scan:4fbfc0b0727ed90d0035f49ce8820bba35fbb4f482cd34c4712af64fc802668c"
- ],
  "tests/code_worker/test_kotlin_compiler_symbols.py::test_kotlin_compiler_record_for_changed_source_is_ignored": [
   "scan:166664f8f29607eec737f2e35d61d3b55e0d04548eb1200927d62e16fcdc0385"
  ],
@@ -1789,27 +1785,27 @@
   "scan:c0ccce6548af1cb3f8a46dc9abbabf6a3490da5c35ea2482b2feea0914103ab8"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_approved_library_without_verified_call_adds_no_orphan_sinks": [
-  "scan:120b65ed7499a67bc00781f69ad369fec7478a7f5a077b3cf652bf6e6c7cf20b"
+  "scan:8ba4fe900d2a0a65006b243679be2ca691464b94e886367d8dc6e6cbab7abb4d"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_library_flow_rejects_wrong_source_version_and_selects_binary_version": [
-  "scan:93a54b0a53f7c025c774b9310be41251e4fef7832406d25edca637551550ce1f",
-  "scan:69ffe9a5302cafdc0761ab8e7fb703861b62f218d9b8dfe95b719051cc4d76f5"
+  "scan:69c63e843d430aff5577c275b64f211c07002c0e34468fdb6b7de24606422251",
+  "scan:5bdac4c14adb54ad0bddba5f557a7fd32c0282245f1c37476b2d7363fc2b229f"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_library_flow_requires_selected_binary_and_sources": [
-  "scan:753ce26be50663603a6b7baa546406b22c82a5a41dba1127f28a9d8722c5582c",
-  "scan:e37e2f3acb200a8c15aead91a66e765be1b2f1a24bb9a594a1fa784efdfd4bf0",
+  "scan:edad06067fa592da0e7daf09ed5dcf8d2a61fe164822c6c80c79ae604f292f9a",
+  "scan:917cbcf464ebabcf3d758a22e1c4f13201c658e44b103ef1adda23286cc0a6b5",
   "scan:7451c769b07d02442edd5cc95505ec6fbe39782b85808f7711a668634daf068d"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_library_flow_requires_valid_class_and_matching_internal_method": [
-  "scan:379e79f25485c1163336c175d50e89c82c88eec5a6ac1c816b851c6bcd7aa243",
-  "scan:2b4547b0d5e9819b9d88bd5583733e82d660a2ccdac8af8eb97b1df28ae4ae7c"
+  "scan:c61a1ff15de88f14b3317e6ae73c9cf83a2e7c123dd19faf8c6cc9111491592b",
+  "scan:c81e741c361e17a578f7ed939d8c53fe02788d5fba378af3ec9d74a8d1d5d8a9"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_pinned_library_call_reaches_internal_http_and_db": [
-  "scan:9e7826427335367c0321a6b4a2f513e50bf66564d0e5d29295684c969bddffab"
+  "scan:3c9164d851c90249de8389effff4d7a0a9d02c8192dca29c2aab3d69a650699d"
  ],
  "tests/code_worker/test_library_deep_flow.py::test_pinned_library_interface_reaches_single_implementation": [
-  "scan:6385e08b98c4709f33023ffc0ad26335f02c469527c0d87bf99bec4488697112",
-  "scan:24e3311755ec788b1a951bd61b785c3665049db2ccf9744cd0a6a3f5c36dc222"
+  "scan:596bce2abe322d7a3977504a6d6c53094e35a1f19e81bcbec69900d5b233ff44",
+  "scan:d24734e00410dace05841eb6be02b35ab96ff0e747f39481185f09c2d05a89cc"
  ],
  "tests/code_worker/test_library_endpoint_pairs.py::test_issue_116_java_block_lambda_disable_is_not_read_yet[mvc]": [
   "scan:6b3103f0a8f89381a4354d2ad2d0ce160b035e07998ac1da4ed0749dac4e5f86"

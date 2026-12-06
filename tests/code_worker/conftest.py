@@ -68,6 +68,13 @@ if _MODE in {"record", "check"}:
         _expected = json.loads(GOLDEN_FILE.read_text(encoding="utf-8"))
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    if call.when == "call" and outcome.get_result().failed:
+        item._golden_failed = True
+
+
 @pytest.fixture(autouse=True)
 def _spring_golden(request):
     global _current
@@ -80,7 +87,8 @@ def _spring_golden(request):
     if not calls or request.node.nodeid.startswith(_UNSTABLE_INPUTS + _IR_BASELINE_TESTS):
         return
     if _MODE == "record":
-        _recorded[request.node.nodeid] = calls
+        if not getattr(request.node, "_golden_failed", False):   # a failed run (a missing tool) is not a result
+            _recorded[request.node.nodeid] = calls
     elif request.node.nodeid in _expected:
         assert calls == _expected[request.node.nodeid], "Spring scan result changed against the golden digest"
 

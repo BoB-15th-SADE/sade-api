@@ -51,8 +51,11 @@ def _jar(entries):
     data = BytesIO()
     with ZipFile(data, "w") as archive:
         for name, content in entries.items():
-            # a fixed entry time: the jar's sha256 reaches the scan result, which SADE_GOLDEN compares across runs
-            archive.writestr(ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), content)
+            # a fixed entry time and creator OS (zipfile writes the running one): the jar's sha256 reaches the scan
+            # result, which SADE_GOLDEN compares across runs and between Windows and Linux
+            info = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            archive.writestr(info, content)
     return data.getvalue()
 
 
