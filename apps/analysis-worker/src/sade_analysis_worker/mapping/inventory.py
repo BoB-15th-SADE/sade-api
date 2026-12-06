@@ -868,6 +868,7 @@ class InventoryBuilder:
             if code.get("status") == "partial" and all(code_fields_classified(ref) for ref in entry.codes):
                 code["status"] = "completed"
             code.pop("classified_apis", None)   # read per API above; not repeated on every API
+            code.pop("apis_fully_read", None)
             if len(entry.codes) > 1:
                 code["declaration_variants"] = True
                 if code.get("status") == "completed":

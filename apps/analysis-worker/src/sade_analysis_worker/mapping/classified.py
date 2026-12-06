@@ -44,7 +44,8 @@ def code_fields_classified(ref) -> bool:
     if status == "completed" or f"/apis/{ref.index}" in (analysis.get("classified_apis") or ()):
         return True
     # The stored classification lists no API once any scan-wide issue exists; read this API's own issues instead.
-    # Without the per-API coverage (an older result) completeness cannot be told per API.
-    if "classified_apis" not in analysis or analysis.get("apis_unprocessed") != 0:
+    # The classifier read every field of this API itself (apis_fully_read); a result without that per-API record
+    # (an older one) cannot be told per API.
+    if f"/apis/{ref.index}" not in (analysis.get("apis_fully_read") or ()):
         return False
     return not _unread_here(scan.get("issues") or [], ref.index)

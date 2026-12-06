@@ -43,6 +43,11 @@ def _judgment(conn, target_type, parent_id, rule_version, engine_version, input_
     coverage = report.get("coverage")
     quality = dict(coverage) if coverage and report.get("input_sha256") else {
         "status": "partial" if report.get("status") == "partial" else "unknown"}
+    if "classified_apis" in quality:
+        # The classifier's own per-API record: every declared field of the API read and classified. classified_apis
+        # also drops an API for any scan-wide issue; mapping/classified.py reads this list with the API's own issues.
+        quality["apis_fully_read"] = sorted(item["inventory_at"] for item in report.get("api_coverage") or []
+                                            if item.get("processed") and not item.get("unresolved_declarations"))
     quality.update(result_id=str(result_id), engine_version=engine, rule_version=rule_version)
     return payload, quality, provenance
 
