@@ -53,6 +53,8 @@ OAUTH2_LOGIN_PATHS = ("/oauth2/authorization/**", "/login/oauth2/code/*")
 OAUTH2_ENDPOINT_CALLS = {"authorizationEndpoint", "redirectionEndpoint", "baseUri", "loginProcessingUrl"}
 LOGIN_CONFIGURERS = {"formLogin", "logout", "oauth2Login", "saml2Login", "httpBasic", "rememberMe", "sessionManagement",
                      "oneTimeTokenLogin", "webAuthn"}
+AUTHENTICATION_CONFIGURERS = (LOGIN_CONFIGURERS - {"logout", "sessionManagement"}) | {"oauth2ResourceServer"}
+CUSTOM_AUTHENTICATION = {"addFilter", "addFilterAt", "addFilterBefore", "addFilterAfter"}
 AUTH_FUNCTIONS = r"isAuthenticated|isFullyAuthenticated|isRememberMe|hasRole|hasAnyRole|hasAuthority|hasAnyAuthority"
 MATCH, PARTIAL, NONE = 2, 1, 0
 
@@ -68,6 +70,7 @@ class PathRule:
     patterns_known: bool = True          # False: which requests the rule takes is not read
     query_condition: bool = False       # only the requests with this query match
     exact_ant_paths: frozenset[str] = frozenset()
+    role: str | None = None
 
     def relation(self, path: str, method: str, *, boot_2: bool = False) -> int:
         """MATCH: every request of the API is taken by this rule; PARTIAL: only some are, or that is not known;
@@ -100,6 +103,8 @@ class SecurityChain:
     order_known: bool = True               # False: its place among the chains is not known, so no chain is picked
     rules: list[PathRule] = field(default_factory=list)
     exact_ant_paths: frozenset[str] = frozenset()
+    scheme: dict | None = None
+    custom_authentication: bool = False
 
     def selects(self, path: str, *, boot_2: bool = False) -> int | None:
         if not self.known:
@@ -262,6 +267,64 @@ def _under_control_flow(body: Node, source: bytes) -> bool:
     return returns > 1
 
 
+def _with_defaults(args: list[Node], source: bytes) -> bool:
+    return not args or len(args) == 1 and re.fullmatch(
+        r"(?:(?:org\.springframework\.security\.config\.)?Customizer\.)?withDefaults\(\)",
+        re.sub(r"\s+", "", _text(args[0], source))) is not None
+
+
+def _resource_server_mode(configurer: Node, source: bytes) -> str | None:
+    args = _arguments(configurer)
+    if not args:
+        follow = _following_calls(configurer)
+        if not follow or any(_name(call, source) in {"disable", "authenticationManagerResolver", "bearerTokenResolver",
+                                                    "bearerTokenConverter"} for call in follow):
+            return None
+        call = follow[0]
+    elif len(args) == 1 and args[0].type == "lambda_expression":
+        params = args[0].child_by_field_name("parameters")
+        body = args[0].child_by_field_name("body")
+        if params is None or body is None:
+            return None
+        names = [_text(node, source) for node in _walk(params) if node.type == "identifier"]
+        if body.type == "block" and len(body.named_children) == 1 and body.named_children[0].type == "expression_statement":
+            body = body.named_children[0].named_children[0]
+        if len(names) != 1 or body.type != "method_invocation" or _receivers(body, source) != names:
+            return None
+        call = body
+    else:
+        return None
+    mode = _name(call, source)
+    return mode if mode in {"jwt", "opaqueToken"} and _with_defaults(_arguments(call), source) else None
+
+
+def _chain_authentication(method: JavaMethod, source: bytes, builders: set[str]) -> tuple[dict | None, bool]:
+    configurers = []
+    for node in _walk(method.node):
+        if node.type != "method_invocation" or not (receivers := _receivers(node, source)) or receivers[-1] not in builders:
+            continue
+        name = _name(node, source)
+        if name in CUSTOM_AUTHENTICATION:
+            return None, True
+        if name in AUTHENTICATION_CONFIGURERS:
+            configurers.append(node)
+    if len(configurers) != 1:
+        return None, False
+    configurer = configurers[0]
+    parent = configurer.parent
+    while parent is not None and parent != method.node:
+        if parent.type in CONTROL_FLOW or parent.type in {"lambda_expression", "class_body", "method_declaration"}:
+            return None, False
+        parent = parent.parent
+    name = _name(configurer, source)
+    if name == "httpBasic" and _with_defaults(_arguments(configurer), source) and not any(
+            _name(call, source) == "disable" for call in _following_calls(configurer)):
+        return {"type": "http", "scheme": "basic"}, False
+    if name == "oauth2ResourceServer" and (mode := _resource_server_mode(configurer, source)):
+        return {"type": "http", "scheme": "bearer", **({"bearerFormat": "JWT"} if mode == "jwt" else {})}, False
+    return None, False
+
+
 def _method_security_kinds(annotations: list[tuple[str, str, int]]) -> set[str]:
     """Which method-security annotations an @Enable...MethodSecurity turns on."""
     kinds: set[str] = set()
@@ -346,6 +409,7 @@ class SecurityRules:
                               order_known=order_known)
         builders = {name for name, param_type, _ in method.params
                     if param_type.rsplit(".", 1)[-1] in {"HttpSecurity", "ServerHttpSecurity"}}
+        chain.scheme, chain.custom_authentication = _chain_authentication(method, source, builders)
         scopes: list[tuple[int, str, tuple[str, ...], frozenset[str], bool]] = []
         scope_matchers: set[tuple[int, int]] = set()
         stored_matchers: set[tuple[int, int]] = set()
@@ -608,9 +672,11 @@ class SecurityRules:
                     else _name(matcher, source) + "(...)." + name + "()")
             # a chained call's node starts where the whole chain starts: order by where its name is written
             at = matcher.child_by_field_name("name")
+            args = _arguments(node) if not ignoring and name == "hasRole" and mode == "required" else []
+            role = self.constants.value(args[0], source, clazz) if len(args) == 1 else None
             found.append((at.start_byte, PathRule(patterns, methods, mode, call, clazz.file, at.start_point.row + 1,
                                                   patterns_known=known,
-                                                  exact_ant_paths=_exact_ant_paths(matcher, source, patterns))))
+                                                  exact_ant_paths=_exact_ant_paths(matcher, source, patterns), role=role)))
         return [rule for _, rule in sorted(found, key=lambda item: item[0])]
 
     def _decision(self, clazz: JavaClass, name: str, node: Node) -> str:
@@ -741,11 +807,17 @@ class SecurityRules:
         return None
 
     def decide_url(self, mine, module: str, path: str, method: str, *, boot_2: bool = False) -> tuple[str | None, list[dict]]:
+        mode, declarations, _, _ = self._url_evidence(mine, module, path, method, boot_2=boot_2)
+        return mode, declarations
+
+    def _url_evidence(self, mine, module: str, path: str, method: str, *, boot_2: bool
+                      ) -> tuple[str | None, list[dict], SecurityChain | None, PathRule | None]:
         """What the URL rules of the classes `mine` accepts decide for requests to `path`: ("required" | "anonymous" |
         "unknown", declarations), or (None, []) when none of them is set up there. Each layer (the Spring Security
         filter chain, every Sa-Token filter or interceptor) runs on the request: one that requires a login decides;
         "anonymous" needs every layer to let the request through and nothing unread that could check it."""
         layers: list[tuple[str, list[dict]]] = []
+        chain, spring_rule = None, None
         ignoring = [rule for clazz, rule in self.ignoring if mine(clazz)]
         chains = [c for c in self.chains if mine(c.owner)]
         if ignoring or chains:
@@ -754,34 +826,37 @@ class SecurityRules:
             if rule := self._first_match(ignoring, path, method, boot_2=boot_2):
                 spring = ("anonymous", [_declaration("web.ignoring()." + rule.call, rule)])
             elif not stopped and (chain := self._chain_for(path, chains, boot_2=boot_2)):
-                if rule := self._first_match(chain.rules, path, method, boot_2=boot_2):
-                    spring = (rule.mode, [_declaration(rule.call, rule)])
+                if spring_rule := self._first_match(chain.rules, path, method, boot_2=boot_2):
+                    spring = (spring_rule.mode, [_declaration(spring_rule.call, spring_rule)])
             layers.append(spring)
         gates = [decided for gate in self.sa_token if mine(gate.owner) and (decided := gate.decide(path, method))]
         layers.extend((gate_mode, [declaration]) for gate_mode, declaration in gates)
+        if any(mode != "anonymous" for mode, _ in gates):
+            chain = None   # a second authentication mechanism can also be required
         if not layers:
-            return None, []
+            return None, [], chain, spring_rule
         if required := [found for layer_mode, found in layers if layer_mode == "required"]:
-            return "required", [item for found in required for item in found]
+            return "required", [item for found in required for item in found], chain, spring_rule
         if all(layer_mode == "anonymous" for layer_mode, _ in layers) and (
                 ignoring or chains or not self.unread_auth(module)):
-            return "anonymous", [item for _, found in layers for item in found]
-        return "unknown", [item for layer_mode, found in layers if layer_mode == "unknown" for item in found]
+            return "anonymous", [item for _, found in layers for item in found], chain, spring_rule
+        return "unknown", [item for layer_mode, found in layers if layer_mode == "unknown" for item in found], chain, spring_rule
 
     def evidence(self, application, module: str, path: str | None, method: str, access_declarations: list[dict],
-                 *, servlet_path: bool = False, boot_2: bool = False) -> dict | None:
+                 *, servlet_path: bool = False, boot_2: bool = False) -> tuple[dict | None, dict | None]:
         """auth_evidence for one API. An undecided method declaration must not become a verdict downstream.
         With spring.mvc.servlet.path set, matchers see a path the API path does not carry: URL rules are not read."""
         if not path:
-            return None
+            return None, None
 
         def mine(clazz: JavaClass) -> bool:
             return application.scans(clazz) is True if application is not None else clazz.module == module
 
         declarations: list[dict] = []
         mode = None
+        chain, rule = None, None
         if not servlet_path:
-            decided, found = self.decide_url(mine, module, path, method, boot_2=boot_2)
+            decided, found, chain, rule = self._url_evidence(mine, module, path, method, boot_2=boot_2)
             if decided in ("required", "anonymous"):
                 mode = decided
                 declarations.extend(found)
@@ -813,10 +888,25 @@ class SecurityRules:
                                  "source": dict(item["source"])} for item in requiring)
             mode = "required"
         elif mode != "required" and checks and (undecided or mode is None):
-            return {"mode": "unknown", "conditions": [], "declarations": [], "checks": []}
+            mode, declarations = "unknown", []
         if mode is None:
-            return None
-        return {"mode": mode, "conditions": [], "declarations": declarations, "checks": []}
+            return None, None
+        auth = {"mode": mode, "conditions": [], "declarations": declarations, "checks": []}
+        if (rule and rule.call.endswith(".denyAll()")) or any(item["name"] == "DenyAll" for item in requiring):
+            return auth, {"mode": "denied"}
+        if chain and chain.custom_authentication:
+            return auth, None
+        if mode == "anonymous":
+            return auth, {"mode": "anonymous"}
+        if mode != "required":
+            return auth, None
+        roles = {rule.role} if rule and rule.role else set()
+        for item in requiring:
+            if item["name"] == "PreAuthorize" and len(values := item["arguments"]) == 1:
+                if role := re.fullmatch(r"hasRole\(\s*['\"]([A-Za-z0-9_.:-]+)['\"]\s*\)", values[0]):
+                    roles.add(role[1])
+        return auth, {"mode": "required", "scheme": chain.scheme if chain and rule else None,
+                      **({"roles": sorted(roles)} if roles else {})}
 
 
 def _exact_ant_paths(matcher: Node, source: bytes, patterns: tuple[str, ...] | None) -> frozenset[str]:

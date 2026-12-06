@@ -1876,11 +1876,14 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
-            if auth_evidence := security_rules.evidence(
+            auth_evidence, openapi_security = security_rules.evidence(
                     application, module, api_path, method_name, access_declarations,
                     servlet_path=bool(config.values(module, "spring.mvc.servlet.path")),
-                    boot_2=application is not None and application.source_file in boot_2_apps):
+                    boot_2=application is not None and application.source_file in boot_2_apps)
+            if auth_evidence:
                 api["code"]["auth_evidence"] = auth_evidence
+            if openapi_security:
+                meta["security"] = openapi_security
             if method_owner.language == "kotlin":
                 api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
@@ -2556,12 +2559,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         # Login, logout and authorization-server endpoints are answered by security filters before those rules.
         owners = service_applications.get(api["service"]["name"].lower()) or []
         library_name = (api["code"].get("registration") or {}).get("library")
-        if len(owners) == 1 and api["path"] and library_name not in SECURITY_FILTER_LIBRARIES and (
-                auth_evidence := security_rules.evidence(
+        if len(owners) == 1 and api["path"] and library_name not in SECURITY_FILTER_LIBRARIES:
+            auth_evidence, openapi_security = security_rules.evidence(
                 owners[0], owners[0].module, api["path"], api["method"], [],
                 servlet_path=bool(config.values(owners[0].module, "spring.mvc.servlet.path")),
-                boot_2=owners[0].source_file in boot_2_apps)):
-            api["code"]["auth_evidence"] = auth_evidence
+                boot_2=owners[0].source_file in boot_2_apps)
+            if auth_evidence:
+                api["code"]["auth_evidence"] = auth_evidence
+            if openapi_security:
+                meta["security"] = openapi_security
         apis.append(api)
         openapi_meta.append(meta)
         api_history_eligible.append(False)
