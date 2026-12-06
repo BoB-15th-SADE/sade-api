@@ -11,10 +11,11 @@ line, method), the site's link (common rule, policy.COMMON_RULE) is written into
   ambiguous  like host, with SERVICE_TARGET_AMBIGUOUS; without an address (an OpenFeign name or a property key two
              services match) the edge stays unresolved with the old Spring linker's SERVICE_TARGET_AMBIGUOUS, and a
              property key's services (caller in Compose) as target_candidates
-A site whose calls send several requests takes, per edge, the link of the same address and path. A call the analyzer
-drops (bug candidate 1, Call id ":dropped") gets a new edge from its caller's service node, with the entry API and
-internal path the analyzer saw; HTTP_CLIENT_UNRESOLVED when no destination is known. Any other site is left as the
-analyzer wrote it and listed in OUTPUT_REPORTS["not_applied"].
+A site whose calls send several requests takes, per edge, the link of the same address and path; an edge no link
+pairs that way (existing edges carry only a line) is left as the analyzer wrote it, with that reason. A call the
+analyzer drops (bug candidate 1, Call id ":dropped", one per start byte and entry API) gets a new edge of its own from
+its caller's service node, with the entry API and internal path the analyzer saw; HTTP_CLIENT_UNRESOLVED when no
+destination is known. Any other site is left as the analyzer wrote it and listed in OUTPUT_REPORTS["not_applied"].
 
 What the output kept from the old linkers' order of work (linking.py named any service of the scan by name or Compose
 key, then the IR took that link back): an address the old rule names one service by (link_calls common "node",
@@ -255,12 +256,17 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
                 by_site.setdefault(((nodes.get(edge.get("from")) or {}).get("name"), edge["evidence"][0].get("file"),
                                     edge["evidence"][0].get("line"), edge["http_call"].get("method")), []).append(
                     (index, edge))
-        sites = [(key, found, [(index, edge, found[0] if len(found) == 1 else _same_request(edge, found, nodes))
-                               for index, edge in by_site.get(key, [])])
-                 for key, found in sorted(by_key.items(), key=lambda item: str(item[0]))]
+        sites = []
+        for key, found in sorted(by_key.items(), key=lambda item: str(item[0])):
+            # a dropped call has no edge of its own: each one (start byte, entry API) gets a new edge, in Call id order
+            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")), key=lambda link: link.call.id)
+            kept = [link for link in found if not link.call.id.endswith(":dropped")]
+            sites.append((key, kept, dropped, [] if not kept else [
+                (index, edge, kept[0] if len(kept) == 1 else _same_request(edge, kept, nodes))
+                for index, edge in by_site.get(key, [])]))
         # the old name rule linked these edges and dropped the address nodes only they used; a node the output takes
         # back is made again after the others (its place and evidence in the output)
-        old = {id(edge) for _, _, paired in sites for _, edge, link in paired
+        old = {id(edge) for _, _, _, paired in sites for _, edge, link in paired
                if link is not None and context.replay.get(link.call.id) and (link.service or link.host)}
         if old:
             used = {edge.get("to") for edge in analysis.edges if id(edge) not in old}
@@ -268,25 +274,27 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
                 if (nodes.get(node_id) or {}).get("kind") == "http_endpoint":
                     del nodes[node_id]
         placed: dict[str, list] = {"spring": [], "name_rule": [], "after": []}
-        for key, found, paired in sites:
+        for key, kept, dropped, paired in sites:
             label = " ".join(map(str, key))
             issues: list = []
-            if not paired:
-                if len(found) == 1 and found[0].call.id.endswith(":dropped") and _add(analysis, found[0], context,
-                                                                                      issues):
-                    report["added"].append(label)
-                else:
-                    report["not_applied"].append(f"{label} (edges 0, links {len(found)})")
+            if kept and not paired:
+                report["not_applied"].append(f"{label} (edges 0, links {len(kept)})")
+            elif paired:
+                written = 0
+                for index, edge, link in paired:
+                    written += bool(link is not None and _write(analysis, index, edge, link, context, issues))
+                placed[_place(kept, context)] += issues
+                if written == len(paired):
+                    report["rewritten"].append(label)
+                elif any(link.service or link.host for link in kept):
+                    report["not_applied"].append(
+                        f"{label} (edges {len(paired)}, links {len(kept)}, written {written}"
+                        + ("; several calls on one line cannot be paired by line)" if len(kept) > 1 else ")"))
+            for link in dropped:
+                issues = []
+                site = f"{label} @{link.call.location.start_byte}"
+                (report["added"] if _add(analysis, link, context, issues) else report["not_applied"]).append(site)
                 placed["after"] += issues
-                continue
-            written = 0
-            for index, edge, link in paired:
-                written += bool(link is not None and _write(analysis, index, edge, link, context, issues))
-            placed[_place(found, context)] += issues
-            if written == len(paired):
-                report["rewritten"].append(label)
-            elif any(link.service or link.host for link in found):
-                report["not_applied"].append(f"{label} (edges {len(paired)}, links {len(found)}, written {written})")
         if any(edge.get("to") is not None and edge["to"] not in nodes for edge in analysis.edges):
             raise ValueError("an edge lost its address node")        # the analyzers' output is kept
         _put(analysis.flow_issues, placed,

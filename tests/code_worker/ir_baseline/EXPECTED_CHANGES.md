@@ -16,6 +16,7 @@
 - ~~S1~S3(기존 경로가 버리던 호출)은 이번 전환에서 나오지 않는다.~~ 7단계 검토(2026-12-06)에서 바꿨다: Spring 분석기가 그 호출을 버릴 때 알고 있던 시작 API(`entry_api`)와 내부 호출 경로(`via`)를 Call 사실에 같이 남기고, 전환 출력이 호출자 서비스 노드에서 시작하는 edge를 새로 만든다(전환 보고 `added`). 목적지를 모르면 `HTTP_CLIENT_UNRESOLVED`(기존 코드)와 함께 `to=null`로 남는다.
 - 7단계 검토 결정 2(2026-12-06): Compose 밖 호출자처럼 같은 이름 서비스를 연결하지 않은 주소만 호출(N1, P1)은 그 사유를 출력에 남긴다. 이슈 `SERVICE_TARGET_UNVERIFIED`(새 코드, 계약 형식은 그대로: code·at·detail), detail은 그림자 보고의 사유 그대로 "the caller has no deployment information (not in Compose); services of that name: <후보>".
 - 주소 노드 id는 기존 분석기 형식 `http_<호출자 폴더>_<scheme>_<host>_<port>`를 쓴다(폴더마다 노드 하나, 폴더를 넘어 합치지 않음). 한때 쓴 `http_ir_…`은 바깥에서 기대는 곳은 없었지만 여러 폴더의 같은 주소를 한 노드로 합쳐 `dependency_count`가 달라질 수 있어 되돌렸다.
+- 이름·API 일치 연결의 `resolution`(6b9c47b, 2026-12-06): **출력 변화 아님.** 기존 경로도 `basis`가 `service_name`·`api_match`이면 `candidate`로 썼다(Spring 분석기 `_link_http_services`; Node·PHP `linking.py`는 `configured_address`만 쓴다. 이름·API 일치 규칙은 `policy.CALLER_RULES`에서 Spring에만 있다). 전환 출력이 고쳐 쓴 연결선에 `resolved`를 적던 것을 기존과 같게 맞춘 수정이며, 이 수정은 PR 1 브랜치(`refactor/code-worker-common-ir`)에 들어 있다. 표본에서 후보 연결은 판정용 piggymetrics의 Feign 이름 호출 2건뿐이고 전환 전후 같다.
 
 ## Node.js (Express·NestJS, 1순위)
 
