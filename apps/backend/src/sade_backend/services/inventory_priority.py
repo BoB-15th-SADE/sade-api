@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from sade_backend.models import ApiPriority, PRIORITY_GRADES, PRIORITY_V4, PRIORITY_V5, PriorityAssessmentV5, read_priority
-from sade_backend.services.inventory_csv import ACCESS_SCOPE_WORDS, DASH, STATUS_WORDS, Lang, _words
+from sade_backend.services.inventory_csv import ACCESS_SCOPE_WORDS, DASH, Lang, _words, state_word
 
 # (English, Korean) per column, in sheet order.
 COLUMNS: tuple[tuple[str, str], ...] = (
@@ -23,7 +23,7 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Found in", "수집원"),
     ("Access Scope", "접근 범위"),
     ("Sensitive Data", "민감정보"),
-    ("Spec Status", "Spec 등록"),
+    ("State", "상태"),
     ("Calls (not in grade)", "호출 수 (등급 미반영)"),
 )
 HEADER: dict[str, tuple[str, ...]] = {
@@ -189,7 +189,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en") -> list[str | int | No
         JOIN.join(SOURCE_WORDS[lang][s] for s in ("code", "spec", "log") if sources.get(s)),
         ACCESS_SCOPE_WORDS[lang].get(payload.get("sade.access_scope"), DASH),
         ", ".join(payload.get("sade.sensitive_labels") or []),
-        STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
+        state_word(payload, lang),
         usage.get("calls") or 0,
     ]
 

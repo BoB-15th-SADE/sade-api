@@ -75,14 +75,14 @@ describe('Inventory export (#119)', () => {
 
     const rows = await sheetRows(files.saved[0]!);
     expect(rows[0]).toEqual([
-      'Method', 'API', 'Service', 'Code', 'Spec', 'Log', 'Base URL', 'Access Scope', 'Access Scope Evidence', 'Spec Status',
+      'Method', 'API', 'Service', 'Code', 'Spec', 'Log', 'Base URL', 'Access Scope', 'Access Scope Evidence', 'State',
       'Spec Differences', 'Calls', 'First Seen', 'Last Seen', 'Status Codes', 'Sensitive Data', 'Gateway', 'External Paths',
       'Server', 'Handler', 'Code Location', 'Priority', 'Priority Status', 'Priority Reasons', 'Priority Rule Version',
     ]);
     const shown = bodyRows().map(r => { const cells = within(r).getAllByRole('cell'); return cells[0]!.textContent! + cells[1]!.textContent!; });
     expect(rows.slice(1).map(l => l[0]! + l[1]!)).toEqual(shown);
-    // Shadow APIs are called and not in the spec: Spec 누락 (in the code) or Shadow (in neither).
-    for (const l of rows.slice(1)) expect([l[4], l[9] === (l[3] ? 'Undocumented' : 'Shadow')]).toEqual(['', true]);
+    // The State column reads as the list's State: every row of ?state=shadow is Shadow, and none is in the spec.
+    for (const l of rows.slice(1)) expect([l[4], l[9]]).toEqual(['', 'Shadow']);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Export to Excel' })).toBeEnabled());
   }, 15_000);
 
@@ -94,8 +94,8 @@ describe('Inventory export (#119)', () => {
     await waitFor(() => expect(files.saved).toHaveLength(1));
     files.restore();
     const rows = await sheetRows(files.saved[0]!);
-    expect(rows[0]!.slice(0, 12)).toEqual(['메서드', 'API', '서비스', '코드', 'Spec', '로그', 'Base URL', '접근 범위', '접근 범위 근거', 'Spec 등록', 'Spec 차이', '호출 수']);
-    expect(new Set(rows.slice(1).map(l => l[9]))).toEqual(new Set(API_DETAILS.filter(a => a.state.value === 'shadow').map(a => (a.status === 'shadow' ? 'Shadow' : 'Spec 누락'))));
+    expect(rows[0]!.slice(0, 12)).toEqual(['메서드', 'API', '서비스', '코드', 'Spec', '로그', 'Base URL', '접근 범위', '접근 범위 근거', '상태', 'Spec 차이', '호출 수']);
+    expect(new Set(rows.slice(1).map(l => l[9]))).toEqual(new Set(['Shadow']));
     expect(rows.slice(1).some(l => l[6]!.includes(' (설정') || l[6]!.includes(' (로그'))).toBe(true);
   }, 15_000);
 
@@ -111,7 +111,7 @@ describe('Inventory export (#119)', () => {
     const rows = await sheetRows(files.saved[0]!, 'xl/worksheets/sheet2.xml');
     const inventory = await sheetRows(files.saved[0]!);
     expect(rows[0]).toEqual(['우선순위', 'API', '서비스', '이 등급인 이유', '최대 가능 등급', '빠진 자료', '수집원', '접근 범위', '민감정보',
-      'Spec 등록', '호출 수 (등급 미반영)']);
+      '상태', '호출 수 (등급 미반영)']);
     expect(rows.length).toBe(inventory.length);
     const rank = (g: string) => (['P1', 'P2', 'P3', 'P4'].indexOf(g) + 5) % 5;
     const ranks = rows.slice(1).map(r => rank(r[0]!));
