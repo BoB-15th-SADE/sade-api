@@ -1723,6 +1723,7 @@
   "Left empty": "비워 둠",
   "Not mapped": "선택 안 함",
   "Fixed value": "고정값",
+  "No API was recognized in the files read. Scan details show why.": "읽은 파일에서 API를 찾지 못했습니다. 이유는 스캔 상세에서 확인하세요.",
   "Could not connect": "연결하지 못했습니다",
   "Could not upload the code": "코드를 올리지 못했습니다",
   "Could not remove the uploaded code": "올린 코드를 지우지 못했습니다",

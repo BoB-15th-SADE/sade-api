@@ -212,33 +212,35 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
 // layout it does not read; files found but no API means no route of a supported framework was recognized in them.
 const noApi = (scan: Scan) => scan.status === 'done' && scan.api_count === 0;
 const SUPPORTED = 'Supported: Spring Boot (Java, Kotlin), Express, NestJS, Fastify, Next.js, Laravel, Symfony, Slim and PHP.';
-function noApiReason(scan: Scan): string | null {
-  if (!noApi(scan)) return null;
+// `unresolved`: whether the scan's issues name routes it found but could not resolve, known only from the scan details
+// (undefined in lists). Only what the counts prove is said: older scans without counts get no reason.
+function noApiReason(scan: Scan, unresolved?: boolean): string | null {
   const files = scan.fetch ?? scan.files;
-  return files && files.identified > 0
-    ? 'Files were read, but no route of a supported framework was found in them.'
-    : 'No source file of a supported framework was found, so no API could be read.';
+  if (!noApi(scan) || !files) return null;
+  if (files.identified === 0) return 'No source file of a supported framework was found, so no API could be read.';
+  if (unresolved === undefined) return 'No API was recognized in the files read. Scan details show why.';
+  return unresolved ? null : 'Files were read, but no route of a supported framework was found in them.';
 }
-function NoApiReason({ scan }: { scan: Scan }) {
-  const t = useT(), reason = noApiReason(scan);
+function NoApiReason({ scan, unresolved }: { scan: Scan; unresolved?: boolean }) {
+  const t = useT(), reason = noApiReason(scan, unresolved);
   return reason && <span className="basis-full text-xs text-amber" data-no-api-reason="">{t(reason)} {t(SUPPORTED)}</span>;
 }
 
 // How far reading the source has gone, in files, and the APIs a finished scan found (and, with none, why, unless the
 // caller shows the reason on a line of its own).
-function ScanCounts({ scan, reason = true }: { scan: Scan; reason?: boolean }) {
+function ScanCounts({ scan, reason = true, unresolved }: { scan: Scan; reason?: boolean; unresolved?: boolean }) {
   const t = useT(), files = scan.fetch ?? scan.files;
   if (!files && scan.api_count == null) return null;
   return <p className="m-0 flex flex-wrap gap-x-4 text-xs tabular-nums text-muted-foreground" data-scan-counts="">
     {files && <span>{t('{identified} files found, {read} read', { identified: files.identified, read: files.read })}</span>}
     {!!scan.fetch?.unread && <span className="text-amber">{t('{n} files could not be read', { n: scan.fetch.unread })}</span>}
     {scan.api_count != null && <span>{t('{n} APIs', { n: scan.api_count })}</span>}
-    {reason && <NoApiReason scan={scan} />}
+    {reason && <NoApiReason scan={scan} unresolved={unresolved} />}
   </p>;
 }
 
 // The commit read and how the source came in: files read, and the chosen files that could not be read.
-function ScanSource({ scan }: { scan: Scan }) {
+function ScanSource({ scan, unresolved }: { scan: Scan; unresolved?: boolean }) {
   const t = useT(), commit = scan.commit, fetch = scan.fetch;
   if (!commit && !fetch) return null;
   return <section className="grid gap-2 text-sm" aria-label={t('Source read')}>
@@ -246,7 +248,7 @@ function ScanSource({ scan }: { scan: Scan }) {
       {commit.committed_at && <span className="ml-2 text-muted-foreground"><Time value={commit.committed_at} why="Not available" /></span>}
       {commit.author && <span className="ml-2 text-muted-foreground">{commit.author}</span>}
       {commit.message && <span className="ml-2 text-muted-foreground">{commit.message}</span>}</p>}
-    <ScanCounts scan={scan} />
+    <ScanCounts scan={scan} unresolved={unresolved} />
     {!!fetch?.unread && <details className="rounded border border-border px-3 py-2">
       <summary className="cursor-pointer">{t('Files that could not be read')}</summary>
       <p className="mb-1 mt-2 text-xs text-muted-foreground">{t('Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.')}</p>
@@ -489,7 +491,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
-    {info && <div className="mb-4"><ScanSource scan={info} /></div>}
+    {info && <div className="mb-4"><ScanSource scan={info} unresolved={detail.data ? routeDetails.size > 0 : undefined} /></div>}
     {detail.data && <div className="grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono [overflow-wrap:anywhere]"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
       {routeDetails.size > 0 ? <Note>
