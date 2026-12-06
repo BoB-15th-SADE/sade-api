@@ -1113,6 +1113,7 @@
   "Rows equal to a log line already stored: sent before, or repeated in the file": "이미 저장된 로그와 같은 행: 전에 보냈거나 파일 안에서 반복된 행",
   "{n} empty": "빈 행 {n}",
   "{n} too old": "보관 기간 지난 행 {n}",
+  "{n} unconfirmed": "저장 확인 못 한 행 {n}",
   "Uploaded": "올린 시각",
   "Cancelled": "삭제됨",
   "Cancel this upload": "데이터 삭제",

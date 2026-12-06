@@ -235,7 +235,7 @@ def test_the_upload_keeps_its_duplicate_and_dropped_counts(vector, fake_db):
     TestClient(app).post("/api/logs/csv?name=dup.csv", content=("\n".join([*lines, lines[1], ',,,"x"']) + "\n").encode())
     [(_, params)] = [x for x in seen if "INSERT INTO ops.log_csv_upload" in x[0]]
     # 5 rows: 3 stored, 1 already sent, 1 empty, 0 too old
-    assert params[4:6] == (5, 3) and params[7:] == (1, 1, 0)
+    assert params[4:6] == (5, 3) and params[7:] == (1, 1, 0, 0)
 
 
 def test_upload_says_whether_a_time_is_mapped_and_records_the_upload(vector, fake_db):
@@ -249,7 +249,7 @@ def test_upload_says_whether_a_time_is_mapped_and_records_the_upload(vector, fak
     assert res["time_mapped"] is False and "upload_id" in res
     [(_, params)] = [x for x in seen if "INSERT INTO ops.log_csv_upload" in x[0]]
     # rows_in_file, rows_stored, time_mapped, then the file's other counts (Log Sources uploads table)
-    assert params[0] == "gw.csv" and params[4:] == (3, 3, False, 0, 0, 0)
+    assert params[0] == "gw.csv" and params[4:] == (3, 3, False, 0, 0, 0, 0)
     fake_db({**MAPPING, "@timestamp": {"kind": "column", "column": "path"}})
     assert TestClient(app).post("/api/logs/csv", content=CSV.encode()).json()["time_mapped"] is True
 

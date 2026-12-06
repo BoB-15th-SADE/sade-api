@@ -521,6 +521,8 @@ class InventoryBuilder:
                 path_key=log.path_key,
                 exact_paths=sorted(exact),
                 window=(self.inputs.log_inventory or {}).get("sade.window") or {},
+                # Only when set, so a counter without the argument (role 4's contract) keeps working.
+                **({"ignore_case": True} if self._ignore_case(log.group) else {}),
             )
         except Exception as error:
             raise MappingRetryableError(f"count_calls_by_path failed for {log.row.get('sade.api_key')}: {error}") from error

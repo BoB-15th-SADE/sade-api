@@ -793,7 +793,7 @@ async def upload_csv(request: Request):
             upload_id = log_store.record_upload(conn, file_name=file_name, profile=profile, since=since, until=until,
                                                 rows_in_file=len(rows), rows_stored=new, time_mapped=time_mapped,
                                                 rows_already_sent=already, rows_empty=empty,
-                                                older_than_retention=older)
+                                                older_than_retention=older, rows_unconfirmed=unconfirmed)
     except psycopg.Error:
         pass  # the rows are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
@@ -896,7 +896,7 @@ async def upload_lines(request: Request):
             upload_id = log_store.record_upload(conn, file_name=file_name, profile=log_mapping.LINES, since=since,
                                                 until=until, rows_in_file=len(lines), rows_stored=new,
                                                 time_mapped=time_mapped, rows_already_sent=already, rows_empty=empty,
-                                                older_than_retention=split.older)
+                                                older_than_retention=split.older, rows_unconfirmed=unconfirmed)
     except psycopg.Error:
         pass  # the lines are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
