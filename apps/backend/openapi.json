@@ -1081,6 +1081,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1134,6 +1137,7 @@
           "usage",
           "gateway_probe",
           "history",
+          "state",
           "path_key",
           "exposure_from",
           "external_paths",
@@ -1363,17 +1367,6 @@
               }
             ],
             "title": "Service Last Called At"
-          },
-          "zombie": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Zombie"
           }
         },
         "required": [
@@ -1629,6 +1622,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1681,7 +1677,8 @@
           "gateway_bypass",
           "usage",
           "gateway_probe",
-          "history"
+          "history",
+          "state"
         ],
         "title": "ApiListItem",
         "type": "object"
@@ -2015,6 +2012,61 @@
           "body"
         ],
         "title": "ApiResponseShape",
+        "type": "object"
+      },
+      "ApiState": {
+        "description": "Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.",
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "boolean"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "spec",
+                "code",
+                "log"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shadow",
+                  "zombie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "missing",
+          "days",
+          "basis"
+        ],
+        "title": "ApiState",
         "type": "object"
       },
       "AppliedEngine": {
@@ -3929,6 +3981,9 @@
           "by_priority_status": {
             "$ref": "#/components/schemas/PriorityStatusCounts"
           },
+          "by_state": {
+            "$ref": "#/components/schemas/StateCounts"
+          },
           "by_status": {
             "$ref": "#/components/schemas/StatusCounts"
           },
@@ -3959,6 +4014,7 @@
           "exposed_apis",
           "bypass_apis",
           "by_status",
+          "by_state",
           "by_analysis",
           "by_priority",
           "by_priority_status",
@@ -13735,6 +13791,30 @@
         "title": "SpecificationsView",
         "type": "object"
       },
+      "StateCounts": {
+        "description": "APIs by state.value (models.api_state); none: neither Shadow nor Zombie.",
+        "properties": {
+          "none": {
+            "title": "None",
+            "type": "integer"
+          },
+          "shadow": {
+            "title": "Shadow",
+            "type": "integer"
+          },
+          "zombie": {
+            "title": "Zombie",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shadow",
+          "zombie",
+          "none"
+        ],
+        "title": "StateCounts",
+        "type": "object"
+      },
       "StatusCounts": {
         "properties": {
           "documented": {
@@ -16470,21 +16550,22 @@
             }
           },
           {
-            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
             "in": "query",
-            "name": "zombie",
+            "name": "state",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "boolean"
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
-              "title": "Zombie"
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
             }
           },
           {
@@ -17055,21 +17136,22 @@
             }
           },
           {
-            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
             "in": "query",
-            "name": "zombie",
+            "name": "state",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "boolean"
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
-              "title": "Zombie"
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
             }
           },
           {

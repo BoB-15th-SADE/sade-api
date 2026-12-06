@@ -995,6 +995,7 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+      state: components["schemas"]["ApiState"];
       /**
        * Status
        * @enum {string}
@@ -1072,8 +1073,6 @@ export interface components {
       service_first_called_at?: string | null;
       /** Service Last Called At */
       service_last_called_at?: string | null;
-      /** Zombie */
-      zombie?: boolean | null;
     };
     /** ApiImpact */
     ApiImpact: {
@@ -1168,6 +1167,7 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+      state: components["schemas"]["ApiState"];
       /**
        * Status
        * @enum {string}
@@ -1251,6 +1251,20 @@ export interface components {
       headers: components["schemas"]["ApiResponseHeader"][] | null;
       /** Status Code */
       status_code: string | null;
+    };
+    /**
+     * ApiState
+     * @description Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.
+     */
+    ApiState: {
+      /** Basis */
+      basis: boolean;
+      /** Days */
+      days: number | null;
+      /** Missing */
+      missing: ("spec" | "code" | "log")[];
+      /** Value */
+      value: ("shadow" | "zombie") | null;
     };
     /** AppliedEngine */
     AppliedEngine: {
@@ -1891,6 +1905,7 @@ export interface components {
       by_analysis: components["schemas"]["AnalysisCounts"];
       by_priority: components["schemas"]["PriorityGradeCounts"];
       by_priority_status: components["schemas"]["PriorityStatusCounts"];
+      by_state: components["schemas"]["StateCounts"];
       by_status: components["schemas"]["StatusCounts"];
       /** Bypass Apis */
       bypass_apis: number;
@@ -4838,6 +4853,18 @@ export interface components {
       /** Next Cursor */
       next_cursor: string | null;
     };
+    /**
+     * StateCounts
+     * @description APIs by state.value (models.api_state); none: neither Shadow nor Zombie.
+     */
+    StateCounts: {
+      /** None */
+      none: number;
+      /** Shadow */
+      shadow: number;
+      /** Zombie */
+      zombie: number;
+    };
     /** StatusCounts */
     StatusCounts: {
       /** Documented */
@@ -5916,8 +5943,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
-        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
-        zombie?: boolean | null;
+        /** @description state.value, comma separated: shadow, zombie, none (neither) */
+        state?: string | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */
@@ -6016,8 +6043,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
-        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
-        zombie?: boolean | null;
+        /** @description state.value, comma separated: shadow, zombie, none (neither) */
+        state?: string | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */

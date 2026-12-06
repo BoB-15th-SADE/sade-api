@@ -6,8 +6,8 @@ import { useSaveApiOwners, useStatus } from '../../api/hooks';
 import { KeyValue, KeyValueList, Section } from '../../components/section';
 import { InfoHint, NoValue, Tag, Text, Time, USAGE_EMPTY } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
-import { accessScopeLook, ANALYSIS_LOOK, STATUS, ZOMBIE_LOOK } from '../inventory/display';
-import { ListLook } from '../inventory/look';
+import { accessScopeLook, ANALYSIS_LOOK, STATUS } from '../inventory/display';
+import { StateDetail } from '../inventory/state';
 import { analysisState } from '../../api/analysis';
 import { LookText, SourceBadges } from '../inventory/look';
 import { PriorityBadge, priorityReason, reasonOrder } from '../../components/priority';
@@ -69,8 +69,8 @@ function KeyFacts({ api, onTab, narrow }: { api: ApiDetail; onTab: (tab: DetailT
       <Fact label="Calls">
         <span className="tabular-nums">{api.usage.reason === 'ok' ? t(api.usage.calls === 1 ? '1 call' : '{n} calls', { n: api.usage.calls.toLocaleString('en-US') }) : t(USAGE_EMPTY[api.usage.reason].label)}</span>
         {api.usage.last_seen && <div className="mt-0.5 text-[13px] text-muted-foreground">{t('Last call')}: <Time value={api.usage.last_seen} why="Not recorded" /></div>}
-        {api.history.zombie && <div className="mt-1"><ListLook look={ZOMBIE_LOOK} /></div>}
       </Fact>
+      <Fact label="State"><StateDetail api={api} /></Fact>
     </div>
   );
 }

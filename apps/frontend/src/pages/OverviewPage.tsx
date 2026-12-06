@@ -88,6 +88,8 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
     { label: 'Priority P1 + P2', value: counts.by_priority.P1 + counts.by_priority.P2, href: inventory + '&priority_grade=P1,P2', historyKey: 'priority_p1_p2' },
     { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner' },
     { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true', historyKey: 'sensitive_apis' },
+    { label: 'Shadow APIs', value: counts.by_state.shadow, href: inventory + '&state=shadow' },
+    { label: 'Zombie APIs', value: counts.by_state.zombie, href: inventory + '&state=zombie' },
   ] as const;
   const priorities = [...gradesInRun(run.priority_rule_version).map((grade, i) => ({ name: grade, value: counts.by_priority[grade] ?? 0, href: inventory + '&priority_grade=' + grade,
     color: [chartColors.red, chartColors.amber, chartColors.blue, chartColors.slate, chartColors.teal][i]! })),
@@ -96,17 +98,10 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
   const scopeLabels = ko ? { public: '외부 노출', partner: '협력사', internal: '내부', unknown: '알 수 없음' } : { public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' };
   const scopes = EXPOSURES.map((scope, i) => ({ name: scopeLabels[scope]!, value: scopesByResult[scope], href: inventory + '&access_scope=' + scope,
     color: [chartColors.navy, chartColors.purple, chartColors.teal, chartColors.unknown][i]! }));
-  const statusLabels = ko ? { documented: '등록됨', not_in_spec: 'Spec 누락', shadow: 'Shadow', unknown: 'Spec 없음' } : { documented: 'Documented', not_in_spec: 'Undocumented', shadow: 'Shadow', unknown: 'No Spec' };
-  const specRows = (['documented', 'not_in_spec', 'shadow', 'unknown'] as const).map((status, i) => ({
-    name: statusLabels[status], value: counts.by_status[status], href: inventory + '&status=' + status,
-    color: [chartColors.teal, chartColors.amber, chartColors.red, chartColors.unknown][i]!,
-  }));
   return <div className="contents">
-    <div className="grid grid-cols-3 gap-4 max-[1000px]:grid-cols-1" aria-label={t('Asset Snapshot Counts')}>
-      <Card title={t('Assessments Score')}>
-        <div className="flex h-full items-center justify-center"><ScoreSummary score={data.assessment_score} /></div>
-      </Card>
-      <div className="col-span-2 grid grid-cols-2 gap-4 max-[1000px]:col-span-1 max-[600px]:grid-cols-1">
+    {/* API status first (12-06 meeting): assets, priority, access, sensitive data, Shadow and Zombie. */}
+    <div aria-label={t('Asset Snapshot Counts')}>
+      <div className="grid grid-cols-3 gap-4 max-[1000px]:grid-cols-2 max-[600px]:grid-cols-1">
         {metrics.map((metric) => <Card key={metric.label} className="relative transition-colors hover:bg-hover">
           <div className="grid h-full min-h-[120px] grid-cols-[minmax(104px,0.6fr)_minmax(0,1.4fr)] items-end gap-3 px-5 py-4">
             <div className="min-w-0">
@@ -141,8 +136,8 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
     </div>
     <div className={grid}>
       <SensitiveCard key={run.run_id} runId={run.run_id} inventory={inventory} />
-      <Card title={t('Spec Status')} aside={<AllLink to={inventory} label="View all specification statuses" />}>
-        <CountChart rows={specRows} label={t('Spec Status')} stacked donut />
+      <Card title={t('Assessments Score')}>
+        <div className="flex h-full items-center justify-center py-4"><ScoreSummary score={data.assessment_score} /></div>
       </Card>
     </div>
   </div>;
