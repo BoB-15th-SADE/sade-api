@@ -267,7 +267,7 @@ function Workspace({ runId, graph, names, truncated, params, update, explore, ap
   const lazyRow = !explore && !apiMode && (summaryRow === 'external' || summaryRow === 'partner');
   const filtered = useAllApis(runId, { access_scope: summaryRow === 'external' ? ['public', 'partner'] : ['partner'] }, lazyRow);
   const summary = explore || apiMode ? null : flowSummary({
-    nodes: graph.nodes, counts: status.isSuccess ? status.data.counts : null,
+    nodes: graph.nodes, edges: graph.edges, counts: status.isSuccess ? status.data.counts : null,
     services: services.isSuccess ? services.data : null,
     accessScopeCounts: overview.isSuccess ? overview.data.access_scope_counts : null,
     selected: summaryRow, filtered: lazyRow && filtered.isSuccess && !filtered.isFetching ? filtered.data : null,

@@ -582,10 +582,10 @@ describe('Flows summary', () => {
     fireEvent.click(row('Sensitive APIs'));
     await waitFor(() => expect(nodes.some(n => nodeDimmed(n.id))).toBe(false));
 
-    // External Access APIs light only their corresponding visible services, not graph exposure flags.
-    const ends = new Set(API_DETAILS.filter(a => a.access_scope === 'public' || a.access_scope === 'partner').map(a => 'svc:' + a.service));
+    // External Access APIs light their actual ingress too, without following other APIs of the service.
+    const ends = new Set([CLIENTS, GATEWAY, ORDER, PAYMENT]);
     fireEvent.click(row('External Access APIs'));
-    await waitFor(() => expect(nodeDimmed(CLIENTS)).toBe(true));
+    await waitFor(() => expect(nodeDimmed(CATALOG)).toBe(true));
     for (const n of nodes) expect(nodeDimmed(n.id)).toBe(!ends.has(n.id));
     fireEvent.click(document.querySelector('.react-flow__pane')!);
     await waitFor(() => expect(nodes.some(n => nodeDimmed(n.id))).toBe(false));
