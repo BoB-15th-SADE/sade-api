@@ -45,7 +45,8 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 )
 from sade_code_worker.scan.spring_boot.dto_schemas import project_dto_schemas
 from sade_code_worker.scan.spring_boot.library_endpoints import LibraryEndpoints
-from sade_code_worker.scan.routing import analyze_routing
+from sade_code_worker.scan.routing import analyze_routing, flow_rewrite
+from sade_code_worker.scan.routing.gateway_routes import Extractor, spring_optional_slash_rewrites
 from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFlows
 from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
 from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
@@ -842,9 +843,18 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
         # Header=, RemoteAddr=, Cookie=, Query=, ...: who the route takes, not read here (Weight only splits traffic)
         conditions = sorted({str(fact.value).split("=", 1)[0].strip().lower() for fact in predicates
                              if "=" in str(fact.value)} - {"path", "method", "host", "weight"})
+        route_filters = _gateway_shortcuts(facts, "filters")
+        common_filters = default_filters.get((module, uri.profile), [])
+        variants = ()
+        if match_value and match_value["kind"] == "segment_prefix" and route_filters:
+            defaults_for_profile = common_filters or default_filters.get((module, None), [])
+            variants = spring_optional_slash_rewrites(
+                {"segment_prefix": match_value["path"]},
+                [Extractor.scg_args(fact.value) for fact in [*defaults_for_profile, *route_filters]],
+            )
         rewrite = {"kind": "identity"} if not filters else None
         raw_rewrite = None
-        if match_value:
+        if match_value and not variants:
             for fact in filters:
                 value = str(fact.value)
                 if value.startswith("SetPath="):
@@ -863,7 +873,7 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                                    "detail": f"Regex rewrite unresolved in {fact.file}:{fact.line}"})
         if raw_rewrite:
             rewrite = None
-        elif match_value and rewrite is None:
+        elif match_value and rewrite is None and not variants:
             # an own filter, or one not read as a path change: the path the target gets is not known, and is said
             issues.append({"code": "GATEWAY_REWRITE_UNRESOLVED", "at": f"/edges/{len(edges)}/route/rewrite",
                            "detail": f"Gateway filters not read as a path rewrite in {filters[0].file}:{filters[0].line}"})
@@ -897,8 +907,7 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
             issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges", "detail": f"Gateway target unresolved in {uri.file}"})
         evidence = [{"file": fact.file, "line": fact.line} for fact in [uri, *predicates, *filters]]
         evidence.extend(source for source in target_sources if source not in evidence)
-        names = {str(item.value).split("=", 1)[0].strip() for item in
-                 [*_gateway_shortcuts(facts, "filters"), *default_filters.get((module, uri.profile), [])]}
+        names = {str(item.value).split("=", 1)[0].strip() for item in [*route_filters, *common_filters]}
         passthrough = False if names & BODY_CHANGING_FILTERS else True if names <= BODY_KEEPING_FILTERS else None
         route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": passthrough}
         if uri.profile:
@@ -914,7 +923,14 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                 "route": route}
         if target_id:
             edge["basis"] = "service_name" if parsed and parsed.scheme == "lb" else "route_rule"
-        edges.append(edge)
+        if variants:
+            for matcher, change in variants:
+                kind, path = next(iter(matcher.items()))
+                rewritten = {**route, "match": {**match_value, "kind": kind, "path": path},
+                             "rewrite": flow_rewrite(change.emit())}
+                edges.append({**edge, "route": rewritten})
+        else:
+            edges.append(edge)
         if passthrough is None:
             issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
                            "detail": f"Gateway payload behavior unresolved in {uri.file}: filter "

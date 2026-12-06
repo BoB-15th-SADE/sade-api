@@ -344,6 +344,43 @@ def test_gateway_profile_routes_keep_their_own_targets_and_rewrite_rules():
     validate_artifacts(artifacts)
 
 
+def test_gateway_optional_slash_rewrite_is_reflected_in_flows():
+    artifacts = _scan({
+        "gateway/src/main/resources/application.yml": '''spring:
+  application.name: gateway
+  cloud.gateway.default-filters:
+    - DedupeResponseHeader=X-Origin RETAIN_FIRST
+''',
+        "gateway/src/main/resources/application-prod.yml": '''spring:
+  cloud.gateway.routes:
+    - id: catalog
+      uri: http://catalog-service:8081
+      predicates: [Path=/catalog/**, Method=GET, Host=bookstore.example]
+      filters:
+        - RewritePath=/catalog/?(?<segment>.*), /${segment}
+    - id: openapi
+      uri: http://docs-service:8080
+      predicates: [Path=/v3/api-docs/**]
+      filters:
+        - RewritePath=/v3/api-docs/?(?<segment>.*), /${segment}/v3/api-docs
+''',
+    })
+    flow = artifacts["code_flow.json"]
+    routes = [(i, edge["route"]) for i, edge in enumerate(flow["edges"]) if edge["kind"] == "route"]
+    catalog = [route for _, route in routes if route["route_id"] == "catalog"]
+    assert [(route["match"]["kind"], route["match"]["path"], route["rewrite"]) for route in catalog] == [
+        ("exact", "/catalog", {"kind": "set_path", "path": "/"}),
+        ("prefix", "/catalog/", {"kind": "replace_prefix", "from": "/catalog/", "to": "/"}),
+    ]
+    assert all(route["profile"] == "prod" and route["match"]["methods"] == ["GET"]
+               and route["match"]["host"] == "bookstore.example" for route in catalog)
+    openapi = next(i for i, route in routes if route["route_id"] == "openapi")
+    assert [issue["at"] for issue in flow["scan"]["issues"] if issue["code"] == "GATEWAY_REWRITE_UNRESOLVED"] == [
+        f"/edges/{openapi}/route/rewrite",
+    ]
+    validate_artifacts(artifacts)
+
+
 def test_gateway_service_name_from_compose_environment_is_used_for_route():
     files = _services(
         '@RestController class Target { @GetMapping("/items") String item() { return "ok"; } }',
