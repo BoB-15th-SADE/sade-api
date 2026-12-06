@@ -1,0 +1,43 @@
+{
+ "fixture": "laravel_realworld",
+ "written": "판정용 표본. 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름은 composer.json name f1amy/laravel-realworld-example-app의 마지막 부분. docker-compose.yml의 laravel.test는 build context가 vendor/laravel/sail/runtimes/8.1이고 앱 폴더는 볼륨으로만 붙어 이 코드와 이어지는 근거가 약하다. 스캐너가 laravel.test를 쓰면 이름 규칙의 차이다",
+  "/api 접두사는 RouteServiceProvider.php 32~34행(Route::middleware('api')->prefix('api')->group(routes/api.php))",
+  "Route::name(...)->group은 라우트 이름 접두사만 붙이고 경로·미들웨어는 바꾸지 않는다",
+  "Laravel의 Route::get은 HEAD도 함께 등록한다. 개발용 정답처럼 GET만 적었다",
+  "routes/web.php의 라우트는 주석 처리돼 없다",
+  "HTTP 호출이 없다(guzzle이 의존성에 있지만 app/ 어디서도 Http::·Guzzle을 쓰지 않는다)"
+ ],
+ "routes": [
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/user", "file": "routes/api.php", "line": 26, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "PUT", "path": "/api/user", "file": "routes/api.php", "line": 27, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/users/login", "file": "routes/api.php", "line": 30, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/users", "file": "routes/api.php", "line": 31, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/profiles/{username}/follow", "file": "routes/api.php", "line": 36, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "DELETE", "path": "/api/profiles/{username}/follow", "file": "routes/api.php", "line": 37, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/profiles/{username}", "file": "routes/api.php", "line": 40, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/articles/feed", "file": "routes/api.php", "line": 45, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/articles", "file": "routes/api.php", "line": 46, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "PUT", "path": "/api/articles/{slug}", "file": "routes/api.php", "line": 47, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "DELETE", "path": "/api/articles/{slug}", "file": "routes/api.php", "line": 48, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/articles", "file": "routes/api.php", "line": 51, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/articles/{slug}", "file": "routes/api.php", "line": 52, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/articles/{slug}/comments", "file": "routes/api.php", "line": 56, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "DELETE", "path": "/api/articles/{slug}/comments/{id}", "file": "routes/api.php", "line": 57, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/articles/{slug}/comments", "file": "routes/api.php", "line": 60, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "POST", "path": "/api/articles/{slug}/favorite", "file": "routes/api.php", "line": 65, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "DELETE", "path": "/api/articles/{slug}/favorite", "file": "routes/api.php", "line": 66, "auth": "required", "auth_basis": "auth:api 미들웨어 그룹 (jwt 가드, config/auth.php 44~48행)", "conditions": []},
+  {"service": "laravel-realworld-example-app", "method": "GET", "path": "/api/tags", "file": "routes/api.php", "line": 72, "auth": "anonymous", "auth_basis": "auth 미들웨어 없음 (api 그룹: throttle:api, SubstituteBindings만)", "conditions": []}
+ ],
+ "uncertain_routes": [
+  {"service": "laravel-realworld-example-app", "methods": ["GET"], "paths": ["/sanctum/csrf-cookie"], "file": "composer.json", "line": 15, "note": "laravel/sanctum 패키지 라우트(web 미들웨어, 인증 없음). 경로는 패키지 코드에 있어 표본만으로 확정하지 못하고, PHP 패키지 라우트를 정답에 어떻게 적는지 정해진 적이 없다"},
+  {"service": "laravel-realworld-example-app", "methods": ["GET"], "paths": ["/api/documentation", "/docs (JSON 문서, 파일 이름 매개변수 가능)", "/docs/asset/{asset}", "/api/oauth2-callback"], "file": "composer.json", "line": 12, "note": "darkaonline/l5-swagger 패키지 라우트. 경로 일부는 config/l5-swagger.php(14행 api/documentation, 51행 docs, 56행 api/oauth2-callback)에서 오지만 정확한 패턴은 패키지 코드에 있다. 미들웨어 설정은 비어 있다(인증 없음)"}
+ ],
+ "calls": [],
+ "privacy_sinks": [],
+ "privacy_notes": [
+  "HTTP 호출이 없다"
+ ]
+}
