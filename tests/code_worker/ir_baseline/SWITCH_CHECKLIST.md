@@ -13,7 +13,7 @@
 **Flow 연결선 (`/flows`)**
 - [ ] N1 · link_rules_shop: `batch` 서비스 → `members`로 가던 선이 사라지고, `batch`에서 External의 host `members` 노드로 간다. 이슈 목록에 `SERVICE_TARGET_UNVERIFIED` "the caller has no deployment information (not in Compose); services of that name: members"가 그 선을 가리킨다.
 - [ ] N2 · link_rules_shop: `reports` → `order-svc` 선이 사라지고 External의 host `orders`로 바뀐다.
-- [ ] N3 · link_rules_shop: `catalog` → host `shop-api` 선이 External에서 사라지고(연결 없음), 모호한 호출로만 남는다(해당 노드의 Unresolved/모호 표시, 이슈는 4번 참고). 같은 이름 서비스 두 개 중 아무 쪽에도 선이 붙지 않아야 한다.
+- [ ] N3 · link_rules_shop: `catalog` → External host `shop-api`(주소) 선은 전환 전처럼 남는다. 바뀌는 것은 서비스 연결이 없다는 것(연결 없음)과 모호 이슈뿐이다(이슈는 4번 참고). 같은 이름 서비스 두 개 중 아무 쪽에도 선이 붙지 않아야 한다.
 - [ ] N3 · name_clash_shop: 같은 이름 Node 서비스 둘이 각자 자기 로그/호출로만 이어진다(서로 섞이지 않음).
 - [ ] 안 움직임 · express_shop, nest_shop: 선 개수와 양 끝 노드가 전환 전과 같다(선 클릭 시 호출 횟수도 같음). 사라지거나 새로 생기는 선이 없다.
 - [ ] 안 움직임 · polyglot_shop: Node → PHP 선 그대로. 위 N1~N3 외의 선은 전환 전 화면과 하나씩 대조해서 같다.
@@ -28,7 +28,7 @@
 - [ ] 주소 모르는 sink: 전환 전과 글자 그대로 같다.
 
 **이슈 (`/code` → Scan details)**
-- [ ] N3: `SERVICE_TARGET_AMBIGUOUS`가 `catalog` 호출에 붙는다. N1·N2는 이슈 없이 "주소만" 호출로 나온다.
+- [ ] N3: `SERVICE_TARGET_AMBIGUOUS`가 `catalog` 호출에 붙는다. N1은 "주소만" 호출에 `SERVICE_TARGET_UNVERIFIED`가 하나 붙고(위 N1 항목), N2는 이슈 없이 "주소만" 호출로 나온다. 이슈는 `/code` 스캔 상세의 Issues 목록에 `code_flow /edges/N` 위치로 나온다(지도 선 상세에는 나오지 않음).
 - [ ] 전환 전에 없던 이슈 코드가 목록에 없다.
 
 ---
