@@ -950,6 +950,8 @@
   "Reading repository": "저장소 읽는 중",
   "Analyzing code": "코드 분석 중",
   "Artifacts": "산출물",
+  "Some API routes need review": "일부 API 확인 필요",
+  "No APIs found": "발견된 API 없음",
   "CI build evidence unavailable": "CI 빌드 근거를 읽을 수 없습니다",
   "deployment evidence": "배포 근거",
   "Deployment evidence comes from {repo}.": "{repo} 저장소에서 배포 근거를 가져옵니다.",
