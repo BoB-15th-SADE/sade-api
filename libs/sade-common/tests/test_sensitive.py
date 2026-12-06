@@ -59,6 +59,61 @@ def test_saved_rules_join_the_builtin_types():
     assert reasons == {("rule_2", ("code_scan",)), ("rule_4", ("code_scan", "csv_upload", "syslog", "kafka"))}
 
 
+def test_builtin_field_override_replaces_names_and_restore_recovers_the_original_version():
+    base = sensitive.effective(None)
+    rules = sensitive.effective({"builtin_overrides": {"builtin:birth_date:field": {"names": ["birth_record"]}},
+                                 "custom_rules": [{"type_id": "email", "mode": "field", "names": ["mailbox"]}]})
+    assert rules.field_types("birth_record") == {"birth_date"}
+    assert rules.field_types("dob") == frozenset()
+    assert rules.field_types("mailbox") == {"email"}
+    assert rules.version != base.version
+    assert sensitive.effective({"builtin_overrides": {}}).version == base.version
+    assert "dob" in sensitive.field_names("birth_date")  # the bundled defaults were not mutated
+
+
+def test_builtin_value_override_replaces_pattern_keeps_boundaries_and_removes_stale_optimization():
+    rules = sensitive.effective({"builtin_overrides": {"builtin:email:value": {"pattern": r"MAIL-\d{4}"}}})
+    assert "email" in rules.value_types("message MAIL-1234 received")
+    assert "email" not in rules.value_types("person@example.com")
+    assert "email" not in rules.value_types("xMAIL-1234")
+
+
+def test_builtin_value_override_preserves_its_validator():
+    rules = sensitive.effective({"builtin_overrides": {"builtin:card_number:value": {"pattern": r"(?P<c>4\d{15})"}}})
+    rule = next(v for v in rules.value_rules if v.type_id == "card_number")
+    assert rule.pattern == r"(?P<c>4\d{15})"
+    assert rule.validator == "card_luhn"
+    assert rule.hit("4111111111111111")
+    assert not rule.hit("4111111111111112")
+
+
+@pytest.mark.parametrize("overrides", [
+    {"builtin:nope:field": {"names": ["x"]}},
+    {"builtin:email:field": {"names": []}},
+    {"builtin:email:value": {"pattern": "(a+)+$"}},
+    {"builtin:card_number:value": {"pattern": r"4\d{15}"}},
+    {"builtin:card_number:value": {"pattern": r"(?P<c>4\d{15})|x"}},
+])
+def test_invalid_builtin_overrides_are_rejected(overrides):
+    with pytest.raises(ValueError):
+        sensitive.clean_builtin_overrides(overrides)
+
+
+def test_default_builtin_values_round_trip_without_creating_overrides():
+    defaults = sensitive.builtin_rule_defaults()
+    assert defaults["builtin:birth_date:field"]["names"] == sensitive.field_names("birth_date")
+    values = {rid: {k: rule[k] for k in ("names", "pattern", "enabled")} for rid, rule in defaults.items()}
+    assert sensitive.clean_builtin_overrides(values) == {}
+
+
+def test_code_worker_config_carries_builtin_field_replacements():
+    config, _ = sensitive.code_worker_config({"custom_rules": [], "builtin_overrides": {
+        "builtin:birth_date:field": {"names": ["birth_record"]}}})
+    assert config["rules"] == [{"id": "builtin:birth_date", "type": "birth_date", "mode": "builtin",
+                                "names": ["birth_record"], "pattern": "", "path": "", "api": "*",
+                                "location": "any", "enabled": True}]
+
+
 @pytest.mark.parametrize("pattern", [r"\d{6}-\d{7}", r"[A-Z]{2}\d{6}", r"(?i)acc-\d{4}", r"a\/b", r"[\w-]+", r"^ACC\d{4}$"])
 def test_patterns_both_engines_read_the_same_way(pattern):
     assert sensitive.compile_pattern(pattern).pattern == pattern

@@ -2684,6 +2684,48 @@
         "title": "Body_upload_spec_file_api_v1_specs_files_post",
         "type": "object"
       },
+      "BuiltinRuleOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          }
+        },
+        "title": "BuiltinRuleOverride",
+        "type": "object"
+      },
       "CategoryCounts": {
         "additionalProperties": false,
         "properties": {
@@ -10961,6 +11003,18 @@
       "RuleTestIn": {
         "additionalProperties": false,
         "properties": {
+          "builtin_rule_id": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Rule Id"
+          },
           "mode": {
             "enum": [
               "field",
@@ -12461,6 +12515,24 @@
             "title": "Builtin",
             "type": "boolean"
           },
+          "default_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Names",
+            "type": "array"
+          },
+          "default_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Pattern"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -12476,6 +12548,11 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "modified": {
+            "default": false,
+            "title": "Modified",
+            "type": "boolean"
           },
           "names": {
             "items": {
@@ -12494,6 +12571,17 @@
               }
             ],
             "title": "Pattern"
+          },
+          "validator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validator"
           }
         },
         "required": [
@@ -12550,6 +12638,22 @@
             "minimum": 1.0,
             "title": "Base Version",
             "type": "integer"
+          },
+          "builtin_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/BuiltinRuleOverride"
+                },
+                "maxProperties": 100,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Built-in rule replacements by rule id. Omitted keeps saved edits; {} restores all defaults.",
+            "title": "Builtin Overrides"
           },
           "custom_rules": {
             "items": {

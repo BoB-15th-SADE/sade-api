@@ -2,7 +2,7 @@
 import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
 import type {
-  CheckItem, Checks, CustomRule, DataImpact, Finding, FindingSort, Findings, FindingStatus, Policy, PolicyPut, RuleTest, ScopeTest, SensitiveRules, SensitiveRulesPut,
+  BuiltinRuleOverride, CheckItem, Checks, CustomRule, DataImpact, Finding, FindingSort, Findings, FindingStatus, Policy, PolicyPut, RuleTest, ScopeTest, SensitiveRules, SensitiveRulesPut,
   Settings, Severity, Timeline,
 } from '../api/policy';
 import { FINDING_STATUSES, POLICY_CATEGORIES, SEVERITIES } from '../api/policy';
@@ -152,6 +152,7 @@ interface PolicyState {
   rulesSavedAt: number;
   disabledTypes: Set<string>;
   impacts: Record<string, DataImpact>;
+  builtinOverrides: Record<string, BuiltinRuleOverride>;
   custom: (CustomRule & { id: string })[];
   settings: Settings;
   policies: Policy[];
@@ -188,6 +189,7 @@ function createState(): PolicyState {
     rulesSavedAt: 0,
     disabledTypes: new Set(),
     impacts: {},
+    builtinOverrides: {},
     custom: [{ id: 'custom-1', type_id: 'email', mode: 'field', names: ['cust_eml', 'receiver_email'], pattern: null, enabled: true }],
     settings: {
       version: 3, updated_at: hoursAgo(30), address_services: [], context_paths: [], gateway_rules: [], service_aliases: [{ alias: 'orders', service: 'order-service' }],
@@ -223,6 +225,13 @@ function appliedView() {
 const defaultImpact = (id: string, category: string): DataImpact =>
   category === 'credential' || ['rrn', 'foreign_id', 'driver_license', 'passport'].includes(id) ? 'high' : 'medium';
 
+function builtinRule(id: string, mode: 'field' | 'value', names: string[], pattern: string | null) {
+  const rid = `builtin:${id}:${mode}`;
+  const current = state.builtinOverrides[rid] ?? { names, pattern, enabled: true };
+  return { id: rid, mode, builtin: true, default_names: names, default_pattern: pattern,
+    modified: !!state.builtinOverrides[rid], ...current };
+}
+
 function rulesView(): SensitiveRules {
   return {
     version: state.rulesVersion,
@@ -233,8 +242,8 @@ function rulesView(): SensitiveRules {
       id, label, category, enabled: !state.disabledTypes.has(id), builtin: true,
       impact: state.impacts[id] ?? defaultImpact(id, category), default_impact: defaultImpact(id, category),
       rules: [
-        { id: `${id}-field`, mode: 'field' as const, names: names.split(' '), pattern: null, enabled: true, builtin: true },
-        ...(VALUE_PATTERNS[id] ? [{ id: `${id}-value`, mode: 'value' as const, names: [], pattern: VALUE_PATTERNS[id]!, enabled: true, builtin: true }] : []),
+        builtinRule(id, 'field', names.split(' '), null),
+        ...(VALUE_PATTERNS[id] ? [builtinRule(id, 'value', [], VALUE_PATTERNS[id]!)] : []),
         ...state.custom.filter(r => r.type_id === id).map(({ type_id: _, ...r }) => ({ ...r, builtin: false })),
       ],
     })),
@@ -404,6 +413,7 @@ export const policyHandlers = [
     state.disabledTypes = new Set(TYPE_DEFS.map(([id]) => id).filter(id => !body.enabled_types.includes(id)));
     state.custom = body.custom_rules.map((r, i) => ({ ...r, id: `custom-${state.rulesVersion + 1}-${i + 1}` }));
     if (body.impacts != null) state.impacts = { ...body.impacts };
+    if (body.builtin_overrides != null) state.builtinOverrides = structuredClone(body.builtin_overrides);
     state.rulesVersion += 1;
     state.rulesSavedAt = Date.now();
     return HttpResponse.json(rulesView());

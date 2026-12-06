@@ -128,6 +128,15 @@
   "Pages Router"
  ],
  "exact": {
+  "Close and reopen this editor to edit the latest rules.": "최신 규칙을 수정하려면 편집창을 닫았다가 다시 열어 주세요.",
+  "Edit built-in rules": "기본 규칙 수정",
+  "Edit rules for {type}": "{type} 규칙 수정",
+  "Restore defaults": "기본값 복원",
+  "Built-in matching boundaries and validation are retained.": "기본 규칙의 일치 경계와 추가 검증 조건은 유지됩니다.",
+  "Luhn checksum validation": "Luhn 체크섬 검증",
+  "Birth date validation": "생년월일 유효성 검증",
+  "Keep the named capture group c.": "이름이 c인 캡처 그룹을 유지하세요.",
+  "Keep the named capture groups y, m, d and g.": "이름이 y, m, d, g인 캡처 그룹을 유지하세요.",
   "Access log evidence": "접근 로그 근거",
   "Select a role only when you know the file origin. Without it, external access stays unconfirmed.": "파일의 출처를 아는 경우에만 역할을 선택하세요. 선택하지 않으면 외부 접근은 미확정으로 남습니다.",
   "Log role": "로그 역할",
