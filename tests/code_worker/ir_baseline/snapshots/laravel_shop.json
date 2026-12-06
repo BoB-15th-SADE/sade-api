@@ -1,0 +1,604 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-laravel_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/0/fields/responses",
+     "detail": "No response the handler sends could be read at routes/web.php:4"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/request/parameters/0/schema",
+     "detail": "Source type could not be resolved at app/Http/Controllers/OrderController.php:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/schema/properties/id",
+     "detail": "Source type could not be resolved at app/Http/Controllers/OrderController.php:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at app/Http/Controllers/OrderController.php:15"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/media_type",
+     "detail": "Request media type is not declared at app/Http/Controllers/OrderController.php:15"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/laravel_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/laravel_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "laravel-shop"
+    },
+    "method": "GET",
+    "path": "/",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "routes/web.php",
+     "line": 4,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "web",
+        "arguments": [],
+        "source": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        },
+        "scope": "route_class",
+        "declared_at": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        }
+       }
+      ]
+     },
+     "language": "php",
+     "framework": "laravel",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "laravel-shop"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string",
+         "state": "unresolved"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "app/Http/Controllers/OrderController.php",
+     "line": 10,
+     "handler": "show",
+     "access": [
+      {
+       "name": "auth",
+       "arguments": [
+        "sanctum"
+       ],
+       "source": {
+        "file": "routes/api.php",
+        "line": 6
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "api",
+        "arguments": [],
+        "source": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        },
+        "scope": "route_class",
+        "declared_at": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        }
+       },
+       {
+        "name": "auth",
+        "arguments": [
+         "sanctum"
+        ],
+        "source": {
+         "file": "routes/api.php",
+         "line": 6
+        },
+        "scope": "route_method",
+        "declared_at": {
+         "file": "routes/api.php",
+         "line": 6
+        }
+       }
+      ]
+     },
+     "language": "php",
+     "framework": "laravel",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "laravel-shop"
+    },
+    "method": "POST",
+    "path": "/api/v1/orders",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": null,
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "app/Http/Controllers/OrderController.php",
+     "line": 15,
+     "handler": "store",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "api",
+        "arguments": [],
+        "source": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        },
+        "scope": "route_class",
+        "declared_at": {
+         "file": "bootstrap/app.php",
+         "line": 2
+        }
+       }
+      ]
+     },
+     "language": "php",
+     "framework": "laravel",
+     "privacy_taint": {
+      "status": "complete",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "app/Http/Controllers/OrderController.php",
+         "line": 17,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "log",
+         "call": "Log::info",
+         "file": "app/Http/Controllers/OrderController.php",
+         "line": 18,
+         "function": "OrderController.store"
+        },
+        "via": []
+       },
+       {
+        "source": {
+         "field": "email",
+         "file": "app/Http/Controllers/OrderController.php",
+         "line": 17,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "file": "app/Http/Controllers/OrderController.php",
+         "line": 19,
+         "function": "OrderController.store"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   ".": {
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-laravel_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "HTTP_CLIENT_UNRESOLVED",
+     "at": "/edges/0",
+     "detail": "laravel-http request destination unresolved at app/Http/Controllers/OrderController.php:19"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/laravel_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/laravel_shop"
+  },
+  "nodes": {
+   "service_laravel_shop": {
+    "kind": "service",
+    "name": "laravel-shop",
+    "evidence": [
+     {
+      "file": "composer.json",
+      "line": 1
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_laravel_shop",
+    "evidence": [
+     {
+      "file": "app/Http/Controllers/OrderController.php",
+      "line": 19
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/v1/orders"
+    },
+    "to": null,
+    "kind": "http_call",
+    "resolution": "unresolved",
+    "http_call": {
+     "method": "POST",
+     "path": null,
+     "library": "laravel-http"
+    }
+   }
+  ],
+  "routing": {
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from PHP API handlers to application methods ($this->m(), typed properties and parameters, new X(), static calls, app(X::class)); an interface is followed to its single implementation. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "(anonymous)",
+     "file": "routes/web.php",
+     "line": 4,
+     "end_line": 4,
+     "service": "laravel-shop",
+     "entry_apis": [
+      {
+       "service": "laravel-shop",
+       "method": "GET",
+       "path": "/"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "OrderController.show",
+     "file": "app/Http/Controllers/OrderController.php",
+     "line": 10,
+     "end_line": 13,
+     "service": "laravel-shop",
+     "entry_apis": [
+      {
+       "service": "laravel-shop",
+       "method": "GET",
+       "path": "/api/v1/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "OrderController.store",
+     "file": "app/Http/Controllers/OrderController.php",
+     "line": 15,
+     "end_line": 21,
+     "service": "laravel-shop",
+     "entry_apis": [
+      {
+       "service": "laravel-shop",
+       "method": "POST",
+       "path": "/api/v1/orders"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of PHP handlers (Laravel, Symfony, Slim) followed through locals, arrays and object properties, string concatenation, PHP's own string functions and calls into application methods, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "laravel-shop",
+      "method": "POST",
+      "path": "/api/v1/orders"
+     },
+     "source": {
+      "field": "email",
+      "file": "app/Http/Controllers/OrderController.php",
+      "line": 17,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "log",
+      "call": "Log::info",
+      "file": "app/Http/Controllers/OrderController.php",
+      "line": 18,
+      "function": "OrderController.store"
+     },
+     "via": []
+    },
+    {
+     "entry_api": {
+      "service": "laravel-shop",
+      "method": "POST",
+      "path": "/api/v1/orders"
+     },
+     "source": {
+      "field": "email",
+      "file": "app/Http/Controllers/OrderController.php",
+      "line": 17,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "file": "app/Http/Controllers/OrderController.php",
+      "line": 19,
+      "function": "OrderController.store"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/laravel-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "laravel-shop",
+   "version": "ir-laravel_shop"
+  },
+  "paths": {
+   "/": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     }
+    }
+   },
+   "/api/v1/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved",
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/v1/orders": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-laravel_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/laravel_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/laravel_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/laravel_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "dd5c8441c0ca03df41a744a214e5f54bb8ebe3b9427111cdb2fc10d94221d0a1",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "1945057096b4df7affb08f34e318c9bf1d56d3424a33264e4d2db7490faa79ba",
+   "scan_id": "ir-laravel_shop"
+  }
+ }
+}

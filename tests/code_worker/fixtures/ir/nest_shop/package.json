@@ -1,0 +1,1 @@
+{"name": "nest-shop", "dependencies": {"@nestjs/common": "^10.3.0", "@nestjs/core": "^10.3.0", "@nestjs/passport": "^10.0.3", "axios": "^1.7.0"}}

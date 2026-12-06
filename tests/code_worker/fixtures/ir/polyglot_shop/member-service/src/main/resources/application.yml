@@ -1,0 +1,7 @@
+spring:
+  application:
+    name: member-service
+server:
+  port: 8081
+bff:
+  url: ${BFF_URL:http://localhost:3000}

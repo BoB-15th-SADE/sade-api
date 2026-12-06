@@ -1,0 +1,1 @@
+{"name": "fastify-shop", "main": "src/server.js", "dependencies": {"fastify": "^4.28.0", "@fastify/jwt": "^8.0.0"}}

@@ -1,0 +1,24 @@
+{
+ "express_shop": [
+  "route auth: orders-api GET /api/v1/orders/{id} answer=anonymous scanner=none_declared",
+  "route auth: users-api GET /health answer=anonymous scanner=none_declared",
+  "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
+ ],
+ "spring_shop": [
+  "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",
+  "call target_api: order-service/src/main/java/shop/order/OrderController.java:23 GET answer=GET /member/api/members/{id} scanner=GET /api/members/{id}",
+  "call target_api: order-service/src/main/java/shop/order/OrderController.java:24 POST answer=POST /member/api/members scanner=POST /api/members",
+  "privacy missing: order-service POST /api/orders cardNumber -> http order-service/src/main/java/shop/order/OrderController.java:25",
+  "route auth: order-service POST /logout answer=anonymous scanner=none_declared",
+  "route extra: member-service GET /api/members/{id}",
+  "route extra: member-service GET /debug/members",
+  "route extra: member-service GET /error",
+  "route extra: member-service POST /api/members",
+  "route extra: member-service POST /logout",
+  "route missing: member-service GET /member/api/members/{id}",
+  "route missing: member-service GET /member/debug/members",
+  "route missing: member-service GET /member/error",
+  "route missing: member-service POST /member/api/members",
+  "route missing: member-service POST /member/logout"
+ ]
+}

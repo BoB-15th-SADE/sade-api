@@ -1,0 +1,38 @@
+{
+ "express_shop": {
+  "scan_seconds_median": 0.375,
+  "peak_working_set_mib": 88.0
+ },
+ "spring_shop": {
+  "scan_seconds_median": 0.151,
+  "peak_working_set_mib": 82.5
+ },
+ "nest_shop": {
+  "scan_seconds_median": 0.347,
+  "peak_working_set_mib": 88.1
+ },
+ "fastify_shop": {
+  "scan_seconds_median": 0.358,
+  "peak_working_set_mib": 88.2
+ },
+ "next_shop": {
+  "scan_seconds_median": 0.34,
+  "peak_working_set_mib": 87.9
+ },
+ "laravel_shop": {
+  "scan_seconds_median": 0.161,
+  "peak_working_set_mib": 81.7
+ },
+ "symfony_shop": {
+  "scan_seconds_median": 0.156,
+  "peak_working_set_mib": 82.1
+ },
+ "slim_shop": {
+  "scan_seconds_median": 0.152,
+  "peak_working_set_mib": 82.4
+ },
+ "polyglot_shop": {
+  "scan_seconds_median": 0.343,
+  "peak_working_set_mib": 88.6
+ }
+}

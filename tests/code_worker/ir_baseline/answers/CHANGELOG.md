@@ -1,0 +1,17 @@
+# 정답 수정 기록
+
+정답은 스캐너 결과를 보기 전에 원본 코드만 읽고 작성한다. 결과를 본 뒤 고친 것은 모두 여기에 남긴다.
+여기 적힌 예외는 개발용 표본(`"sample": "development"`)에만 적용한다. 판정용 표본에는 적용하지 않는다.
+
+## 2026-12-06 spring_shop.json (개발용, 1단계 보고 후 승인받아 수정)
+
+| 수정 | 이유 |
+|---|---|
+| `/error`(Boot `BasicErrorController`)와 `/logout`(Security `LogoutFilter`) 4개를 두 서비스에 추가 | 프레임워크가 등록하는 실제 API인데 처음 작성할 때 빠뜨렸다. 위치는 그 API를 들여오는 의존성 줄(`pom.xml` 3행 web, 4행 security). 인증은 원본 코드로 판단했다: `/error`는 각 서비스의 `anyRequest()` 규칙을 따르고, `/logout`은 `LogoutFilter`가 인가 필터보다 먼저 처리하므로 anonymous |
+| `@Profile("dev")` API(`/member/debug/members`)의 `active: false` 제거 | 스캐너는 활성 프로필을 확정할 수 없으면 API를 목록에 남기고 `API_CONDITIONAL` 이슈를 단다. 이 정책에 맞춰 정답을 바꿨다 |
+| Spring 라우트에 `line_range` 추가 | 어노테이션 첫 줄부터 메서드 선언 줄까지를 같은 위치로 인정한다. `line`은 처음 쓴 값 그대로 둔다. 판정은 `ir_baseline_harness._same_location` |
+
+바꾸지 않은 것:
+
+- context-path(`/member`)를 붙인 전체 요청 경로는 그대로 둔다. 인벤토리는 서비스 기준 경로(`/api/members`)를 내고, 전체 요청 경로는 4단계 공통 계산기가 따로 계산해 서비스 연결과 개인정보 sink 대상에 쓴다. 그때 이 정답과 대조한다.
+- `OrderController.java:25`의 RestTemplate 호출과 cardNumber 흐름은 스캐너가 놓치는 것이 맞다(기존 버그 후보 1). 정답은 그대로 두고 `test_known_misses.py`의 xfail로 남긴다.

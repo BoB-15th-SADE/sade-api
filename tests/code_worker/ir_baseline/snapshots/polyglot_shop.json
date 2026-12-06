@@ -1,0 +1,829 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-polyglot_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/schema/properties/invoice",
+     "detail": "Source type could not be resolved at bff/src/app.js:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at bff/src/app.js:13"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at member-service/src/main/java/poly/member/MemberController.java:15"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/polyglot_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/polyglot_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "GET",
+    "path": "/members/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/src/main/java/poly/member/MemberController.java",
+     "line": 15,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "bff"
+    },
+    "method": "GET",
+    "path": "/api/carts/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            },
+            "invoice": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "bff/src/app.js",
+     "line": 8,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "bff/src/app.js",
+       "line": 8
+      },
+      {
+       "kind": "handler",
+       "file": "bff/src/app.js",
+       "line": 8
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "bff",
+       "exposure": "public",
+       "ports": [
+        "3000"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 9
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "bff"
+    },
+    "method": "POST",
+    "path": "/api/checkout",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "bff/src/app.js",
+     "line": 13,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "bff/src/app.js",
+       "line": 13
+      },
+      {
+       "kind": "handler",
+       "file": "bff/src/app.js",
+       "line": 13
+      }
+     ],
+     "privacy_taint": {
+      "status": "complete",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "bff/src/app.js",
+         "line": 14,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "path": "/api/invoices",
+         "target": "billing",
+         "file": "bff/src/app.js",
+         "line": 15,
+         "function": "(anonymous)"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "bff",
+       "exposure": "public",
+       "ports": [
+        "3000"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 9
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "active_profiles": {
+   "member-service": {
+    "service": "member-service",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   },
+   "bff": {
+    "service": "bff",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-polyglot_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/polyglot_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/polyglot_shop"
+  },
+  "nodes": {
+   "service_member_service_member_service": {
+    "kind": "service",
+    "name": "member-service",
+    "evidence": [
+     {
+      "file": "member-service/src/main/java/poly/member/MemberController.java",
+      "line": 7
+     }
+    ]
+   },
+   "service_bff_bff": {
+    "kind": "service",
+    "name": "bff",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 9
+     }
+    ]
+   },
+   "http_bff_http_billing_8000": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "billing",
+    "port": 8000,
+    "evidence": [
+     {
+      "file": "bff/src/app.js",
+      "line": 9
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_bff_bff",
+    "evidence": [
+     {
+      "file": "bff/src/app.js",
+      "line": 9
+     }
+    ],
+    "via": [
+     {
+      "file": "bff/src/app.js",
+      "line": 8
+     }
+    ],
+    "entry_api": {
+     "method": "GET",
+     "path": "/api/carts/{id}"
+    },
+    "to": "http_bff_http_billing_8000",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/api/invoices/{id}",
+     "library": "axios"
+    },
+    "basis": "code_reference"
+   },
+   {
+    "from": "service_bff_bff",
+    "evidence": [
+     {
+      "file": "bff/src/app.js",
+      "line": 15
+     }
+    ],
+    "via": [
+     {
+      "file": "bff/src/app.js",
+      "line": 13
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/checkout"
+    },
+    "to": "http_bff_http_billing_8000",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "POST",
+     "path": "/api/invoices",
+     "library": "axios"
+    },
+    "basis": "code_reference"
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "member-service",
+     "service": "member-service",
+     "ports": [
+      "8081"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "bff",
+     "service": "bff",
+     "ports": [
+      "3000"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 9,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "billing",
+     "ports": [
+      "8000"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 15,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "spring",
+     "name": "member-service",
+     "service": "member-service",
+     "ports": [
+      8081
+     ],
+     "file": "member-service",
+     "observation_level": "declared"
+    }
+   ],
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "MemberController.get",
+     "file": "member-service/src/main/java/poly/member/MemberController.java",
+     "line": 15,
+     "end_line": 18,
+     "service": "member-service",
+     "entry_apis": [
+      {
+       "service": "member-service",
+       "method": "GET",
+       "path": "/members/{id}"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "(anonymous)",
+     "file": "bff/src/app.js",
+     "line": 8,
+     "end_line": 11,
+     "service": "bff",
+     "entry_apis": [
+      {
+       "service": "bff",
+       "method": "GET",
+       "path": "/api/carts/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "(anonymous)",
+     "file": "bff/src/app.js",
+     "line": 13,
+     "end_line": 17,
+     "service": "bff",
+     "entry_apis": [
+      {
+       "service": "bff",
+       "method": "POST",
+       "path": "/api/checkout"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "bff",
+      "method": "POST",
+      "path": "/api/checkout"
+     },
+     "source": {
+      "field": "email",
+      "file": "bff/src/app.js",
+      "line": 14,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "path": "/api/invoices",
+      "target": "billing",
+      "file": "bff/src/app.js",
+      "line": 15,
+      "function": "(anonymous)"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/bff.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "bff",
+   "version": "ir-polyglot_shop"
+  },
+  "paths": {
+   "/api/carts/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "invoice": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/checkout": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "email": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-polyglot_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "REQUIRED_UNRESOLVED",
+      "at": "/paths/~1api~1checkout/post/requestBody",
+      "detail": "Request body requiredness is not declared in source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/polyglot_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/polyglot_shop"
+   }
+  }
+ },
+ "OpenAPI/member-service.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "member-service",
+   "version": "ir-polyglot_shop"
+  },
+  "paths": {
+   "/members/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-polyglot_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/polyglot_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/polyglot_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/polyglot_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "43787dd13b26b562b96c707bf9edc21abeccc63da4d1f82043dd7612c1d5df19",
+   "status": "partial",
+   "reasons": [
+    "implicit_parameter_name"
+   ],
+   "definitions": [
+    {
+     "module": "member-service",
+     "handler": "poly.member.MemberController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/members/{id}",
+     "path_parts": [
+      "/members",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:058879d66e3b1bb72d6f97f93e932990fbc42836d8d13da15423682ac8316922",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:e3df9b5ac9d40bd5f95dd5ac11e4ee384c3ab83dd9ae63f0515d2623106b8361"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:172e6bac7b2ee63579c7094938727df5ad917368b1a62423fec26199100358fe"
+     ]
+    }
+   ],
+   "evidence": [
+    {
+     "id": "source:172e6bac7b2ee63579c7094938727df5ad917368b1a62423fec26199100358fe",
+     "kind": "source",
+     "ref": "member-service/src/main/java/poly/member/MemberController.java",
+     "sha256": "3d5f63c532692e4df6c667ec8de3a70f9bbc14036b902b7b47739241dbdfc6dd",
+     "locator": {
+      "file": "member-service/src/main/java/poly/member/MemberController.java",
+      "line": 15
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:e3df9b5ac9d40bd5f95dd5ac11e4ee384c3ab83dd9ae63f0515d2623106b8361",
+     "kind": "source",
+     "ref": "member-service/src/main/java/poly/member/MemberController.java",
+     "sha256": "3d5f63c532692e4df6c667ec8de3a70f9bbc14036b902b7b47739241dbdfc6dd",
+     "locator": {
+      "file": "member-service/src/main/java/poly/member/MemberController.java",
+      "line": 16
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    }
+   ],
+   "artifact_id": "57ef976e6cdf0274708c3c3197e97ba4e0af1b8690297f6d84dce4dc59585aaf",
+   "scan_id": "ir-polyglot_shop"
+  }
+ }
+}

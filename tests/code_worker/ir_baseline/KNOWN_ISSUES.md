@@ -1,0 +1,21 @@
+# 기존 버그 후보 (공통 IR 리팩터링 중 발견)
+
+리팩터링 1단계 안전망을 만들며 발견한 기존 동작의 문제다. 고치기로 정한 단계 전에는 손대지 않고, 고칠 때 이 목록을 갱신한다.
+
+| # | 문제 | 표본 | 처리 |
+|---|---|---|---|
+| 1 | Spring `@Value` 필드에 문자열을 이어 붙인 URL(`paymentUrl + "/v1/charges"`)의 RestTemplate 호출이 edge도 이슈도 없이 사라진다. 그 호출의 개인정보 흐름(cardNumber)도 같이 사라진다 | spring_shop `OrderController.java:25`, polyglot_shop `MemberController.java:17` | 지금 고치지 않음. `test_known_misses.py` xfail(strict). 4단계 요구: URL을 풀지 못한 호출도 Call 사실(partial + 사유)로 남긴다 |
+| 2 | 같은 호출의 개인정보 sink 대상 경로(`/member/api/members`, context-path 포함)와 flow edge `target_api`(`/api/members`)가 다르다 | spring_shop `OrderController.java:24` | 4~5단계: 공통 계산기가 서비스 기준 경로와 전체 요청 경로를 모두 계산해 해소 |
+| 3 | Node 패키지가 있는 저장소에서 PHP 파일을 통째로 버린다 (`scan.without_php`) | polyglot_shop billing | 3단계 PHP 편입. `test_mixed_failure_isolation.py` xfail |
+| 4 | 혼합 저장소에서 Node나 Spring 분석기 하나가 예외를 던지면 스캔 전체가 실패한다 | polyglot_shop | 3단계, PHP 편입과 다른 커밋. `test_mixed_failure_isolation.py` xfail |
+
+## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
+
+정답을 쓰지 않은 표본에서 본 것이다. 이번 작업 범위 밖이라 기록만 한다.
+
+| # | 프레임워크 | 문제 | 위치 |
+|---|---|---|---|
+| 5a | Fastify | `request.log.info({ email })`가 개인정보 흐름으로 잡히지 않는다 | fastify_shop `src/routes/items.js` POST / |
+| 5b | Fastify | 라우트 옵션 `onRequest: [fastify.jwtVerify]`가 있어도 인증이 unknown이다 | fastify_shop `src/routes/items.js` GET /:id |
+| 5c | Slim | `->add(new Auth())`(미인증이면 401 반환)를 붙인 라우트가 none_declared다 | slim_shop `public/index.php` POST /api/items |
+| 5d | Next.js | 요청 본문의 `email`을 `fetch`로 보내는 흐름이 잡히지 않는다 | next_shop `app/api/users/[id]/route.ts` PUT |

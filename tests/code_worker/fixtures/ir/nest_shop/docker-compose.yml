@@ -1,0 +1,7 @@
+services:
+  nest-shop:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      BILLING_URL: http://billing:8080

@@ -1,0 +1,1923 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-spring_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "API_CONDITIONAL",
+     "at": "/apis/0",
+     "detail": "Activation depends on runtime configuration: @Profile at member-service/src/main/java/shop/member/DebugController.java:7"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/5/fields/responses/0/body",
+     "detail": "Source type could not be resolved at member-service/pom.xml:4"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/6/fields/responses/0/body",
+     "detail": "Source type could not be resolved at member-service/pom.xml:3"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/7/fields/responses/0/body",
+     "detail": "Source type could not be resolved at order-service/pom.xml:4"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/8/fields/responses/0/body",
+     "detail": "Source type could not be resolved at order-service/pom.xml:3"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at member-service/src/main/java/shop/member/DebugController.java:10"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at member-service/src/main/java/shop/member/MemberController.java:12"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/media_type",
+     "detail": "Request media type is not declared at member-service/src/main/java/shop/member/MemberController.java:17"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at member-service/src/main/java/shop/member/MemberController.java:17"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/request/body/content/0/media_type",
+     "detail": "Request media type is not declared at order-service/src/main/java/shop/order/OrderController.java:21"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/shop/order/OrderController.java:21"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/4/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at order-service/src/main/java/shop/order/OrderController.java:29"
+    },
+    {
+     "code": "RESPONSE_STATUS_UNRESOLVED",
+     "at": "/apis/5/fields/responses/0/status_code",
+     "detail": "Response status is determined dynamically at member-service/pom.xml:4"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/5/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at member-service/pom.xml:4"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/6/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at member-service/pom.xml:3"
+    },
+    {
+     "code": "RESPONSE_STATUS_UNRESOLVED",
+     "at": "/apis/7/fields/responses/0/status_code",
+     "detail": "Response status is determined dynamically at order-service/pom.xml:4"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/7/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at order-service/pom.xml:4"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/8/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at order-service/pom.xml:3"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/spring_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "GET",
+    "path": "/debug/members",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/src/main/java/shop/member/DebugController.java",
+     "line": 10,
+     "handler": "dump",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "member-service/src/main/java/shop/member/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "GET",
+    "path": "/api/members/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/src/main/java/shop/member/MemberController.java",
+     "line": 12,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "member-service/src/main/java/shop/member/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "POST",
+    "path": "/api/members",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": null,
+         "schema": {
+          "$ref": "#/$defs/SignupRequest"
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/src/main/java/shop/member/MemberController.java",
+     "line": 17,
+     "handler": "signup",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "requestMatchers(...).permitAll()",
+        "values": [
+         "POST",
+         "/api/members"
+        ],
+        "source": {
+         "file": "member-service/src/main/java/shop/member/SecurityConfig.java",
+         "line": 14
+        }
+       }
+      ],
+      "checks": []
+     },
+     "privacy_taint": {
+      "status": "complete",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "member-service/src/main/java/shop/member/MemberController.java",
+         "line": 18,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "log",
+         "call": "info",
+         "file": "member-service/src/main/java/shop/member/MemberController.java",
+         "line": 19,
+         "function": "MemberController.signup"
+        },
+        "via": [
+         {
+          "file": "member-service/src/main/java/shop/member/MemberController.java",
+          "line": 19,
+          "handler": "signup"
+         },
+         {
+          "file": "member-service/src/main/java/shop/member/SignupRequest.java",
+          "line": 6,
+          "handler": "getEmail"
+         }
+        ]
+       }
+      ],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-service"
+    },
+    "method": "POST",
+    "path": "/api/orders",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": null,
+         "schema": {
+          "$ref": "#/$defs/CreateOrder"
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/shop/order/OrderController.java",
+     "line": 21,
+     "handler": "create",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).permitAll()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/shop/order/SecurityConfig.java",
+         "line": 14
+        }
+       }
+      ],
+      "checks": []
+     },
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 22,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "path": "/member/api/members",
+         "target": "member-service",
+         "call": "register",
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 24,
+         "function": "OrderController.create"
+        },
+        "via": [
+         {
+          "file": "order-service/src/main/java/shop/order/OrderController.java",
+          "line": 24,
+          "handler": "create"
+         },
+         {
+          "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+          "line": 8,
+          "handler": "getEmail"
+         },
+         {
+          "file": "order-service/src/main/java/shop/order/OrderController.java",
+          "line": 24,
+          "handler": "create"
+         }
+        ]
+       }
+      ],
+      "unresolved": [
+       "call_target_unresolved"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "order-service",
+       "exposure": "public",
+       "ports": [
+        "8082"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 7
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-service"
+    },
+    "method": "GET",
+    "path": "/api/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/src/main/java/shop/order/OrderController.java",
+     "line": 29,
+     "handler": "get",
+     "access": [
+      {
+       "name": "PreAuthorize",
+       "arguments": [
+        "isAuthenticated()"
+       ],
+       "source": {
+        "file": "order-service/src/main/java/shop/order/OrderController.java",
+        "line": 29
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "PreAuthorize",
+        "arguments": [
+         "isAuthenticated()"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 29
+        },
+        "scope": "handler_method",
+        "declared_at": {
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 29
+        }
+       }
+      ]
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).permitAll()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/shop/order/SecurityConfig.java",
+         "line": 14
+        }
+       },
+       {
+        "name": "@PreAuthorize",
+        "values": [
+         "isAuthenticated()"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/shop/order/OrderController.java",
+         "line": 29
+        }
+       }
+      ],
+      "checks": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "order-service",
+       "exposure": "public",
+       "ports": [
+        "8082"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 7
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "POST",
+    "path": "/logout",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": null,
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/pom.xml",
+     "line": 4,
+     "handler": "spring-security:logout",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-security",
+      "dependency": {
+       "file": "member-service/pom.xml",
+       "line": 4,
+       "artifact": "spring-boot-starter-security"
+      },
+      "settings": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/pom.xml",
+     "line": 3,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "member-service/pom.xml",
+       "line": 3,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+     },
+     "auth_evidence": {
+      "mode": "required",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).authenticated()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "member-service/src/main/java/shop/member/SecurityConfig.java",
+         "line": 15
+        }
+       }
+      ],
+      "checks": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-service"
+    },
+    "method": "POST",
+    "path": "/logout",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": null,
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/pom.xml",
+     "line": 4,
+     "handler": "spring-security:logout",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-security",
+      "dependency": {
+       "file": "order-service/pom.xml",
+       "line": 4,
+       "artifact": "spring-boot-starter-security"
+      },
+      "settings": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "order-service",
+       "exposure": "public",
+       "ports": [
+        "8082"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 7
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-service"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "order-service/pom.xml",
+     "line": 3,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "order-service/pom.xml",
+       "line": 3,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+     },
+     "auth_evidence": {
+      "mode": "anonymous",
+      "conditions": [],
+      "declarations": [
+       {
+        "name": "anyRequest(...).permitAll()",
+        "values": [
+         "any path"
+        ],
+        "source": {
+         "file": "order-service/src/main/java/shop/order/SecurityConfig.java",
+         "line": 14
+        }
+       }
+      ],
+      "checks": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "order-service",
+       "exposure": "public",
+       "ports": [
+        "8082"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 7
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "$defs": {
+   "SignupRequest": {
+    "type": "object",
+    "properties": {
+     "email": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    }
+   },
+   "CreateOrder": {
+    "type": "object",
+    "properties": {
+     "memberId": {
+      "type": "integer"
+     },
+     "email": {
+      "type": "string"
+     },
+     "cardNumber": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "active_profiles": {
+   "member-service": {
+    "service": "member-service",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   },
+   "order-service": {
+    "service": "order-service",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-spring_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/spring_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/spring_shop"
+  },
+  "nodes": {
+   "service_member_service_member_service": {
+    "kind": "service",
+    "name": "member-service",
+    "evidence": [
+     {
+      "file": "member-service/src/main/java/shop/member/MemberApplication.java",
+      "line": 6
+     },
+     {
+      "file": "member-service/src/main/java/shop/member/DebugController.java",
+      "line": 7
+     }
+    ]
+   },
+   "service_order_service_order_service": {
+    "kind": "service",
+    "name": "order-service",
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderApplication.java",
+      "line": 7
+     },
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 8
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_order_service_order_service",
+    "to": "service_member_service_member_service",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 23,
+      "handler": "MemberClient.get"
+     },
+     {
+      "file": "order-service/src/main/java/shop/order/MemberClient.java",
+      "line": 6
+     },
+     {
+      "file": "docker-compose.yml",
+      "line": 11
+     },
+     {
+      "file": "docker-compose.yml",
+      "line": 3
+     }
+    ],
+    "via": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 21,
+      "handler": "create"
+     }
+    ],
+    "http_call": {
+     "method": "GET",
+     "path": "/member/api/members/{id}",
+     "library": "OpenFeign"
+    },
+    "basis": "configured_address",
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/orders"
+    },
+    "target_api": {
+     "method": "GET",
+     "path": "/api/members/{id}"
+    }
+   },
+   {
+    "from": "service_order_service_order_service",
+    "to": "service_member_service_member_service",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 24,
+      "handler": "MemberClient.register"
+     },
+     {
+      "file": "order-service/src/main/java/shop/order/MemberClient.java",
+      "line": 6
+     },
+     {
+      "file": "docker-compose.yml",
+      "line": 11
+     },
+     {
+      "file": "docker-compose.yml",
+      "line": 3
+     }
+    ],
+    "via": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 21,
+      "handler": "create"
+     }
+    ],
+    "http_call": {
+     "method": "POST",
+     "path": "/member/api/members",
+     "library": "OpenFeign"
+    },
+    "basis": "configured_address",
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/orders"
+    },
+    "target_api": {
+     "method": "POST",
+     "path": "/api/members"
+    }
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "member-service",
+     "service": "member-service",
+     "ports": [
+      "8081"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "order-service",
+     "service": "order-service",
+     "ports": [
+      "8082"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 7,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "spring",
+     "name": "member-service",
+     "service": "member-service",
+     "ports": [
+      8081
+     ],
+     "file": "member-service",
+     "observation_level": "declared"
+    },
+    {
+     "kind": "spring",
+     "name": "order-service",
+     "service": "order-service",
+     "ports": [
+      8082
+     ],
+     "file": "order-service",
+     "observation_level": "declared"
+    }
+   ],
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "DebugController.dump",
+     "file": "member-service/src/main/java/shop/member/DebugController.java",
+     "line": 10,
+     "end_line": 13,
+     "service": "member-service",
+     "entry_apis": [
+      {
+       "service": "member-service",
+       "method": "GET",
+       "path": "/debug/members"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "MemberController.get",
+     "file": "member-service/src/main/java/shop/member/MemberController.java",
+     "line": 12,
+     "end_line": 15,
+     "service": "member-service",
+     "entry_apis": [
+      {
+       "service": "member-service",
+       "method": "GET",
+       "path": "/api/members/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "MemberController.signup",
+     "file": "member-service/src/main/java/shop/member/MemberController.java",
+     "line": 17,
+     "end_line": 21,
+     "service": "member-service",
+     "entry_apis": [
+      {
+       "service": "member-service",
+       "method": "POST",
+       "path": "/api/members"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "function": "SignupRequest.getEmail",
+     "file": "member-service/src/main/java/shop/member/SignupRequest.java",
+     "line": 6,
+     "end_line": 6,
+     "service": "member-service",
+     "entry_apis": []
+    },
+    {
+     "id": 4,
+     "function": "OrderController.create",
+     "file": "order-service/src/main/java/shop/order/OrderController.java",
+     "line": 21,
+     "end_line": 27,
+     "service": "order-service",
+     "entry_apis": [
+      {
+       "service": "order-service",
+       "method": "POST",
+       "path": "/api/orders"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "function": "CreateOrder.getMemberId",
+     "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+     "line": 7,
+     "end_line": 7,
+     "service": "order-service",
+     "entry_apis": []
+    },
+    {
+     "id": 6,
+     "function": "CreateOrder.getEmail",
+     "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+     "line": 8,
+     "end_line": 8,
+     "service": "order-service",
+     "entry_apis": []
+    },
+    {
+     "id": 7,
+     "function": "CreateOrder.getCardNumber",
+     "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+     "line": 9,
+     "end_line": 9,
+     "service": "order-service",
+     "entry_apis": []
+    },
+    {
+     "id": 8,
+     "function": "OrderController.get",
+     "file": "order-service/src/main/java/shop/order/OrderController.java",
+     "line": 29,
+     "end_line": 33,
+     "service": "order-service",
+     "entry_apis": [
+      {
+       "service": "order-service",
+       "method": "GET",
+       "path": "/api/orders/{id}"
+      }
+     ]
+    }
+   ],
+   "edges": [
+    {
+     "from": 2,
+     "to": 3,
+     "line": 19
+    },
+    {
+     "from": 4,
+     "to": 5,
+     "line": 23
+    },
+    {
+     "from": 4,
+     "to": 6,
+     "line": 24
+    },
+    {
+     "from": 4,
+     "to": 7,
+     "line": 25
+    }
+   ],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "member-service",
+      "method": "POST",
+      "path": "/api/members"
+     },
+     "source": {
+      "field": "email",
+      "file": "member-service/src/main/java/shop/member/MemberController.java",
+      "line": 18,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "log",
+      "call": "info",
+      "file": "member-service/src/main/java/shop/member/MemberController.java",
+      "line": 19,
+      "function": "MemberController.signup"
+     },
+     "via": [
+      {
+       "file": "member-service/src/main/java/shop/member/MemberController.java",
+       "line": 19,
+       "handler": "signup"
+      },
+      {
+       "file": "member-service/src/main/java/shop/member/SignupRequest.java",
+       "line": 6,
+       "handler": "getEmail"
+      }
+     ]
+    },
+    {
+     "entry_api": {
+      "service": "order-service",
+      "method": "POST",
+      "path": "/api/orders"
+     },
+     "source": {
+      "field": "email",
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 22,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "path": "/member/api/members",
+      "target": "member-service",
+      "call": "register",
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 24,
+      "function": "OrderController.create"
+     },
+     "via": [
+      {
+       "file": "order-service/src/main/java/shop/order/OrderController.java",
+       "line": 24,
+       "handler": "create"
+      },
+      {
+       "file": "order-service/src/main/java/shop/order/CreateOrder.java",
+       "line": 8,
+       "handler": "getEmail"
+      },
+      {
+       "file": "order-service/src/main/java/shop/order/OrderController.java",
+       "line": 24,
+       "handler": "create"
+      }
+     ]
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/member-service.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "member-service",
+   "version": "ir-spring_shop"
+  },
+  "paths": {
+   "/debug/members": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   },
+   "/api/members/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/members": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SignupRequest"
+        },
+        "x-sade-inferred-media-type": true
+       }
+      },
+      "required": true
+     }
+    }
+   },
+   "/logout": {
+    "post": {
+     "responses": {
+      "default": {
+       "description": ""
+      }
+     }
+    }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-spring_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/spring_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/spring_shop"
+   }
+  },
+  "components": {
+   "schemas": {
+    "SignupRequest": {
+     "type": "object",
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     }
+    },
+    "CreateOrder": {
+     "type": "object",
+     "properties": {
+      "memberId": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "cardNumber": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  },
+  "servers": [
+   {
+    "url": "/member",
+    "description": "Declared in member-service/src/main/resources/application.yml:7"
+   }
+  ]
+ },
+ "OpenAPI/order-service.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "order-service",
+   "version": "ir-spring_shop"
+  },
+  "paths": {
+   "/api/orders": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CreateOrder"
+        },
+        "x-sade-inferred-media-type": true
+       }
+      },
+      "required": true
+     }
+    }
+   },
+   "/api/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/logout": {
+    "post": {
+     "responses": {
+      "default": {
+       "description": ""
+      }
+     }
+    }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-spring_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/spring_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/spring_shop"
+   }
+  },
+  "components": {
+   "schemas": {
+    "SignupRequest": {
+     "type": "object",
+     "properties": {
+      "email": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      }
+     }
+    },
+    "CreateOrder": {
+     "type": "object",
+     "properties": {
+      "memberId": {
+       "type": "integer"
+      },
+      "email": {
+       "type": "string"
+      },
+      "cardNumber": {
+       "type": "string"
+      }
+     }
+    }
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/spring_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "7a06da3907a18df77fe4b9ff6bdedf0fa38cdcf71b922e9c168a5282d3b4b94c",
+   "status": "partial",
+   "reasons": [
+    "implicit_parameter_name"
+   ],
+   "definitions": [
+    {
+     "module": "member-service",
+     "handler": "shop.member.MemberController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/api/members/{id}",
+     "path_parts": [
+      "/api/members",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:057ca17c8a78e5ca6edf2ec896e0339e692e33394af293a1a3d8b079bef98e79",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:be0c6a0e16ab6e063e0746da49ef0e847b3afd3885fed93a96f5f27658a44809"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:e37793b856a22af87477b981e40aa04ff584ec7a5d7de8d9ed190ba414ff91a1"
+     ]
+    },
+    {
+     "module": "member-service",
+     "handler": "shop.member.MemberController#signup(shop.member.SignupRequest)",
+     "method": "POST",
+     "path_expression": "/api/members",
+     "path_parts": [
+      "/api/members",
+      ""
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:1a074ec07f4de850f5ddb8468d7f7a53f00b0382e4fa1c4422575939e690712b",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:dee289bda7daf381b89f5ce1585167ff356fc050a4ceb9cf5ad57316e36703ad"
+     ]
+    },
+    {
+     "module": "member-service",
+     "handler": "shop.member.DebugController#dump()",
+     "method": "GET",
+     "path_expression": "/debug/members",
+     "path_parts": [
+      "",
+      "/debug/members"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {
+      "profiles": [
+       "dev"
+      ]
+     },
+     "api_definition_id": "ad1:6a81c2d6826cfb9e0fb80c38fb78fce06169d27bb33825aa5cdf558f0ce1b209",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:b7ddab42c3319002c83677386b0dba63b84ceedf95178dca7287c772f4a9325a",
+      "source:2830af0f67225813f33649528aa6dc4b55251c0cc322632148db0936e7fa5e68"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "shop.order.OrderController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/api/orders/{id}",
+     "path_parts": [
+      "/api/orders",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:7fb002ef08d35725a799b85a49f7dd7f47ea4a7463ccb1a19881fbc051bc0786",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:ec8fb9e7bceebdce8c5605381ad832d05dc932b247365c00f9ccc86f6cd43c56"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:a6cd52fbc701e3ca6565b381e9be649a714242a649067d9c7f2b09e5bc4376c9"
+     ]
+    },
+    {
+     "module": "order-service",
+     "handler": "shop.order.OrderController#create(shop.order.CreateOrder)",
+     "method": "POST",
+     "path_expression": "/api/orders",
+     "path_parts": [
+      "/api/orders",
+      ""
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:9d039a4bf483b8928341950f707f5d3fdfc62eb3f0edc99559d9a8e4006bf3b0",
+     "request_bindings": [],
+     "evidence_ids": [
+      "source:d9fb649f8f62d93e36e4179a5362f55ab705dae229ab6d68cb18f1c525f1d6e6"
+     ]
+    }
+   ],
+   "evidence": [
+    {
+     "id": "source:2830af0f67225813f33649528aa6dc4b55251c0cc322632148db0936e7fa5e68",
+     "kind": "source",
+     "ref": "member-service/src/main/java/shop/member/DebugController.java",
+     "sha256": "98de43ac4ab1529dd8eddbd9bb07a02e467fc2c26cc8215f8be04c8e9de15bd2",
+     "locator": {
+      "file": "member-service/src/main/java/shop/member/DebugController.java",
+      "line": 7
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:a6cd52fbc701e3ca6565b381e9be649a714242a649067d9c7f2b09e5bc4376c9",
+     "kind": "source",
+     "ref": "order-service/src/main/java/shop/order/OrderController.java",
+     "sha256": "35cfd5a5aa63a21812ca99f268a5e930c963432d3255fe5119aba04fea001684",
+     "locator": {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 29
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:b7ddab42c3319002c83677386b0dba63b84ceedf95178dca7287c772f4a9325a",
+     "kind": "source",
+     "ref": "member-service/src/main/java/shop/member/DebugController.java",
+     "sha256": "98de43ac4ab1529dd8eddbd9bb07a02e467fc2c26cc8215f8be04c8e9de15bd2",
+     "locator": {
+      "file": "member-service/src/main/java/shop/member/DebugController.java",
+      "line": 10
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:be0c6a0e16ab6e063e0746da49ef0e847b3afd3885fed93a96f5f27658a44809",
+     "kind": "source",
+     "ref": "member-service/src/main/java/shop/member/MemberController.java",
+     "sha256": "b82b821ba3095603883f5ab20cdc19f5c1d95f0238da28e06c2b7f2ee7d26d98",
+     "locator": {
+      "file": "member-service/src/main/java/shop/member/MemberController.java",
+      "line": 13
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:d9fb649f8f62d93e36e4179a5362f55ab705dae229ab6d68cb18f1c525f1d6e6",
+     "kind": "source",
+     "ref": "order-service/src/main/java/shop/order/OrderController.java",
+     "sha256": "35cfd5a5aa63a21812ca99f268a5e930c963432d3255fe5119aba04fea001684",
+     "locator": {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 21
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:dee289bda7daf381b89f5ce1585167ff356fc050a4ceb9cf5ad57316e36703ad",
+     "kind": "source",
+     "ref": "member-service/src/main/java/shop/member/MemberController.java",
+     "sha256": "b82b821ba3095603883f5ab20cdc19f5c1d95f0238da28e06c2b7f2ee7d26d98",
+     "locator": {
+      "file": "member-service/src/main/java/shop/member/MemberController.java",
+      "line": 17
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:e37793b856a22af87477b981e40aa04ff584ec7a5d7de8d9ed190ba414ff91a1",
+     "kind": "source",
+     "ref": "member-service/src/main/java/shop/member/MemberController.java",
+     "sha256": "b82b821ba3095603883f5ab20cdc19f5c1d95f0238da28e06c2b7f2ee7d26d98",
+     "locator": {
+      "file": "member-service/src/main/java/shop/member/MemberController.java",
+      "line": 12
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:ec8fb9e7bceebdce8c5605381ad832d05dc932b247365c00f9ccc86f6cd43c56",
+     "kind": "source",
+     "ref": "order-service/src/main/java/shop/order/OrderController.java",
+     "sha256": "35cfd5a5aa63a21812ca99f268a5e930c963432d3255fe5119aba04fea001684",
+     "locator": {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 31
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    }
+   ],
+   "artifact_id": "4a17e488e34ca132d640dcfda8572fc3f20a27d879d6f67e1a3333328f94f649",
+   "scan_id": "ir-spring_shop"
+  }
+ }
+}

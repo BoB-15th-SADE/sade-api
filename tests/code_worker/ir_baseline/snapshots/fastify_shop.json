@@ -1,0 +1,644 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-fastify_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "API_MAPPING_UNRESOLVED",
+     "at": "/apis",
+     "detail": "src/server.js:3: External Fastify plugin registration is outside scanned source"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/request/parameters/0/schema",
+     "detail": "Source type could not be resolved at src/routes/items.js:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/schema/properties/id",
+     "detail": "Source type could not be resolved at src/routes/items.js:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/response_evidence/0/responses/0/body/content/0/schema/properties/id",
+     "detail": "Source type could not be resolved at src/routes/items.js:2"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/fastify_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/fastify_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "fastify-shop"
+    },
+    "method": "GET",
+    "path": "/api/items/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string",
+         "state": "unresolved"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "src/routes/items.js",
+        "line": 3
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "id": {
+               "state": "unresolved"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "code": {
+     "file": "src/routes/items.js",
+     "line": 2,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "fastify.jwtVerify",
+        "arguments": [],
+        "source": {
+         "file": "src/routes/items.js",
+         "line": 2
+        },
+        "scope": "route_method",
+        "declared_at": {
+         "file": "src/routes/items.js",
+         "line": 2
+        }
+       }
+      ]
+     },
+     "language": "javascript",
+     "framework": "fastify",
+     "auth_evidence": {
+      "mode": "unknown",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
+     "registration": {
+      "kind": "functional-route",
+      "library": "fastify",
+      "mode": "normal",
+      "instance": {
+       "file": "src/server.js",
+       "line": 1
+      },
+      "listen": {
+       "file": "src/server.js",
+       "line": 8
+      },
+      "site": {
+       "file": "src/routes/items.js",
+       "line": 2,
+       "column": 3
+      },
+      "invocations": [
+       {
+        "file": "src/server.js",
+        "byte_offset": 134
+       }
+      ]
+     },
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [],
+      "unresolved": [
+       "hook_not_traced"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "fastify-shop"
+    },
+    "method": "POST",
+    "path": "/api/items",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "201",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "src/routes/items.js",
+        "line": 10
+       },
+       "responses": [
+        {
+         "status_code": "201",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "code": {
+     "file": "src/routes/items.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "fastify",
+     "auth_evidence": {
+      "mode": "unknown",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
+     "registration": {
+      "kind": "functional-route",
+      "library": "fastify",
+      "mode": "normal",
+      "instance": {
+       "file": "src/server.js",
+       "line": 1
+      },
+      "listen": {
+       "file": "src/server.js",
+       "line": 8
+      },
+      "site": {
+       "file": "src/routes/items.js",
+       "line": 6,
+       "column": 3
+      },
+      "invocations": [
+       {
+        "file": "src/server.js",
+        "byte_offset": 134
+       }
+      ]
+     },
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [],
+      "unresolved": [
+       "call_target_unresolved"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "fastify-shop"
+    },
+    "method": "GET",
+    "path": "/health",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ],
+     "response_evidence": [
+      {
+       "basis": "handler",
+       "source": {
+        "file": "src/server.js",
+        "line": 6
+       },
+       "responses": [
+        {
+         "status_code": "200",
+         "headers": [],
+         "body": {
+          "content": [
+           {
+            "media_type": "application/json",
+            "schema": {
+             "type": "object",
+             "properties": {
+              "ok": {
+               "type": "boolean"
+              }
+             }
+            }
+           }
+          ]
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "code": {
+     "file": "src/server.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "fastify",
+     "auth_evidence": {
+      "mode": "unknown",
+      "conditions": [],
+      "declarations": [],
+      "checks": []
+     },
+     "registration": {
+      "kind": "functional-route",
+      "library": "fastify",
+      "mode": "normal",
+      "instance": {
+       "file": "src/server.js",
+       "line": 1
+      },
+      "listen": {
+       "file": "src/server.js",
+       "line": 8
+      },
+      "site": {
+       "file": "src/server.js",
+       "line": 6,
+       "column": 1
+      },
+      "invocations": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   ".": {
+    "service": "fastify-shop",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-fastify_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/fastify_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/fastify_shop"
+  },
+  "nodes": {
+   "service_fastify_shop": {
+    "kind": "service",
+    "name": "fastify-shop",
+    "evidence": [
+     {
+      "file": "package.json",
+      "line": 1
+     }
+    ]
+   }
+  },
+  "edges": [],
+  "routing": {
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "(anonymous)",
+     "file": "src/routes/items.js",
+     "line": 2,
+     "end_line": 4,
+     "service": "fastify-shop",
+     "entry_apis": [
+      {
+       "service": "fastify-shop",
+       "method": "GET",
+       "path": "/api/items/{id}"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "(anonymous)",
+     "file": "src/routes/items.js",
+     "line": 6,
+     "end_line": 11,
+     "service": "fastify-shop",
+     "entry_apis": [
+      {
+       "service": "fastify-shop",
+       "method": "POST",
+       "path": "/api/items"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "(anonymous)",
+     "file": "src/server.js",
+     "line": 6,
+     "end_line": 6,
+     "service": "fastify-shop",
+     "entry_apis": [
+      {
+       "service": "fastify-shop",
+       "method": "GET",
+       "path": "/health"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of Node.js handlers followed through locals, destructuring, spread, object literals, calls the static evaluator resolves and their return values, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "OpenAPI/fastify-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "fastify-shop",
+   "version": "ir-fastify_shop"
+  },
+  "paths": {
+   "/api/items/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved",
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/api/items": {
+    "post": {
+     "responses": {
+      "201": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/health": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-fastify_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1items~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1items/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1health/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/fastify_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/fastify_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/fastify_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "4c324da995335112b418adef0f57fb829feb31ca91068660084be9bbc3424f3a",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "e88e48e8b3bbbe0bfd439b76df01d89cf96dd38c9fcf7278fe220371b87ad4b9",
+   "scan_id": "ir-fastify_shop"
+  }
+ }
+}

@@ -4,6 +4,10 @@ SADE_GOLDEN=record  write the digest of every scan_snapshot()/analyze() result t
 SADE_GOLDEN=check   fail a test whose scan results differ by a single character from the recorded digest
 (unset)             do nothing
 
+The shared-IR refactor tests (test_ir_baseline.py and the other tests on fixtures/ir) keep their own lock in
+ir_baseline/ (SADE_IR_BASELINE=record): they are left out here, so neither record mode writes the other's files.
+A record run merges into the digest file, so recording part of the suite keeps the digests of the tests not run.
+
 The digest is keyed by test id and call order, so it covers every Spring snapshot the existing tests build,
 not only the fixture folders. Run with PYTHONHASHSEED=0 so set iteration order is the same between runs.
 """
@@ -23,6 +27,8 @@ _MODE = os.environ.get("SADE_GOLDEN", "")
 _UNSTABLE_INPUTS = ("tests/code_worker/test_deployment_links.py::",
                     "tests/code_worker/test_library_environments.py::",
                     "tests/code_worker/test_scan_build_and_privacy.py::")
+_IR_BASELINE_TESTS = ("tests/code_worker/test_ir_baseline.py::", "tests/code_worker/test_known_misses.py::",
+                      "tests/code_worker/test_mixed_failure_isolation.py::")
 _recorded: dict[str, list[str]] = {}
 _current: list[str] | None = None
 _expected: dict[str, list[str]] = {}
@@ -70,7 +76,7 @@ def _spring_golden(request):
     _current = []
     yield
     calls, _current = _current, None
-    if not calls or request.node.nodeid.startswith(_UNSTABLE_INPUTS):
+    if not calls or request.node.nodeid.startswith(_UNSTABLE_INPUTS + _IR_BASELINE_TESTS):
         return
     if _MODE == "record":
         _recorded[request.node.nodeid] = calls
@@ -81,4 +87,6 @@ def _spring_golden(request):
 def pytest_sessionfinish(session, exitstatus):
     if _MODE == "record" and _recorded:
         GOLDEN_FILE.parent.mkdir(exist_ok=True)
-        GOLDEN_FILE.write_text(json.dumps(dict(sorted(_recorded.items())), indent=1) + "\n", encoding="utf-8")
+        kept = json.loads(GOLDEN_FILE.read_text(encoding="utf-8")) if GOLDEN_FILE.exists() else {}
+        GOLDEN_FILE.write_text(json.dumps(dict(sorted({**kept, **_recorded}.items())), indent=1) + "\n",
+                               encoding="utf-8")
