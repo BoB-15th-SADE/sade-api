@@ -41,6 +41,7 @@
 - [ ] S1~S3 · 기존 경로가 버리던 호출에 선이 새로 생긴다: spring_shop `OrderController.java:25` → External `pay.example.com`(시작 API POST /api/orders), polyglot_shop `MemberController.java:17` → 서비스 `bff` GET `/api/carts/{id}`. 시작 API가 다른 API로 나오면 불합격.
 - [ ] S4 · link_rules_shop `MemberController`: `order-svc` 서비스로 가던 선이 External host `order-svc`로 바뀐다(다른 네트워크).
 - [ ] X1·X2: Feign `TARGET_URL`·선언 URL 못 푸는 호출이 전환 전처럼 연결되지 않거나(X2) 기본값 router로 간다(X1). `target-service`로 새 선이 생기면 불합격.
+- [ ] 후보 연결이 화면에 어떻게 보이는지 · 판정용 표본 `tests/code_worker/fixtures/ir_judgement/piggymetrics`: `account-service` → `statistics-service`(`AccountServiceImpl.java:90`, PUT `/statistics/{accountName}`)와 → `auth-service`(`:51`, POST `/uaa/users`)는 Feign 이름으로 잡은 후보 연결(`resolution=candidate`, `basis=service_name`)이다. `/flows`에서 확정 연결(주소로 연결)과 구별되어 보이는지(선 모양·표시·선 상세의 근거 문구), 전환 전 화면과 같은지 본다. 확정 연결처럼 보이면 화면 쪽 확인 필요로 기록한다(출력 변화 아님, `EXPECTED_CHANGES.md` 참고).
 - [ ] 안 움직임: 위 외 Spring 선(Gateway 라우트 포함)과 API 목록(경로)이 전환 전과 같다.
 
 **서비스 목록**
