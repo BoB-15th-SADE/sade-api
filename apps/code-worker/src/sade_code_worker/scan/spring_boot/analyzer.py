@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
+from textwrap import dedent
 from typing import Any
 from urllib.parse import urlparse
 
@@ -49,7 +50,9 @@ from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFl
 from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
 from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
-from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
+from sade_code_worker.scan.spring_boot.code_declarations import (
+    _annotations as _java_annotations, _attributes as _java_annotation_attributes, extract_declaration,
+)
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
 from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gateway_auth
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
@@ -715,18 +718,34 @@ def _operation(method_name: str) -> str | None:
 def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[dict | None, str | None, dict | None]:
     if len(candidates) != 1:
         return None, None, None
-    for name, raw, line in candidates[0].annotations:
+    method = candidates[0]
+    for name, raw, line in method.annotations:
         if name != "Query":
             continue
         source = {"file": clazz.file, "line": line}
-        named = bool(re.search(r"\bvalue\s*=", raw))
-        values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
-        expression = re.split(r"\bvalue\s*=", raw, maxsplit=1)[1] if named else raw.partition("(")[2]
-        if (not values or not values[0].strip()
-                or not re.match(r'\s*"(?:\\.|[^"\\])*"\s*(?:,|\)|$)', expression)):
+        if clazz.language == "java":
+            annotation = next((node for _, node in _java_annotations(method.node, clazz, {"Query"})
+                               if node.start_point.row + 1 == line), None)
+            attributes = _java_annotation_attributes(annotation, clazz) if annotation and not annotation.has_error else {}
+            value = attributes.get("value")
+            if value is None or value.type != "string_literal":
+                return None, None, source
+            literal = _text(value, clazz.source)
+            # Include the closing delimiter when removing the text block's incidental indentation.
+            query = dedent(literal[3:]).removesuffix('"""').strip() if literal.startswith('"""') else literal[1:-1]
+            native = _text(attributes.get("nativeQuery"), clazz.source) == "true"
+        else:
+            named = bool(re.search(r"\bvalue\s*=", raw))
+            values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
+            expression = re.split(r"\bvalue\s*=", raw, maxsplit=1)[1] if named else raw.partition("(")[2]
+            if not values or not re.match(r'\s*"(?:\\.|[^"\\])*"\s*(?:,|\)|$)', expression):
+                return None, None, source
+            query = values[0]
+            native = bool(re.search(r"nativeQuery\s*=\s*true", raw))
+        if not query.strip():
             return None, None, source
-        statement = re.sub(r"'[^']*'", ":literal", values[0])
-        language = "sql" if re.search(r"nativeQuery\s*=\s*true", raw) else "jpql"
+        statement = re.sub(r"'[^']*'", ":literal", query)
+        language = "sql" if native else "jpql"
         leading = statement.lstrip()
         while leading.startswith(("/*", "--")):
             if leading.startswith("/*"):
