@@ -103,6 +103,9 @@ def _scan_spring(snapshot: SourceSnapshot, scan_id: str,
                        (lambda fraction: on_progress(0.2 + 0.7 * fraction)) if on_progress else None,
                        sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
                        requested_profiles=profiles, routing_declaration=routing_declaration)
+    if getattr(analysis, "ir_ledger", None) is not None:
+        from sade_code_worker.scan.ir.shadow import run
+        run(analysis, compose, analysis.ir_ledger)     # shadow mode: compares, never changes the analysis
     enrich_api_provenance(snapshot, analysis, history_reader)
     build_evidence = import_build_reports(snapshot, analysis)
     if on_progress:

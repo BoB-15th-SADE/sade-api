@@ -29,7 +29,7 @@ _UNSTABLE_INPUTS = ("tests/code_worker/test_deployment_links.py::",
                     "tests/code_worker/test_scan_build_and_privacy.py::")
 _IR_BASELINE_TESTS = ("tests/code_worker/test_ir_baseline.py::", "tests/code_worker/test_known_misses.py::",
                       "tests/code_worker/test_php_in_merged_scan.py::",
-                      "tests/code_worker/test_mixed_failure_isolation.py::")
+                      "tests/code_worker/test_mixed_failure_isolation.py::", "tests/code_worker/test_ir_shadow.py::")
 _recorded: dict[str, list[str]] = {}
 _current: list[str] | None = None
 _expected: dict[str, list[str]] = {}

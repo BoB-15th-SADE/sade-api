@@ -100,6 +100,10 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         analysis.flow_issues.append(dict(issue))
     from sade_code_worker.scan.linking import link_services
     link_services(analysis, node, compose)
+    ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None)]
+    if any(ledgers):
+        from sade_code_worker.scan.ir.shadow import run
+        run(analysis, compose, *ledgers)               # shadow mode: compares, never changes the analysis
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
                                        extra=node.gateway if node else None)
