@@ -259,7 +259,9 @@ def rest_template_call(found, target_type, method_name, call, owner, method, cla
         if isinstance(part, ConfigRef):
             recorder._resolve(service_name, module, part.key, config, compose, profiles)
     line = call.start_point.row + 1
-    recorder.ledger.call(Call(f"{service_name}:{owner.file}:{line}:{call.start_byte}:dropped", service_name, "spring",
+    # one Call per site and entry API: a helper several handlers reach sends one request for each of them
+    api = f"{entry.get('method')} {entry.get('path')}" if entry else "-"
+    recorder.ledger.call(Call(f"{service_name}:{owner.file}:{line}:{call.start_byte}:{api}:dropped", service_name, "spring",
                               Location(owner.file, line, call.start_byte), _REST_TEMPLATE[method_name], url,
                               "RestTemplate", None, Status(PARTIAL, "the existing Spring analyzer reads only a string "
                                                                     "literal RestTemplate URL and drops this call"),

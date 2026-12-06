@@ -8,11 +8,12 @@ policy.COMMON_RULE) differ from the existing edges, the one existing edge is rew
   service    to the service node of that name, target_api from the link (TARGET_API_UNRESOLVED when none matched)
   host       to the http_endpoint node of that address (kept or made again), no target_api
   ambiguous  like host, with SERVICE_TARGET_AMBIGUOUS, as linking.py words it
-A call the existing path drops (bug candidate 1, Call id ":dropped") gets a new edge from its caller's service node,
-with the entry API and internal path the analyzer saw; HTTP_CLIENT_UNRESOLVED when no destination is known. A host
-link that carries a reason the service of that name is not linked (the caller has no deployment information) says so
-with SERVICE_TARGET_UNVERIFIED and the candidate services. Any other site whose links and edges are not one each
-(several requests) is left as it is and listed in OUTPUT_REPORTS["not_applied"]. Privacy HTTP sinks of the switched language take the filled values
+A call the existing path drops (bug candidate 1, Call id ":dropped", one per start byte and entry API) gets a new edge
+of its own from its caller's service node, with the entry API and internal path the analyzer saw;
+HTTP_CLIENT_UNRESOLVED when no destination is known. A host link that carries a reason the service of that name is not
+linked (the caller has no deployment information) says so with SERVICE_TARGET_UNVERIFIED and the candidate services.
+Existing edges carry only a line: a site whose other links and edges are not one each (several requests) cannot be
+paired, is left as it is and listed in OUTPUT_REPORTS["not_applied"] with that reason. Privacy HTTP sinks of the switched language take the filled values
 (sinks.proposed), in privacy_flows and in the API rows' privacy_taint alike; sinks not filled keep theirs. Routes are
 not touched: they are the same on both paths.
 """
@@ -122,7 +123,7 @@ def apply(analysis, compose, *ledgers) -> dict | None:
     try:
         links = [link for link in stage5_links(merged, analysis, compose)
                  if CALL_LANGUAGE.get(link.call.framework) in languages]
-        legacy, rows = _legacy_rows(analysis), _link_rows(links)
+        legacy = _legacy_rows(analysis)
         by_key: dict[tuple, list] = {}
         for link in links:
             where = link.call.location
@@ -131,20 +132,25 @@ def apply(analysis, compose, *ledgers) -> dict | None:
         folders = {item.service: str(item.value) for item in merged.configs
                    if item.key in ("directory", "module") and item.value is not None}
         for key, found in sorted(by_key.items(), key=lambda item: str(item[0])):
-            if rows[key] == legacy.get(key, set()):
-                continue
-            edges = [(index, edge) for index, edge in enumerate(analysis.edges)
-                     if edge.get("kind") == "http_call" and edge.get("evidence")
-                     and ((nodes.get(edge.get("from")) or {}).get("name"), edge["evidence"][0].get("file"),
-                          edge["evidence"][0].get("line"), edge["http_call"].get("method")) == key]
             label = " ".join(map(str, key))
             folder = folders.get(key[0], "")
-            if len(edges) == 1 and len(found) == 1 and _rewrite(analysis, *edges[0], found[0], folder):
-                report["rewritten"].append(label)
-            elif not edges and len(found) == 1 and found[0].call.id.endswith(":dropped") and _add(analysis, found[0], folder):
-                report["added"].append(label)
-            else:
-                report["not_applied"].append(f"{label} (edges {len(edges)}, links {len(found)})")
+            # a dropped call has no existing edge: each one (start byte, entry API) gets its own new edge
+            dropped = sorted((link for link in found if link.call.id.endswith(":dropped")), key=lambda link: link.call.id)
+            kept = [link for link in found if not link.call.id.endswith(":dropped")]
+            if kept and _link_rows(kept)[key] != legacy.get(key, set()):
+                edges = [(index, edge) for index, edge in enumerate(analysis.edges)
+                         if edge.get("kind") == "http_call" and edge.get("evidence")
+                         and ((nodes.get(edge.get("from")) or {}).get("name"), edge["evidence"][0].get("file"),
+                              edge["evidence"][0].get("line"), edge["http_call"].get("method")) == key]
+                if len(edges) == 1 and len(kept) == 1 and _rewrite(analysis, *edges[0], kept[0], folder):
+                    report["rewritten"].append(label)
+                else:                                   # existing edges carry only a line: no pairing, left as they are
+                    report["not_applied"].append(f"{label} (edges {len(edges)}, links {len(kept)}"
+                                                 + ("; several calls on one line cannot be paired by line)"
+                                                    if len(edges) > 1 or len(kept) > 1 else ")"))
+            for link in dropped:
+                site = f"{label} @{link.call.location.start_byte}"
+                (report["added"] if _add(analysis, link, folder) else report["not_applied"]).append(site)
         referenced = {edge.get("to") for edge in analysis.edges}
         for node_id in [key for key, node in nodes.items() if node["kind"] == "http_endpoint" and key not in referenced]:
             del nodes[node_id]

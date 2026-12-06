@@ -475,6 +475,65 @@ def test_a_call_the_existing_spring_path_drops_gets_its_edge(monkeypatch):
     assert edge["entry_api"] == {"method": "POST", "path": "/api/orders"} and edge["http_call"]["method"] == "POST"
 
 
+MEMBER = "member-service/src/main/java/poly/member/MemberController.java"
+
+
+def _member_variant(monkeypatch, body: str):
+    """polyglot_shop with MemberController's handlers replaced; the Spring output switched, shadow on for the IR count."""
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import scan_snapshot
+    from sade_code_worker.scan.ir.output import OUTPUT_REPORTS
+    found = files("polyglot_shop")
+    source = found[MEMBER]
+    found[MEMBER] = source[:source.index("    @GetMapping")] + body + "}\n"
+    _outputs_off(monkeypatch)
+    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
+    monkeypatch.setenv("SADE_IR_SHADOW", "spring")
+    REPORTS.clear()
+    OUTPUT_REPORTS.clear()
+    artifacts = scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
+                                             php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))),
+                              "x")
+    return artifacts["code_flow.json"], REPORTS[-1], OUTPUT_REPORTS[-1]
+
+
+def _member_edges(flow, line):
+    return [edge for edge in flow["edges"] if edge["kind"] == "http_call" and edge["evidence"][0]["file"] == MEMBER
+            and edge["evidence"][0]["line"] == line]
+
+
+def test_a_dropped_helper_call_shared_by_two_apis_keeps_an_edge_for_each(monkeypatch):
+    # review 1: /first and /second call one helper whose RestTemplate URL is not a literal; one Call per API reaches
+    # the output, so neither API loses its edge
+    flow, shadow, report = _member_variant(monkeypatch, (
+        "    @GetMapping(\"/first\")\n"
+        "    public String first() { return cart(); }\n\n"
+        "    @GetMapping(\"/second\")\n"
+        "    public String second() { return cart(); }\n\n"
+        "    private String cart() {\n"
+        "        return restTemplate.getForObject(bffUrl + \"/api/carts/1\", String.class);\n"
+        "    }\n"))
+    edges = _member_edges(flow, 22)
+    assert sorted(edge["entry_api"]["path"] for edge in edges) == ["/members/first", "/members/second"]
+    assert all(flow["nodes"][edge["to"]]["name"] == "bff"
+               and edge["target_api"] == {"method": "GET", "path": "/api/carts/{id}"} for edge in edges)
+    assert len(shadow["kept_calls_the_existing_path_drops"]) == 2 and len(report["added"]) == 2
+
+
+def test_two_dropped_calls_on_one_line_are_each_written(monkeypatch):
+    # review 2: two GETs on one line are two Calls (start byte) and two new edges, each with its API
+    flow, shadow, report = _member_variant(monkeypatch, (
+        "    @GetMapping(\"/{id}\")\n"
+        "    public String get(@PathVariable Long id) {\n"
+        "        return restTemplate.getForObject(bffUrl + \"/api/carts/\" + id, String.class) + "
+        "restTemplate.getForObject(bffUrl + \"/api/carts/\" + id, String.class);\n"
+        "    }\n"))
+    edges = _member_edges(flow, 17)
+    assert len(shadow["kept_calls_the_existing_path_drops"]) == 2
+    assert len(edges) == 2 and len(report["added"]) == 2 and report["not_applied"] == []
+    assert all(edge["entry_api"] == {"method": "GET", "path": "/members/{id}"} for edge in edges)
+
+
 def test_a_failing_switch_keeps_the_existing_output(monkeypatch):
     from sade_code_worker.scan.ir import output
     _outputs_off(monkeypatch)
