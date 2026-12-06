@@ -20,9 +20,22 @@ from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.spring_boot.analyzer import analyze
 from sade_code_worker.scan.spring_boot.ci_enrichment import enrich_code_artifact
 from sade_code_worker.scan.spring_boot.code_declarations import build_code_artifact
+from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
 from sade_code_worker.scan.spring_boot.spring_config import analyze_application_config
 
 SPRING_SOURCE = re.compile(r"\.(?:java|kt)$")
+
+
+def route_identity_for(path: str):
+    """The route identity reader of a source file's language, for API history: Kotlin and Java (the Spring adapter's),
+    JavaScript / TypeScript (the Node.js adapter's). Any other file takes the Java reader, as it always did."""
+    from sade_code_worker.scan.spring_boot.history import kotlin_identity, method_identity
+    if path.endswith(".kt"):
+        return kotlin_identity(path)
+    if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")):
+        from sade_code_worker.scan.node.history import route_identity
+        return route_identity
+    return method_identity
 
 
 def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_id: str,
@@ -106,10 +119,10 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         run(analysis, compose, *ledgers)               # shadow mode: compares, never changes the analysis
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
-                                       extra=node.gateway if node else None)
+                                       extra=node.gateway if node else None, code_routes=read_gateway_routes)
     if php_snapshot is not None:
         snapshot = original
-    enrich_api_provenance(snapshot, analysis, history_reader)
+    enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source,
                                           node_services=frozenset(s.name for s in node.services.values()) if node
                                           else frozenset())
@@ -148,8 +161,9 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
     if on_progress:
         on_progress(0.8)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
-                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration)
-    enrich_api_provenance(snapshot, analysis, history_reader)
+                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
+                                       code_routes=read_gateway_routes)
+    enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.php_issues])
     artifacts = build_artifacts(full, scan_id, analysis, build_evidence=[])
     artifacts["code_evidence.json"] = build_code_artifact(full, scan_id, analysis, build)

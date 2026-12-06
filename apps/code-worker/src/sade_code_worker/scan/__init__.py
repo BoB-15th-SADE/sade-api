@@ -106,7 +106,8 @@ def _scan_spring(snapshot: SourceSnapshot, scan_id: str,
     if getattr(analysis, "ir_ledger", None) is not None:
         from sade_code_worker.scan.ir.shadow import run
         run(analysis, compose, analysis.ir_ledger)     # shadow mode: compares, never changes the analysis
-    enrich_api_provenance(snapshot, analysis, history_reader)
+    from sade_code_worker.scan.languages import route_identity_for
+    enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     build_evidence = import_build_reports(snapshot, analysis)
     if on_progress:
         on_progress(0.9)

@@ -1,12 +1,16 @@
 """Attach CODEOWNERS candidates and verified API handler history."""
 
 from fnmatch import fnmatchcase
+from collections.abc import Callable
 from typing import Protocol
 
 import httpx
 
 from sade_code_worker.github_source_reader import SourceSnapshot
-from sade_code_worker.scan.spring_boot.java_mapping import _PARSER, _annotations, _text, _walk
+
+
+# path -> identify(source, *, line=None, handler=None, identity=None) -> (identity, fingerprint, routes) | None
+IdentityFor = Callable[[str], Callable[..., tuple | None]]
 
 
 class HistoryReader(Protocol):
@@ -59,84 +63,6 @@ def _owners(files: dict[str, str], path: str) -> list[dict]:
     return result
 
 
-def _method_identity(source: str, *, line: int | None = None, handler: str | None = None,
-                     identity: tuple | None = None) -> tuple[tuple, str, tuple] | None:
-    data = source.encode("utf-8")
-    root = _PARSER.parse(data).root_node
-    if root.has_error:
-        return None
-    matches = []
-    for node in _walk(root):
-        if node.type != "method_declaration":
-            continue
-        if line is not None and node.start_point.row + 1 != line:
-            continue
-        ancestors = []
-        parent = node.parent
-        while parent:
-            if parent.type in {"class_declaration", "interface_declaration", "record_declaration"}:
-                ancestors.append(parent)
-            parent = parent.parent
-        if not ancestors:
-            continue
-        classes = tuple(_text(item.child_by_field_name("name"), data) for item in reversed(ancestors))
-        name = _text(node.child_by_field_name("name"), data)
-        if handler is not None and name != handler:
-            continue
-        method_routes = tuple((kind, raw) for kind, raw, _ in _annotations(node, data)
-                              if kind.endswith("Mapping"))
-        if not method_routes:
-            continue
-        key = (classes, name)
-        if identity is not None and key != identity:
-            continue
-        class_routes = tuple((kind, raw) for item in ancestors
-                             for kind, raw, _ in _annotations(item, data) if kind.endswith("Mapping"))
-        routes = (class_routes, method_routes)
-        matches.append((key, repr(class_routes) + _text(node, data), routes))
-    return matches[0] if len(matches) == 1 else None
-
-
-def _identity_for(path: str):
-    """Java sources keep the original method identity; JavaScript / TypeScript sources use the Node.js one."""
-    if path.endswith(".kt"):
-        from sade_code_worker.scan.spring_boot.kotlin_native import parse_file, text
-
-        def kotlin_identity(source: str, *, line: int | None = None, handler: str | None = None,
-                            identity: tuple | None = None):
-            try:
-                classes, issues = parse_file(path, source)
-            except Exception:                # a file the parser fails on gives no identity, as a parse issue does
-                return None
-            if issues:
-                return None
-            matches = []
-            for clazz in classes:
-                class_routes = tuple((kind, raw) for kind, raw, _ in clazz.annotations
-                                     if kind.endswith("Mapping"))
-                for methods in clazz.methods.values():
-                    for method in methods:
-                        if ((line is not None and method.node.start_point.row + 1 != line)
-                                or (handler is not None and method.name != handler)):
-                            continue
-                        method_routes = tuple((kind, raw) for kind, raw, _ in method.annotations
-                                              if kind.endswith("Mapping"))
-                        if not method_routes:
-                            continue
-                        key = (tuple(clazz.qualified_name.split(".")), method.name)
-                        if identity is not None and identity != key:
-                            continue
-                        matches.append((key, repr(class_routes) + text(method.node, clazz.source),
-                                        (class_routes, method_routes)))
-            return matches[0] if len(matches) == 1 else None
-
-        return kotlin_identity
-    if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")):
-        from sade_code_worker.scan.node.history import route_identity
-        return route_identity
-    return _method_identity
-
-
 def _change(commit: dict) -> dict | None:
     sha = commit.get("sha")
     date = (commit.get("commit") or {}).get("author") or {}
@@ -148,13 +74,13 @@ def _change(commit: dict) -> dict | None:
 
 
 def _last_change(snapshot: SourceSnapshot, path: str, line: int, handler: str,
-                 reader: HistoryReader, caches: dict) -> dict | None:
+                 reader: HistoryReader, caches: dict, identity_for: IdentityFor) -> dict | None:
     """The newest commit that changed this API while it had its current routes.
 
     Commits are read newest first and the walk stops at the first such change, so a file's history is fetched only
     as deep as its most recently changed API needs. A merge commit or a rename met before that change leaves the
     answer unknown, as the change behind it cannot be attributed to one parent."""
-    identify = _identity_for(path)
+    identify = identity_for(path)
     current = identify(snapshot.files[path], line=line, handler=handler)
     if current is None:
         return None
@@ -204,9 +130,13 @@ def _last_change(snapshot: SourceSnapshot, path: str, line: int, handler: str,
     return None
 
 
-def enrich_api_provenance(snapshot: SourceSnapshot, analysis, reader: HistoryReader | None) -> None:
+def enrich_api_provenance(snapshot: SourceSnapshot, analysis, reader: HistoryReader | None,
+                          identity_for: IdentityFor) -> None:
     """Fill owner_candidates and last_change. first_change stays null: finding it needs a file's whole history,
-    which made this the slowest step of a scan, and nothing reads it."""
+    which made this the slowest step of a scan, and nothing reads it.
+
+    identity_for(path) is the language's route identity reader (the language layer supplies it): it returns
+    (identity, fingerprint, routes) for one handler, or None."""
     histories: dict[tuple[str, int, str], dict | None] = {}
     caches: dict[str, dict] = {"commits": {}, "sources": {}, "statuses": {}}
     for index, api in enumerate(analysis.apis):
@@ -220,7 +150,8 @@ def enrich_api_provenance(snapshot: SourceSnapshot, analysis, reader: HistoryRea
         key = (path, line, code["handler"])
         if key not in histories:
             try:
-                histories[key] = _last_change(snapshot, path, line, code["handler"], reader, caches)
+                histories[key] = _last_change(snapshot, path, line, code["handler"], reader, caches,
+                                                 identity_for)
             except (httpx.HTTPError, ValueError) as exc:
                 # history is optional: a rate limit or a server error must not fail the scan
                 analysis.inventory_issues.append({

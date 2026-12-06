@@ -53,6 +53,7 @@ from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
 from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gateway_auth
+from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
@@ -2642,7 +2643,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         detail["operation"] = operation_of_statements(statements) or detail["operation"]
         edge["database"] = detail
     routing = analyze_routing(snapshot.files, apis, snapshot.repo.rsplit("/", 1)[-1], nodes, edges, flow_issues,
-                              routing_declaration)
+                              routing_declaration, code_routes=read_gateway_routes)
     service_modules = {name: owners[0].module for name, owners in service_applications.items()
                        if len({owner.module for owner in owners}) == 1}
     apply_gateway_auth(apis, service_modules, security_rules, unread_auth)
