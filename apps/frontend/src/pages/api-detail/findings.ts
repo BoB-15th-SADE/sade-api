@@ -1,7 +1,7 @@
 // What a reviewer should look at first in one API: collected review signals, then what could
 // not be checked. Pure, so API details, the Inventory panel and the tests read the same list.
 import type { ApiDetail, ApiField } from '../../api/types';
-import { accessScopeLook, AUTH, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
+import { accessScopeLook, AUTH, SENSITIVE_EMPTY, STATUS, ZOMBIE_LOOK } from '../inventory/display';
 
 export type FindingTone = 'danger' | 'caution' | 'unknown';
 export interface Finding {
@@ -57,6 +57,9 @@ export function apiFindings(api: ApiDetail): Finding[] {
       title: 'Public access classification',
       detail: accessScopeLook(scope).hint!,
     });
+  }
+  if (api.history.zombie) {
+    out.push({ key: 'zombie', tone: 'caution', title: 'Not called for 30 days (Zombie)', detail: ZOMBIE_LOOK.hint! });
   }
   if (api.gateway_bypass) {
     out.push({ key: 'bypass', tone: 'caution', title: 'Gateway bypass classification', detail: 'Stored gateway classification may reflect service-level inference. Direct request bypass is not verified.' });

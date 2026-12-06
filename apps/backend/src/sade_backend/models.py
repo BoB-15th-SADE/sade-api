@@ -5,7 +5,7 @@ Result rows keep the data-spec names (`sade.api_key`, `http.request.method`). Fi
 """
 
 import ipaddress
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
@@ -430,7 +430,30 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
         last_call = "unknown"
     else:
         last_call = "not_called"
-    return {**stored, "last_call": last_call}
+    return {**stored, "last_call": last_call, "zombie": _zombie(usage, stored)}
+
+
+ZOMBIE_DAYS = 30
+
+
+def _time(value: Any) -> datetime | None:
+    if isinstance(value, datetime) or value is None:
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _zombie(usage: dict[str, Any], stored: dict[str, Any]) -> bool | None:
+    """Not called in the last 30 days of its service's logs. The days are counted back from the service's last call
+    in any log SADE has read (ops.api_history keeps it after the logs pass the retention), not from today, so logs
+    that stopped arriving do not turn every API into a zombie. None (cannot tell): the service has no logs in this
+    analysis, the logs cannot tell which repository was called, or the service's calls span less than 30 days."""
+    first, last = _time(stored.get("service_first_called_at")), _time(stored.get("service_last_called_at"))
+    if usage.get("reason") in ("no_logs_for_service", "undetermined") or first is None or last is None:
+        return None
+    if last - first < timedelta(days=ZOMBIE_DAYS):
+        return None
+    called = _time(stored.get("last_called_at"))
+    return called is None or called < last - timedelta(days=ZOMBIE_DAYS)
 
 
 class ApiHistory(Model):
@@ -442,6 +465,11 @@ class ApiHistory(Model):
     first_called_at: datetime | None
     last_called_at: datetime | None
     last_call: LastCall
+    # 12-06: the first and last call of any API of the same service, and whether this API went 30 days of them
+    # without a call (models._zombie). Null: not known.
+    service_first_called_at: datetime | None = None
+    service_last_called_at: datetime | None = None
+    zombie: bool | None = None
 
 
 PriorityGrade = Literal["P1", "P2", "P3", "P4", "P5"]

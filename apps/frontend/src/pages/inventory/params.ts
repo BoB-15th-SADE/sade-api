@@ -42,6 +42,7 @@ export interface InventoryFilters {
   usage: UsageReason[];
   label: string[];
   gateway_bypass: boolean;
+  zombie: boolean;
   // Empty: APIs only (the server's default). Rows that are not APIs show only when picked here.
   kind: RowKind[];
 }
@@ -49,7 +50,7 @@ export interface InventoryFilters {
 export const FILTER_KEYS = [
   'priority_grade', 'priority_status',
   'service', 'external', 'access_scope', 'exposure', 'sensitive', 'analysis_status', 'auth', 'status', 'source', 'method', 'usage', 'label',
-  'gateway_bypass', 'kind', 'q', 'added_since_run_id', 'added_since_scan_id',
+  'gateway_bypass', 'zombie', 'kind', 'q', 'added_since_run_id', 'added_since_scan_id',
 ] as const;
 
 const listOf = <T extends string>(v: string | null, allowed?: readonly T[]): T[] =>
@@ -86,6 +87,7 @@ export function readInventoryParams(p: URLSearchParams) {
     usage: listOf(p.get('usage'), USAGE_REASONS),
     label: listOf(p.get('label')),
     gateway_bypass: p.get('gateway_bypass') === 'true',
+    zombie: p.get('zombie') === 'true',
     kind: listOf(p.get('kind'), ROW_KINDS),
   };
   const sort = readSort(p.get('sort'));
@@ -109,6 +111,7 @@ export function readInventoryParams(p: URLSearchParams) {
     usage: filters.usage.length ? filters.usage : undefined,
     label: filters.label.length ? filters.label : undefined,
     gateway_bypass: filters.gateway_bypass || undefined,
+    zombie: filters.zombie || undefined,
     kind: filters.kind.length ? filters.kind : undefined,
     q,
     sort,

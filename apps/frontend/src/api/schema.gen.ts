@@ -1068,6 +1068,12 @@ export interface components {
       last_called_at: string | null;
       /** Last Found At */
       last_found_at: string | null;
+      /** Service First Called At */
+      service_first_called_at?: string | null;
+      /** Service Last Called At */
+      service_last_called_at?: string | null;
+      /** Zombie */
+      zombie?: boolean | null;
     };
     /** ApiImpact */
     ApiImpact: {
@@ -5904,6 +5910,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
+        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
+        zombie?: boolean | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */
@@ -6002,6 +6010,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
+        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
+        zombie?: boolean | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */

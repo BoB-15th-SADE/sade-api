@@ -104,6 +104,9 @@ export const BASE_URL_FROM: Record<BaseUrl['from'], string> = {
   spec: 'Spec servers',
 };
 
+// Zombie (12-06): history.zombie, an API its service's logs show unused for 30 days.
+export const ZOMBIE_LOOK: Look = { text: 'Zombie', tone: 'caution', hint: "No call in the last 30 days of this service's logs (counted back from the service's last call)." };
+
 // Calls: the count, by the API (11-11): no call in the logs reads 0, also when the service sent no logs. The
 // hover still says which of the two it is.
 export function callsLook(usage: ApiListItem['usage']): Look {

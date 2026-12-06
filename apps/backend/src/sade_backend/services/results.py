@@ -67,6 +67,7 @@ class ApiFilters:
     access_scope: tuple[str, ...] = ()
     reachable: bool | None = None  # rows with reachable null match neither true nor false
     gateway_bypass: bool | None = None  # only true is a filter (api.md 3장)
+    zombie: bool | None = None  # only true is a filter: history.zombie (models.api_history)
     auth: tuple[str, ...] = ()  # access.auth_summary (v1.6)
     usage: tuple[str, ...] = ()  # sade.usage.reason: ok, not_called, no_logs_for_service
     label: tuple[str, ...] = ()  # any of these sensitive labels
@@ -233,10 +234,21 @@ def _after(keys: tuple[SortKey, ...], last: list[Any]) -> tuple[str, list[Any]]:
 
 
 # ops.api_history of an inventory row (#87), null when no row was written for it.
+# service_first_called_at and service_last_called_at: the first and last call of any API of the service (history.zombie).
 HISTORY_SQL = (
     "(SELECT jsonb_build_object('first_found_at', h.first_found_at, 'last_found_at', h.last_found_at,"
-    " 'first_called_at', h.first_called_at, 'last_called_at', h.last_called_at)"
-    " FROM ops.api_history h WHERE h.api_key = result.inventory.api_key)"
+    " 'first_called_at', h.first_called_at, 'last_called_at', h.last_called_at,"
+    " 'service_first_called_at', s.first_called_at, 'service_last_called_at', s.last_called_at)"
+    " FROM ops.api_history h, LATERAL (SELECT min(x.first_called_at) AS first_called_at,"
+    " max(x.last_called_at) AS last_called_at FROM ops.api_history x WHERE x.service = h.service) s"
+    " WHERE h.api_key = result.inventory.api_key)"
+)
+# history.zombie is true (models.api_history), in SQL for the list filter.
+ZOMBIE_SQL = (
+    "(payload -> 'sade.usage' ->> 'reason' NOT IN ('no_logs_for_service', 'undetermined') AND EXISTS ("
+    "SELECT 1 FROM ops.api_history h, LATERAL (SELECT min(x.first_called_at) AS f, max(x.last_called_at) AS l"
+    " FROM ops.api_history x WHERE x.service = h.service) s WHERE h.api_key = result.inventory.api_key"
+    " AND s.l - s.f >= interval '30 days' AND (h.last_called_at IS NULL OR h.last_called_at < s.l - interval '30 days')))"
 )
 
 
@@ -361,6 +373,8 @@ def _api_where(run_id: str, filters: ApiFilters) -> tuple[list[str], list[Any]]:
         params.append(filters.reachable)
     if filters.gateway_bypass:
         where.append("gateway_bypass")
+    if filters.zombie:
+        where.append(ZOMBIE_SQL)
     if not filters.kind or filters.kind == ("api",):
         where.append(LISTED_SQL)
     else:
