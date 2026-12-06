@@ -17,3 +17,6 @@
 # The shared-IR fixtures are scanned byte for byte (lines and call offsets are in the snapshots): LF on every checkout.
 tests/code_worker/fixtures/ir/** text eol=lf
 tests/code_worker/ir_baseline/** text eol=lf
+
+# Judgement samples are copied byte for byte from upstream (line numbers are the answer): never convert line endings.
+tests/code_worker/fixtures/ir_judgement/** -text
