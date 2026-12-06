@@ -581,7 +581,7 @@ describe('API details', () => {
     renderApp(`/apis/${unknown.api_ref}`);
     await screen.findByRole('tab', { name: /Fields/ });
     expect(specStatus()).toBe('—');
-    expect(screen.queryByText('No code or spec for this service to compare with.')).toBeNull();
+    expect(screen.queryByText('Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.')).toBeNull();
     expect(specStatus()).not.toBe('Unknown');
   });
 

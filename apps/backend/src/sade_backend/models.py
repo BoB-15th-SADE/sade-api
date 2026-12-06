@@ -272,6 +272,9 @@ class LibraryCapture(Model):
     environment: str | None = None
     context_path: str | None = None
     observation: LibraryMappingObservation | None = None
+    # true: log analysis kept only the newest route observations and this build is not among them, so whether its
+    # logs exist is unknown (not "no observation").
+    observation_unavailable: bool | None = None
 
 
 class LibraryMapping(Model):

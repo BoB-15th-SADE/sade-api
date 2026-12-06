@@ -6915,6 +6915,17 @@
               }
             ]
           },
+          "observation_unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Unavailable"
+          },
           "profile": {
             "anyOf": [
               {

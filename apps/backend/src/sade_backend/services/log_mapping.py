@@ -225,26 +225,44 @@ def parse_time(value) -> float | None:
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
 
 
+def _cutoff(days: int, now: float | None) -> float:
+    return (now if now is not None else datetime.now(timezone.utc).timestamp()) - days * 86400
+
+
+def _is_older(rule: dict | None, row: dict, cutoff: float) -> bool:
+    if not rule:
+        return False
+    if rule["kind"] == "column":
+        value = row.get(rule["column"])
+    elif rule["kind"] == "join":
+        value = f"{row.get(rule['column']) or ''} {row.get(rule['column2']) or ''}"
+    elif rule["kind"] == "fixed":
+        value = rule["value"]
+    else:
+        return False
+    t = parse_time(value)
+    return t is not None and t < cutoff
+
+
+def _mapped_columns(mapping: dict | None) -> set[str] | None:
+    """Columns a mapping reads; None when a fixed value fills every row (no row is empty)."""
+    columns = set()
+    for rule in (mapping or {}).values():
+        if rule.get("kind") == "fixed" and str(rule.get("value", "")).strip():
+            return None
+        columns.update(c for c in (rule.get("column"), rule.get("column2")) if c)
+    return columns
+
+
+def _is_empty(columns: set[str] | None, row: dict) -> bool:
+    return columns is not None and not any(str(row.get(c) or "").strip() for c in columns)
+
+
 def count_older(rule: dict | None, rows: list[dict], days: int, now: float | None = None) -> int:
     """Rows whose @timestamp (by its mapping rule) is older than the log retention. Vector does not store them
     (transforms/normalize.yaml), so they are counted before sending to tell the person why they are missing."""
-    if not rule:
-        return 0
-    cutoff = (now if now is not None else datetime.now(timezone.utc).timestamp()) - days * 86400
-    old = 0
-    for row in rows:
-        if rule["kind"] == "column":
-            value = row.get(rule["column"])
-        elif rule["kind"] == "join":
-            value = f"{row.get(rule['column']) or ''} {row.get(rule['column2']) or ''}"
-        elif rule["kind"] == "fixed":
-            value = rule["value"]
-        else:
-            continue
-        t = parse_time(value)
-        if t is not None and t < cutoff:
-            old += 1
-    return old
+    cutoff = _cutoff(days, now)
+    return sum(1 for row in rows if _is_older(rule, row, cutoff))
 
 
 def count_empty(mapping: dict | None, rows: list[dict]) -> int:
@@ -252,12 +270,18 @@ def count_empty(mapping: dict | None, rows: list[dict]) -> int:
     they are neither stored nor equal to a stored log. A fixed value fills every row."""
     if not mapping:
         return 0
-    columns = set()
-    for rule in mapping.values():
-        if rule.get("kind") == "fixed" and str(rule.get("value", "")).strip():
-            return 0
-        columns.update(c for c in (rule.get("column"), rule.get("column2")) if c)
-    return sum(1 for row in rows if not any(str(row.get(c) or "").strip() for c in columns))
+    columns = _mapped_columns(mapping)
+    return sum(1 for row in rows if _is_empty(columns, row))
+
+
+def count_distinct_kept(mapping: dict | None, rows: list[dict], days: int, now: float | None = None) -> int:
+    """Different rows vector keeps (neither older than the retention nor empty). Equal rows are one log line
+    (content_hash), so this is how many lines ClickHouse must have after the send: fewer means rows were lost."""
+    cutoff = _cutoff(days, now)
+    rule = (mapping or {}).get("@timestamp")
+    columns = _mapped_columns(mapping) if mapping else None
+    return len({tuple(sorted((str(k), str(v)) for k, v in row.items())) for row in rows
+                if not _is_older(rule, row, cutoff) and not _is_empty(columns, row)})
 
 
 def profile_id(columns) -> str:

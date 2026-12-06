@@ -49,7 +49,7 @@ export const STATUS: Record<ApiStatus, Look> = {
   documented: { text: 'Documented', tone: 'quiet', normal: true, hint: 'In the uploaded spec.' },
   not_in_spec: { text: 'Undocumented', tone: 'caution', hint: 'The service has a spec, but this API is only in code or logs.' },
   shadow: { text: 'Shadow', tone: 'danger', hint: 'Found only in collected logs, although this service has code or a spec. This comparison does not confirm a vulnerability.' },
-  unknown: { text: DASH, tone: 'quiet', hint: 'No code or spec for this service to compare with.' },
+  unknown: { text: DASH, tone: 'quiet', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
 // Sensitive: two labels and +N. No labels: blank when analyzed, the dash when not analyzed or not

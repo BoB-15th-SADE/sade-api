@@ -2796,6 +2796,8 @@ export interface components {
       /** Mappings Sha256 */
       mappings_sha256: string;
       observation?: components["schemas"]["LibraryMappingObservation"] | null;
+      /** Observation Unavailable */
+      observation_unavailable?: boolean | null;
       /** Profile */
       profile?: string | null;
     };
