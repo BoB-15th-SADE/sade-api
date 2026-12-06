@@ -776,6 +776,39 @@
      "method": "POST",
      "path": "/api/invoices"
     }
+   },
+   {
+    "from": "service_member_service_member_service",
+    "to": "service_bff_bff",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "member-service/src/main/java/poly/member/MemberController.java",
+      "line": 17
+     }
+    ],
+    "via": [
+     {
+      "file": "member-service/src/main/java/poly/member/MemberController.java",
+      "line": 15,
+      "handler": "get"
+     }
+    ],
+    "http_call": {
+     "method": "GET",
+     "path": "/api/carts/{id}",
+     "library": "RestTemplate"
+    },
+    "entry_api": {
+     "method": "GET",
+     "path": "/members/{id}"
+    },
+    "basis": "configured_address",
+    "target_api": {
+     "method": "GET",
+     "path": "/api/carts/{id}"
+    }
    }
   ],
   "routing": {

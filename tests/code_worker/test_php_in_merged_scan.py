@@ -23,7 +23,8 @@ def _routes(artifacts: dict) -> set:
 def test_node_calls_reach_the_php_service_apis():
     calls = {(call["from"], call["target"], call["target_kind"], (call["target_api"] or {}).get("path"))
              for call in view(_scan())["calls"]}
-    assert calls == {("bff", "billing", "service", "/api/invoices/{id}"), ("bff", "billing", "service", "/api/invoices")}
+    assert calls == {("bff", "billing", "service", "/api/invoices/{id}"), ("bff", "billing", "service", "/api/invoices"),
+                     ("member-service", "bff", "service", "/api/carts/{id}")}    # EXPECTED_CHANGES S2 (stage 7)
 
 
 def test_spring_and_php_without_node_are_merged():

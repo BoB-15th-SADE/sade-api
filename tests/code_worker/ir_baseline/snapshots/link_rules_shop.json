@@ -982,6 +982,11 @@
    "status": "partial",
    "issues": [
     {
+     "code": "SERVICE_TARGET_UNVERIFIED",
+     "at": "/edges/2",
+     "detail": "the caller has no deployment information (not in Compose); services of that name: members"
+    },
+    {
      "code": "SERVICE_TARGET_AMBIGUOUS",
      "at": "/edges/3",
      "detail": "Multiple services match the HTTP address host shop-api"
@@ -1084,7 +1089,7 @@
      }
     ]
    },
-   "http_ir_http_members_8081": {
+   "http_batch_http_members_8081": {
     "kind": "http_endpoint",
     "scheme": "http",
     "host": "members",
@@ -1096,7 +1101,7 @@
      }
     ]
    },
-   "http_ir_http_order_svc_8080": {
+   "http_members_http_order_svc_8080": {
     "kind": "http_endpoint",
     "scheme": "http",
     "host": "order-svc",
@@ -1108,7 +1113,7 @@
      }
     ]
    },
-   "http_ir_http_orders_8080": {
+   "http_reports_http_orders_8080": {
     "kind": "http_endpoint",
     "scheme": "http",
     "host": "orders",
@@ -1161,7 +1166,7 @@
    },
    {
     "from": "service_members_members",
-    "to": "http_ir_http_order_svc_8080",
+    "to": "http_members_http_order_svc_8080",
     "kind": "http_call",
     "resolution": "resolved",
     "evidence": [
@@ -1206,7 +1211,7 @@
      "method": "POST",
      "path": "/jobs/members/{id}"
     },
-    "to": "http_ir_http_members_8081",
+    "to": "http_batch_http_members_8081",
     "kind": "http_call",
     "resolution": "resolved",
     "http_call": {
@@ -1262,7 +1267,7 @@
      "method": "GET",
      "path": "/reports/orders/{id}"
     },
-    "to": "http_ir_http_orders_8080",
+    "to": "http_reports_http_orders_8080",
     "kind": "http_call",
     "resolution": "resolved",
     "http_call": {

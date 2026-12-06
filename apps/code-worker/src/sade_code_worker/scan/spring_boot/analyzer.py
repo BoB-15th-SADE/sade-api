@@ -2397,7 +2397,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     elif http_fact := (ir_facts.kept(_http_call(target_name, target_method, call, owner),
                                                      ir_facts.rest_template_call, target_name, target_method, call,
                                                      owner, current, classes, module, service_name,
-                                                     config, compose, profile_cache.get(module))
+                                                     config, compose, profile_cache.get(module), entry, next_via)
                                        if ir is not None else _http_call(target_name, target_method, call, owner)):
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         _append_http_edge(http_fact, module, service_id, next_via, entry,

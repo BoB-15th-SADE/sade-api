@@ -11,15 +11,17 @@
 
 **전환 구현 뒤 확정한 것 (2026-12-06, 전환 코드 `ir/output.py`를 쓰고 개발용 표본으로 돌려 본 뒤)**
 
-- 연결하지 않은 이유(사유)는 출력에 넣지 않는다. 새 이슈 코드를 만들지 않기로 했으므로 그림자 보고(`stage5.links[].reasons`)에만 남는다.
+- ~~연결하지 않은 이유(사유)는 출력에 넣지 않는다.~~ 7단계 검토(2026-12-06)에서 바꿨다: Compose 밖 호출자의 사유는 `SERVICE_TARGET_UNVERIFIED` 이슈로 출력에 남는다(아래). 다른 사유는 그림자 보고(`stage5.links[].reasons`)에만 있다.
 - 개인정보 sink 변화는 Flow의 `privacy_flows`와 Inventory API 행의 `privacy_taint.findings` 두 곳에 같이 나타난다(같은 sink를 두 곳에서 보여 준다).
-- S1~S3(기존 경로가 버리던 호출)은 이번 전환에서 나오지 않는다. 그 호출의 Call 사실에는 어느 API 처리 함수 안의 호출인지(entry_api)가 없어, 엣지를 만들면 Flow를 잘못 귀속시킬 수 있다. 기존에도 없던 것이라 새 누락이 아니다. 전환 보고의 `not_applied`에 남는다.
+- ~~S1~S3(기존 경로가 버리던 호출)은 이번 전환에서 나오지 않는다.~~ 7단계 검토(2026-12-06)에서 바꿨다: Spring 분석기가 그 호출을 버릴 때 알고 있던 시작 API(`entry_api`)와 내부 호출 경로(`via`)를 Call 사실에 같이 남기고, 전환 출력이 호출자 서비스 노드에서 시작하는 edge를 새로 만든다(전환 보고 `added`). 목적지를 모르면 `HTTP_CLIENT_UNRESOLVED`(기존 코드)와 함께 `to=null`로 남는다.
+- 7단계 검토 결정 2(2026-12-06): Compose 밖 호출자처럼 같은 이름 서비스를 연결하지 않은 주소만 호출(N1, P1)은 그 사유를 출력에 남긴다. 이슈 `SERVICE_TARGET_UNVERIFIED`(새 코드, 계약 형식은 그대로: code·at·detail), detail은 그림자 보고의 사유 그대로 "the caller has no deployment information (not in Compose); services of that name: <후보>".
+- 주소 노드 id는 기존 분석기 형식 `http_<호출자 폴더>_<scheme>_<host>_<port>`를 쓴다(폴더마다 노드 하나, 폴더를 넘어 합치지 않음). 한때 쓴 `http_ir_…`은 바깥에서 기대는 곳은 없었지만 여러 폴더의 같은 주소를 한 노드로 합쳐 `dependency_count`가 달라질 수 있어 되돌렸다.
 
 ## Node.js (Express·NestJS, 1순위)
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| N1 | 없는 연결 제거: Compose 밖 호출자 | link_rules_shop `batch/src/app.js:7` GET | 서비스 members `/members/{id}` → 주소만(host members). 사유 "호출자 배포 정보 없음; 같은 이름 서비스: members"는 그림자 보고에만 | 결정 2 (경우 5) |
+| N1 | 없는 연결 제거: Compose 밖 호출자 | link_rules_shop `batch/src/app.js:7` GET | 서비스 members `/members/{id}` → 주소만(host members) + `SERVICE_TARGET_UNVERIFIED` 사유(호출자 배포 정보 없음; 같은 이름 서비스: members) | 결정 2 (경우 5) |
 | N2 | 없는 연결 제거: OTel 이름·다른 네트워크 | link_rules_shop `reports/src/app.js:7` GET | 서비스 order-svc `/orders/{id}` → 주소만(host orders) | 결정 1 (OTEL_SERVICE_NAME은 주소가 아님) |
 | N3 | 같은 이름 후보가 여럿이면 연결하지 않음 | link_rules_shop `catalog/src/app.js:9` GET, `test_two_node_services_sharing_a_name_take_their_own_logs` | 주소(host shop-api) → 모호(ambiguous, 연결 없음) | 결정 1, link_rules_shop 정답 |
 | N4 | 개인정보 sink 대상을 서비스 이름으로 | `test_a_node_sink_to_a_php_service_takes_the_linked_service_name` (`bff/src/app.js:15`) | target billing(Compose 키) → billing-api(연결된 서비스 이름) | 결정 3 |
@@ -41,6 +43,7 @@
 
 - 전환 때 고칠 기존 고정값: `test_known_misses.py`의 버그 후보 1 xfail(strict) 3개가 통과로 바뀐다 → 표시 제거. spring_shop·polyglot_shop·link_rules_shop 스냅샷.
 - 기본값 전환(2026-12-06): 판정용 표본 8개에서 출력 차이 0, 정답 대비 새 차이 0. 개발용 표본에서 바뀐 것은 S4(link_rules_shop)·S5(spring_shop)뿐. S1~S3을 만들지 않으므로 `test_known_misses.py` xfail 3개와 polyglot_shop 스냅샷은 그대로다.
+- 7단계 검토 뒤(2026-12-06): S1(spring_shop)·S2(polyglot_shop)·S3 edge가 나온다. `test_known_misses.py`의 호출 xfail 2개를 지웠고(통과), cardNumber 개인정보 흐름 xfail 1개는 남는다. 정답 대비 "call missing" 2건이 없어졌다. `test_php_in_merged_scan.py`의 호출 목록에 S2가 더해졌다.
 
 **목록 밖 차이 X1·X2: 해결됨 (2026-12-06, 새 경로를 고침)**
 
@@ -57,7 +60,7 @@
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_caller_outside_compose_keeps_only_the_address` (전환 전 이름 `test_a_service_is_also_found_by_its_name_without_compose`, `orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory). 사유는 그림자 보고에만 | 결정 2 |
+| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_caller_outside_compose_keeps_only_the_address` (전환 전 이름 `test_a_service_is_also_found_by_its_name_without_compose`, `orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory) + `SERVICE_TARGET_UNVERIFIED` 사유(후보 inventory) | 결정 2 |
 
 - 기존에 버려지던 PHP 호출: 없음.
 - 개인정보 sink: 바뀌는 것 없음. laravel_shop `OrderController.php:19`는 주소를 몰라 채우지 못함(기존과 같음), symfony_shop·polyglot(PHP→bff, 테스트)은 기존과 같음.

@@ -25,7 +25,6 @@
   "route auth: orders GET /orders/{id} answer=anonymous scanner=none_declared"
  ],
  "polyglot_shop": [
-  "call missing: member-service/src/main/java/poly/member/MemberController.java:17 GET",
   "route auth: bff GET /api/carts/{id} answer=anonymous scanner=none_declared",
   "route auth: bff POST /api/checkout answer=anonymous scanner=none_declared",
   "route auth: billing GET /api/invoices/{id} answer=anonymous scanner=none_declared",
@@ -36,7 +35,6 @@
   "route location: billing POST /api/invoices answer=billing/routes/api.php:6 scanner=billing/app/Http/Controllers/InvoiceController.php:13"
  ],
  "spring_shop": [
-  "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",
   "privacy missing: order-service POST /api/orders cardNumber -> http order-service/src/main/java/shop/order/OrderController.java:25",
   "route auth: member-service POST /logout answer=anonymous scanner=none_declared",
   "route auth: order-service POST /logout answer=anonymous scanner=none_declared"

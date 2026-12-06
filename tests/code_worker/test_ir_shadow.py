@@ -436,12 +436,43 @@ def test_the_node_switch_rewrites_only_the_listed_links(monkeypatch):
     after, new_issues = _http_rows("link_rules_shop")
     assert before - after == {("batch", 7, "service", "/members/{id}"), ("reports", 7, "service", "/orders/{id}")}
     assert after - before == {("batch", 7, "http_endpoint", None), ("reports", 7, "http_endpoint", None)}
-    assert [issue for issue in new_issues if issue not in old_issues] == [
-        {"code": "SERVICE_TARGET_AMBIGUOUS", "at": next(issue["at"] for issue in new_issues
-                                                         if issue["code"] == "SERVICE_TARGET_AMBIGUOUS"),
-         "detail": "Multiple services match the HTTP address host shop-api"}]
+    added = [issue for issue in new_issues if issue not in old_issues]
+    assert sorted((issue["code"], issue["detail"]) for issue in added) == [
+        ("SERVICE_TARGET_AMBIGUOUS", "Multiple services match the HTTP address host shop-api"),
+        # decision 5 (stage 7 review): the Compose-less caller keeps why the service of that name is not linked
+        ("SERVICE_TARGET_UNVERIFIED",
+         "the caller has no deployment information (not in Compose); services of that name: members")]
     report, = OUTPUT_REPORTS
-    assert report["not_applied"] == [] and len(report["rewritten"]) == 3
+    assert report["not_applied"] == [] and report["added"] == [] and len(report["rewritten"]) == 3
+
+
+def test_a_rewritten_address_keeps_the_analyzers_node_id(monkeypatch):
+    # http_<caller folder>_<scheme>_<host>_<port>, as node/edges.py, php and the Spring analyzer name it: one node per
+    # caller folder and address, never merged across folders
+    _outputs_off(monkeypatch)
+    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
+    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
+    flow = scan("link_rules_shop")["code_flow.json"]
+    assert sorted(key for key, node in flow["nodes"].items() if node["kind"] == "http_endpoint") == [
+        "http_batch_http_members_8081", "http_catalog_http_shop_api_3000", "http_members_http_order_svc_8080",
+        "http_reports_http_orders_8080"]
+
+
+def test_a_call_the_existing_spring_path_drops_gets_its_edge(monkeypatch):
+    # EXPECTED_CHANGES S1/S2: a RestTemplate URL built from an @Value field; the edge starts at the caller's service
+    # node and keeps the entry API the analyzer saw
+    _outputs_off(monkeypatch)
+    monkeypatch.setenv("SADE_IR_OUTPUT_SPRING", "1")
+    flow = scan("polyglot_shop")["code_flow.json"]
+    edge, = [edge for edge in flow["edges"] if edge["evidence"][0]["file"].endswith("MemberController.java")
+             and edge["evidence"][0]["line"] == 17]
+    assert flow["nodes"][edge["from"]]["name"] == "member-service"
+    assert flow["nodes"][edge["to"]]["name"] == "bff" and edge["target_api"] == {"method": "GET", "path": "/api/carts/{id}"}
+    assert edge["resolution"] == "resolved" and "entry_api" in edge
+    flow = scan("spring_shop")["code_flow.json"]
+    edge, = [edge for edge in flow["edges"] if edge["evidence"][0]["line"] == 25]
+    assert edge["to"] == "http_order_service_https_pay_example_com" and edge["basis"] == "configured_address"
+    assert edge["entry_api"] == {"method": "POST", "path": "/api/orders"} and edge["http_call"]["method"] == "POST"
 
 
 def test_a_failing_switch_keeps_the_existing_output(monkeypatch):

@@ -109,6 +109,8 @@ class Call:
     suffix: str = ""                                  # a path the client appends to the configured address
     service_hint: str | None = None                   # a service name a load balancer resolves (OpenFeign name=)
     property_key: str | None = None                   # the property the analyzer reads the address from (@Value)
+    entry_api: dict | None = None                     # the API whose handler sends it, when the analyzer knows it
+    via: list | None = None                           # the analyzer's internal call path to the site
 
 
 @dataclass

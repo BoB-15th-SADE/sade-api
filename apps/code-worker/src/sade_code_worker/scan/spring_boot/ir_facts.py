@@ -244,7 +244,7 @@ def _java_fragments(node, owner, method, classes) -> list:
 
 
 def rest_template_call(found, target_type, method_name, call, owner, method, classes, module, service_name, config,
-                       compose, profiles) -> None:
+                       compose, profiles, entry=None, via=None) -> None:
     """A RestTemplate call the analyzer did not turn into an edge (its URL is not a string literal): kept as a Call
     fact, partial, with the reason, so the shared path sees every request the code sends."""
     recorder = current()
@@ -262,4 +262,5 @@ def rest_template_call(found, target_type, method_name, call, owner, method, cla
     recorder.ledger.call(Call(f"{service_name}:{owner.file}:{line}:{call.start_byte}:dropped", service_name, "spring",
                               Location(owner.file, line, call.start_byte), _REST_TEMPLATE[method_name], url,
                               "RestTemplate", None, Status(PARTIAL, "the existing Spring analyzer reads only a string "
-                                                                    "literal RestTemplate URL and drops this call")))
+                                                                    "literal RestTemplate URL and drops this call"),
+                              entry_api=entry, via=via))

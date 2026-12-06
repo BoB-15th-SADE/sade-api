@@ -11,7 +11,7 @@
 ## 1. Node.js (Express·NestJS) — 표본 link_rules_shop, name_clash_shop, express_shop, nest_shop, polyglot_shop
 
 **Flow 연결선 (`/flows`)**
-- [ ] N1 · link_rules_shop: `batch` 서비스 → `members`로 가던 선이 사라지고, `batch`에서 External의 host `members` 노드로 간다. 사유 문구는 화면에 나오지 않는다(그림자 보고에만).
+- [ ] N1 · link_rules_shop: `batch` 서비스 → `members`로 가던 선이 사라지고, `batch`에서 External의 host `members` 노드로 간다. 이슈 목록에 `SERVICE_TARGET_UNVERIFIED` "the caller has no deployment information (not in Compose); services of that name: members"가 그 선을 가리킨다.
 - [ ] N2 · link_rules_shop: `reports` → `order-svc` 선이 사라지고 External의 host `orders`로 바뀐다.
 - [ ] N3 · link_rules_shop: `catalog` → host `shop-api` 선이 External에서 사라지고(연결 없음), 모호한 호출로만 남는다(해당 노드의 Unresolved/모호 표시, 이슈는 4번 참고). 같은 이름 서비스 두 개 중 아무 쪽에도 선이 붙지 않아야 한다.
 - [ ] N3 · name_clash_shop: 같은 이름 Node 서비스 둘이 각자 자기 로그/호출로만 이어진다(서로 섞이지 않음).
@@ -38,7 +38,7 @@
 **X1·X2(OpenFeign)는 새 경로를 고쳐 해결했다(2026-12-06). 아래 X1·X2 항목으로 다시 확인만 한다.**
 
 **Flow 연결선**
-- [ ] S1~S3 · 기존 경로가 버리던 호출(spring_shop `OrderController.java:25`, polyglot_shop `MemberController.java:17`)은 이번 전환에서도 선이 없다(전환 전과 같음). 새로 생기면 불합격.
+- [ ] S1~S3 · 기존 경로가 버리던 호출에 선이 새로 생긴다: spring_shop `OrderController.java:25` → External `pay.example.com`(시작 API POST /api/orders), polyglot_shop `MemberController.java:17` → 서비스 `bff` GET `/api/carts/{id}`. 시작 API가 다른 API로 나오면 불합격.
 - [ ] S4 · link_rules_shop `MemberController`: `order-svc` 서비스로 가던 선이 External host `order-svc`로 바뀐다(다른 네트워크).
 - [ ] X1·X2: Feign `TARGET_URL`·선언 URL 못 푸는 호출이 전환 전처럼 연결되지 않거나(X2) 기본값 router로 간다(X1). `target-service`로 새 선이 생기면 불합격.
 - [ ] 안 움직임: 위 외 Spring 선(Gateway 라우트 포함)과 API 목록(경로)이 전환 전과 같다.
@@ -51,14 +51,14 @@
 - [ ] S1: `pay.example.com` 쪽 cardNumber 흐름은 이번 전환에서도 보이지 않는다(전환 전과 같음).
 
 **이슈**
-- [ ] 새 이슈 코드 없음. 모호 호출은 `SERVICE_TARGET_AMBIGUOUS` 그대로. S1·S3·S4 호출은 이슈 없이 "주소만" 호출.
+- [ ] 새 이슈 코드는 `SERVICE_TARGET_UNVERIFIED`(Compose 밖 호출자) 하나. 모호 호출은 `SERVICE_TARGET_AMBIGUOUS` 그대로. S1·S3·S4 호출은 이슈 없이 "주소만" 호출.
 
 ---
 
 ## 3. PHP (Laravel·Symfony·Slim) — 표본 laravel_shop, symfony_shop, slim_shop, polyglot_shop
 
 **Flow 연결선**
-- [ ] P1 · `orders/routes/api.php` 호출 3건(줄 4·5·6, Compose 없는 구성): `inventory` 서비스로 가던 선이 External host `inventory`로 바뀐다. 사유 문구는 화면에 나오지 않는다.
+- [ ] P1 · `orders/routes/api.php` 호출 3건(줄 4·5·6, Compose 없는 구성): `inventory` 서비스로 가던 선이 External host `inventory`로 바뀐다. 이슈 목록에 `SERVICE_TARGET_UNVERIFIED`(후보 inventory)가 호출마다 하나씩 나온다.
 - [ ] 안 움직임 · laravel_shop, symfony_shop, slim_shop(Compose 있는 구성): 선·노드·호출 횟수가 전환 전과 같다. 기존에 버려지던 PHP 호출이 새로 나오지 않는다.
 - [ ] 안 움직임 · polyglot_shop: Node → PHP, PHP → Node 선 그대로.
 
@@ -71,7 +71,7 @@
 - [ ] symfony_shop, polyglot(PHP→bff): 전환 전과 같다. P1 호출에 sink가 있으면 `inventory <경로>`가 외부 주소 형태로 읽힌다.
 
 **이슈**
-- [ ] 새 이슈 코드 없음. P1 호출은 이슈 없이 "주소만" 호출로 나온다.
+- [ ] P1 호출은 "주소만" 호출로 나오고, 원래 붙던 `TARGET_API_UNRESOLVED`(줄 5) 대신 `SERVICE_TARGET_UNVERIFIED`가 붙는다.
 
 ---
 

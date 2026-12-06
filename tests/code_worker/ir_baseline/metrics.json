@@ -79,6 +79,7 @@
    "MEDIA_TYPE_UNRESOLVED": 4,
    "RESPONSE_HEADERS_UNRESOLVED": 2,
    "SERVICE_TARGET_AMBIGUOUS": 1,
+   "SERVICE_TARGET_UNVERIFIED": 1,
    "TYPE_UNRESOLVED": 7
   }
  },
@@ -143,9 +144,9 @@
  "polyglot_shop": {
   "routes": 6,
   "inactive_routes": 0,
-  "http_calls": 2,
-  "linked_calls": 2,
-  "linked_with_target_api": 2,
+  "http_calls": 3,
+  "linked_calls": 3,
+  "linked_with_target_api": 3,
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
@@ -186,7 +187,7 @@
  "spring_shop": {
   "routes": 9,
   "inactive_routes": 0,
-  "http_calls": 2,
+  "http_calls": 3,
   "linked_calls": 2,
   "linked_with_target_api": 2,
   "unresolved_calls": 0,

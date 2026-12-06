@@ -3495,7 +3495,7 @@
   "scan:fd43d224e6afa5cb8474afc635ee8ee3677ca328b3a88225056c6537c3643420"
  ],
  "tests/code_worker/test_php_scan.py::test_a_caller_outside_compose_keeps_only_the_address": [
-  "scan:48d2b1184df24e462a57580b2e224e65895e8e79b3f45e35ddf5267e3faaca43",
+  "scan:2afdfde175773ff02e7dbb75aa2af5e1bfdb612995cc38870a07df0335ffc0a3",
   "scan:6e96341fba58ffb442c6f3f18d72e878538b160d5a84762868da6cf559263ab2"
  ],
  "tests/code_worker/test_php_scan.py::test_archive_reader_keeps_php_files_apart": [

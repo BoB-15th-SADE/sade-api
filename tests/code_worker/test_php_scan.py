@@ -235,7 +235,11 @@ def test_a_caller_outside_compose_keeps_only_the_address(monkeypatch):
     linked = next(edge for edge in flow["edges"] if edge["http_call"]["path"] == "/items/42")
     assert flow["nodes"][linked["to"]] | {"evidence": None} == {
         "kind": "http_endpoint", "scheme": "http", "host": "inventory", "port": 8080, "evidence": None}
-    assert "target_api" not in linked and flow["scan"]["issues"] == []
+    assert "target_api" not in linked
+    # decision 5 (stage 7 review): why the service of that name is not linked stays in the output
+    at = f"/edges/{flow['edges'].index(linked)}"
+    assert {"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": "the caller has no deployment information "
+            "(not in Compose); services of that name: inventory"} in flow["scan"]["issues"]
 
     monkeypatch.setenv("SADE_IR_OUTPUT_PHP", "0")
     flow = scan_snapshot(snapshot(files, php_paths(files)), "scan-1")["code_flow.json"]

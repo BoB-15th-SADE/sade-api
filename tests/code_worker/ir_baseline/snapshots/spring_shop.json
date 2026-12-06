@@ -1043,6 +1043,18 @@
       "line": 8
      }
     ]
+   },
+   "http_order_service_https_pay_example_com": {
+    "kind": "http_endpoint",
+    "scheme": "https",
+    "host": "pay.example.com",
+    "port": null,
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 25
+     }
+    ]
    }
   },
   "edges": [
@@ -1137,6 +1149,35 @@
      "method": "POST",
      "path": "/api/members"
     }
+   },
+   {
+    "from": "service_order_service_order_service",
+    "to": "http_order_service_https_pay_example_com",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 25
+     }
+    ],
+    "via": [
+     {
+      "file": "order-service/src/main/java/shop/order/OrderController.java",
+      "line": 21,
+      "handler": "create"
+     }
+    ],
+    "http_call": {
+     "method": "POST",
+     "path": "/v1/charges",
+     "library": "RestTemplate"
+    },
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/orders"
+    },
+    "basis": "configured_address"
    }
   ],
   "routing": {
