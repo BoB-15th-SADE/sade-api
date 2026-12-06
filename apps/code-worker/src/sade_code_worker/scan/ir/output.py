@@ -34,6 +34,7 @@ import re
 from collections import deque
 
 from . import IR_EMITTED
+from .links import ROOT_PATH_UNCONFIRMED
 
 LOG = logging.getLogger(__name__)
 OUTPUT_REPORTS: deque = deque(maxlen=20)
@@ -84,6 +85,16 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         return True
     if not link.host:
         return _ambiguous(nodes, at, edge, link, context, issues)
+    if link.ambiguous and (link.call.framework in IR_EMITTED or context.python & set(link.candidates)):
+        # decision G6-1: two services the host names are no address; the edge lists them and reaches neither
+        edge["to"], edge["resolution"] = None, "unresolved"
+        edge.pop("target_api", None)
+        edge["target_candidates"] = [{"to": node_id} for node_id in sorted(
+            node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] in link.candidates)]
+        issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
+                       "detail": f"Multiple services match the HTTP address host {link.host}: "
+                                 + ", ".join(link.candidates)})
+        return True
     current = nodes.get(edge.get("to")) or {}
     named = context.replay.get(link.call.id)
     if named or not (current.get("kind") == "http_endpoint" and current.get("host") == link.host
@@ -114,7 +125,8 @@ def _strict(edge: dict, link, at: str, issues: list) -> None:
     if link.weak:
         edge["resolution"] = "candidate"
         issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at,
-                       "detail": next(reason for reason in link.reasons if reason.startswith("no port of "))})
+                       "detail": next(reason for reason in link.reasons
+                                      if reason.startswith(("no port of ", ROOT_PATH_UNCONFIRMED)))})
 
 
 def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) -> bool:
@@ -136,6 +148,13 @@ def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) ->
     return True
 
 
+def _port_said(link) -> str:
+    """The port the address reaches: written, or the scheme's default the linker compared (links._port_ok)."""
+    if link.port:
+        return f":{link.port}"
+    return f" (port not given, default {443 if (link.url or '').startswith('https:') else 80})"
+
+
 def _add(analysis, link, context, issues: list) -> bool:
     """A new edge for a call the analyzer drops: from the caller's service node, as the analyzer would write it
     (entry_api and via when it knew them), then linked like any other edge."""
@@ -151,6 +170,8 @@ def _add(analysis, link, context, issues: list) -> bool:
                           **({"library": call.library} if call.library else {})}}
     if call.entry_api:
         edge["entry_api"] = call.entry_api
+        if call.after_response:
+            edge["after_response"] = True
     if call.framework in IR_EMITTED and not edge["via"]:
         del edge["via"]                                  # the classifier's contract: via has at least one item
     analysis.edges.append(edge)
@@ -162,8 +183,7 @@ def _add(analysis, link, context, issues: list) -> bool:
             if not link.ambiguous:                      # an ambiguous target has its own issue
                 issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
                                "detail": "; ".join(link.reasons)
-                               or f"no service of this scan answers at {link.host}"
-                                  + (f":{link.port}" if link.port else " (no port given)")})
+                               or f"no service of this scan answers at {link.host}" + _port_said(link)})
         elif not link.service:
             configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
             edge["basis"] = "configured_address" if configured else "code_reference"

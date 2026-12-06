@@ -210,6 +210,7 @@ class Evidence(Model):
 
 class DbAccess(Model):
     conditional_call: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    after_response: bool | None = Field(default=None, exclude_if=lambda v: v is None)  # runs after its API answered (G5)
     database: str | None  # result_flow DB node id; null when the target is unknown (11-06)
     system: str | None
     operation: Literal["read", "write", "read_write"] | None
@@ -1311,6 +1312,7 @@ class FlowSite(SourceLocation):
     technology: str | None = Field(default=None, exclude_if=_omit_none)  # database
     operation: Literal["read", "write", "read_write"] | None = Field(default=None, exclude_if=_omit_none)
     command: str | None = Field(default=None, exclude_if=_omit_none)  # database: the call made (GET, SET)
+    after_response: bool | None = Field(default=None, exclude_if=_omit_none)  # BackgroundTasks (G5)
 
 
 class FlowIssue(Model):
@@ -1355,6 +1357,7 @@ class UnresolvedDbEvidence(Model):
     count: int
     entry_origin: DbEntryOrigin | None = Field(default=None, exclude_if=lambda v: v is None)
     conditional_call: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    after_response: bool | None = Field(default=None, exclude_if=_omit_none)
 
 
 class UnresolvedHttpEvidence(Model):
@@ -1368,6 +1371,7 @@ class UnresolvedHttpEvidence(Model):
     file: str | None = None
     line: int | None = None
     conditional_call: bool = False
+    after_response: bool | None = Field(default=None, exclude_if=_omit_none)
     count: int
 
 

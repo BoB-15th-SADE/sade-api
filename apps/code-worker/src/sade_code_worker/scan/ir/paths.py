@@ -59,6 +59,8 @@ def compute(ledger: Ledger) -> list[ComputedRoute]:
     for mount in ledger.mounts:
         if mount.kind == "context-path":
             context[(mount.service, mount.child)].append(mount)
+        elif mount.kind == "root-path":         # no part of either path (ir/links.py reads it)
+            continue
         elif mount.parent is None:
             roots.append(mount)
         else:

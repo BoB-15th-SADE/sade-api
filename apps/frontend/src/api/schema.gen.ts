@@ -2036,6 +2036,8 @@ export interface components {
     };
     /** DbAccess */
     DbAccess: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Conditional Call */
       conditional_call?: boolean | null;
       /** Database */
@@ -2551,6 +2553,8 @@ export interface components {
      * @description A FastAPI / Rust call behind a line: where it is made and what it does. A Redis key is never kept.
      */
     FlowSite: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Command */
       command?: string | null;
       /** File */
@@ -5128,6 +5132,8 @@ export interface components {
     };
     /** UnresolvedDbEvidence */
     UnresolvedDbEvidence: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Api Key */
       api_key?: string | null;
       /** Conditional Call */
@@ -5154,6 +5160,8 @@ export interface components {
     };
     /** UnresolvedHttpEvidence */
     UnresolvedHttpEvidence: {
+      /** After Response */
+      after_response?: boolean | null;
       /** Api Key */
       api_key?: string | null;
       /**

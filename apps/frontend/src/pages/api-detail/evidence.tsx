@@ -32,6 +32,8 @@ const AUTH_CONDITION = new Map([
   ['request_cookie', 'Request cookie read'],
   ['request_signature', 'Invalid request signatures are rejected in code'],
   ['credential_branch_skipped', 'Code skips a credential handling branch'],
+  ['credential_presence_only', 'Only the presence of a credential is enforced; its validity is unverified'],
+  ['token_verification', 'The token is verified in code'],
 ]);
 const MODE: Record<string, string> = {
   optional: 'Optional authentication', required: 'Authentication required',

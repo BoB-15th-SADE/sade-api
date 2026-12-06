@@ -120,7 +120,16 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     analysis = merge(merge(merge(merge(spring, node.analysis if node else None), php, "php"), python, "python"),
                      rust, "rust")
     if analysis is None:   # every language analyzer raised: the scan fails as it did before
-        raise failed[0]["error"]
+        error = failed[0]["error"]
+        if failed[0]["language"] not in ("Python", "Rust"):
+            raise error
+        # new adapters: no secret in the raised message (ir/sanitize); the type stays, the job runner retries by it
+        from sade_code_worker.scan.ir.sanitize import safe_text
+        try:
+            clean = type(error)(safe_text(str(error)))
+        except Exception:                                  # noqa: BLE001 - a type that wants other arguments
+            clean = RuntimeError(f"{type(error).__name__}: {safe_text(str(error))}")
+        raise clean from None
     for item in failed:
         error = item["error"]
         message = str(error).splitlines()[0][:300] if str(error) else ""
@@ -138,7 +147,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         _shared_ir(analysis, compose, ledgers)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
-                                       extra=node.gateway if node else None, code_routes=read_gateway_routes)
+                                       extra=node.gateway if node else None, code_routes=read_gateway_routes,
+                                       local_ports=_uvicorn_ports(getattr(python, "ir_ledger", None)))
     if php_snapshot is not None or snapshot is not original:
         snapshot = original
     enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
@@ -165,6 +175,15 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     if on_progress:
         on_progress(1.0)
     return artifacts
+
+
+def _uvicorn_ports(ledger) -> dict[int, str]:
+    """port -> FastAPI service of each port one server command declares (two services on a port name neither)."""
+    owners: dict[int, set[str]] = {}
+    for item in ledger.configs if ledger is not None else ():
+        if item.key == "uvicorn.port":
+            owners.setdefault(item.value, set()).add(item.service)
+    return {port: next(iter(names)) for port, names in owners.items() if len(names) == 1}
 
 
 def _shared_ir(analysis, compose, ledgers, replay: bool = True) -> None:
@@ -206,16 +225,21 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
 
 
 def python_rust_present(snapshot: SourceSnapshot, language: str | None = None) -> bool:
-    """A FastAPI project (Python switched on) or a reqwest crate (Rust switched on) in the snapshot; always False while
-    both are off, so the scan takes the path it took before."""
+    """A FastAPI project (Python switched on) or a reqwest crate (Rust switched on) in the snapshot, or a framework /
+    HTTP client of theirs CodeScan does not read; always False while both are off, so the scan takes the path it
+    took before."""
     from sade_code_worker.languages_enabled import python_enabled, rust_enabled
     if language in (None, "python") and python_enabled():
+        from sade_code_worker.pyrs_sources import unsupported_dependencies
         from sade_code_worker.scan.python import fastapi_projects
-        if fastapi_projects(snapshot.files, snapshot.scan_root):
+        if (fastapi_projects(snapshot.files, snapshot.scan_root)
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "python")):
             return True
     if language in (None, "rust") and rust_enabled():
+        from sade_code_worker.pyrs_sources import unsupported_dependencies
         from sade_code_worker.scan.rust import reqwest_crates
-        if reqwest_crates(snapshot.files, snapshot.scan_root):
+        if (reqwest_crates(snapshot.files, snapshot.scan_root)
+                or unsupported_dependencies(snapshot.files, snapshot.scan_root, "rust")):
             return True
     return False
 

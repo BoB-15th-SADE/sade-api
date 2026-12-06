@@ -168,7 +168,9 @@ def _choose_api(match, method, path, apis: list[dict], target: Target, bare: boo
     rule = policy.TARGET_RULES.get(target.framework, policy.NO_TARGET_RULE)
     own = [api for api in apis if api["service"]["name"] == target.name]
     if not rule.full_path or not any(api.get("full_path") for api in own):
-        return match(method, path, apis, target.name)
+        found, reason = match(method, path, apis, target.name)
+        return (found, reason) if found is not None or not path else _under_root_path(match, method, path, apis, own,
+                                                                                      target, reason)
     listed = [{**api, "path": (api.get("full_path") or [None])[0] or api["path"], "service_path": api["path"]}
               for api in own]
     found, reason = match(method, path, listed, target.name, [api.get("request_conditions") or {} for api in listed])
@@ -178,6 +180,25 @@ def _choose_api(match, method, path, apis: list[dict], target: Target, bare: boo
         return None, reason
     declared = next(api for api in listed if api["method"] == found["method"] and api["path"] == found["path"])
     return {"method": found["method"], "path": declared["service_path"]}, None
+
+
+ROOT_PATH_UNCONFIRMED = "root_path "
+
+
+def _under_root_path(match, method, path, apis, own, target, reason):
+    """FastAPI root_path (runtime_checks.md): a request path carrying it reaches the API the app lists without it.
+    FastAPI(root_path=) serves that path itself; `--root-path` of the server command only behind a proxy that strips
+    the prefix, so a direct call by it is a candidate with the reason (link_calls marks it weak)."""
+    roots = {(root["path"].rstrip("/"), root["source"]) for api in own for root in api.get("root_path") or []}
+    for prefix, source in sorted(roots, key=lambda root: (-len(root[0]), root[1] != "code")):
+        if path.startswith(prefix + "/"):
+            found, _ = match(method, path[len(prefix):], apis, target.name)
+            if found is not None:
+                return found, None if source == "code" else (
+                    f"{ROOT_PATH_UNCONFIRMED}{prefix} is set by the server command (--root-path): {target.name} serves "
+                    f"{path[len(prefix):]} itself, and {path} only through a proxy that strips {prefix}, "
+                    f"which no route of this scan confirms")
+    return None, reason
 
 
 def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, match=match_target_api, *,
@@ -206,6 +227,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
             candidates.discard(call.service)
         if len(candidates) != 1:
             link.ambiguous = len(candidates) > 1
+            link.candidates = sorted(candidates) if link.ambiguous else []
             continue
         target = by_name[next(iter(candidates))]
         link.service, link.basis = target.name, "configured_address"
@@ -218,6 +240,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
                                               target)
         if reason:
             link.reasons.append(reason)
+            link.weak = link.weak or bool(link.target_api) and reason.startswith(ROOT_PATH_UNCONFIRMED)
     return links
 
 

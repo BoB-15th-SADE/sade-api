@@ -62,18 +62,21 @@ class Status:
 @dataclass
 class Mount:
     """`app.use('/api', router)`, a root application (parent None), or a context-path (kind "context-path"): the
-    context-path joins the full request path only, never the service path the inventory lists."""
+    context-path joins the full request path only, never the service path the inventory lists. A FastAPI root_path
+    (kind "root-path", source cli | code) joins neither: the target rule matches a request path carrying it
+    (ir/links.py)."""
     id: str
     service: str
     parent: str | None                     # router key; None for a root
     child: str                             # router key
     path: list[Fragment]
     location: Location | None
-    kind: str = "router"                   # root | orphan | router | context-path | route-handler
+    kind: str = "router"                   # root | orphan | router | context-path | route-handler | root-path
     conditions: list = field(default_factory=list)
     status: Status = field(default_factory=Status)
     pattern: dict | None = None            # route-handler mounts: {"path": raw pattern, "method": verb}
     syntax: str = "template"               # how policy.join() joins this mount's path to its parent's
+    source: str | None = None              # root-path: cli (the server command; "" child: every app) | code
 
 
 @dataclass
@@ -111,6 +114,7 @@ class Call:
     property_key: str | None = None                   # the property the analyzer reads the address from (@Value)
     entry_api: dict | None = None                     # the API whose handler sends it, when the analyzer knows it
     via: list | None = None                           # the analyzer's internal call path to the site
+    after_response: bool = False                      # FastAPI BackgroundTasks: sent after the API answered (G5)
 
 
 @dataclass

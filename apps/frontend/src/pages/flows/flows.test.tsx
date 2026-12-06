@@ -850,6 +850,16 @@ describe('Flows panels', () => {
     expect(await hintOf(calls.getByText('Target service unverified'))).toContain('no service declares the host pay.example-pg.com');
   });
 
+  it('marks a call site that runs after the response', () => {
+    const graph = { ...FLOW_GRAPH, edges: FLOW_GRAPH.edges.map(e => e.target === PG ? { ...e,
+      sites: [{ file: 'payment/app/client.py', line: 10, resolution: 'resolved' as const, method: 'POST', path: '/v1/pay', after_response: true },
+        { file: 'payment/app/client.py', line: 20, resolution: 'resolved' as const, method: 'GET', path: '/v1/pay' }] } : e) };
+    renderLine(PAYMENT, PG, graph);
+    const calls = within(document.querySelector<HTMLElement>('[data-call-sites]')!);
+    expect(calls.getByText('POST /v1/pay').parentElement).toHaveTextContent('payment/app/client.py:10Runs after the response');
+    expect(calls.getByText('GET /v1/pay').parentElement).not.toHaveTextContent('Runs after the response');
+  });
+
   it('shows no call sites for a line of the existing languages', () => {
     renderLine(PAYMENT, PG, FLOW_GRAPH);
     expect(document.querySelector('[data-call-sites]')).toBeNull();

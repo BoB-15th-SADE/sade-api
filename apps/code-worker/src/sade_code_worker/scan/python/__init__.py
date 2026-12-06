@@ -19,8 +19,9 @@ from dataclasses import dataclass, field
 
 import yaml
 
-from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest
+from sade_code_worker.pyrs_sources import FASTAPI, PYTHON_EXCLUDED, python_manifest, unsupported_dependencies
 from sade_code_worker.scan.ir import paths
+from sade_code_worker.scan.python import access
 from sade_code_worker.scan.ir.facts import (EnvRef, Ledger, Literal, Location, Mount, Route, Unknown, Call, Status,
                                             UNRESOLVED)
 from sade_code_worker.scan.ir.sanitize import dsn_parts, safe_env, safe_text
@@ -60,6 +61,7 @@ DB_SCHEMES = {"postgresql": "postgresql", "postgres": "postgresql", "mysql": "my
 SERVER_PORT = re.compile(r"(?:uvicorn|fastapi\s+(?:run|dev)|hypercorn)\b[^\n]*?--port[ =]+(\d{2,5})|"
                          r"gunicorn\b[^\n]*?(?:-b|--bind)[ =]+['\"]?[^\s:'\"]*:(\d{2,5})")
 SERVER = re.compile(r"\b(?:uvicorn|fastapi\s+(?:run|dev)|gunicorn|hypercorn)\b")
+ROOT_PATH = re.compile(r"(?:uvicorn|fastapi\s+(?:run|dev))\b[^\n]*?--root-path[ =]+['\"]?([^\s'\"]+)")
 DEFAULT_PORT = 8000                        # uvicorn and `fastapi run` listen on 8000 unless told otherwise
 
 
@@ -69,6 +71,10 @@ class Project:
     manifest: str
     name: str | None = None
     modules: dict[str, Module] = field(default_factory=dict)
+    objects: dict = field(default_factory=dict)                 # key -> _Obj (FastAPI() / APIRouter())
+    route_dependencies: dict = field(default_factory=dict)      # route id -> (module, decorator dependencies=)
+    include_dependencies: dict = field(default_factory=dict)    # router key -> [(module, include_router dependencies=)]
+    middleware: list = field(default_factory=list)              # middleware that may decide access, "file:line"
 
 
 def fastapi_projects(files: dict[str, str], scan_root: str | None) -> list[Project]:
@@ -117,9 +123,8 @@ def _modules(project: Project, files: dict[str, str], issues: list[dict]) -> Non
             project.modules.setdefault(name, module)
 
 
-def _server_port(project: Project, settings, files: dict[str, str]) -> tuple[int | None, bool, dict | None]:
-    """(port, evidence?, source) the server listens on: --port / --bind of the Compose command or the Dockerfile CMD,
-    else uvicorn.run(port=) in code; (8000, False, None) when only the server's default is known."""
+def _server_commands(project: Project, settings, files: dict[str, str]) -> list[tuple[str, dict]]:
+    """(command text, source) of the Compose command and the Dockerfile CMD / ENTRYPOINT that start the server."""
     texts = []
     service = settings.compose
     if service is not None:
@@ -140,7 +145,13 @@ def _server_port(project: Project, settings, files: dict[str, str]) -> tuple[int
         for number, line in enumerate(files[dockerfile].splitlines(), 1):
             if re.match(r"\s*(CMD|ENTRYPOINT)\b", line):
                 texts.append((line.replace('", "', " ").replace('","', " "), {"file": dockerfile, "line": number}))
-    for text, source in texts:
+    return texts
+
+
+def _server_port(project: Project, settings, files: dict[str, str]) -> tuple[int | None, bool, dict | None]:
+    """(port, evidence?, source) the server listens on: --port / --bind of the Compose command or the Dockerfile CMD,
+    else uvicorn.run(port=) in code; (8000, False, None) when only the server's default is known."""
+    for text, source in _server_commands(project, settings, files):
         match = SERVER_PORT.search(text)
         if match:
             return int(match.group(1) or match.group(2)), True, source
@@ -161,12 +172,17 @@ class _Obj:
     module: Module
     node: object
     prefix: list = field(default_factory=list)
+    root_path: list | None = None          # FastAPI(root_path=)
+    dependencies: object = None            # the dependencies= list node
 
 
 def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = None,
                     taken_names: set[str] | frozenset = frozenset(), compose_issues: bool = True) -> Analysis:
     projects = fastapi_projects(files, scan_root)
-    inventory_issues: list[dict] = []
+    inventory_issues: list[dict] = [
+        {"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
+         "detail": f"{found['name']} is a dependency of {found['manifest']} ({found['manifest']}:{found['line']}); "
+                   f"its APIs are not listed"} for found in unsupported_dependencies(files, scan_root, "python")]
     flow_issues: list[dict] = list(compose.issues) if compose_issues else []
     for project in projects:
         _modules(project, files, inventory_issues)
@@ -277,6 +293,13 @@ def _record_service(ledger: Ledger, settings, project: Project, files: dict[str,
     if known:
         ledger.config(name, "uvicorn.port", port,
                       Location(source["file"], source["line"]) if source else None)
+    for text, source in _server_commands(project, settings, files):
+        match = ROOT_PATH.search(text)
+        if match:          # the server's root_path: every app it runs (runtime_checks.md: served only behind a proxy)
+            ledger.mount(Mount(f"root-path:cli:{name}", name, None, "", [Literal(match.group(1))],
+                               Location(source["file"], source["line"]), kind="root-path", syntax="fastapi",
+                               source="cli"))
+            break
     for key, value in safe_env(settings.env).items():
         ledger.config(name, key, value)
 
@@ -302,7 +325,11 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             if "prefix" in keywords:
                 text = string_value(module, keywords["prefix"])
                 prefix = [Literal(text)] if text is not None else values.fragments(module, keywords["prefix"])
-            found.setdefault(key, _Obj(key, kind, module, right, prefix))
+            root_path = None
+            if kind == "app" and "root_path" in keywords:
+                text = string_value(module, keywords["root_path"])
+                root_path = [Literal(text)] if text is not None else values.fragments(module, keywords["root_path"])
+            found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies")))
     return found
 
 
@@ -321,13 +348,17 @@ def _object_of(project: Project, values: Values, objects: dict, module: Module, 
 def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) -> list[tuple]:
     """Mount and Route facts of one project; returns (route id, project, module, handler function)."""
     values = Values(project.modules)
-    objects = _objects(project, values)
+    objects = project.objects = _objects(project, values)
     ledger.frameworks.add("fastapi")
     for obj in objects.values():
         if obj.kind == "app":
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
                                                                                     obj.module.line(obj.node)),
                                kind="root", syntax="fastapi"))
+            if obj.root_path:
+                ledger.mount(Mount("root-path:code:" + obj.key, service, None, obj.key, obj.root_path,
+                                   Location(obj.module.path, obj.module.line(obj.node)), kind="root-path",
+                                   syntax="fastapi", source="code"))
     handlers = []
     for module in sorted(set(project.modules.values()), key=lambda item: item.path):
         for node in walk(module.root):
@@ -336,6 +367,11 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) 
                 verb = module.text(function.child_by_field_name("attribute"))
                 if verb == "include_router":
                     _include(project, values, objects, module, node, service, ledger)
+                elif verb == "add_middleware":
+                    positional, _ = arguments(node)
+                    name = values.external(module, positional[0]) if positional else None
+                    if (name or "").rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
+                        project.middleware.append(f"{module.path}:{module.line(node)}")
                 elif verb in ("websocket", "websocket_route", "add_api_websocket_route", "add_websocket_route"):
                     owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
                     if owner is not None:
@@ -355,6 +391,8 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) 
                 if function is None or function.type != "attribute":
                     continue
                 verb = module.text(function.child_by_field_name("attribute"))
+                if verb == "middleware":                       # @app.middleware("http"): reads every request
+                    project.middleware.append(f"{module.path}:{module.line(decorator)}")
                 if verb not in HTTP_METHODS and verb != "api_route":
                     continue
                 owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
@@ -377,6 +415,8 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict]) 
                                                                     decorator.start_byte), syntax="fastapi")
                     ledger.route(route)
                     handlers.append((route.id, project, module, definition))
+                    if keywords.get("dependencies") is not None:
+                        project.route_dependencies[route.id] = (module, keywords["dependencies"])
     return handlers
 
 
@@ -387,6 +427,9 @@ def _include(project, values, objects, module, node, service, ledger) -> None:
     child = _object_of(project, values, objects, module, positional[0] if positional else keywords.get("router"))
     if parent is None or child is None:
         return
+    if keywords.get("dependencies") is not None:
+        # shortcut: applies to every chain through the child router, as one include_router per router is the norm
+        project.include_dependencies.setdefault(child.key, []).append((module, keywords["dependencies"]))
     prefix = keywords.get("prefix")
     text = string_value(module, prefix) if prefix is not None else ""
     path = [Literal(text)] if text is not None else values.fragments(module, prefix)
@@ -425,8 +468,8 @@ def _row(project, service, route, computed, module, function, index) -> tuple[di
                        "detail": f"Request body model of {module.path}:{module.line(function)} is not read yet"})
     issues.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses",
                    "detail": f"No response the handler sends could be read at {module.path}:{module.line(function)}"})
-    issues.append({"code": "ACCESS_DECLARATION_UNRESOLVED", "at": f"/apis/{index}/code/access",
-                   "detail": "FastAPI access dependencies are not analyzed yet"})
+    access, declarations, auth_evidence, access_issues = _access(project, route, computed, module, function, index)
+    issues += access_issues
     if path is None:
         issues.append({"code": "API_MAPPING_UNRESOLVED", "at": f"/apis/{index}",
                        "detail": f"Mapping unresolved at {route.location.file}:{route.location.line}: "
@@ -434,10 +477,33 @@ def _row(project, service, route, computed, module, function, index) -> tuple[di
     api = {"service": {"name": service}, "method": method, "path": path,
            "fields": {"request": {"parameters": parameters_, "body": body}, "responses": None},
            "code": {"file": module.path, "line": module.line(function),
-                    "handler": module.text(function.child_by_field_name("name")), "access": None,
-                    "access_declarations": {"schema_version": "code-access-declarations-v1", "items": []},
+                    "handler": module.text(function.child_by_field_name("name")), "access": access,
+                    "access_declarations": {"schema_version": "code-access-declarations-v1", "items": declarations},
+                    **({"auth_evidence": auth_evidence} if auth_evidence else {}),
                     "language": "python", "framework": "fastapi"}}
     return api, required, issues
+
+
+PLAIN_MIDDLEWARE = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware", "HTTPSRedirectMiddleware"}
+
+
+def _access(project, route, computed, module, function, index):
+    """The security schemes the route's dependencies reach (python/access.py)."""
+    values = Values(project.modules)
+    found = access.Found()
+    sites = [(owner, call, "handler_method") for owner, call, _ in access.handler_dependencies(values, module, function)]
+    if route.id in project.route_dependencies:
+        owner, node = project.route_dependencies[route.id]
+        sites += [(owner, call, "route_method") for call in access.dependency_calls(values, owner, node)]
+    for key in computed.routers:
+        obj = project.objects.get(key)
+        lists = ([(obj.module, obj.dependencies)] if obj is not None and obj.dependencies is not None else []) \
+            + project.include_dependencies.get(key, [])
+        sites += [(owner, call, "route_class") for owner, node in lists
+                  for call in access.dependency_calls(values, owner, node)]
+    for owner, call, scope in sites:
+        access.follow(values, owner, call, scope, found)
+    return access.judgement(found, project.middleware, f"{module.path}:{module.line(function)}", index)
 
 
 def _duplicates(apis: list[dict], issues: list[dict]) -> None:
@@ -564,6 +630,20 @@ def _visit(values, project, settings, module, function, via, seen, entry, servic
                 if verb in SQL_METHODS:
                     _sql(values, project, module, node, verb, client, via, entry, service_id, nodes, edges, issues,
                          env, settings)
+                    continue
+                positional, _ = arguments(node)
+                task = values.resolve(module, positional[0]) if verb == "add_task" and positional and \
+                    positional[0].type in ("identifier", "attribute") else None
+                if task and task[0] == "function":
+                    # BackgroundTasks.add_task: the function runs after the API answered (G5); without the API no mark
+                    calls, first = set(ledger.calls), len(edges)
+                    _visit(values, project, settings, task[1], task[2], via + [module.site(node)], seen, entry,
+                           service_id, ledger, nodes, edges, issues, env, depth + 1)
+                    if entry:
+                        for edge in edges[first:]:
+                            edge["after_response"] = True
+                        for key in ledger.calls.keys() - calls:
+                            ledger.calls[key].after_response = True
                     continue
             target = values.resolve(module, callee) if callee.type in ("identifier", "attribute") else None
             if target and target[0] == "function":

@@ -10,6 +10,7 @@ from sade_backend.models import DbAccess, FlowEdge
 
 from .pyrs_fixtures import FLOWS, dump, snapshot
 from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.analysis.sensitive.validation import validate
 from sade_code_worker.scan.contract_validation import validate_artifacts
 from sade_code_worker.scan.ir.sanitize import dsn_parts, safe_env, safe_text, safe_url
 
@@ -100,7 +101,7 @@ def test_unknown_host_keeps_only_the_address_without_basis(on):
     assert flow["nodes"][edge["to"]]["kind"] == "http_endpoint" and "basis" not in edge
     index = flow["edges"].index(edge)
     assert {"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
-            "detail": "no service of this scan answers at partner.example.com (no port given)"} in flow["scan"]["issues"]
+            "detail": "no service of this scan answers at partner.example.com (port not given, default 443)"} in flow["scan"]["issues"]
     assert "S3CR3T" not in dump(out)
 
 
@@ -221,3 +222,358 @@ def test_a_new_language_address_is_not_promoted_to_a_service_by_its_host_name(on
     _, flow = _mapped(scan_snapshot(snapshot(files), "scan-1"))
     line = next(edge for edge in flow["edges"] if (edge["source"], edge["target"]) == ("svc:api-a", "ext:api-b:7777"))
     assert line["issues"] == [{"code": "SERVICE_TARGET_UNVERIFIED", "detail": "no service of this scan answers at api-b:7777"}]
+
+
+def _agent_calls(files):
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    agent = [edge for edge in _edges(flow, "http_call") if edge["http_call"]["library"] == "reqwest"]
+    issues = {issue["detail"] for issue in flow["scan"]["issues"] if issue["code"] == "SERVICE_TARGET_UNVERIFIED"}
+    return {(flow["nodes"][edge["to"]]["kind"], edge["resolution"]) for edge in agent}, issues
+
+
+def test_a_url_without_a_port_reaches_a_service_declaring_the_scheme_default(on):
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace("API_A_URL: http://api-a:8000", "API_A_URL: http://api-a").replace(
+        "uvicorn app.main:app --host 0.0.0.0 --port 8000", "uvicorn app.main:app --host 0.0.0.0 --port 80")
+    assert _agent_calls(files) == ({("service", "resolved")}, set())
+
+
+def test_a_url_without_a_port_names_the_default_it_was_compared_with(on):
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace("API_A_URL: http://api-a:8000", "API_A_URL: http://api-a")
+    assert _agent_calls(files) == ({("http_endpoint", "resolved")},
+                                   {"no service of this scan answers at api-a (port not given, default 80)"})
+
+
+UNSUPPORTED = {
+    "vote/requirements.txt": "Flask==3.0.3\nflask-cors\nredis\n",
+    "vote/app.py": "from flask import Flask\napp = Flask(__name__)\n",
+    "admin/pyproject.toml": '[project]\nname = "admin"\ndependencies = [\n  "Django>=5",\n  "django-environ",\n]\n',
+    "admin/requirements-dev.txt": "flask\n",
+    "shipping/Cargo.toml": '[package]\nname = "shipping"\n\n[dependencies]\nawc = { version = "3" }\n'
+                           'actix-web = "4"\n\n[dev-dependencies]\nureq = "2"\n',
+    "shipping/src/main.rs": "fn main() {}\n",
+}
+
+
+def test_unsupported_python_frameworks_and_rust_clients_are_reported(on):
+    out = scan_snapshot(snapshot(UNSUPPORTED), "scan-1")
+    validate_artifacts(out)
+    unsupported = sorted((artifact, issue["at"], issue["detail"]) for artifact in ("code_inventory.json", "code_flow.json")
+                         for issue in out[artifact]["scan"]["issues"] if issue["code"] == "FRAMEWORK_UNSUPPORTED")
+    assert unsupported == [
+        ("code_flow.json", "/edges", "awc is a dependency of shipping/Cargo.toml (shipping/Cargo.toml:5); "
+                                     "its HTTP calls are not listed"),
+        ("code_inventory.json", "/apis", "Django is a dependency of admin/pyproject.toml (admin/pyproject.toml:4); "
+                                         "its APIs are not listed"),
+        ("code_inventory.json", "/apis", "Flask is a dependency of vote/requirements.txt (vote/requirements.txt:1); "
+                                         "its APIs are not listed")]
+    assert out["code_inventory.json"]["scan"]["status"] == "partial"
+
+
+def test_unsupported_dependencies_are_not_read_while_the_switches_are_off(monkeypatch):
+    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    out = scan_snapshot(snapshot(UNSUPPORTED), "scan-1")
+    assert not [issue for artifact in ("code_inventory.json", "code_flow.json")
+                for issue in out[artifact]["scan"]["issues"] if issue["code"] == "FRAMEWORK_UNSUPPORTED"]
+
+
+def _agent_links(files):
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    flow, nodes = out["code_flow.json"], out["code_flow.json"]["nodes"]
+    links = {(edge["http_call"]["method"], edge["http_call"]["path"], nodes[edge["to"]]["name"], edge["resolution"],
+              (edge.get("target_api") or {}).get("path"))
+             for edge in _edges(flow, "http_call") if edge["http_call"]["library"] == "reqwest"}
+    issues = {issue["detail"] for issue in flow["scan"]["issues"] if issue["code"] == "SERVICE_TARGET_UNVERIFIED"}
+    apis = {api["path"] for api in out["code_inventory.json"]["apis"] if api["service"]["name"] == "api-a"}
+    return links, issues, apis
+
+
+def _root_path_call(files):
+    files["compose.yaml"] = files["compose.yaml"].replace("API_A_URL: http://api-a:8000",
+                                                          "API_A_URL: http://api-a:8000/api/v1")
+
+
+def test_a_root_path_in_code_is_served_by_the_app_itself(on):
+    files = copy.deepcopy(FLOWS)
+    files["api-a/app/main.py"] = files["api-a/app/main.py"].replace("app = FastAPI()", 'app = FastAPI(root_path="/api/v1")')
+    assert _agent_links(files)[0] == {("POST", "/orders", "api-a", "resolved", "/orders"),
+                                      ("GET", "/orders/7", "api-a", "resolved", "/orders/{order_id}")}
+    _root_path_call(files)
+    links, issues, apis = _agent_links(files)
+    assert links == {("POST", "/api/v1/orders", "api-a", "resolved", "/orders"),
+                     ("GET", "/api/v1/orders/7", "api-a", "resolved", "/orders/{order_id}")}
+    assert (issues, apis) == (set(), {"/orders", "/orders/{order_id}"})      # the inventory path keeps no root_path
+
+
+def test_a_root_path_of_the_server_command_needs_a_proxy_to_confirm(on):
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace(
+        "uvicorn app.main:app --host 0.0.0.0 --port 8000", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --root-path /api/v1")
+    assert _agent_links(files)[0] == {("POST", "/orders", "api-a", "resolved", "/orders"),
+                                      ("GET", "/orders/7", "api-a", "resolved", "/orders/{order_id}")}
+    _root_path_call(files)
+    links, issues, apis = _agent_links(files)
+    assert links == {("POST", "/api/v1/orders", "api-a", "candidate", "/orders"),
+                     ("GET", "/api/v1/orders/7", "api-a", "candidate", "/orders/{order_id}")}
+    assert issues == {f"root_path /api/v1 is set by the server command (--root-path): api-a serves {path} itself, and "
+                      f"/api/v1{path} only through a proxy that strips /api/v1, which no route of this scan confirms"
+                      for path in ("/orders", "/orders/7")}
+    assert apis == {"/orders", "/orders/{order_id}"}
+
+
+GATEWAY = "server {\n  listen 80;\n  location /api/v1/ { proxy_pass http://localhost:8000/; }\n}\n"
+
+
+def _gateway_routes(files):
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    routes = {(flow["nodes"][edge["from"]]["name"], flow["nodes"][edge["to"]]["name"]) for edge in _edges(flow, "route")}
+    skipped = [rule["reason"] for rule in flow.get("routing", {}).get("skipped", [])]
+    return routes, skipped
+
+
+def test_a_gateway_on_localhost_reaches_the_fastapi_service_by_its_uvicorn_port(on):
+    routes, skipped = _gateway_routes({**FLOWS, "gateway/nginx.conf": GATEWAY})
+    assert routes == {("gateway", "api-a")} and skipped == []
+
+
+def test_a_uvicorn_port_two_services_declare_names_neither(on):
+    files = {**FLOWS, "gateway/nginx.conf": GATEWAY}
+    files["compose.yaml"] = files["compose.yaml"].replace('"--port", "9000"', '"--port", "8000"')
+    routes, skipped = _gateway_routes(files)
+    assert routes == set()
+    assert skipped == ["target localhost:8000 is this machine; no service in this repository uses port 8000"]
+
+
+def test_a_host_two_services_answer_to_lists_both_and_reaches_neither(on):
+    files = copy.deepcopy(FLOWS)
+    alias = "    networks:\n      default:\n        aliases: [notify]\n"
+    files["compose.yaml"] = files["compose.yaml"].replace("API_B_URL: http://api-b:9000", "API_B_URL: http://notify:9000").replace(
+        '"--port", "9000"]\n', '"--port", "9000"]\n' + alias + "  api-c:\n    build: ./api-c\n"
+        '    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "9000"]\n' + alias)
+    files["api-c/requirements.txt"], files["api-c/main.py"] = files["api-b/requirements.txt"], files["api-b/main.py"]
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    flow = out["code_flow.json"]
+    index, edge = next((index, edge) for index, edge in enumerate(flow["edges"])
+                       if edge["kind"] == "http_call" and edge["http_call"]["library"] == "httpx")
+    assert (edge["to"], edge["resolution"], "target_api" in edge) == (None, "unresolved", False)
+    assert sorted(flow["nodes"][item["to"]]["name"] for item in edge["target_candidates"]) == ["api-b", "api-c"]
+    assert [issue for issue in flow["scan"]["issues"] if issue["at"] == f"/edges/{index}"] == [
+        {"code": "SERVICE_TARGET_AMBIGUOUS", "at": f"/edges/{index}",
+         "detail": "Multiple services match the HTTP address host notify: api-b, api-c"}]
+
+
+def _background(files):
+    files["api-a/app/routers/orders.py"] = files["api-a/app/routers/orders.py"].replace(
+        "from fastapi import APIRouter", "from fastapi import APIRouter, BackgroundTasks").replace(
+        "async def create_order(order: Order):", "async def create_order(order: Order, background_tasks: BackgroundTasks):").replace(
+        "    await clients.notify(order_id)\n", "    background_tasks.add_task(clients.notify, order_id)\n")
+    return files
+
+
+def test_a_background_task_runs_after_the_response_of_its_api(on):
+    out = scan_snapshot(snapshot(_background(copy.deepcopy(FLOWS))), "scan-1")
+    validate_artifacts(out)
+    flow, nodes = out["code_flow.json"], out["code_flow.json"]["nodes"]
+    calls = {(nodes[edge["from"]]["name"], edge["http_call"]["method"], edge["resolution"], edge["entry_api"]["path"],
+              edge.get("after_response")) for edge in _edges(flow, "http_call") if edge.get("entry_api")}
+    assert calls == {("api-a", "POST", "resolved", "/orders", True)}
+    writes = [edge.get("after_response") for edge in _edges(flow, "database_access")]
+    assert writes == [None, None, None]          # the handler's own DB work answers before the response
+
+
+def test_a_background_task_is_not_marked_without_its_api(on):
+    files = _background(copy.deepcopy(FLOWS))
+    files["api-a/app/routers/orders.py"] = files["api-a/app/routers/orders.py"].replace('@router.post("")', "")
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    assert not [edge for edge in flow["edges"] if edge.get("after_response")]
+
+
+def test_after_response_reaches_the_api_rows_and_the_flow_line(on):
+    files = _background(copy.deepcopy(FLOWS))
+    files["api-a/app/routers/orders.py"] = files["api-a/app/routers/orders.py"].replace(
+        "    order_id = await db.save(order)\n", "    background_tasks.add_task(db.save, order)\n    order_id = 1\n")
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    mapped, flow = _mapped(out)
+    rows = {api["sade.api_key"]: api["sade.code"]["db_access"] for api in mapped["sade.apis"]}
+    assert [DbAccess.model_validate(row).after_response for row in rows["api-a:POST:/orders"]] == [True]
+    assert [DbAccess.model_validate(row).after_response for row in rows["api-a:GET:/orders/{}"]] == [None, None]
+    lines = {edge["id"]: FlowEdge.model_validate(edge) for edge in flow["edges"]}
+    assert [site.after_response for site in lines["svc:api-a->svc:api-b#http"].sites] == [True]
+    assert [site.after_response for site in lines["svc:agent->svc:api-a#http"].sites] == [None, None]
+    assert "after_response" not in lines["svc:agent->svc:api-a#http"].model_dump(mode="json")["sites"][0]
+
+
+DEPS = '''import jwt
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPBearer, OAuth2PasswordBearer
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+optional_bearer = HTTPBearer(auto_error=False)
+
+
+def get_current_user(token: str = Depends(oauth2_scheme)):
+    return jwt.decode(token, "key", algorithms=["HS256"])
+
+
+def maybe_user(credentials=Depends(optional_bearer)):
+    return credentials
+
+
+def required_user(credentials=Depends(optional_bearer)):
+    if credentials is None:
+        raise HTTPException(status_code=401)
+    return credentials
+'''
+
+
+def _auth(files, *checks):
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    validate("inventory", out["code_inventory.json"])
+    rows = {(api["service"]["name"], api["method"], api["path"]): api["code"] for api in out["code_inventory.json"]["apis"]}
+    issues = {issue["at"]: issue["detail"] for issue in out["code_inventory.json"]["scan"]["issues"]
+              if issue["code"] == "ACCESS_DECLARATION_UNRESOLVED"}
+    return rows, issues, out
+
+
+def _orders(files, handler_param=None, decorator=None, router=None):
+    text = files["api-a/app/routers/orders.py"].replace("from app import cache, clients, db",
+                                                        "from fastapi import Depends\n\nfrom app import cache, clients, db, deps")
+    if handler_param:
+        text = text.replace("async def create_order(order: Order):", f"async def create_order(order: Order, {handler_param}):")
+    if decorator:
+        text = text.replace('@router.get("/{order_id}")', f'@router.get("/{{order_id}}", dependencies=[{decorator}])')
+    if router:
+        text = text.replace('router = APIRouter(tags=["orders"])', f'router = APIRouter(tags=["orders"], dependencies=[{router}])')
+    files["api-a/app/routers/orders.py"], files["api-a/app/deps.py"] = text, DEPS
+    return files
+
+
+def test_routes_without_access_dependencies_declare_none(on):
+    rows, issues, out = _auth(copy.deepcopy(FLOWS))
+    assert issues == {}
+    assert {key: (code["access"], code.get("auth_evidence")) for key, code in rows.items()} == {
+        key: ([], None) for key in rows}
+    mapped, _ = _mapped(out)
+    assert {api["sade.api_key"]: api["sade.access"]["auth"]["code"] for api in mapped["sade.apis"]} == {
+        "api-a:POST:/orders": "unknown", "api-a:GET:/orders/{}": "unknown", "api-b:POST:/notifications": "unknown"}
+
+
+def test_a_security_scheme_reached_through_dependencies_requires_a_credential(on):
+    files = _orders(copy.deepcopy(FLOWS), handler_param="user=Depends(deps.get_current_user)",
+                    decorator="Depends(deps.oauth2_scheme)")
+    rows, issues, out = _auth(files)
+    assert issues == {}
+    create, get = rows[("api-a", "POST", "/orders")], rows[("api-a", "GET", "/orders/{order_id}")]
+    assert create["access"] == [{"name": "deps.get_current_user", "arguments": [],
+                                 "source": {"file": "api-a/app/routers/orders.py", "line": 16}}]
+    assert create["access_declarations"]["items"] == [{
+        "name": "OAuth2PasswordBearer", "arguments": [], "source": {"file": "api-a/app/deps.py", "line": 5},
+        "scope": "callee_method", "declared_at": {"file": "api-a/app/routers/orders.py", "line": 16}}]
+    assert create["auth_evidence"] == {
+        "mode": "required", "conditions": ["token_verification"],
+        "declarations": [{"name": "OAuth2PasswordBearer", "values": ["oauth2_scheme"],
+                          "source": {"file": "api-a/app/deps.py", "line": 5}}],
+        "checks": [{"kind": "credential_check", "file": "api-a/app/deps.py", "line": 10},
+                   {"kind": "credential_read", "file": "api-a/app/routers/orders.py", "line": 16}]}
+    assert (get["auth_evidence"]["mode"], get["auth_evidence"]["conditions"],
+            get["access_declarations"]["items"][0]["scope"]) == ("required", ["credential_presence_only"], "route_method")
+    mapped, _ = _mapped(out)
+    assert {api["sade.api_key"]: api["sade.access"]["auth"]["code"] for api in mapped["sade.apis"]} == {
+        "api-a:POST:/orders": "declared", "api-a:GET:/orders/{}": "declared", "api-b:POST:/notifications": "unknown"}
+
+
+def test_a_scheme_without_auto_error_is_required_only_when_the_code_rejects(on):
+    rows, issues, _ = _auth(_orders(copy.deepcopy(FLOWS), router="Depends(deps.maybe_user)"))
+    assert {code["auth_evidence"]["mode"] for key, code in rows.items() if key[0] == "api-a"} == {"unknown"}
+    assert set(issues) == {"/apis/0/code/access", "/apis/1/code/access"}
+    assert issues["/apis/0/code/access"].endswith(
+        "the security scheme lets a request without a credential in (auto_error=False) and no rejection was read")
+    rows, issues, _ = _auth(_orders(copy.deepcopy(FLOWS), router="Depends(deps.required_user)"))
+    evidence = rows[("api-a", "POST", "/orders")]["auth_evidence"]
+    assert (evidence["mode"], evidence["conditions"], issues) == ("required", ["credential_presence_only"], {})
+    assert {"kind": "401", "file": "api-a/app/deps.py", "line": 19} in evidence["checks"]
+
+
+def test_access_stays_unresolved_behind_middleware_or_an_unread_dependency(on):
+    files = copy.deepcopy(FLOWS)
+    files["api-a/app/main.py"] += '\n\n@app.middleware("http")\nasync def gate(request, call_next):\n    return await call_next(request)\n'
+    rows, issues, _ = _auth(files)
+    assert rows[("api-a", "POST", "/orders")]["access"] is None and rows[("api-b", "POST", "/notifications")]["access"] == []
+    assert "middleware api-a/app/main.py:9 is not read" in issues["/apis/0/code/access"]
+    files = _orders(copy.deepcopy(FLOWS), handler_param="user=Depends(fastapi_users.current_user())")
+    files["api-a/app/routers/orders.py"] = "import fastapi_users\n" + files["api-a/app/routers/orders.py"]
+    rows, issues, _ = _auth(files)
+    assert rows[("api-a", "POST", "/orders")]["access"] is None
+    assert "dependency fastapi_users.current_user is not read" in issues["/apis/0/code/access"]
+
+
+SETTINGS = '''from pydantic_settings import BaseSettings
+
+
+class Settings(BaseSettings):
+    redis_url: str = "redis://:S3CR3T-BS@cache:6379/0"
+    api_key: str = "S3CR3T-BS-KEY"
+
+
+settings = Settings()
+'''
+
+
+def test_no_secret_of_a_dotenv_file_or_a_settings_class_reaches_any_output(on, caplog):
+    caplog.set_level("DEBUG")
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace(
+        "      DATABASE_URL: postgresql://app:S3CR3T-PG@db:5432/orders?sslmode=disable&password=S3CR3T-Q\n", "").replace(
+        "      REDIS_URL: redis://:S3CR3T-RD@cache:6379/0\n", "")
+    files["api-a/.env"] = ("DATABASE_URL=postgresql://app:S3CR3T-ENV@db:5432/orders?password=S3CR3T-ENV-Q\n"
+                           "API_TOKEN=S3CR3T-ENV-TOKEN\n")
+    files["api-a/app/db.py"] = files["api-a/app/db.py"].replace("import asyncpg\n", "import asyncpg\nfrom dotenv import load_dotenv\n\nload_dotenv()\n")
+    files["api-a/app/settings.py"] = SETTINGS
+    files["api-a/app/cache.py"] = ("import redis.asyncio as redis\n\nfrom app.settings import settings\n\n"
+                                   "client = redis.from_url(settings.redis_url)\n")
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text
+    nodes = out["code_flow.json"]["nodes"]
+    # the safe parts stay: the database kind, host, port and name the settings give
+    assert {(node["system"], node.get("host"), node.get("port")) for node in nodes.values() if node["kind"] == "database"} \
+        == {("postgresql", "db", 5432), ("redis", "cache", 6379)}
+
+
+SECRET_ERROR = "connect postgresql://app:S3CR3T-DIAG@db:5432/x?password=S3CR3T-DIAG-Q failed; token=S3CR3T-DIAG-T"
+
+
+def _raise(*args, **kwargs):
+    raise ValueError(SECRET_ERROR)
+
+
+def test_no_secret_of_a_failure_reaches_the_diagnostics_or_the_log(on, monkeypatch, caplog):
+    caplog.set_level("DEBUG")
+    from sade_code_worker.scan import python as python_adapter
+    monkeypatch.setattr(python_adapter, "_routes", _raise)
+    out = scan_snapshot(snapshot(), "scan-1")
+    failure = [issue["detail"] for issue in out["code_inventory.json"]["scan"]["issues"]
+               if issue["code"] == "PYTHON_ANALYSIS_FAILED"]
+    assert failure and all("db:5432" in detail for detail in failure)          # the safe host stays
+    assert "S3CR3T" not in dump(out) and "S3CR3T" not in caplog.text
+
+
+def test_no_secret_of_an_analyzer_exception_reaches_the_result_the_log_or_the_raised_error(on, monkeypatch, caplog):
+    caplog.set_level("DEBUG")
+    from sade_code_worker.scan import python as python_adapter
+    monkeypatch.setattr(python_adapter, "analyze_fastapi", _raise)
+    out = scan_snapshot(snapshot(), "scan-1")                   # the Rust analysis still runs
+    failure = [issue["detail"] for issue in out["code_flow.json"]["scan"]["issues"]
+               if issue["code"] == "LANGUAGE_ANALYSIS_FAILED"]
+    assert failure and "S3CR3T" not in dump(out)
+    only_python = {path: text for path, text in FLOWS.items() if not path.startswith("agent/")}
+    with pytest.raises(ValueError) as raised:                   # nothing else ran: the scan fails with the error
+        scan_snapshot(snapshot(only_python), "scan-1")
+    assert "S3CR3T" not in str(raised.value) and "db:5432" in str(raised.value)
+    assert "S3CR3T" not in caplog.text

@@ -87,6 +87,9 @@
         "path": "<string>"                  // 필수: Inventory 원본 경로
       },
 
+      "after_response": true,               // 선택(G5): entry_api의 응답 뒤에 실행됨(FastAPI BackgroundTasks)
+      // http_call·database_access에 씀. entry_api가 있을 때만 씀. 응답 전 실행이면 생략
+
       "target_api": {                       // 선택: 추가 대응 정보가 필요할 때
         "method": "<string>",               // 필수: 목적지 서비스 Inventory의 Method
         "path": "<string>"                  // 필수: Inventory 원본 경로

@@ -35,7 +35,7 @@ def new_language(edge: Json) -> bool:
 def _site(edge: Json) -> Json:
     """Where the call is made and what it does. A Redis key is never kept: only the command."""
     place = next(iter(edge.get("evidence") or []), {})
-    site = {"file": place.get("file"), "line": place.get("line"), "resolution": edge.get("resolution")}
+    site = {"file": place.get("file"), "line": place.get("line"), "resolution": edge.get("resolution"), **({"after_response": True} if edge.get("after_response") else {})}
     if edge.get("kind") == "http_call":
         call = edge.get("http_call") or {}
         return {**site, "method": call.get("method"), "path": call.get("path")}
@@ -45,6 +45,8 @@ def _site(edge: Json) -> Json:
         # a Redis command is what the screen shows in place of a table; an SQL driver method is not a command
         site["command"] = (database.get("execution") or {}).get("method_name")
     return site
+
+
 DEFAULT_DB_PORTS = {"mongodb": 27017, "mysql": 3306, "mariadb": 3306, "postgresql": 5432, "redis": 6379,
                     "sqlserver": 1433, "cockroachdb": 26257}
 
@@ -213,7 +215,7 @@ class FlowBuilder:
         conditional = edge.get("conditional_call")
         key = (scan_id, entry.get("method"), entry.get("path"), database.get("operation"),
                tuple(tables), location.get("file"), location.get("line"), origin.get("kind"),
-               origin_source.get("file"), origin_source.get("line"), conditional)
+               origin_source.get("file"), origin_source.get("line"), conditional, edge.get("after_response"))
         records = self.unresolved_db_details.setdefault(source, {})
         if key not in records:
             records[key] = {
@@ -225,6 +227,8 @@ class FlowBuilder:
                 records[key]["entry_origin"] = origin
             if conditional is not None:
                 records[key]["conditional_call"] = conditional
+            if edge.get("after_response"):
+                records[key]["after_response"] = True
         records[key]["count"] += 1
 
     def _record_unresolved_http(self, source: str, edge: Json) -> None:
@@ -235,7 +239,7 @@ class FlowBuilder:
             "method": entry.get("method"), "path": entry.get("path"),
             "library": call.get("library"), "http_method": call.get("method"), "http_path": call.get("path"),
             "file": site.get("file"), "line": site.get("line"),
-            "conditional_call": bool(edge.get("conditional_call")),
+            "conditional_call": bool(edge.get("conditional_call")), **({"after_response": True} if edge.get("after_response") else {}),
         }
         key = tuple(record.values())
         records = self.unresolved_http_details.setdefault(source, {})

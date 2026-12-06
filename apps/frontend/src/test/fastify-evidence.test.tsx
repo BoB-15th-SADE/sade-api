@@ -143,3 +143,16 @@ it('shows binary response formats in the handler evidence even without body fiel
   expect(within(handler).getByText('image/jpeg, image/png')).toBeVisible();
   expect(within(handler).getByText('!(missing)')).toBeVisible();
 });
+
+it('labels the FastAPI credential conditions', async () => {
+  const result: ApiDetail = { ...api, auth_evidence: {
+    mode: 'required', conditions: ['credential_presence_only', 'token_verification'],
+    declarations: [{ name: 'OAuth2PasswordBearer', values: ['oauth2_scheme'], source: { file: 'app/deps.py', line: 5 } }],
+    checks: [{ kind: 'credential_read', file: 'app/routers/orders.py', line: 16 }] } };
+  server.use(http.get('/api/v1/apis/:ref', () => HttpResponse.json(result, { headers: { 'SADE-Run-Id': RUN } })));
+  renderApp('/apis/' + api.api_ref + '?run_id=' + RUN);
+  expect(await screen.findByText(/Only the presence of a credential is enforced; its validity is unverified, The token is verified in code/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '한국어' }));
+  expect(screen.getByText(/자격증명 존재만 강제, 유효성 검증 미확인, 코드에서 토큰 검증/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'EN' }));
+});

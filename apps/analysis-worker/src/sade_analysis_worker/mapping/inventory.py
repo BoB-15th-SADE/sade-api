@@ -893,6 +893,7 @@ class InventoryBuilder:
                     "database": self.db_node_id(target, flow) if resolved else
                     address_unknown_db_id(self.names.display(source["name"]), unknown) if unknown else None,
                     **({"conditional_call": True} if edge.get("conditional_call") else {}),
+                    **({"after_response": True} if edge.get("after_response") else {}),
                     "system": (nodes.get(target) or {}).get("system") if resolved else unknown,
                     "operation": database.get("operation"),
                     "tables": None if tables is None else [{"name": t["name"], "schema": t.get("schema")} for t in tables],

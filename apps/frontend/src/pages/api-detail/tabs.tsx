@@ -129,6 +129,7 @@ function DatabaseAccessTable({ code }: { code: ApiCode }) {
           <TableCell className="max-w-[260px] [overflow-wrap:anywhere] font-mono text-xs text-muted-foreground">
             {d.database ?? t('Database not identified')}
             {d.conditional_call && <div className="font-sans">{t('Conditional call candidate')}</div>}
+            {d.after_response && <div className="font-sans">{t('Runs after the response')}</div>}
           </TableCell>
         </TableRow>);
     })}</TableBody>

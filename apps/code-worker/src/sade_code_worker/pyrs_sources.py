@@ -60,3 +60,48 @@ def plan(paths: list[str], scan_root: str | None, read: Callable[[str], str | bo
                     and _under(path, folders) and read(path) is None):
                 return []
     return []
+
+
+# Direct dependencies CodeScan does not read: reported as FRAMEWORK_UNSUPPORTED, so "no APIs" or "no calls" is not taken
+# for a fact (as the Node.js detection does). aiohttp is left out: in a FastAPI app it is mostly the HTTP client.
+PYTHON_UNSUPPORTED = {"flask": "Flask", "django": "Django", "djangorestframework": "Django REST framework",
+                      "tornado": "Tornado", "sanic": "Sanic", "falcon": "Falcon", "bottle": "Bottle", "quart": "Quart",
+                      "pyramid": "Pyramid", "litestar": "Litestar"}
+RUST_UNSUPPORTED = {"awc": "awc", "ureq": "ureq", "surf": "surf", "isahc": "isahc", "attohttpc": "attohttpc",
+                    "curl": "curl (libcurl)"}
+_SECTION = re.compile(r"^\s*\[+\s*([^\]]+?)\s*\]+")
+_NOT_RUNTIME = re.compile(r"(?i)\b(dev|test|tests|docs|lint|build)\b|dev-|build-|-dev\b")
+
+
+def unsupported_dependencies(files: dict[str, str], scan_root: str | None, language: str) -> list[dict]:
+    """[{name, manifest, line}] of the unsupported frameworks (python) or HTTP clients (rust) a manifest declares
+    as a runtime dependency. shortcut: line-based, so a setup.py list on one line or a dependency named in an
+    inline table is missed; read the TOML if that turns up."""
+    names, is_manifest, excluded = ((PYTHON_UNSUPPORTED, python_manifest, PYTHON_EXCLUDED) if language == "python"
+                                    else (RUST_UNSUPPORTED, lambda path: PurePosixPath(path).name == "Cargo.toml",
+                                          RUST_EXCLUDED))
+    pattern = re.compile(r"(?i)^\s*[\"']?(" + "|".join(map(re.escape, names)) + r")(?![\w.-])")
+    found = []
+    for path, text in sorted(files.items()):
+        if not is_manifest(path) or not _within(path, scan_root) or _excluded(path, excluded):
+            continue
+        if _NOT_RUNTIME.search(PurePosixPath(path).name.removesuffix(".txt").removeprefix("requirements")):
+            continue                                       # requirements-dev.txt, requirements-test.txt
+        toml = path.endswith((".toml", "Pipfile"))
+        section = ""
+        for number, line in enumerate(text.splitlines(), 1):
+            header = _SECTION.match(line) if toml or path.endswith(".cfg") else None
+            if header:
+                section = header[1]
+                tail = section.rsplit(".", 1)[-1].lower()   # [dependencies.awc]
+                if language == "rust" and tail in names and not _NOT_RUNTIME.search(section.rsplit(".", 1)[0]):
+                    found.append({"name": names[tail], "manifest": path, "line": number})
+                continue
+            if language == "rust" and not section.endswith("dependencies"):
+                continue
+            if _NOT_RUNTIME.search(section):
+                continue
+            match = pattern.match(line)
+            if match:
+                found.append({"name": names[match[1].lower()], "manifest": path, "line": number})
+    return found

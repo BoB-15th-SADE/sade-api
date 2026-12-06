@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import tree_sitter_rust
 from tree_sitter import Language, Node, Parser
 
-from sade_code_worker.pyrs_sources import REQWEST, RUST_EXCLUDED
+from sade_code_worker.pyrs_sources import REQWEST, RUST_EXCLUDED, unsupported_dependencies
 from sade_code_worker.scan.ir.facts import Call, EnvRef, Ledger, Literal, Location, Param, Status, Unknown, UNRESOLVED
 from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
@@ -101,6 +101,10 @@ def analyze_rust(files: dict[str, str], compose, *, scan_root: str | None = None
     crates = reqwest_crates(files, scan_root)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues) if compose_issues else []
+    flow_issues += [{"code": "FRAMEWORK_UNSUPPORTED", "at": "/edges",
+                     "detail": f"{found['name']} is a dependency of {found['manifest']} "
+                               f"({found['manifest']}:{found['line']}); its HTTP calls are not listed"}
+                    for found in unsupported_dependencies(files, scan_root, "rust")]
     packages = [NodePackage(crate.directory, crate.manifest, {"name": crate.name} if crate.name else {})
                 for crate in crates]
     services = resolve_services(packages, files, compose, None, scan_root, taken_names, suffix="-rust")

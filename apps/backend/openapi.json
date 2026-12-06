@@ -4424,6 +4424,17 @@
       },
       "DbAccess": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "conditional_call": {
             "anyOf": [
               {
@@ -6135,6 +6146,17 @@
       "FlowSite": {
         "description": "A FastAPI / Rust call behind a line: where it is made and what it does. A Redis key is never kept.",
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "command": {
             "anyOf": [
               {
@@ -14703,6 +14725,17 @@
       },
       "UnresolvedDbEvidence": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "api_key": {
             "anyOf": [
               {
@@ -14827,6 +14860,17 @@
       },
       "UnresolvedHttpEvidence": {
         "properties": {
+          "after_response": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After Response"
+          },
           "api_key": {
             "anyOf": [
               {
