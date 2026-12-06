@@ -57,11 +57,12 @@
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_service_is_also_found_by_its_name_without_compose` (`orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory). 사유는 그림자 보고에만 | 결정 2 |
+| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_caller_outside_compose_keeps_only_the_address` (전환 전 이름 `test_a_service_is_also_found_by_its_name_without_compose`, `orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory). 사유는 그림자 보고에만 | 결정 2 |
 
 - 기존에 버려지던 PHP 호출: 없음.
 - 개인정보 sink: 바뀌는 것 없음. laravel_shop `OrderController.php:19`는 주소를 몰라 채우지 못함(기존과 같음), symfony_shop·polyglot(PHP→bff, 테스트)은 기존과 같음.
 - 전환 때 고칠 기존 고정값: `test_a_service_is_also_found_by_its_name_without_compose`는 이름만으로 연결된다고 고정한다 → 결정 2에 맞게 기대값을 바꾼다(테스트 이름도).
+- 기본값 전환(2026-12-06): 판정용 표본 8개와 개발용 표본에서 출력 차이 0. 바뀐 것은 P1 테스트 하나다. 전환 때 확인한 딸린 변화: `api.php:5` POST `/nowhere`는 기존에 서비스 inventory로 연결되며 `TARGET_API_UNRESOLVED` 이슈가 붙었는데, 주소만 남는 호출은 기존의 다른 주소만 호출처럼 대상 API를 찾지 않으므로 이 이슈가 없어지고 스캔 상태가 `partial` → `completed`가 된다. golden 다이제스트는 새 이름으로 다시 기록했고, 플래그를 끈 두 번째 스캔의 다이제스트는 전환 전 값과 같다.
 
 ## 언어를 걸치는 것
 
