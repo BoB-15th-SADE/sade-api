@@ -91,3 +91,24 @@ def _content(output: dict) -> str:
 def test_the_same_files_in_another_order_give_the_same_content(name):
     original, reordered = _both_orders(name)
     assert _content(reordered) == _content(original)
+
+
+@pytest.mark.parametrize("name", ["spring_shop", "polyglot_shop"])
+def test_a_zip_upload_reads_its_files_in_one_order_whatever_the_entry_order(tmp_path, name):
+    # bug candidate 10 does not reach uploads: the ZIP reader sorts what it reads by the GitHub reader's key
+    # (_read_order: settings and build files, then Java/Kotlin, then the rest; by path within each)
+    import zipfile
+    from sade_code_worker.scan import scan_snapshot
+    from sade_code_worker.upload_source_reader import UploadSourceReader
+    from .ir_baseline_harness import files
+    found = files(name)
+    reads = []
+    for label, order in (("forward", list(found.items())), ("reversed", list(reversed(found.items())))):
+        path = tmp_path / f"{label}.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            for file, text in order:
+                archive.writestr(f"shop/{file}", text)
+        reads.append(UploadSourceReader(path).read("upload/shop"))
+    forward, backward = reads
+    assert list(forward.files) == list(backward.files)
+    assert scan_snapshot(forward, "scan-1") == scan_snapshot(backward, "scan-1")
