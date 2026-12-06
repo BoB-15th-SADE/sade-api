@@ -1,0 +1,2158 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-link_rules_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/4/fields/responses/0/body",
+     "detail": "Source type could not be resolved at members/pom.xml:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/5/fields/responses/0/body",
+     "detail": "Source type could not be resolved at orders/pom.xml:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/6/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at batch/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/7/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at catalog/src/app.js:8"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/8/fields/responses/0/body/content/0/schema/items",
+     "detail": "Source type could not be resolved at catalog/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/9/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at reports/src/app.js:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/10/fields/responses/0/body/content/0/schema/items",
+     "detail": "Source type could not be resolved at storefront/src/app.js:5"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at members/src/main/java/rules/members/MemberController.java:11"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at members/src/main/java/rules/members/MemberController.java:16"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at members/src/main/java/rules/members/MemberController.java:21"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at orders/src/main/java/rules/orders/OrderController.java:8"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/4/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at members/pom.xml:2"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/5/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at orders/pom.xml:2"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/link_rules_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/link_rules_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "members"
+    },
+    "method": "GET",
+    "path": "/members/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 11,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "members",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 13
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "members"
+    },
+    "method": "GET",
+    "path": "/members/{id}/orders",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 16,
+     "handler": "orders",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "members",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 13
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "members"
+    },
+    "method": "GET",
+    "path": "/members/{id}/latest-order",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 21,
+     "handler": "latest",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "members",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 13
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-svc"
+    },
+    "method": "GET",
+    "path": "/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders/src/main/java/rules/orders/OrderController.java",
+     "line": 8,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders",
+       "exposure": "public",
+       "ports": [
+        "8080"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "members"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "members/pom.xml",
+     "line": 2,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "members/pom.xml",
+       "line": 2,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "members",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 13
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "order-svc"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders/pom.xml",
+     "line": 2,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "orders/pom.xml",
+       "line": 2,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders",
+       "exposure": "public",
+       "ports": [
+        "8080"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "batch"
+    },
+    "method": "POST",
+    "path": "/jobs/members/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "batch/src/app.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "batch/src/app.js",
+       "line": 6
+      },
+      {
+       "kind": "handler",
+       "file": "batch/src/app.js",
+       "line": 6
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "catalog"
+    },
+    "method": "GET",
+    "path": "/featured",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "catalog/src/app.js",
+     "line": 8,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "catalog/src/app.js",
+       "line": 8
+      },
+      {
+       "kind": "handler",
+       "file": "catalog/src/app.js",
+       "line": 8
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "catalog",
+       "exposure": "public",
+       "ports": [
+        "3001"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 19
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "catalog"
+    },
+    "method": "GET",
+    "path": "/items",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "array",
+           "items": {
+            "state": "unresolved"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "catalog/src/app.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "catalog/src/app.js",
+       "line": 6
+      },
+      {
+       "kind": "handler",
+       "file": "catalog/src/app.js",
+       "line": 6
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "catalog",
+       "exposure": "public",
+       "ports": [
+        "3001"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 19
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "reports"
+    },
+    "method": "GET",
+    "path": "/reports/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "reports/src/app.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "reports/src/app.js",
+       "line": 6
+      },
+      {
+       "kind": "handler",
+       "file": "reports/src/app.js",
+       "line": 6
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "reports",
+       "exposure": "public",
+       "ports": [
+        "3003"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 35
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "storefront"
+    },
+    "method": "GET",
+    "path": "/items",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "array",
+           "items": {
+            "state": "unresolved"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "storefront/src/app.js",
+     "line": 5,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "storefront/src/app.js",
+       "line": 5
+      },
+      {
+       "kind": "handler",
+       "file": "storefront/src/app.js",
+       "line": 5
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "storefront",
+       "exposure": "public",
+       "ports": [
+        "3002"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 27
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "active_profiles": {
+   "members": {
+    "service": "members",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   },
+   "orders": {
+    "service": "order-svc",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   },
+   "batch": {
+    "service": "batch",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "catalog": {
+    "service": "catalog",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "reports": {
+    "service": "reports",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "storefront": {
+    "service": "storefront",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-link_rules_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "SERVICE_TARGET_UNVERIFIED",
+     "at": "/edges/2",
+     "detail": "the caller has no deployment information (not in Compose); services of that name: members"
+    },
+    {
+     "code": "SERVICE_TARGET_AMBIGUOUS",
+     "at": "/edges/3",
+     "detail": "Multiple services match the HTTP address host shop-api"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/link_rules_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/link_rules_shop"
+  },
+  "nodes": {
+   "service_members_members": {
+    "kind": "service",
+    "name": "members",
+    "evidence": [
+     {
+      "file": "members/src/main/java/rules/members/MembersApplication.java",
+      "line": 6
+     },
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 6
+     }
+    ]
+   },
+   "service_orders_order_svc": {
+    "kind": "service",
+    "name": "order-svc",
+    "evidence": [
+     {
+      "file": "orders/src/main/java/rules/orders/OrdersApplication.java",
+      "line": 6
+     },
+     {
+      "file": "orders/src/main/java/rules/orders/OrderController.java",
+      "line": 5
+     }
+    ],
+    "aliases": [
+     {
+      "name": "orders",
+      "kind": "compose_key",
+      "source": {
+       "file": "docker-compose.yml",
+       "line": 3
+      }
+     }
+    ]
+   },
+   "service_batch_batch": {
+    "kind": "service",
+    "name": "batch",
+    "evidence": [
+     {
+      "file": "batch/package.json",
+      "line": 1
+     }
+    ]
+   },
+   "service_catalog_catalog": {
+    "kind": "service",
+    "name": "catalog",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 19
+     }
+    ]
+   },
+   "service_reports_reports": {
+    "kind": "service",
+    "name": "reports",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 35
+     }
+    ]
+   },
+   "service_storefront_storefront": {
+    "kind": "service",
+    "name": "storefront",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 27
+     }
+    ]
+   },
+   "http_catalog_http_shop_api_3000": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "shop-api",
+    "port": 3000,
+    "evidence": [
+     {
+      "file": "catalog/src/app.js",
+      "line": 9
+     }
+    ]
+   },
+   "http_batch_http_members_8081": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "members",
+    "port": 8081,
+    "evidence": [
+     {
+      "file": "batch/src/app.js",
+      "line": 7
+     }
+    ]
+   },
+   "http_members_http_order_svc_8080": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "order-svc",
+    "port": 8080,
+    "evidence": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 23
+     }
+    ]
+   },
+   "http_reports_http_orders_8080": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "orders",
+    "port": 8080,
+    "evidence": [
+     {
+      "file": "reports/src/app.js",
+      "line": 7
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_members_members",
+    "to": "service_orders_order_svc",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 18
+     },
+     {
+      "file": "docker-compose.yml",
+      "line": 3
+     }
+    ],
+    "via": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 16,
+      "handler": "orders"
+     }
+    ],
+    "http_call": {
+     "method": "GET",
+     "path": "/orders/{id}",
+     "library": "RestTemplate"
+    },
+    "basis": "configured_address",
+    "entry_api": {
+     "method": "GET",
+     "path": "/members/{id}/orders"
+    },
+    "target_api": {
+     "method": "GET",
+     "path": "/orders/{id}"
+    }
+   },
+   {
+    "from": "service_members_members",
+    "to": "http_members_http_order_svc_8080",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "evidence": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 23
+     }
+    ],
+    "via": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 21,
+      "handler": "latest"
+     }
+    ],
+    "http_call": {
+     "method": "GET",
+     "path": "/orders/{id}",
+     "library": "RestTemplate"
+    },
+    "basis": "configured_address",
+    "entry_api": {
+     "method": "GET",
+     "path": "/members/{id}/latest-order"
+    }
+   },
+   {
+    "from": "service_batch_batch",
+    "evidence": [
+     {
+      "file": "batch/src/app.js",
+      "line": 7
+     }
+    ],
+    "via": [
+     {
+      "file": "batch/src/app.js",
+      "line": 6
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/jobs/members/{id}"
+    },
+    "to": "http_batch_http_members_8081",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/members/{id}",
+     "library": "axios"
+    },
+    "basis": "configured_address"
+   },
+   {
+    "from": "service_catalog_catalog",
+    "evidence": [
+     {
+      "file": "catalog/src/app.js",
+      "line": 9
+     }
+    ],
+    "via": [
+     {
+      "file": "catalog/src/app.js",
+      "line": 8
+     }
+    ],
+    "entry_api": {
+     "method": "GET",
+     "path": "/featured"
+    },
+    "to": "http_catalog_http_shop_api_3000",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/items",
+     "library": "axios"
+    },
+    "basis": "code_reference"
+   },
+   {
+    "from": "service_reports_reports",
+    "evidence": [
+     {
+      "file": "reports/src/app.js",
+      "line": 7
+     }
+    ],
+    "via": [
+     {
+      "file": "reports/src/app.js",
+      "line": 6
+     }
+    ],
+    "entry_api": {
+     "method": "GET",
+     "path": "/reports/orders/{id}"
+    },
+    "to": "http_reports_http_orders_8080",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/orders/{id}",
+     "library": "axios"
+    },
+    "basis": "configured_address"
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "orders",
+     "service": "order-svc",
+     "ports": [
+      "8080"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "members",
+     "service": "members",
+     "ports": [
+      "8081"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 13,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "catalog",
+     "service": "catalog",
+     "ports": [
+      "3001"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 19,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "storefront",
+     "service": "storefront",
+     "ports": [
+      "3002"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 27,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "reports",
+     "service": "reports",
+     "ports": [
+      "3003"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 35,
+     "observation_level": "deploy"
+    }
+   ],
+   "service_aliases": {
+    "order-svc": [
+     "orders"
+    ]
+   },
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "MemberController.get",
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 11,
+     "end_line": 14,
+     "service": "members",
+     "entry_apis": [
+      {
+       "service": "members",
+       "method": "GET",
+       "path": "/members/{id}"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "MemberController.orders",
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 16,
+     "end_line": 19,
+     "service": "members",
+     "entry_apis": [
+      {
+       "service": "members",
+       "method": "GET",
+       "path": "/members/{id}/orders"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "MemberController.latest",
+     "file": "members/src/main/java/rules/members/MemberController.java",
+     "line": 21,
+     "end_line": 24,
+     "service": "members",
+     "entry_apis": [
+      {
+       "service": "members",
+       "method": "GET",
+       "path": "/members/{id}/latest-order"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "function": "OrderController.get",
+     "file": "orders/src/main/java/rules/orders/OrderController.java",
+     "line": 8,
+     "end_line": 11,
+     "service": "order-svc",
+     "entry_apis": [
+      {
+       "service": "order-svc",
+       "method": "GET",
+       "path": "/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "function": "(anonymous)",
+     "file": "batch/src/app.js",
+     "line": 6,
+     "end_line": 9,
+     "service": "batch",
+     "entry_apis": [
+      {
+       "service": "batch",
+       "method": "POST",
+       "path": "/jobs/members/{id}"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "function": "(anonymous)",
+     "file": "catalog/src/app.js",
+     "line": 8,
+     "end_line": 11,
+     "service": "catalog",
+     "entry_apis": [
+      {
+       "service": "catalog",
+       "method": "GET",
+       "path": "/featured"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "function": "(anonymous)",
+     "file": "catalog/src/app.js",
+     "line": 6,
+     "end_line": 6,
+     "service": "catalog",
+     "entry_apis": [
+      {
+       "service": "catalog",
+       "method": "GET",
+       "path": "/items"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "function": "(anonymous)",
+     "file": "reports/src/app.js",
+     "line": 6,
+     "end_line": 9,
+     "service": "reports",
+     "entry_apis": [
+      {
+       "service": "reports",
+       "method": "GET",
+       "path": "/reports/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "function": "(anonymous)",
+     "file": "storefront/src/app.js",
+     "line": 5,
+     "end_line": 5,
+     "service": "storefront",
+     "entry_apis": [
+      {
+       "service": "storefront",
+       "method": "GET",
+       "path": "/items"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "OpenAPI/batch.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "batch",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/jobs/members/{id}": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "x-sade-unknown": "unresolved"
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "OpenAPI/catalog.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "catalog",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/featured": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "x-sade-unknown": "unresolved"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/items": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "array",
+          "items": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "OpenAPI/members.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "members",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/members/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/members/{id}/orders": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/members/{id}/latest-order": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "OpenAPI/order-svc.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "order-svc",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "OpenAPI/reports.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "reports",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/reports/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "x-sade-unknown": "unresolved"
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "OpenAPI/storefront.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "storefront",
+   "version": "ir-link_rules_shop"
+  },
+  "paths": {
+   "/items": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "array",
+          "items": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-link_rules_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/link_rules_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/link_rules_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "75e13c3c39ba5dbb111b8d54aa05a12714f0901f1d37fb6f841c549ee5623d76",
+   "status": "partial",
+   "reasons": [
+    "implicit_parameter_name"
+   ],
+   "definitions": [
+    {
+     "module": "members",
+     "handler": "rules.members.MemberController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/members/{id}",
+     "path_parts": [
+      "/members",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:4c7e9a32673e736f02d23efc2ecfd6c8f06c961934ea2b817ef4a79af5a9c091",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:1806bb825a0efd6feda92a2bb073f708d8bafa104af53be43f774ddacf2cfd5f"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:5fe633017ce5a54159e0a813eb5566d7a607445ce9da1715f8cfa5c4edc50a10"
+     ]
+    },
+    {
+     "module": "members",
+     "handler": "rules.members.MemberController#latest(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/members/{id}/latest-order",
+     "path_parts": [
+      "/members",
+      "/{id}/latest-order"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:99c119fa667c6c4c5f6aa86e078c2aa057a594255dbde227ec8b2e8b9d2d33de",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:5f5dee1a746490c2b95c663f7dce216230c8b060c4de17f58eb7c367b704080e"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:760834a1ab61a8c8b72a57864777b317a84d1f4e5eac80a1b98243750eb7c7e7"
+     ]
+    },
+    {
+     "module": "members",
+     "handler": "rules.members.MemberController#orders(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/members/{id}/orders",
+     "path_parts": [
+      "/members",
+      "/{id}/orders"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:d35712e5ac8a5ef1df5528df1ff12fd48e6efd2c088f14be0e0b231f96178504",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:bce263b6afb7391d53f605f0156c2366aff1ec77f89dcf065be7acf30ccd941a"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:6a9aff4c6bc6347da44bb778966a9043076b636eb3e710b92f8576894dd17918"
+     ]
+    },
+    {
+     "module": "orders",
+     "handler": "rules.orders.OrderController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/orders/{id}",
+     "path_parts": [
+      "/orders",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:f98e858670518771e73a1178ae19c71bcfbe0560bdaba4beb583352c8a175337",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:a39072f4736fea49957a7ee0c3226cf09daa672ce245e73659fbf815d9170b03"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:e79ba0386400047d5dd699ed738acd8ebd4c7c6d028baf3d1f7298a1dca65362"
+     ]
+    }
+   ],
+   "evidence": [
+    {
+     "id": "source:1806bb825a0efd6feda92a2bb073f708d8bafa104af53be43f774ddacf2cfd5f",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 12
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:5f5dee1a746490c2b95c663f7dce216230c8b060c4de17f58eb7c367b704080e",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 22
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:5fe633017ce5a54159e0a813eb5566d7a607445ce9da1715f8cfa5c4edc50a10",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 11
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:6a9aff4c6bc6347da44bb778966a9043076b636eb3e710b92f8576894dd17918",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 16
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:760834a1ab61a8c8b72a57864777b317a84d1f4e5eac80a1b98243750eb7c7e7",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 21
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:a39072f4736fea49957a7ee0c3226cf09daa672ce245e73659fbf815d9170b03",
+     "kind": "source",
+     "ref": "orders/src/main/java/rules/orders/OrderController.java",
+     "sha256": "03723adcf75ca3c8c8aad7c3632b134920a334fb3dba79175afeb38ba60801b6",
+     "locator": {
+      "file": "orders/src/main/java/rules/orders/OrderController.java",
+      "line": 9
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:bce263b6afb7391d53f605f0156c2366aff1ec77f89dcf065be7acf30ccd941a",
+     "kind": "source",
+     "ref": "members/src/main/java/rules/members/MemberController.java",
+     "sha256": "503f6e047f490f5ea358773421f721199d3cad02f994025a9058f0d85a7f7e5f",
+     "locator": {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 17
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    },
+    {
+     "id": "source:e79ba0386400047d5dd699ed738acd8ebd4c7c6d028baf3d1f7298a1dca65362",
+     "kind": "source",
+     "ref": "orders/src/main/java/rules/orders/OrderController.java",
+     "sha256": "03723adcf75ca3c8c8aad7c3632b134920a334fb3dba79175afeb38ba60801b6",
+     "locator": {
+      "file": "orders/src/main/java/rules/orders/OrderController.java",
+      "line": 8
+     },
+     "state": "confirmed",
+     "reason": null
+    }
+   ],
+   "artifact_id": "6079648a8bd700bc35f77768355578f56b97ce4fba34e3354e1df73958e804c0",
+   "scan_id": "ir-link_rules_shop"
+  }
+ }
+}

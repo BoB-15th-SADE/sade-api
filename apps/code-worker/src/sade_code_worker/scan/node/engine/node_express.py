@@ -183,6 +183,10 @@ class ExpressBuilder:
         self.schemes = {}            # service -> {name: scheme}
         self._mw_cache = {}
         self._err_cache = {}
+        self.ir = None               # shared-IR shadow mode: facts recorder, only when the adapter has a ledger
+        if getattr(adapter, 'ir', None) is not None:
+            from sade_code_worker.scan.node.ir_facts import express_recorder
+            self.ir = express_recorder(self, adapter.ir)
 
     # ---------- graph ----------
     def build(self):
@@ -211,6 +215,7 @@ class ExpressBuilder:
             elif r.kind != 'app':
                 note = {'code': 'ROUTER_MOUNT_NOT_FOUND', 'message': 'Router `' + (r.name or '?') + '` (' + r.file.rel + ':' + str(line_of(r.node)) +
                         ') is not mounted by any scanned app.use(); paths are relative to the router.'}
+            if self.ir is not None: self.ir.root(r, service, r.kind)
             try:
                 ops += self.walk(r, '', [], [], (), service, note, r)
             except Exception as exc:            # one bad router must not abort the scan
@@ -322,6 +327,7 @@ class ExpressBuilder:
                 for n, v in items:
                     if isinstance(v, RouterV):
                         for p in paths:
+                            if self.ir is not None: self.ir.mount(router, v.router, e, p, service)
                             if isinstance(p, Unknown):
                                 self.unresolved_subtree(v.router, e, p, service)
                                 continue
@@ -340,6 +346,7 @@ class ExpressBuilder:
                 if e['method'] is not None and any(isinstance(v, RouterV) for _, v in items):
                     ops += self.router_as_handler(e, items, prefix, inherited, local, errs, stack, service, note, root, filt)
                     return ops
+                self._ir_stack = stack
                 ops += self.route_ops(router, e, prefix, inherited, local, errs, service, note, filt)
         return ops
 
@@ -360,6 +367,7 @@ class ExpressBuilder:
             for n, v in items:
                 if isinstance(v, RouterV):
                     mws = inherited + [d for pp, d in local if pp is None or self.under(pv.value, pp)] + before
+                    if self.ir is not None: self.ir.route_handler(stack[-1], v.router, e, pv.value, service)
                     def f2(raw, verb, rx=rx, outer=filt):
                         if outer is not None and not outer(raw, verb): return False
                         if method != 'all' and verb not in (method.upper(), '*'): return False
@@ -758,6 +766,7 @@ class ExpressBuilder:
                                         'expression': text(e['node'], f.src)[:160]})
                 continue
             raw_rel = pv.value
+            first = len(ops)
             raw = join_path(prefix, raw_rel)
             verb0 = 'ALL' if method == 'all' else method.upper()
             if filt is not None and not filt(raw, '*' if verb0 == 'ALL' else verb0): continue
@@ -796,6 +805,8 @@ class ExpressBuilder:
                         op['diagnostics'].append({'code': 'OPTIONAL_SEGMENT_VARIANT', 'message': 'Path variant without optional segment(s) ' +
                                                   ', '.join(':' + d + '?' for d in dropped) + ' of ' + raw + '.'})
                     ops.append(op)
+            if self.ir is not None and len(ops) > first:
+                self.ir.route(router, e, raw_rel, method, prefix, self._ir_stack, ops[first:], major)
         return ops
 
     def fallback_kind(self, hval, method, path, wildcard):

@@ -1,0 +1,955 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-name_clash_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/3/fields/responses",
+     "detail": "No response the handler sends could be read at cart-api/public/index.php:6"
+    },
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/4/fields/responses",
+     "detail": "No response the handler sends could be read at legacy-orders/public/index.php:6"
+    },
+    {
+     "code": "SERVICE_NAME_FALLBACK",
+     "at": "/apis",
+     "detail": "Another service of the scan is already named bff; using the folder path cart-api for the service in cart-api"
+    },
+    {
+     "code": "SERVICE_NAME_FALLBACK",
+     "at": "/apis",
+     "detail": "Another service of the scan is already named orders; using the folder path legacy-orders for the service in legacy-orders"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/body",
+     "detail": "Source type could not be resolved at orders/pom.xml:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/schema",
+     "detail": "Source type could not be resolved at bff/src/app.js:7"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/3/fields/request/parameters/0/schema",
+     "detail": "Source type could not be resolved at cart-api/public/index.php:6"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/4/fields/request/parameters/0/schema",
+     "detail": "Source type could not be resolved at legacy-orders/public/index.php:6"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/media_type",
+     "detail": "Response media type is not declared at orders/src/main/java/clash/orders/OrderController.java:8"
+    },
+    {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at orders/pom.xml:2"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/name_clash_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/name_clash_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "orders"
+    },
+    "method": "GET",
+    "path": "/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": null,
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders/src/main/java/clash/orders/OrderController.java",
+     "line": 8,
+     "handler": "get",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders",
+       "exposure": "public",
+       "ports": [
+        "8080"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "orders"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders/pom.xml",
+     "line": 2,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "orders/pom.xml",
+       "line": 2,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders",
+       "exposure": "public",
+       "ports": [
+        "8080"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "bff"
+    },
+    "method": "GET",
+    "path": "/api/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "state": "unresolved"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "bff/src/app.js",
+     "line": 7,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "bff/src/app.js",
+       "line": 7
+      },
+      {
+       "kind": "handler",
+       "file": "bff/src/app.js",
+       "line": 7
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "bff",
+       "exposure": "public",
+       "ports": [
+        "3000"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 7
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "cart-api"
+    },
+    "method": "GET",
+    "path": "/carts/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string",
+         "state": "unresolved"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "cart-api/public/index.php",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "php",
+     "framework": "slim",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "legacy-orders"
+    },
+    "method": "GET",
+    "path": "/invoices/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string",
+         "state": "unresolved"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "legacy-orders/public/index.php",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "php",
+     "framework": "slim",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   "orders": {
+    "service": "orders",
+    "framework": "spring",
+    "profiles": [
+     "default"
+    ],
+    "unknown": false,
+    "sources": [],
+    "explicit": false
+   },
+   "bff": {
+    "service": "bff",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "cart-api": {
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "legacy-orders": {
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-name_clash_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/name_clash_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/name_clash_shop"
+  },
+  "nodes": {
+   "service_orders_orders": {
+    "kind": "service",
+    "name": "orders",
+    "evidence": [
+     {
+      "file": "orders/src/main/java/clash/orders/OrdersApplication.java",
+      "line": 6
+     },
+     {
+      "file": "orders/src/main/java/clash/orders/OrderController.java",
+      "line": 5
+     }
+    ]
+   },
+   "service_bff_bff": {
+    "kind": "service",
+    "name": "bff",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 7
+     }
+    ]
+   },
+   "service_cart_api_cart_api": {
+    "kind": "service",
+    "name": "cart-api",
+    "evidence": [
+     {
+      "file": "cart-api/public/index.php",
+      "line": 6
+     }
+    ],
+    "aliases": [
+     {
+      "name": "bff",
+      "kind": "app_name",
+      "source": {
+       "file": "cart-api/composer.json",
+       "line": 1
+      }
+     }
+    ]
+   },
+   "service_legacy_orders_legacy_orders": {
+    "kind": "service",
+    "name": "legacy-orders",
+    "evidence": [
+     {
+      "file": "legacy-orders/public/index.php",
+      "line": 6
+     }
+    ],
+    "aliases": [
+     {
+      "name": "orders",
+      "kind": "app_name",
+      "source": {
+       "file": "legacy-orders/composer.json",
+       "line": 1
+      }
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_bff_bff",
+    "evidence": [
+     {
+      "file": "bff/src/app.js",
+      "line": 8
+     }
+    ],
+    "via": [
+     {
+      "file": "bff/src/app.js",
+      "line": 7
+     }
+    ],
+    "entry_api": {
+     "method": "GET",
+     "path": "/api/orders/{id}"
+    },
+    "to": "service_orders_orders",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/orders/{id}",
+     "library": "axios"
+    },
+    "basis": "configured_address",
+    "target_api": {
+     "method": "GET",
+     "path": "/orders/{id}"
+    }
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "orders",
+     "service": "orders",
+     "ports": [
+      "8080"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "bff",
+     "service": "bff",
+     "ports": [
+      "3000"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 7,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "spring",
+     "name": "orders",
+     "service": "orders",
+     "ports": [
+      8080
+     ],
+     "file": "orders",
+     "observation_level": "declared"
+    }
+   ],
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by receiver type, compiler binding, the injected bean behind an interface and argument types. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "OrderController.get",
+     "file": "orders/src/main/java/clash/orders/OrderController.java",
+     "line": 8,
+     "end_line": 11,
+     "service": "orders",
+     "entry_apis": [
+      {
+       "service": "orders",
+       "method": "GET",
+       "path": "/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "(anonymous)",
+     "file": "bff/src/app.js",
+     "line": 7,
+     "end_line": 10,
+     "service": "bff",
+     "entry_apis": [
+      {
+       "service": "bff",
+       "method": "GET",
+       "path": "/api/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "(anonymous)",
+     "file": "cart-api/public/index.php",
+     "line": 6,
+     "end_line": 6,
+     "service": "cart-api",
+     "entry_apis": [
+      {
+       "service": "cart-api",
+       "method": "GET",
+       "path": "/carts/{id}"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "function": "(anonymous)",
+     "file": "legacy-orders/public/index.php",
+     "line": 6,
+     "end_line": 6,
+     "service": "legacy-orders",
+     "entry_apis": [
+      {
+       "service": "legacy-orders",
+       "method": "GET",
+       "path": "/invoices/{id}"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values followed statement by statement through locals, request-object fields, records, calls and return values to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [],
+   "truncated": false
+  }
+ },
+ "OpenAPI/bff.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "bff",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
+   "/api/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "x-sade-unknown": "unresolved"
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "OpenAPI/cart-api.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "cart-api",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
+   "/carts/{id}": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved",
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "OpenAPI/legacy-orders.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "legacy-orders",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
+   "/invoices/{id}": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved",
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "OpenAPI/orders.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "orders",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
+   "/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "integer"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "9859fd794b32379675777964acee74f53bc15e7bea1e325ba4e74c8a955a0450",
+   "status": "partial",
+   "reasons": [
+    "implicit_parameter_name"
+   ],
+   "definitions": [
+    {
+     "module": "orders",
+     "handler": "clash.orders.OrderController#get(java.lang.Long)",
+     "method": "GET",
+     "path_expression": "/orders/{id}",
+     "path_parts": [
+      "/orders",
+      "/{id}"
+     ],
+     "conditions": {
+      "params": [],
+      "headers": [],
+      "consumes": [],
+      "produces": []
+     },
+     "activation": {},
+     "api_definition_id": "ad1:affca44a8724bf7870be7382ab8afc3b9bbe3fd50c6a7aa884ff5d0f9f73d153",
+     "request_bindings": [
+      {
+       "location": "path",
+       "name": "id",
+       "java_name": "id",
+       "java_type": "java.lang.Long",
+       "required": true,
+       "evidence_ids": [
+        "source:be5e5f4539d624e86242c844f7c5ae3736cd27e76b1e4b14f2dc85fc1b707b6a"
+       ]
+      }
+     ],
+     "evidence_ids": [
+      "source:a02683bc7ed5d0e1e599560dec50999a544cd55dc05249a965cc43615380f390"
+     ]
+    }
+   ],
+   "evidence": [
+    {
+     "id": "source:a02683bc7ed5d0e1e599560dec50999a544cd55dc05249a965cc43615380f390",
+     "kind": "source",
+     "ref": "orders/src/main/java/clash/orders/OrderController.java",
+     "sha256": "fbcbb4b24f3e96aa1725200afbf2fdc57d573c7e0b74f9eec13523830d02bb41",
+     "locator": {
+      "file": "orders/src/main/java/clash/orders/OrderController.java",
+      "line": 8
+     },
+     "state": "confirmed",
+     "reason": null
+    },
+    {
+     "id": "source:be5e5f4539d624e86242c844f7c5ae3736cd27e76b1e4b14f2dc85fc1b707b6a",
+     "kind": "source",
+     "ref": "orders/src/main/java/clash/orders/OrderController.java",
+     "sha256": "fbcbb4b24f3e96aa1725200afbf2fdc57d573c7e0b74f9eec13523830d02bb41",
+     "locator": {
+      "file": "orders/src/main/java/clash/orders/OrderController.java",
+      "line": 9
+     },
+     "state": "candidate",
+     "reason": "implicit_parameter_name"
+    }
+   ],
+   "artifact_id": "3ecceb2987e9edb03da03bb80aa35bd74c69fb86b689c76c4534ac4e9326fb81",
+   "scan_id": "ir-name_clash_shop"
+  }
+ }
+}

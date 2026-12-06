@@ -85,6 +85,7 @@ class Sink:
     unresolved: str | None = None
     entry_origin: dict | None = None
     conditional: bool = False
+    ir: dict | None = field(default=None, repr=False, compare=False)   # shared-IR shadow mode: Call fact parts
 
 
 @dataclass
@@ -293,7 +294,10 @@ class FlowTracer:
             # One edge per API call to the vendor host; the request path is the SDK's, not the code's.
             return Sink("http", module, url="https://" + host, url_known=True, call=last)
         if module in HTTP_LIBRARIES and not (module == "global" and path != ("fetch",)):
-            return self._http_sink(module, path, last, args, ctx, creator)
+            sink = self._http_sink(module, path, last, args, ctx, creator)
+            if sink.ir is not None:
+                sink.ir["where"] = (ctx.file.rel, line_of(call), call.start_byte)
+            return sink
         family = DB_LIBRARIES.get(module) or ("drizzle" if module.startswith("drizzle-orm") else None)
         # Nest's PrismaService exposes the Prisma client through dependency injection.
         # Keep module helpers and unrelated service methods out of the DB graph.
@@ -435,6 +439,9 @@ class FlowTracer:
         if sink.url is None and url_node is not None:
             sink.unresolved = f"URL {text(url_node, ctx.file.src)[:80]} is not statically known"
         sink.path_known = sink.url is not None
+        if getattr(self.a, "ir", None) is not None:
+            from sade_code_worker.scan.node.ir_facts import sink_parts
+            sink.ir = sink_parts(self.ev, url_node, ctx, sink, base)
         sink.call = "/".join(name for name in path if name not in ("()", "#"))
         return sink
 

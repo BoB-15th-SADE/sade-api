@@ -1,0 +1,53 @@
+{
+ "fixture": "devboard",
+ "written": "판정용 표본(2차). 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드와 Docker Compose 이름 해석 규칙(같은 네트워크의 서비스 키와 별칭만 이름으로 찾을 수 있다)만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름은 docker-compose.yml의 서비스 키다: laravel(build context ./backend-laravel, 31~33행), node-service(./node-service, 64~66행). 모두 Compose 기본 네트워크 하나에 있다(networks 선언 없음). 다른 이름 후보는 composer.json name devboard/backend-laravel, package.json name devboard-node-service. 스캐너가 이것을 쓰면 이름 규칙의 차이다",
+  "Laravel 11: bootstrap/app.php 9~13행 withRouting(api: routes/api.php, health: '/up'). api 라우트에는 기본 접두사 /api가 붙고, routes/api.php 16행 Route::prefix('v1')가 더해져 /api/v1이다",
+  "Laravel의 Route::get은 HEAD도 함께 등록한다. 1차 정답처럼 GET만 적었다",
+  "api.key는 사용자 정의 미들웨어(VerifyApiKey, bootstrap/app.php 15~17행 alias)로 X-API-Key 헤더를 설정값과 비교해 다르면 401을 준다. 사용자 인증은 아니지만 호출자를 확인하는 접근 제어라 required로 적었다",
+  "Express 라우트 줄은 router.get/post 호출 줄이다. 마운트 접두사는 index.js 13·14행 app.use('/health'), app.use('/webhooks')",
+  "Laravel HTTP 호출 줄은 체인이 시작하는 줄(Http::withHeaders, 84행)이고 post는 87행이다",
+  "뺀 Django(backend-django)도 Laravel을 HTTP로 부르고(DJANGO_LARAVEL_API_BASE=http://laravel:8000/api/v1), 뺀 WordPress 플러그인도 Laravel을 부른다. 대상 언어가 아니어서 정답에 없다"
+ ],
+ "routes": [
+  {"service": "laravel", "method": "POST", "path": "/api/v1/auth/login", "file": "backend-laravel/routes/api.php", "line": 18,
+   "auth": "anonymous", "auth_basis": "auth·api.key 미들웨어 없음 (로그인 자체)", "conditions": ["prefix('v1') 16행 + api 기본 접두사 /api"]},
+  {"service": "laravel", "method": "GET", "path": "/api/v1/jobs", "file": "backend-laravel/routes/api.php", "line": 21,
+   "auth": "required", "auth_basis": "middleware('api.key') 그룹 20행 → VerifyApiKey: X-API-Key가 services.devboard.public_api_key와 다르면 401 (VerifyApiKey.php 22~25행)", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "GET", "path": "/api/v1/jobs/{job}", "file": "backend-laravel/routes/api.php", "line": 22,
+   "auth": "required", "auth_basis": "middleware('api.key') 그룹 20행", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "POST", "path": "/api/v1/jobs", "file": "backend-laravel/routes/api.php", "line": 26,
+   "auth": "required", "auth_basis": "middleware('auth:sanctum') 그룹 25행", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "POST", "path": "/api/v1/jobs/{job}/applications", "file": "backend-laravel/routes/api.php", "line": 27,
+   "auth": "required", "auth_basis": "middleware('auth:sanctum') 그룹 25행", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "GET", "path": "/api/v1/jobs/{job}/applications", "file": "backend-laravel/routes/api.php", "line": 28,
+   "auth": "required", "auth_basis": "middleware('auth:sanctum') 그룹 25행", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "PATCH", "path": "/api/v1/applications/{application}", "file": "backend-laravel/routes/api.php", "line": 29,
+   "auth": "required", "auth_basis": "middleware('auth:sanctum') 그룹 25행", "conditions": ["prefix('v1') 16행 + /api"]},
+  {"service": "laravel", "method": "GET", "path": "/up", "file": "backend-laravel/bootstrap/app.php", "line": 12,
+   "auth": "anonymous", "auth_basis": "Laravel 11 상태 확인 라우트(withRouting health 인자). 미들웨어 없음",
+   "conditions": ["앱 코드에 경로가 적혀 있는 프레임워크 라우트. 위치는 health: '/up' 줄"]},
+  {"service": "node-service", "method": "GET", "path": "/health", "file": "node-service/src/routes/health.js", "line": 5,
+   "auth": "anonymous", "auth_basis": "인증 미들웨어 없음 (express.json만)", "conditions": ["index.js 13행 app.use('/health') + router.get('/')"]},
+  {"service": "node-service", "method": "POST", "path": "/webhooks/application-status", "file": "node-service/src/routes/webhook.js", "line": 29,
+   "auth": "required", "auth_basis": "미들웨어는 없지만 핸들러 첫 줄(30~31행)이 X-DevBoard-Signature HMAC-SHA256 서명(공유 비밀 NODE_LARAVEL_WEBHOOK_SECRET)을 검사해 틀리면 401을 준다",
+   "conditions": ["index.js 14행 app.use('/webhooks')", "인증이 미들웨어가 아니라 핸들러 안의 서명 검사(verifySignature 12행)다. 스캐너가 이를 인증으로 못 읽으면 판정 차이로 보인다"]}
+ ],
+ "uncertain_routes": [
+  {"service": "laravel", "methods": ["GET"], "paths": ["/sanctum/csrf-cookie"], "file": "backend-laravel/composer.json", "line": 9,
+   "note": "laravel/sanctum 4 패키지 라우트(web 미들웨어, 인증 없음). 경로는 패키지 코드에 있어 표본만으로 확정하지 못하고, 1차 laravel_realworld와 같이 따로 둔다"}
+ ],
+ "calls": [
+  {"from_service": "laravel", "file": "backend-laravel/app/Http/Controllers/Api/V1/ApplicationController.php", "line": 84,
+   "call": "Http::withHeaders(...)->timeout(5)->post (Laravel HTTP 클라이언트)", "method": "POST", "url": "http://node-service:4000/webhooks/application-status",
+   "target": {"service": "node-service", "method": "POST", "path": "/webhooks/application-status"},
+   "conditions": ["post($url, $payload)는 87행. $url = config('services.devboard.node_webhook_url')(68행) = env('NODE_WEBHOOK_URL', 'http://node-service:4000/webhooks/application-status')(config/services.php 7행). Compose env_file .env는 저장소에 없고(.env.example을 복사해 만든다) .env.example의 값도 같다", "node-service는 같은 Compose 기본 네트워크의 서비스 키. 4000은 NODE_PORT 기본값(index.js 28행)이고 Compose ports 4000:4000(80행)", "PATCH /api/v1/applications/{application}(update, 43행)이 55행 notifyNode로 부른다", "secret이나 url이 빈 문자열이면 보내지 않는다(70~71행). .env.example에는 둘 다 값이 있다", "PHP→Node"]}
+ ],
+ "privacy_sinks": [],
+ "privacy_notes": [
+  "넣지 않음: notifyNode의 본문(74~79행)에 applicant_email이 들어가 node-service로 간다(이메일이 HTTP로 나간다). 값은 PATCH 요청 매개변수가 아니라 DB에 저장된 지원서(POST /api/v1/jobs/{job}/applications의 applicant_email, 30행)에서 읽은 것이라 진입 API 매개변수에서 sink까지 한 요청 안의 흐름이 아니다",
+  "범위 밖: node-service는 받은 applicant_email로 메일을 보낸다(notificationWorker, 표본에서 뺐다). HTTP sink가 아니다"
+ ]
+}

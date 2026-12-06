@@ -1,0 +1,9 @@
+spring:
+  application:
+    name: order-service
+server:
+  port: 8082
+member:
+  url: ${MEMBER_URL:http://localhost:8081/member}
+payment:
+  url: https://pay.example.com

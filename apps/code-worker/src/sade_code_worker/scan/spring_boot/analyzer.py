@@ -46,12 +46,14 @@ from sade_code_worker.scan.spring_boot.dto_schemas import project_dto_schemas
 from sade_code_worker.scan.spring_boot.library_endpoints import LibraryEndpoints
 from sade_code_worker.scan.routing import analyze_routing
 from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFlows
-from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
+from sade_code_worker.scan.api_matching import match_target_api
+from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
 from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
 from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gateway_auth
+from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
@@ -191,27 +193,9 @@ def _single_setting(module: str, config: ConfigIndex, *keys: str) -> tuple[str |
 
 
 @dataclass
-class Analysis:
-    apis: list[dict]
-    definitions: dict[str, dict]
-    nodes: dict[str, dict]
-    edges: list[dict]
-    inventory_issues: list[dict]
-    flow_issues: list[dict]
-    server_urls: dict[str, dict[str, str]] = field(default_factory=dict)
-    server_issues: dict[str, list[dict[str, str]]] = field(default_factory=dict)
-    openapi_meta: list[dict[str, Any]] = field(default_factory=list)
-    openapi_constraints: dict[str, dict[str, Any]] = field(default_factory=dict)
-    definition_sources: dict[str, dict[str, Any]] = field(default_factory=dict)
-    api_history_eligible: list[bool] = field(default_factory=list)
-    routing: dict[str, Any] = field(default_factory=dict)
-    call_graph: dict[str, Any] = field(default_factory=dict)
-    privacy_flows: dict[str, Any] = field(default_factory=dict)
-    # (module, declaration, source locations, request bindings, reason) per annotated mapping: code_evidence.json
-    code_declarations: list[tuple] = field(default_factory=list)
-    classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)   # CI enrichment reads them
-    inactive_apis: list[dict] = field(default_factory=list)
-    active_profiles: dict[str, dict] = field(default_factory=dict)
+class SpringAnalysis(Analysis):
+    """The shared Analysis plus the parsed Java / Kotlin classes, which only the Spring CI enrichment reads."""
+    classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)
 
 
 def _exception_distance(thrown: str, handled: str, owner: JavaClass,
@@ -1251,6 +1235,10 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     if entry:
         edge["entry_api"] = entry
     edges.append(edge)
+    from sade_code_worker.scan.ir import SPRING_RECORDER
+    if (recorder := SPRING_RECORDER.get()) is not None:
+        recorder.call(fact, module, nodes[service_id]["name"] if service_id in nodes else service_id, edge, config,
+                      compose, profiles)
 
 
 def _append_jdbc_edges(fact: JdbcCallFact, module: str, service_id: str,
@@ -1637,6 +1625,13 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             routing_declaration: str | None = None) -> Analysis:
     """requested_profiles: {service_name: ["prod", …]} from the scan request.
     routing_declaration: sade-routing.yml text entered with the scan request (replaces the repository's file)."""
+    from sade_code_worker.scan.ir import SPRING_RECORDER, enabled
+    if enabled("spring"):           # shared-IR shadow mode; off, the IR modules are not even imported
+        from sade_code_worker.scan.spring_boot import ir_facts
+        ir = ir_facts.start()
+    else:
+        ir = ir_facts = None
+        SPRING_RECORDER.set(None)
     generated, generated_issues = generated_sources(snapshot.files)
     extra = [(path, text, module, True) for path, text, module in generated]
     classes, parse_issues = _parse_classes(
@@ -1785,6 +1780,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 server_urls[service_name] = server
             if issues:
                 server_issues[service_name] = issues
+        if ir is not None:
+            ir.service(service_name, module, server_urls.get(service_name), config, compose)
         service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", module + "_" + service_name).strip("_")
         evidence = ([{"file": application.source_file, "line": application.source_line}]
                     if application else []) + [clazz.source_ref()]
@@ -1945,6 +1942,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                    "detail": f"Activation depends on runtime configuration: {declarations}"})
             openapi_meta.append(meta)
             api_conditions.append(mapping_conditions(clazz.annotations, api_method.annotations))
+            if ir is not None:
+                ir.api(len(apis) - 1, api, service_name, module, original_path, type_path, method_path,
+                       prefix if prefix is not None and prefix_known else None, data_rest_base,
+                       route_source is not None, conditions, api_conditions[-1], application is not None, config,
+                       compose, pctx)
             if unannotated:
                 inv_issues.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{len(apis)-1}/fields/request/parameters",
                                    "detail": f"Unannotated parameters in {method_owner.file}:{method.node.start_point.row + 1}"})
@@ -2392,7 +2394,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             if query_source and query is None:
                                 flow_issues.append({"code": "QUERY_UNRESOLVED", "at": f"/edges/{len(edges)-1}/database/query",
                                                     "detail": f"Repository query unresolved at {query_source['file']}:{query_source['line']}"})
-                    elif http_fact := _http_call(target_name, target_method, call, owner):
+                    elif http_fact := (ir_facts.kept(_http_call(target_name, target_method, call, owner),
+                                                     ir_facts.rest_template_call, target_name, target_method, call,
+                                                     owner, current, classes, module, service_name,
+                                                     config, compose, profile_cache.get(module), entry, next_via)
+                                       if ir is not None else _http_call(target_name, target_method, call, owner)):
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         _append_http_edge(http_fact, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
@@ -2614,6 +2620,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         openapi_meta.append(meta)
         api_history_eligible.append(False)
         api_conditions.append({})
+        if ir is not None:
+            ir.library(len(apis) - 1, api)
     inv_issues.extend(library.issues)
     seen_apis: dict[tuple[str, str | None, str | None], int] = {}
     for index, api in enumerate(apis):
@@ -2641,7 +2649,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         detail["operation"] = operation_of_statements(statements) or detail["operation"]
         edge["database"] = detail
     routing = analyze_routing(snapshot.files, apis, snapshot.repo.rsplit("/", 1)[-1], nodes, edges, flow_issues,
-                              routing_declaration)
+                              routing_declaration, code_routes=read_gateway_routes)
     service_modules = {name: owners[0].module for name, owners in service_applications.items()
                        if len({owner.module for owner in owners}) == 1}
     apply_gateway_auth(apis, service_modules, security_rules, unread_auth)
@@ -2673,8 +2681,12 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         if service in (requested_profiles or {}):
             row["requested_profiles"] = list(requested_profiles[service])
         profile_summary[module] = row
-    return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
-                    server_urls, server_issues, openapi_meta,
-                    openapi_constraints, definition_sources,
-                    api_history_eligible, routing, graph.output(), privacy.output(), code_declarations, classes,
-                    inactive_apis=inactive_apis, active_profiles=profile_summary)
+    result = SpringAnalysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
+                            server_urls, server_issues, openapi_meta,
+                            openapi_constraints, definition_sources,
+                            api_history_eligible, routing, graph.output(), privacy.output(), code_declarations,
+                            inactive_apis=inactive_apis, active_profiles=profile_summary, classes=classes)
+    if ir is not None:
+        ir.sites(sink_calls, edges)
+        result.ir_ledger = ir.finish(apis)      # not a dataclass field: the analysis and its digest stay the same
+    return result

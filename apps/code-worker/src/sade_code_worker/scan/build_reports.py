@@ -17,7 +17,7 @@ from sade_code_worker.scan.library_routes import (
     CAPTURE_LABEL, LIBRARY_HTTP_METHODS, MAX_LIBRARY_ROUTES, apply_library_routes, is_library_handler,
     is_library_route_path, mark_unconfirmed_environments, valid_target,
 )
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 MAX_REPORT_BYTES = 4 * 1024**2
 MAX_REPORTS = 20

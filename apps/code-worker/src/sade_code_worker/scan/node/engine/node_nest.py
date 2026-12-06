@@ -65,6 +65,10 @@ class NestBuilder:
         self._module_prefix = None
         self._controller_module = None
         self._public = None
+        self.ir = None               # shared-IR shadow mode: facts recorder, only when the adapter has a ledger
+        if getattr(adapter, 'ir', None) is not None:
+            from sade_code_worker.scan.node.ir_facts import nest_recorder
+            self.ir = nest_recorder(self, adapter.ir)
 
     def ctx(self, f):
         return Ctx(f, {})
@@ -140,7 +144,10 @@ class NestBuilder:
         for f, cls, decs in self.controllers():
             try:
                 if self.a.applications is None:
-                    ops += self.controller_ops(f, cls, decs)
+                    found = self.controller_ops(f, cls, decs)
+                    if self.ir is not None:
+                        for op in found: self.ir.record(op, None)
+                    ops += found
                     continue
                 key = (f.rel, text(cls.child_by_field_name('name'), f.src))
                 reached = [app for app in self.a.applications if key in app.controllers]
@@ -159,6 +166,7 @@ class NestBuilder:
                                 f.evidence(cls, 'controller'),
                             ]
                             ops.append(op)
+                            if self.ir is not None: self.ir.record(op, app)
             except RecursionError:
                 self.diagnostics.append({'code': 'ANALYSIS_RECURSION_LIMIT', 'file': f.rel, 'line': line_of(cls), 'message': 'Controller analysis recursion limit reached.'})
             except Exception as exc:
@@ -613,6 +621,7 @@ class NestBuilder:
                                 try:
                                     ops.append(self.operation(f, cls, name, m, mname, mdecs, mdict, class_decs, decs, verb, cp, p, version,
                                                               mprefix, cfg, service, tags, tag_origin, inst, vdec, host))
+                                    if self.ir is not None: self.ir.keep(ops[-1], f, cls, cfg, version, mprefix, cp, p, verb, vdec)
                                 finally:
                                     self._cur = {}
         return [o for o in ops if o is not None]

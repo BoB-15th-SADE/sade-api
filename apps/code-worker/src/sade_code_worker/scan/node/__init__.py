@@ -18,7 +18,7 @@ from sade_code_worker.scan.node import convert
 from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.node.detect import NodePackage, node_packages
 from sade_code_worker.scan.node.settings import ServiceSettings, resolve_services
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 ENGINE_TIMEOUT_SECONDS = 600
 SOURCE = re.compile(r"\.(?:[cm]?js|[cm]?ts|[jt]sx|json|ya?ml|prisma)$|(?:^|/)\.env(?:\..+)?$")
@@ -31,6 +31,7 @@ class NodeScan:
     services: dict[str, ServiceSettings]           # package / project directory -> settings
     report: dict = field(default_factory=dict, repr=False)
     gateway: dict = field(default_factory=dict)    # Express proxy middleware as routing rules {rules, skipped}
+    ledger: object = field(default=None, repr=False)   # shared-IR facts (shadow mode only, scan/ir)
 
 
 def _slug(value: str) -> str:
@@ -67,6 +68,10 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_ap
                   "nextjs": bool(next_apps), "next_app_roots": next_apps, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
+        from sade_code_worker.scan.ir import NODE, enabled
+        if enabled(*NODE):
+            from sade_code_worker.scan.ir.facts import Ledger
+            adapter.ir = Ledger()
         adapter.ev.routing_controller_versions = package_versions(
             files, 'routing-controllers', lambda value: value if isinstance(value, str) else None)
         adapter.ev.dependency_data = dependency_data or {}
@@ -297,10 +302,18 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     inventory_issues.extend(convert.global_issues(report))
     from sade_code_worker.scan.node.library import library_apis
     declared = {(api["service"]["name"], api["method"], api["path"]) for api in apis}
+    if getattr(adapter, "ir", None) is not None:      # Fastify and Next.js: their listed rows, transcribed (stage 6)
+        from sade_code_worker.scan.ir.listed import record_listed_route
+        for api in apis:
+            if api["code"].get("framework") in ("fastify", "nextjs"):
+                record_listed_route(adapter.ir, api, "listed")
     for api in library_apis(adapter, report, packages, files, language_of, inventory_issues):
         if (api["service"]["name"], api["method"], api["path"]) in declared:
             continue                     # a handler declared on the same route wins, as for Spring
         apis.append(api)
+        if getattr(adapter, "ir", None) is not None:
+            from sade_code_worker.scan.node.ir_facts import record_library_route
+            record_library_route(adapter.ir, api)
         metas.append({"parameters_required": []})
         eligible.append(False)
 
@@ -355,6 +368,13 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                                                 apis[index]["code"]["framework"])
                                                for entry, func, service, index in starts],
                                      services, files, nodes, edges, flow_issues, service_node_id, deployment_databases)
+    ledger = getattr(adapter, "ir", None)
+    if ledger is not None:
+        from sade_code_worker.scan.node.ir_facts import record_call, record_services
+        record_services(ledger, services)
+        for _, sink, site, _, service in tracer.result.edges:
+            if sink.kind == "http":
+                record_call(ledger, sink, site, service)
     from sade_code_worker.scan.node.privacy import HOOK_READS_URL, HOOK_URL_PERSONAL, NodePrivacy, async_throws, nest_paths, \
         service_paths, sink_sites, database_systems, fill_drizzle_systems
     # database call sites without a destination: the kind their connection code names, for the privacy sinks only
@@ -397,7 +417,7 @@ def _analyze(files, packages, supported, services, adapter, report, applications
                         active_profiles=profiles)
     from sade_code_worker.scan.node.gateway import proxy_rules
     rules, skipped = proxy_rules(adapter, services, packages)
-    return NodeScan(analysis, packages, services, report, {"rules": rules, "skipped": skipped})
+    return NodeScan(analysis, packages, services, report, {"rules": rules, "skipped": skipped}, ledger)
 
 
 def _nest_scope(applications, controllers, issues) -> dict | None:

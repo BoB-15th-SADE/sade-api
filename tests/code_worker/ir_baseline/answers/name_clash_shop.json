@@ -1,0 +1,25 @@
+{
+ "fixture": "name_clash_shop",
+ "written": "결정 8 전에 원본 코드만 읽고 작성 (스캐너 결과를 보기 전). PHP 서비스 이름은 결정 8 규칙(Node와 같음): 다른 언어 서비스가 이미 쓰는 이름이면 폴더 경로",
+ "sample": "development",
+ "routes": [
+  {"service": "orders", "method": "GET", "path": "/orders/{id}",
+   "file": "orders/src/main/java/clash/orders/OrderController.java", "line": 8, "line_range": [8, 9],
+   "auth": "anonymous", "auth_basis": "spring-boot-starter-security 없음", "conditions": []},
+  {"service": "orders", "method": "GET", "path": "/error", "file": "orders/pom.xml", "line": 2,
+   "auth": "anonymous", "auth_basis": "Boot BasicErrorController (spring-boot-starter-web), security 없음", "conditions": []},
+  {"service": "bff", "method": "GET", "path": "/api/orders/{id}", "file": "bff/src/app.js", "line": 7,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음", "conditions": []},
+  {"service": "legacy-orders", "method": "GET", "path": "/invoices/{id}", "file": "legacy-orders/public/index.php", "line": 6,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음. composer 이름 acme/orders가 Spring orders와 겹쳐 폴더 경로를 쓴다", "conditions": []},
+  {"service": "cart-api", "method": "GET", "path": "/carts/{id}", "file": "cart-api/public/index.php", "line": 6,
+   "auth": "anonymous", "auth_basis": "미들웨어 없음. composer 이름 acme/bff가 Node bff와 겹쳐 폴더 경로를 쓴다", "conditions": []}
+ ],
+ "calls": [
+  {"from_service": "bff", "file": "bff/src/app.js", "line": 8,
+   "call": "axios.get", "method": "GET", "url": "http://orders:8080/orders/{id}",
+   "target": {"service": "orders", "method": "GET", "path": "/orders/{id}"},
+   "conditions": ["ORDERS_URL=http://orders:8080 (docker-compose), 기본값 http://localhost:8080"]}
+ ],
+ "privacy_sinks": []
+}

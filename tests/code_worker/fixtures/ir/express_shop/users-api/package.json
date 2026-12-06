@@ -1,0 +1,1 @@
+{"name": "users", "main": "src/app.js", "dependencies": {"express": "^4.19.2", "passport": "^0.7.0", "passport-jwt": "^4.0.1"}}

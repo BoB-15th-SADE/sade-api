@@ -1,0 +1,1 @@
+{"name": "acme/symfony-shop", "require": {"symfony/framework-bundle": "7.1.*", "symfony/http-client": "7.1.*"}}

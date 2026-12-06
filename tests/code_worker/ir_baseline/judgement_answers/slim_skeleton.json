@@ -1,0 +1,22 @@
+{
+ "fixture": "slim_skeleton",
+ "written": "판정용 표본. 스캐너를 실행하거나 그 결과를 보기 전에 원본 코드만 보고 작성 (2026-12-06). 개인정보 흐름은 HTTP sink만 적는다(로그 sink는 범위 밖)",
+ "sample": "judgement",
+ "notes": [
+  "서비스 이름은 composer.json name slim/slim-skeleton의 마지막 부분. docker-compose.yml의 slim 서비스는 build 없이 image와 볼륨(.)만 쓴다. 스캐너가 slim을 쓰면 이름 규칙의 차이다",
+  "OPTIONS 라우트의 원문은 '/{routes:.*}'(정규식 자리표시자, 모든 경로의 CORS preflight). 경로 표기는 매개변수 이름만 남긴 /{routes}로 적었다",
+  "group('/users') 안의 get('')는 /users",
+  "HTTP 호출이 없다"
+ ],
+ "routes": [
+  {"service": "slim-skeleton", "method": "OPTIONS", "path": "/{routes}", "file": "app/routes.php", "line": 13, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음. SessionMiddleware(app/middleware.php 9행)는 Authorization 헤더가 있으면 세션만 시작하고 막지 않는다", "conditions": ["원문 /{routes:.*}"]},
+  {"service": "slim-skeleton", "method": "GET", "path": "/", "file": "app/routes.php", "line": 18, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음. SessionMiddleware(app/middleware.php 9행)는 Authorization 헤더가 있으면 세션만 시작하고 막지 않는다", "conditions": []},
+  {"service": "slim-skeleton", "method": "GET", "path": "/users", "file": "app/routes.php", "line": 24, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음. SessionMiddleware(app/middleware.php 9행)는 Authorization 헤더가 있으면 세션만 시작하고 막지 않는다", "conditions": ["$app->group('/users') 23행 + ''"]},
+  {"service": "slim-skeleton", "method": "GET", "path": "/users/{id}", "file": "app/routes.php", "line": 25, "auth": "anonymous", "auth_basis": "인증 미들웨어 없음. SessionMiddleware(app/middleware.php 9행)는 Authorization 헤더가 있으면 세션만 시작하고 막지 않는다", "conditions": ["$app->group('/users') 23행"]}
+ ],
+ "calls": [],
+ "privacy_sinks": [],
+ "privacy_notes": [
+  "HTTP 호출이 없다"
+ ]
+}

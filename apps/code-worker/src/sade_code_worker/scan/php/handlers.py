@@ -89,6 +89,7 @@ class Sink:
     library: str | None = None
     via: list[dict] = field(default_factory=list)
     connection: str | None = None       # a named database connection (DB::connection('x'), a model's $connection)
+    start: int | None = None            # the call's start byte: the shared IR's Call key (shadow mode only)
 
 
 # ---------------------------------------------------------------- request fields
@@ -673,7 +674,7 @@ class Calls:
             sink = self._sink(file, node, types, owner)
             if sink is not None:
                 call_probe.note("php", "sink", file.path, file.line(node), file.text(node)[:120])
-                sink.via = list(via)
+                sink.via, sink.start = list(via), node.start_byte
                 sinks.append(sink)
                 continue
             if len(via) < CALL_DEPTH:

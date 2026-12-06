@@ -500,8 +500,9 @@ def test_mapping_media_type_is_not_mistaken_for_api_path():
 
 def test_inherited_interface_and_superclass_mappings_from_fixture():
     root = Path(__file__).parent / "fixtures/spring_shop"
+    # sorted: the API order of a scan follows the order of its files, and rglob's order differs between Windows and Linux
     files = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
-             for path in root.rglob("*") if path.is_file() and "/src/test/" not in path.as_posix()}
+             for path in sorted(root.rglob("*")) if path.is_file() and "/src/test/" not in path.as_posix()}
     artifacts = scan_snapshot(SourceSnapshot("fixture/shop", "https://github.com/fixture/shop",
                                              "f" * 40, None, files), "fixture-1")
     endpoints = {(api["method"], api["path"]) for api in artifacts["code_inventory.json"]["apis"]}

@@ -4,7 +4,8 @@
 # (sade-v2-images.yml), so a pull request runs only these tests.
 #   python-backend   apps/backend on its own test database
 #   python-workers   apps/code-worker, apps/analysis-worker, libs/sade-common on their own test database
-#   python-root      tests/code_worker (a migrated database, and an admin database for staging)
+#   python-root      tests/code_worker (a migrated database, and an admin database for staging), scan results checked
+#                    against the golden digests (SADE_GOLDEN=check)
 #   frontend         vitest, tsc, build, check-offline, check:ko, check:ui, check:api-types
 # Each Python job has its own PostgreSQL service, because the DB tests drop and rebuild the schemas. Database names end
 # in _test, as the tests require; the mapper DB tests rebuild only a database named exactly sade_test.
@@ -89,7 +90,13 @@ jobs:
         run: |
           uv run python -c "import psycopg; psycopg.connect('postgresql://sade:sade-ci@postgres:5432/staging_admin_test', autocommit=True).execute('CREATE DATABASE code_worker_test')"
           uv run python -m sade_common.migrate db/postgres/migrations
-      - run: uv run python -m pytest -q tests/code_worker
+      # SADE_GOLDEN=check: every scan result must match tests/code_worker/golden/spring_suite_digests.json byte for
+      # byte (recorded with PYTHONHASHSEED=0, on Windows or Linux: the same digest is required on both).
+      - name: tests/code_worker (scan results checked against the golden digests)
+        env:
+          SADE_GOLDEN: check
+          PYTHONHASHSEED: "0"
+        run: uv run python -m pytest -q tests/code_worker
 
   spring-scan-proof:
     runs-on: ubuntu-latest
