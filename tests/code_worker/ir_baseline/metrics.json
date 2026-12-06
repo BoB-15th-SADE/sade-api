@@ -100,23 +100,24 @@
   }
  },
  "polyglot_shop": {
-  "routes": 3,
+  "routes": 5,
   "inactive_routes": 0,
   "http_calls": 2,
-  "linked_calls": 0,
-  "linked_with_target_api": 0,
+  "linked_calls": 2,
+  "linked_with_target_api": 2,
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
-   "none_declared": 3
+   "none_declared": 5
   },
-  "privacy_flows": 1,
+  "privacy_flows": 2,
   "privacy_sinks": [
-   "http bff/src/app.js:15 -> {\"method\": \"POST\", \"path\": \"/api/invoices\", \"target\": \"billing\"}"
+   "http bff/src/app.js:15 -> {\"method\": \"POST\", \"path\": \"/api/invoices\", \"target\": \"billing\"}",
+   "response billing/app/Http/Controllers/InvoiceController.php:15 -> null"
   ],
   "issues": {
-   "MEDIA_TYPE_UNRESOLVED": 1,
-   "TYPE_UNRESOLVED": 2
+   "MEDIA_TYPE_UNRESOLVED": 2,
+   "TYPE_UNRESOLVED": 6
   }
  },
  "slim_shop": {

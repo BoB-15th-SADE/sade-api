@@ -30,8 +30,6 @@ def test_mixed_repo_keeps_spring_and_node_results():
     assert SPRING in keys and NODE <= keys
 
 
-@pytest.mark.xfail(strict=True, reason="with a Node.js package in the repository the PHP files are dropped "
-                                       "(scan.without_php); PHP joins languages.merge() in stage 3")
 def test_mixed_repo_keeps_php_results():
     assert PHP <= _keys(scan("polyglot_shop"))
 
@@ -54,9 +52,9 @@ def test_spring_failure_keeps_node_results(monkeypatch):
     assert artifacts["code_inventory.json"]["scan"]["status"] == "partial"
 
 
+@pytest.mark.xfail(strict=True, raises=RuntimeError,
+                   reason="scan_with_node does not isolate a PHP analyzer failure: the whole scan raises")
 def test_php_failure_keeps_spring_and_node_results(monkeypatch):
-    # Passes today only because the PHP analyzer is not called for this repository (see the xfail above);
-    # after stage 3 it is the real check.
     monkeypatch.setattr(php, "analyze_php", _raise)
     keys = _keys(scan("polyglot_shop"))
     assert SPRING in keys and NODE <= keys

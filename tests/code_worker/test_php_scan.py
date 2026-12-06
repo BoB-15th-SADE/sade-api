@@ -110,11 +110,17 @@ def test_upload_reader_keeps_php_files_apart(tmp_path):
 
 
 @pytest.mark.parametrize("files", [SPRING, KOTLIN, NODE], ids=["spring", "kotlin", "node"])
-def test_php_files_leave_spring_kotlin_and_node_scans_unchanged(files):
+def test_php_joins_spring_kotlin_and_node_scans_without_changing_them(files):
+    # Before the shared-IR refactor (stage 3) the PHP files of such a repository were dropped; now they are merged
+    # after the other languages, whose rows stay as they were.
     plain = scan_snapshot(snapshot(files), "scan-1")
     mixed = scan_snapshot(snapshot({**files, **SLIM}, php_paths(SLIM)), "scan-1")
-    assert mixed == plain
+    apis = mixed["code_inventory.json"]["apis"]
     assert plain["code_inventory.json"]["apis"]
+    assert [api for api in apis if api["code"].get("framework") != "slim"] == plain["code_inventory.json"]["apis"]
+    assert [(api["method"], api["path"]) for api in apis if api["code"].get("framework") == "slim"] == [("GET", "/ping")]
+    plain_edges = plain["code_flow.json"]["edges"]
+    assert mixed["code_flow.json"]["edges"][:len(plain_edges)] == plain_edges
 
 
 def test_unsupported_and_missing_frameworks_are_reported():

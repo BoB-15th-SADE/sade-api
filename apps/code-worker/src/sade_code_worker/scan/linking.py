@@ -26,7 +26,7 @@ def link_services(analysis, node_scan, compose: ComposeIndex) -> None:
     ports: dict[str, set[int]] = {}
     for node_id, node in services.items():
         by_host.setdefault(str(node["name"]).lower(), set()).add(node_id)
-    for directory, settings in node_scan.services.items():
+    for directory, settings in (node_scan.services if node_scan else {}).items():
         node_id = "service_" + _slug(directory + "_" + settings.name)
         if node_id in services and settings.compose is not None:
             by_host.setdefault(settings.compose.key.lower(), set()).add(node_id)

@@ -4,9 +4,10 @@ Language adapters: a snapshot without a Node.js backend takes exactly the origin
 same code and the same input files as before Node.js support, so Spring results do not change). With a Node.js
 backend (alone, or next to Java modules in a monorepo) the Spring analyzer and the Node.js analyzer each produce an
 Analysis; they are merged and the language-independent stages (service links, gateway routing, API history,
-artifacts) run once over the merged result. A snapshot with neither a Node.js backend nor Java / Kotlin sources but
-with a Composer project takes the PHP path (languages.scan_with_php). The files only the PHP phase read are left out
-of the Spring and Node.js paths, so their input stays what it was.
+artifacts) run once over the merged result. PHP joins that merge whenever another language is there too (Spring,
+Node.js or both); a snapshot with PHP alone takes the PHP path (languages.scan_with_php). Each analyzer reads the files
+it read when it ran alone: the files only the PHP phase read are left out of the Spring and Node.js analyses, and the
+Node.js files out of the PHP one.
 """
 
 import dataclasses
@@ -42,19 +43,22 @@ def scan_snapshot(snapshot: SourceSnapshot, scan_id: str,
     if profiles_framework not in (None, "spring"):
         raise ValueError("Unsupported profile framework")
     packages = node_packages(snapshot.files, snapshot.scan_root)
+    has_php = bool(snapshot.php_paths or snapshot.php_issues)
     if not packages:
         spring = spring_view(snapshot)
         from sade_code_worker.scan.languages import SPRING_SOURCE
-        if (snapshot.php_paths or snapshot.php_issues) and not any(SPRING_SOURCE.search(path) for path in spring.files):
+        has_spring = any(SPRING_SOURCE.search(path) for path in spring.files)
+        if has_php and not has_spring:
             from sade_code_worker.scan.languages import scan_with_php
             return scan_with_php(snapshot, scan_id, on_progress, history_reader=history_reader,
                                  sensitive_rules=sensitive_rules, build=build, profiles=profiles,
                                  routing_declaration=routing_declaration)
-        return _scan_spring(spring, scan_id, on_progress, history_reader=history_reader,
-                            sensitive_rules=sensitive_rules, build=build, profiles=profiles,
-                            routing_declaration=routing_declaration)
+        if not has_php:
+            return _scan_spring(spring, scan_id, on_progress, history_reader=history_reader,
+                                sensitive_rules=sensitive_rules, build=build, profiles=profiles,
+                                routing_declaration=routing_declaration)
     from sade_code_worker.scan.languages import scan_with_node
-    return scan_with_node(without_php(snapshot), packages, scan_id, on_progress, history_reader=history_reader,
+    return scan_with_node(snapshot, packages, scan_id, on_progress, history_reader=history_reader,
                           sensitive_rules=sensitive_rules, build=build, profiles=profiles,
                           profiles_framework=profiles_framework,
                           routing_declaration=routing_declaration)
