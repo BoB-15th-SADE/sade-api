@@ -159,9 +159,11 @@ def _add(analysis, link, context, issues: list) -> bool:
         if not link.service and call.framework in IR_EMITTED:
             # decision G2 option A: an address alone is no service link; the Mapper draws it as that address
             edge.pop("basis", None)
-            if link.reasons and not link.ambiguous:
+            if not link.ambiguous:                      # an ambiguous target has its own issue
                 issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
-                               "detail": "; ".join(link.reasons)})
+                               "detail": "; ".join(link.reasons)
+                               or f"no service of this scan answers at {link.host}"
+                                  + (f":{link.port}" if link.port else " (no port given)")})
         elif not link.service:
             configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
             edge["basis"] = "configured_address" if configured else "code_reference"

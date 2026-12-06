@@ -1298,6 +1298,28 @@ class EdgeTable(Model):
     by_api: list[str]  # api_keys that access it
 
 
+def _omit_none(value: object) -> bool:
+    return value is None
+
+
+class FlowSite(SourceLocation):
+    """A FastAPI / Rust call behind a line: where it is made and what it does. A Redis key is never kept."""
+
+    resolution: Literal["resolved", "candidate", "unresolved"] | None = None
+    method: str | None = Field(default=None, exclude_if=_omit_none)  # http
+    path: str | None = Field(default=None, exclude_if=_omit_none)  # http: the path the code calls
+    technology: str | None = Field(default=None, exclude_if=_omit_none)  # database
+    operation: Literal["read", "write", "read_write"] | None = Field(default=None, exclude_if=_omit_none)
+    command: str | None = Field(default=None, exclude_if=_omit_none)  # database: the call made (GET, SET)
+
+
+class FlowIssue(Model):
+    """A code scan issue pointing at a call behind the line: why the target is not confirmed."""
+
+    code: str
+    detail: str | None = None
+
+
 class FlowEdge(Model):
     id: str
     source: str
@@ -1310,6 +1332,9 @@ class FlowEdge(Model):
     tables: list[EdgeTable]  # database edges only
     labels: list[str]  # database edges only: labels guessed from the fields of the APIs that access it
     labels_estimated: bool  # always true on database edges
+    # FastAPI / Rust calls only (12-07): their sites and the scan issues on them
+    sites: list[FlowSite] | None = Field(default=None, exclude_if=_omit_none)
+    issues: list[FlowIssue] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class DbEntryOrigin(Model):

@@ -6,7 +6,7 @@ import copy
 import pytest
 
 from sade_analysis_worker.mapping import MappingInputs, build_results
-from sade_backend.models import DbAccess
+from sade_backend.models import DbAccess, FlowEdge
 
 from .pyrs_fixtures import FLOWS, dump, snapshot
 from sade_code_worker.scan import scan_snapshot
@@ -98,7 +98,67 @@ def test_unknown_host_keeps_only_the_address_without_basis(on):
     flow = out["code_flow.json"]
     edge = next(edge for edge in _edges(flow, "http_call") if edge["http_call"]["library"] == "httpx")
     assert flow["nodes"][edge["to"]]["kind"] == "http_endpoint" and "basis" not in edge
+    index = flow["edges"].index(edge)
+    assert {"code": "SERVICE_TARGET_UNVERIFIED", "at": f"/edges/{index}",
+            "detail": "no service of this scan answers at partner.example.com (no port given)"} in flow["scan"]["issues"]
     assert "S3CR3T" not in dump(out)
+
+
+def test_a_port_no_service_listens_on_keeps_only_the_address(on):
+    # compose membership alone (host api-a) is no service link: the port must be one api-a declares
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace("API_A_URL: http://api-a:8000", "API_A_URL: http://api-a:5555")
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    agent = [edge for edge in _edges(flow, "http_call") if edge["http_call"]["library"] == "reqwest"]
+    assert {(flow["nodes"][edge["to"]]["kind"], "target_api" in edge) for edge in agent} == {("http_endpoint", False)}
+    details = {issue["detail"] for issue in flow["scan"]["issues"] if issue["code"] == "SERVICE_TARGET_UNVERIFIED"}
+    assert details == {"no service of this scan answers at api-a:5555"}
+
+
+# the handler, then f1 .. f4 are followed (4 functions); f5 is past the depth
+DEEP = """import httpx
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.post("/notifications")
+def notify(payload: dict):
+    return f1()
+
+
+def f1():
+    return f2()
+
+
+def f2():
+    return f3()
+
+
+def f3():
+    return f4()
+
+
+def f4():
+    httpx.get("http://api-a:8000/orders/1")
+    return f5()
+
+
+def f5():
+    httpx.post("http://api-a:8000/orders")
+"""
+
+
+def test_calls_past_the_followed_depth_leave_a_partial_reason(on):
+    files = copy.deepcopy(FLOWS)
+    files["api-b/main.py"] = DEEP
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    calls = {(edge["http_call"]["method"], edge["http_call"]["path"]) for edge in _edges(flow, "http_call")
+             if flow["nodes"][edge["from"]]["name"] == "api-b"}
+    assert calls == {("GET", "/orders/1")}          # f4 is the 4th function from the handler; f5 is not followed
+    assert flow["scan"]["status"] == "partial"
+    assert {"code": "CALL_LIMIT", "at": "/edges",
+            "detail": "Calls deeper than 4 functions are not followed: api-b/main.py:29"} in flow["scan"]["issues"]
 
 
 def test_a_broken_python_file_keeps_the_other_routes(on):
@@ -133,6 +193,24 @@ def test_redis_commands_reach_the_api_rows_and_the_backend_model(on):
     assert {(edge["source"], edge["target"]) for edge in flow["edges"]} == {
         ("svc:agent", "svc:api-a"), ("svc:api-a", "svc:api-b"), ("svc:api-a", "db:postgresql/db:5432/orders"),
         ("svc:api-a", "db:redis/cache:6379/0")}
+    lines = {edge["id"]: FlowEdge.model_validate(edge) for edge in flow["edges"]}
+    redis = lines["svc:api-a->db:redis/cache:6379/0#database"]
+    assert [(site.command, site.operation, f"{site.file}:{site.line}") for site in redis.sites] == [
+        ("get", "read", "api-a/app/routers/orders.py:22"), ("set", "write", "api-a/app/routers/orders.py:25")]
+    agent = lines["svc:agent->svc:api-a#http"]
+    assert [(site.method, site.path, f"{site.file}:{site.line}") for site in agent.sites] == [
+        ("POST", "/orders", "agent/src/main.rs:9"), ("GET", "/orders/7", "agent/src/main.rs:11")]
+    assert agent.issues is None
+
+
+def test_the_reason_a_line_is_unconfirmed_reaches_the_flow_edge(on):
+    files = copy.deepcopy(FLOWS)
+    files["compose.yaml"] = files["compose.yaml"].replace(
+        "    command: uvicorn app.main:app --host 0.0.0.0 --port 8000\n", "")
+    _, flow = _mapped(scan_snapshot(snapshot(files), "scan-1"))
+    line = FlowEdge.model_validate(next(edge for edge in flow["edges"] if edge["id"] == "svc:agent->svc:api-a#http"))
+    assert (line.code, [issue.code for issue in line.issues]) == ("candidate", ["SERVICE_TARGET_UNVERIFIED"])
+    assert {site.resolution for site in line.sites} == {"candidate"}
 
 
 def test_a_new_language_address_is_not_promoted_to_a_service_by_its_host_name(on):
@@ -141,4 +219,5 @@ def test_a_new_language_address_is_not_promoted_to_a_service_by_its_host_name(on
     files["api-a/app/clients.py"] = files["api-a/app/clients.py"].replace(
         'f"{API_B}/notifications"', '"http://api-b:7777/notifications"')
     _, flow = _mapped(scan_snapshot(snapshot(files), "scan-1"))
-    assert ("svc:api-a", "ext:api-b:7777") in {(edge["source"], edge["target"]) for edge in flow["edges"]}
+    line = next(edge for edge in flow["edges"] if (edge["source"], edge["target"]) == ("svc:api-a", "ext:api-b:7777"))
+    assert line["issues"] == [{"code": "SERVICE_TARGET_UNVERIFIED", "detail": "no service of this scan answers at api-b:7777"}]

@@ -826,6 +826,35 @@ describe('Flows panels', () => {
     expect(screen.queryByText('Read')).toBeNull();
   });
 
+  it('shows Redis commands with their kind and call site in place of tables, never a key', () => {
+    const sites = [
+      { file: 'api-a/app/routers/orders.py', line: 22, resolution: 'resolved' as const, technology: 'redis', operation: 'read' as const, command: 'get' },
+      { file: 'api-a/app/routers/orders.py', line: 25, resolution: 'resolved' as const, technology: 'redis', operation: 'write' as const, command: 'set' },
+    ];
+    const graph = { ...FLOW_GRAPH, edges: FLOW_GRAPH.edges.map(e => e.target === ORDERS_DB ? { ...e, tables: [], labels: [], sites } : e) };
+    renderLine(ORDER, ORDERS_DB, graph);
+    const calls = within(document.querySelector<HTMLElement>('[data-call-sites]')!);
+    expect(calls.getByText('GET').parentElement).toHaveTextContent('GETReadapi-a/app/routers/orders.py:22');
+    expect(calls.getByText('SET').parentElement).toHaveTextContent('SETWriteapi-a/app/routers/orders.py:25');
+    expect(screen.getByText('Not applicable (key-value)')).toBeInTheDocument();
+    expect(screen.queryByText('Table and operation information unavailable.')).toBeNull();
+  });
+
+  it('shows an address-only call with its call site and why the target is unconfirmed', async () => {
+    const graph = { ...FLOW_GRAPH, edges: FLOW_GRAPH.edges.map(e => e.target === PG ? { ...e,
+      sites: [{ file: 'payment/app/client.py', line: 10, resolution: 'resolved' as const, method: 'POST', path: '/v1/pay' }],
+      issues: [{ code: 'SERVICE_TARGET_UNVERIFIED', detail: 'no service declares the host pay.example-pg.com' }] } : e) };
+    renderLine(PAYMENT, PG, graph);
+    const calls = within(document.querySelector<HTMLElement>('[data-call-sites]')!);
+    expect(calls.getByText('POST /v1/pay').parentElement).toHaveTextContent('payment/app/client.py:10');
+    expect(await hintOf(calls.getByText('Target service unverified'))).toContain('no service declares the host pay.example-pg.com');
+  });
+
+  it('shows no call sites for a line of the existing languages', () => {
+    renderLine(PAYMENT, PG, FLOW_GRAPH);
+    expect(document.querySelector('[data-call-sites]')).toBeNull();
+  });
+
   it('shows an explicitly observed zero as a service aggregate', () => {
     const graph = { ...FLOW_GRAPH, edges: FLOW_GRAPH.edges.map(e => e.target === PG ? { ...e, observed: true, count: 0 } : e) };
     renderLine(PAYMENT, PG, graph);

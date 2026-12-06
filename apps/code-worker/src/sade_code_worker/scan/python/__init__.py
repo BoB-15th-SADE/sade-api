@@ -509,6 +509,9 @@ def _receiver(values: Values, module: Module, node, scope: dict) -> _Client | No
     return None
 
 
+CALL_DEPTH = 4   # project functions followed from a route handler
+
+
 def _flows(handler, services, ledger, nodes, edges, issues, values: Values) -> None:
     api, project, module, function = handler
     settings = services[project.directory]
@@ -521,7 +524,15 @@ def _flows(handler, services, ledger, nodes, edges, issues, values: Values) -> N
 
 def _visit(values, project, settings, module, function, via, seen, entry, service_id, ledger, nodes, edges, issues,
            env, depth) -> None:
-    if depth > 4 or (module.path, function.start_byte) in seen:
+    if (module.path, function.start_byte) in seen:
+        return
+    if depth > CALL_DEPTH:
+        # calls past the depth are not followed: say so, and the result is partial
+        issue = {"code": "CALL_LIMIT", "at": "/edges",
+                 "detail": f"Calls deeper than {CALL_DEPTH} functions are not followed: {module.path}:"
+                           f"{module.line(function)}"}
+        if issue not in issues:
+            issues.append(issue)
         return
     seen = seen | {(module.path, function.start_byte)}
     scope = local_scope(module, function)
