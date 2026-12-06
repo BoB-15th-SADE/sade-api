@@ -16,6 +16,16 @@
      "detail": "No response the handler sends could be read at legacy-orders/public/index.php:6"
     },
     {
+     "code": "SERVICE_NAME_FALLBACK",
+     "at": "/apis",
+     "detail": "Another service of the scan is already named bff; using the folder path cart-api for the service in cart-api"
+    },
+    {
+     "code": "SERVICE_NAME_FALLBACK",
+     "at": "/apis",
+     "detail": "Another service of the scan is already named orders; using the folder path legacy-orders for the service in legacy-orders"
+    },
+    {
      "code": "TYPE_UNRESOLVED",
      "at": "/apis/1/fields/responses/0/body",
      "detail": "Source type could not be resolved at orders/pom.xml:2"
@@ -285,7 +295,7 @@
    },
    {
     "service": {
-     "name": "bff"
+     "name": "cart-api"
     },
     "method": "GET",
     "path": "/carts/{id}",
@@ -326,30 +336,11 @@
      "owner_candidates": [],
      "first_change": null,
      "last_change": null
-    },
-    "exposure": {
-     "status": "EXPOSED",
-     "urls": [],
-     "direct": [
-      {
-       "kind": "compose",
-       "name": "bff",
-       "exposure": "public",
-       "ports": [
-        "3000"
-       ],
-       "basis": "ports published on the host by docker compose",
-       "evidence": {
-        "file": "docker-compose.yml",
-        "line": 7
-       }
-      }
-     ]
     }
    },
    {
     "service": {
-     "name": "orders"
+     "name": "legacy-orders"
     },
     "method": "GET",
     "path": "/invoices/{id}",
@@ -390,25 +381,6 @@
      "owner_candidates": [],
      "first_change": null,
      "last_change": null
-    },
-    "exposure": {
-     "status": "EXPOSED",
-     "urls": [],
-     "direct": [
-      {
-       "kind": "compose",
-       "name": "orders",
-       "exposure": "public",
-       "ports": [
-        "8080"
-       ],
-       "basis": "ports published on the host by docker compose",
-       "evidence": {
-        "file": "docker-compose.yml",
-        "line": 3
-       }
-      }
-     ]
     }
    }
   ],
@@ -446,14 +418,8 @@
   "schema_version": "1.0.0",
   "scan": {
    "id": "ir-name_clash_shop",
-   "status": "partial",
-   "issues": [
-    {
-     "code": "SERVICE_TARGET_AMBIGUOUS",
-     "at": "/edges/0",
-     "detail": "Multiple services match the HTTP address host orders"
-    }
-   ]
+   "status": "completed",
+   "issues": []
   },
   "repo": {
    "name": "fixture/name_clash_shop",
@@ -485,35 +451,23 @@
      }
     ]
    },
-   "http_bff_http_orders_8080": {
-    "kind": "http_endpoint",
-    "scheme": "http",
-    "host": "orders",
-    "port": 8080,
+   "service_cart_api_cart_api": {
+    "kind": "service",
+    "name": "cart-api",
     "evidence": [
      {
-      "file": "bff/src/app.js",
-      "line": 8
+      "file": "cart-api/public/index.php",
+      "line": 6
      }
     ]
    },
-   "service_cart_api_bff": {
+   "service_legacy_orders_legacy_orders": {
     "kind": "service",
-    "name": "bff",
+    "name": "legacy-orders",
     "evidence": [
      {
-      "file": "cart-api/composer.json",
-      "line": 1
-     }
-    ]
-   },
-   "service_legacy_orders_orders": {
-    "kind": "service",
-    "name": "orders",
-    "evidence": [
-     {
-      "file": "legacy-orders/composer.json",
-      "line": 1
+      "file": "legacy-orders/public/index.php",
+      "line": 6
      }
     ]
    }
@@ -537,7 +491,7 @@
      "method": "GET",
      "path": "/api/orders/{id}"
     },
-    "to": "http_bff_http_orders_8080",
+    "to": "service_orders_orders",
     "kind": "http_call",
     "resolution": "resolved",
     "http_call": {
@@ -545,7 +499,11 @@
      "path": "/orders/{id}",
      "library": "axios"
     },
-    "basis": "code_reference"
+    "basis": "configured_address",
+    "target_api": {
+     "method": "GET",
+     "path": "/orders/{id}"
+    }
    }
   ],
   "routing": {
@@ -626,10 +584,10 @@
      "file": "cart-api/public/index.php",
      "line": 6,
      "end_line": 6,
-     "service": "bff",
+     "service": "cart-api",
      "entry_apis": [
       {
-       "service": "bff",
+       "service": "cart-api",
        "method": "GET",
        "path": "/carts/{id}"
       }
@@ -641,10 +599,10 @@
      "file": "legacy-orders/public/index.php",
      "line": 6,
      "end_line": 6,
-     "service": "orders",
+     "service": "legacy-orders",
      "entry_apis": [
       {
-       "service": "orders",
+       "service": "legacy-orders",
        "method": "GET",
        "path": "/invoices/{id}"
       }
@@ -694,8 +652,96 @@
       }
      ]
     }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
    },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "OpenAPI/cart-api.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "cart-api",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
    "/carts/{id}": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "x-sade-unknown": "unresolved",
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-name_clash_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/name_clash_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/name_clash_shop"
+   }
+  }
+ },
+ "OpenAPI/legacy-orders.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "legacy-orders",
+   "version": "ir-name_clash_shop"
+  },
+  "paths": {
+   "/invoices/{id}": {
     "get": {
      "responses": {
       "default": {
@@ -775,26 +821,6 @@
        "description": ""
       }
      }
-    }
-   },
-   "/invoices/{id}": {
-    "get": {
-     "responses": {
-      "default": {
-       "description": "Response structure unresolved"
-      }
-     },
-     "parameters": [
-      {
-       "in": "path",
-       "name": "id",
-       "schema": {
-        "x-sade-unknown": "unresolved",
-        "type": "string"
-       },
-       "required": true
-      }
-     ]
     }
    }
   },

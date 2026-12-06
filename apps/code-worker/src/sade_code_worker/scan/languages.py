@@ -95,7 +95,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         php = isolated("PHP", lambda: analyze_php(
             php_snapshot.files, analyze_compose(php_snapshot.files), scan_root=php_snapshot.scan_root,
             requested_profiles=None if profiles_framework == "spring" else profiles,
-            sensitive_rules=sensitive_rules))
+            sensitive_rules=sensitive_rules,
+            taken_names=taken | ({settings.name for settings in node.services.values()} if node else set())))
         if php is not None and (spring is not None or node is not None):
             # every analyzer starts its flow issues with the Compose issues: keep one copy
             php.flow_issues = php.flow_issues[len(compose.issues):]

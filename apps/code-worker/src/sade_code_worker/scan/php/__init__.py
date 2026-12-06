@@ -80,7 +80,7 @@ def service_node_id(directory: str, name: str) -> str:
     return "service_" + _slug(directory + "_" + name)
 
 
-def _services(projects, files, compose, requested_profiles, scan_root):
+def _services(projects, files, compose, requested_profiles, scan_root, taken=frozenset()):
     """Service settings per project, named like Node.js packages (compose service, else composer name)."""
     packages = []
     for project in projects:
@@ -89,7 +89,7 @@ def _services(projects, files, compose, requested_profiles, scan_root):
         # vendor/name -> name, as @scope/name is for npm; a framework skeleton's own name says nothing
         packages.append(NodePackage(project.directory, project.manifest_file,
                                     {"name": "@" + name} if isinstance(name, str) and name not in SKELETONS else {}))
-    services = resolve_services(packages, files, compose, requested_profiles, scan_root)
+    services = resolve_services(packages, files, compose, requested_profiles, scan_root, taken, suffix="-php")
     for directory, settings in services.items():
         dotenv = posixpath.join(directory, ".env") if directory != "." else ".env"
         if dotenv in files:                      # Laravel and Symfony load the project's .env themselves
@@ -173,7 +173,9 @@ def _named_database(index: Index, directory: str, connection: str, env: dict) ->
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
                 requested_profiles: dict[str, list[str]] | None = None,
-                sensitive_rules: dict | None = None) -> Analysis:
+                sensitive_rules: dict | None = None, taken_names: set[str] | frozenset = frozenset()) -> Analysis:
+    """taken_names: service names the scan's other languages already use; a PHP project declaring one of them takes its
+    folder path instead (SERVICE_NAME_FALLBACK), as a Node.js package does."""
     projects = php_projects(files, scan_root)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues)
@@ -206,7 +208,7 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
     for path in index.parse_errors:
         inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
                                  "detail": f"{path} has syntax the parser could not read; routes in it may be missing"})
-    services = _services(supported, files, compose, requested_profiles, scan_root)
+    services = _services(supported, files, compose, requested_profiles, scan_root, taken_names)
     found: list[tuple[str, routes.Route]] = []
     for project in supported:
         for framework in project.frameworks:
@@ -336,7 +338,11 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
             [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
         nodes.setdefault(service_node_id(directory, settings.name),
                          {"kind": "service", "name": settings.name, "evidence": evidence})
-        if settings.name_source is None:
+        if settings.name_taken is not None:
+            inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
+                                     "detail": f"Another service of the scan is already named {settings.name_taken}; "
+                                               f"using the folder path {settings.name} for the service in {directory}"})
+        elif settings.name_source is None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Using folder name for service in {directory}"})
     edges = _flows(apis, starts, services, calls, nodes, flow_issues)

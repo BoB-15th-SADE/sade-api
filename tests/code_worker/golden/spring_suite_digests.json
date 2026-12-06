@@ -3542,7 +3542,7 @@
  "tests/code_worker/test_php_scan.py::test_php_joins_spring_kotlin_and_node_scans_without_changing_them[kotlin]": [
   "scan:4879fd14ce8d532695f486d69e1327ee906a4b4b1ae5623820f7f79404deba1f",
   "analyze:ed5eff93b7c05a7767b83f00c0d9f9251d7d550bee8a5c0bafbab7d06120fa53",
-  "scan:a0021e1ee2faf9d2560dad9207350e2fd2275c8c72373626b14f6a2a36d1960b"
+  "scan:2b4b2226156895174a345b2b6d48aa9c227fa57b5551e7abaa6ee14677f010b2"
  ],
  "tests/code_worker/test_php_scan.py::test_php_joins_spring_kotlin_and_node_scans_without_changing_them[node]": [
   "scan:252ef8b47385a3f66f6368d9f925659b3ce0a07a0eb58ab0de3581e4ee224cc5",
@@ -3551,7 +3551,7 @@
  "tests/code_worker/test_php_scan.py::test_php_joins_spring_kotlin_and_node_scans_without_changing_them[spring]": [
   "scan:1aa04e96484527e462b0abb3c70d79134c138fcb2c11d9f96d93d4d05166f72c",
   "analyze:34cc64fda7499d779c86bc0d2147403c2aae0779b3c41c67bcc2bc139b74c079",
-  "scan:0c21c7e855b30a74fcf09add31fb93aa994e708fa26efa14c03a4a7d0d916619"
+  "scan:d66f6add6f356f18b0ae98bc3271f63b14ac1314254eae6439b9705005979fd9"
  ],
  "tests/code_worker/test_php_scan.py::test_php_outside_a_composer_project_is_read_as_without_composer[files0-expected0]": [
   "scan:1028f5f421a9ad523601226e6a86f6ae2400e9ad0db837289dbba2bc133db7ab"

@@ -5,14 +5,11 @@
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
  "name_clash_shop": [
-  "call target: bff/src/app.js:8 GET answer=service orders scanner=http_endpoint orders (resolved)",
   "route auth: bff GET /api/orders/{id} answer=anonymous scanner=none_declared",
+  "route auth: cart-api GET /carts/{id} answer=anonymous scanner=none_declared",
+  "route auth: legacy-orders GET /invoices/{id} answer=anonymous scanner=none_declared",
   "route auth: orders GET /error answer=anonymous scanner=none_declared",
-  "route auth: orders GET /orders/{id} answer=anonymous scanner=none_declared",
-  "route extra: bff GET /carts/{id}",
-  "route extra: orders GET /invoices/{id}",
-  "route missing: cart-api GET /carts/{id}",
-  "route missing: legacy-orders GET /invoices/{id}"
+  "route auth: orders GET /orders/{id} answer=anonymous scanner=none_declared"
  ],
  "polyglot_shop": [
   "call missing: member-service/src/main/java/poly/member/MemberController.java:17 GET",

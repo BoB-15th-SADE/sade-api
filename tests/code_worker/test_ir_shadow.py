@@ -167,7 +167,7 @@ def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_
 
 # ---------- shadow mode on the IR fixtures ----------
 
-@pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop"])
+@pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop", "name_clash_shop"])
 def test_shadow_mode_changes_no_output_and_finds_no_difference(monkeypatch, name):
     monkeypatch.setenv("SADE_IR_SHADOW", "all")
     REPORTS.clear()

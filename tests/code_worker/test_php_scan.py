@@ -119,6 +119,8 @@ def test_php_joins_spring_kotlin_and_node_scans_without_changing_them(files):
     assert plain["code_inventory.json"]["apis"]
     assert [api for api in apis if api["code"].get("framework") != "slim"] == plain["code_inventory.json"]["apis"]
     assert [(api["method"], api["path"]) for api in apis if api["code"].get("framework") == "slim"] == [("GET", "/ping")]
+    taken = {api["service"]["name"] for api in plain["code_inventory.json"]["apis"]}   # decision 8: as Node.js does
+    assert not {api["service"]["name"] for api in apis if api["code"].get("framework") == "slim"} & taken
     plain_edges = plain["code_flow.json"]["edges"]
     assert mixed["code_flow.json"]["edges"][:len(plain_edges)] == plain_edges
 

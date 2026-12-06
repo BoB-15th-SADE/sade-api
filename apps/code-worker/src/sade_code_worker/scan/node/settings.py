@@ -101,12 +101,13 @@ def _scoped(name: str) -> str:
 
 def resolve_services(packages: list[NodePackage], files: dict[str, str], compose: ComposeIndex,
                      requested_profiles: dict[str, list[str]] | None, scan_root: str | None,
-                     taken: set[str] | frozenset = frozenset()) -> dict[str, ServiceSettings]:
+                     taken: set[str] | frozenset = frozenset(), suffix: str = "-node") -> dict[str, ServiceSettings]:
     """Settings per backend package directory (and per Nest monorepo application project).
 
     Service names are unique in a scan (code_flow refers to an API by service name, method and path): a declared
     name that an earlier service (another language's, or another package's) already uses gives way to the
-    package's folder path, and the service says so with SERVICE_NAME_FALLBACK."""
+    package's folder path (then the language suffix, while that is taken too), and the service says so with
+    SERVICE_NAME_FALLBACK."""
     result: dict[str, ServiceSettings] = {}
     used = set(taken)
     roots: list[tuple[str, NodePackage, str | None, dict | None]] = []
@@ -143,7 +144,7 @@ def resolve_services(packages: list[NodePackage], files: dict[str, str], compose
             clash, source = name, None
             name = directory.replace("/", "-") if directory != "." else "service"
             while name in used:
-                name += "-node"
+                name += suffix
         used.add(name)
         settings = ServiceSettings(directory, name, source, service, name_taken=clash,
                                    other_names=name_aliases(name, candidates))
