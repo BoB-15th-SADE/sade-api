@@ -1,0 +1,170 @@
+# 공통 IR v1 (4단계 확정본)
+
+코드: `apps/code-worker/src/sade_code_worker/scan/ir/`. 지금은 섀도 모드로만 동작한다. 새 경로를 계산해서 기존 출력과 비교만 하고, 출력은 기존 경로가 그대로 쓴다.
+
+## 1. 켜고 끄기
+
+- 환경변수 `SADE_IR_SHADOW`에 쉼표로 어댑터를 적는다.
+  - 어댑터 이름: `express`, `koa`, `nestjs`, `spring`
+  - 묶음: `node`(= express, koa, nestjs), `all`
+  - 비어 있거나 설정하지 않으면 꺼진다. 이때 어떤 어댑터도 사실을 기록하지 않는다.
+- 켜면 스캔마다 `ir.shadow.REPORTS`에 보고서가 쌓인다(최근 20개). 차이가 있으면 로그에 경고를 남긴다.
+- 비교 중에 예외가 나도 스캔으로 전파하지 않고 로그만 남긴다.
+
+## 2. 사실 원장 (`facts.py`)
+
+| 사실 | 필드 | 뜻 |
+|---|---|---|
+| Mount | id, service, parent, child, path, location, kind, conditions, status, pattern, syntax | 라우터를 부모 아래에 연결한다. kind는 `root`, `orphan`, `router`, `context-path`, `route-handler` 중 하나다 |
+| Route | id, framework, router, method, path, location, conditions, status, **auth**, syntax, request_conditions | 라우터에 등록한 메서드와 상대 경로 |
+| Call | id, service, framework, location(file, line, start_byte), method, url, library, base, status, path_known, suffix, service_hint | 호출 지점 하나에서 보내는 HTTP 요청 |
+| Config | service, key, value, source | 배포 설정. 키는 `name`, `language`, `host`, `port`, `env:NAME`, `network:<net>`, 설정 키 |
+| DB | service, location, technology, table, operation | DB 접근. 4단계에서는 기록하지 않는다(`jdbc_access`는 이동 후보) |
+
+**경로와 URL은 조각 목록이다.**
+
+- `Literal(text)`: 고정 문자열
+- `Param(name)`: 요청 시점에만 정해지는 값. `{name}`으로 표시한다
+- `EnvRef(name, default)`: 환경변수. `default`는 소스에 적힌 대체값이다
+- `ConfigRef(key, default)`: 설정 키(`${member.url}`, `server.context-path`)
+- `Unknown(reason)`: 정적으로 알 수 없는 값
+
+**상태는 `Status(state, reason)`로 적는다.**
+
+- state는 `resolved`, `partial`, `unresolved` 중 하나다.
+- URL을 풀지 못한 호출도 버리지 않고 Call로 남긴다. 상태는 partial 또는 unresolved이고, 사유를 함께 적는다.
+- 기존 분석기가 버리는 호출은 id 끝에 `:dropped`를 붙인다. 보고서의 `kept_calls_the_existing_path_drops`에 나온다.
+
+**인증(Route.auth)**
+
+- 체인 키 `"router|router…@prefix"` → `{경로: 언어별 판정}` 형태로 저장한다.
+- 언어별 판정 결과를 그대로 옮기기만 한다. 계산기는 이 값을 읽지도, 다시 쓰지도 않는다.
+- Spring은 게이트웨이 규칙을 적용한 뒤의 최종 판정을 옮긴다.
+
+## 3. 계산기
+
+| 계산기 | 파일 | 입력 → 출력 |
+|---|---|---|
+| 값 | `values.py` | 조각 목록과 Config → `Value(text, state, reasons)` |
+| 경로 | `paths.py` | Mount 그래프 → `ComputedRoute`(서비스 경로 `raw`, 전체 요청 경로 `full`) |
+| 연결 | `links.py` | Call과 Target(name, hosts, ports) → `Link`(service, target_api) |
+
+**값 계산기 규칙**
+
+- 배포에서 정한 값이 우선한다.
+- 배포에 값이 없고 소스 기본값만 있으면 그 기본값을 쓰고, 결과는 partial이 된다.
+- 키가 선언돼 있지만 값이 하나로 정해지지 않으면(프로파일 충돌 등) unresolved다.
+- URL에서 경로가 시작되기 전에 Param이 나오면 unresolved다.
+
+**경로 계산기**
+
+- 체인은 최대 13단계까지 따라간다. 같은 라우터에 두 번 들어가지 않는다.
+- context-path Mount는 서비스 경로가 아니라 전체 요청 경로에만 붙는다.
+  - 서비스 경로는 인벤토리에 쓴다.
+  - 전체 요청 경로는 서비스 연결과 개인정보 sink 대상에 쓴다.
+- route-handler Mount(`app.all('/x*', router)`)는 접두사를 떼지 않는다. 패턴에 맞는 라우트만 통과시킨다.
+
+**연결 계산기**
+
+- 포트 필터: 대상 서비스가 포트를 선언했으면 URL의 포트가 그중 하나여야 한다.
+- 자기 서비스 제외: 다른 후보가 남을 때만 자기 서비스를 뺀다.
+- 후보가 여럿이면 아무것도 연결하지 않는다.
+- API 선택은 주입한 매칭 함수로 한다. 기본은 `api_matching.match_target_api`이다.
+
+## 4. 프레임워크 정책 (`policy.py`, 파이썬 표)
+
+| 항목 | 표 또는 함수 |
+|---|---|
+| 선언 명칭(사람이 읽는 문구) | `DECLARATION_NOUN`. 해당 없으면 `GENERIC_NOUN` = "API declaration" |
+| 경로 결합 | `join(syntax, base, tail)`. `spring*` 문법은 메서드 매핑의 끝 슬래시를 유지한다 |
+| 경로 문법 해석 | `templates(syntax, raw)`. 아래 참고 |
+| 경로를 못 풀어도 목록에 올리는지 | `LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw"}` |
+| route-handler 통과 조건 | `accepts(syntax, pattern, raw, verb)` |
+| 매칭 우선순위 | 모든 프레임워크 공통. 리터럴 세그먼트가 `{변수}`보다, 정확한 메서드가 `*`보다 우선한다(Spring 연결기 규칙) |
+
+`templates(syntax, raw)`는 문법별로 다르게 해석한다.
+
+- `express4`, `express5`: 선택 세그먼트와 그룹을 변형 경로로 펼친다.
+- `spring`: `//`를 하나로 합치고 앞에 `/`를 붙인다.
+- `spring-raw`: 애플리케이션 컨텍스트가 없는 경우다. `${}`를 그대로 둔다.
+- `nestjs`: Express에 한 번만 넘긴다.
+
+매칭 실패 문구는 대상 서비스의 프레임워크 명칭을 따른다. 대상 서비스가 Spring이면 기존 문구와 글자 하나까지 같다. 이유 코드(`TARGET_API_UNRESOLVED`)는 바뀌지 않는다.
+
+## 5. 어댑터
+
+**Express** (`node/ir_facts.py`, `ExpressRecorder`)
+
+- 훅 위치: `node_express.py`의 build, walk_event, router_as_handler, route_ops
+- 조각 변환:
+  - EnvValue → EnvRef
+  - EnvDefault → EnvRef(default 포함)
+  - 문자열·정수 상수 → Literal
+  - 템플릿 → Param
+  - 그 밖의 값 → Unknown
+
+**NestJS** (`NestRecorder`)
+
+- 체인: 루트 → 전역 prefix(exclude 반영) → URI 버전 → 모듈 prefix → 컨트롤러 → 메서드
+- 계산기는 바꾸지 않았다. 정책 한 행만 추가했다(약 25분).
+
+**Spring** (`spring_boot/ir_facts.py`, `SpringRecorder`)
+
+- 서비스마다 root Mount를 만든다. context-path는 Mount와 Config 둘 다로 남긴다.
+- Mount 순서: Data REST base → addPathPrefix → 클래스 매핑. Route는 메서드 매핑이다.
+- 등록 조건과 요청 조건(headers, params, consumes)을 함께 남긴다.
+- Call은 HTTP 엣지마다 하나다.
+  - OpenFeign url은 `ConfigRef(spring.cloud.openfeign.client.config.<name>.url)`이다.
+  - 속성 주소는 ConfigRef다.
+- RestTemplate의 비문자열 URL은 partial Call로 남긴다(`:dropped`).
+
+**Spring 어댑터가 공통 단계에 넘기는 읽기 함수** (결정 3)
+
+공통 모듈은 Java나 Kotlin을 직접 읽지 않는다. 언어 계층(`languages.py`)이 아래 두 함수를 넘겨준다.
+
+- `spring_boot/history.py`: API 이력용 핸들러 식별(Java, Kotlin)
+- `spring_boot/gateway_dsl.py`: Spring Cloud Gateway RouteLocatorBuilder 선언(Java, Kotlin)
+
+## 6. 섀도 비교 범위
+
+**routes**
+
+- (service, method, path)를 키로 비교한다. 위치(file, line)는 다중집합으로 비교한다.
+- `code.access`와 `auth_evidence`가 같은지 본다.
+
+**calls (Node)**
+
+- (서비스, 파일, 줄, 메서드, 대상 종류, 대상, 경로, target_api) 행 집합을 비교한다.
+
+**calls (Spring)**
+
+- 요청 경로를 비교한다.
+- target_api는 기존 연결기가 고른 서비스 안에서 전체 요청 경로로 찾는다.
+- OpenFeign `name=` 후보에는 API를 고르지 않는다.
+
+**호스트 → 서비스 결정은 아직 Spring과 Node 규칙이 다르다.**
+
+- Spring 쪽 규칙: 네트워크 범위의 Compose 별칭, 기본 포트 80/443, `server.port` 대체, Feign name, 속성 키 추론, context-path 제거
+- 5단계에서 연결 계산기 하나로 합칠 때 결정한다.
+
+## 7. 표현하지 못하는 것 (Next.js·PHP 점검 결과, v1 후보)
+
+| 항목 | 예 | 현재 처리 |
+|---|---|---|
+| Param 종류 | Next `[...slug]`, `[[...slug]]`, Laravel `{id?}` | 없음. `Param(name)`만 있다 |
+| Param 제약 | Laravel `where`, Slim `{id:[0-9]+}`, Symfony requirements | 없음 |
+| 호스트·도메인 라우팅 | Laravel `Route::domain`, Symfony `host` | 없음. Mount.host 후보 |
+| 선택 세그먼트 그룹 | Slim `[/{id}]` | `policy.templates`에서만 다룰 수 있다 |
+| 리소스 확장 | Laravel `Route::resource` | 어댑터가 Route 여러 개로 펼쳐야 한다 |
+| 로캘 접두사 | Symfony `_locale` | Mount 여러 개 |
+| basePath | Next `basePath` | ConfigRef Mount로 표현할 수 있다 |
+| 미들웨어 matcher | Next `middleware.ts` matcher | Mount가 아니다. 인증은 그대로 전달한다 |
+| 게이트웨이 전달 선언 | SCG, nginx, Kong의 경로 재작성 | 별도 사실("Forward")이 v1 후보 |
+| Koa | — | 기존 스캐너가 지원하지 않아(FRAMEWORK_UNSUPPORTED) 비교 대상이 없다 |
+
+## 8. 알려진 한계
+
+- 여러 값을 조합해 평가한 결과(예: 문자열 연산)는 Literal 하나로 기록한다. 어느 부분이 환경변수에서 왔는지는 남지 않는다.
+- Nest 전역 prefix는 평가된 Literal로 기록한다. 환경변수에서 왔더라도 EnvRef가 아니다.
+- DB 사실은 아직 기록하지 않는다.
+- 개인정보 sink 후처리((file, start_byte) 키)는 5단계에서 한다.
