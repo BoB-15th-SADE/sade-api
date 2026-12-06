@@ -248,7 +248,10 @@ ZOMBIE_SQL = (
     "(payload -> 'sade.usage' ->> 'reason' NOT IN ('no_logs_for_service', 'undetermined') AND EXISTS ("
     "SELECT 1 FROM ops.api_history h, LATERAL (SELECT min(x.first_called_at) AS f, max(x.last_called_at) AS l"
     " FROM ops.api_history x WHERE x.service = h.service) s WHERE h.api_key = result.inventory.api_key"
-    " AND s.l - s.f >= interval '30 days' AND (h.last_called_at IS NULL OR h.last_called_at < s.l - interval '30 days')))"
+    " AND s.l - s.f >= interval '30 days' AND (h.last_called_at IS NULL OR h.last_called_at < s.l - interval '30 days')"
+    # the API existed for those 30 days: its first code change, first found or first call (LEAST skips NULL)
+    " AND LEAST(h.first_found_at, h.first_called_at, (payload -> 'sade.code' -> 'first_change' ->> 'at')::timestamptz)"
+    " <= s.l - interval '30 days'))"
 )
 
 
