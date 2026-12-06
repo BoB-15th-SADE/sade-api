@@ -181,6 +181,7 @@ export interface ApiListQuery {
   usage?: UsageReason[];
   label?: string[];
   gateway_bypass?: true;
+  zombie?: true;
   kind?: RowKind[];
   q?: string;
   sort?: ApiSort;

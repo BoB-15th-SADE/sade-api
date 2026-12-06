@@ -5,7 +5,7 @@ Result rows keep the data-spec names (`sade.api_key`, `http.request.method`). Fi
 """
 
 import ipaddress
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
@@ -420,7 +420,7 @@ class SensitiveAnalysis(Model):
     declaration_variants: bool = False
 
 
-def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any]:
+def api_history(usage: dict[str, Any], stored: dict[str, Any] | None, code_since: Any = None) -> dict[str, Any]:
     """`history` of an API (api.md 3장): the ops.api_history row, or for an API with none (a run saved before the
     table existed) this run's calls. last_call tells a known call, logs without a call of it, and no logs at all."""
     if stored is None:
@@ -434,7 +434,36 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
         last_call = "unknown"
     else:
         last_call = "not_called"
-    return {**stored, "last_call": last_call}
+    return {**stored, "last_call": last_call, "zombie": _zombie(usage, stored, code_since)}
+
+
+ZOMBIE_DAYS = 30
+
+
+def _time(value: Any) -> datetime | None:
+    if isinstance(value, datetime) or value is None:
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _zombie(usage: dict[str, Any], stored: dict[str, Any], code_since: Any = None) -> bool | None:
+    """Not called in the last 30 days of its service's logs. The days are counted back from the service's last call
+    in any log SADE has read (ops.api_history keeps it after the logs pass the retention), not from today, so logs
+    that stopped arriving do not turn every API into a zombie. None (cannot tell): the service has no logs in this
+    analysis, the logs cannot tell which repository was called, the service's calls span less than 30 days, or the API
+    is not known to have existed for those 30 days. It existed since the earliest of its first code change
+    (`code_since`), the first time SADE found it and its first call; a newer one has not had 30 days to be called."""
+    first, last = _time(stored.get("service_first_called_at")), _time(stored.get("service_last_called_at"))
+    if usage.get("reason") in ("no_logs_for_service", "undetermined") or first is None or last is None:
+        return None
+    if last - first < timedelta(days=ZOMBIE_DAYS):
+        return None
+    since = [t for t in (_time(code_since), _time(stored.get("first_found_at")), _time(stored.get("first_called_at"))) if t]
+    if not since or min(since) > last - timedelta(days=ZOMBIE_DAYS):
+        return None
+    calls = [t for t in (_time(stored.get("last_called_at")), _time(usage.get("last_seen")) if usage.get("calls") else None) if t]
+    last = max([last, *calls])
+    return not calls or max(calls) < last - timedelta(days=ZOMBIE_DAYS)
 
 
 class ApiHistory(Model):
@@ -446,6 +475,11 @@ class ApiHistory(Model):
     first_called_at: datetime | None
     last_called_at: datetime | None
     last_call: LastCall
+    # 12-06: the first and last call of any API of the same service, and whether this API went 30 days of them
+    # without a call (models._zombie). Null: not known.
+    service_first_called_at: datetime | None = None
+    service_last_called_at: datetime | None = None
+    zombie: bool | None = None
 
 
 PriorityGrade = Literal["P1", "P2", "P3", "P4", "P5"]
@@ -820,7 +854,8 @@ class ApiListItem(ResponseWithDefaults):
     @classmethod
     def _history(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            data = {**data, "history": api_history(data.get("sade.usage") or {}, data.get("history")),
+            data = {**data, "history": api_history(data.get("sade.usage") or {}, data.get("history"),
+                                                   ((data.get("sade.code") or {}).get("first_change") or {}).get("at")),
                     "sade.sources": read_sources(data.get("sade.sources", data.get("sources")))}
         return data
 

@@ -1339,6 +1339,41 @@
               }
             ],
             "title": "Last Found At"
+          },
+          "service_first_called_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service First Called At"
+          },
+          "service_last_called_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Last Called At"
+          },
+          "zombie": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zombie"
           }
         },
         "required": [
@@ -16424,6 +16459,24 @@
             }
           },
           {
+            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "in": "query",
+            "name": "zombie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+              "title": "Zombie"
+            }
+          },
+          {
             "description": "access.auth_summary values, comma separated",
             "in": "query",
             "name": "auth",
@@ -16988,6 +17041,24 @@
               ],
               "description": "Only `true`: APIs that skip the gateway",
               "title": "Gateway Bypass"
+            }
+          },
+          {
+            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "in": "query",
+            "name": "zombie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+              "title": "Zombie"
             }
           },
           {

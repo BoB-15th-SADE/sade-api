@@ -38,6 +38,7 @@ import {
   BASE_URL_FROM,
   baseUrlLook,
   callsLook,
+  ZOMBIE_LOOK,
   DASH,
   METHOD_CLASS,
   pathPieces,
@@ -54,7 +55,7 @@ import { UnknownServiceNote } from './logs/stored';
 import { SameServiceCard } from './inventory/merge';
 import { DEFAULT_SORT, FILTER_KEYS, nextSort, readInventoryParams, sortOf, type InventoryFilters } from './inventory/params';
 
-type ListKey = Exclude<keyof InventoryFilters, 'sensitive' | 'analysis_status' | 'gateway_bypass'>;
+type ListKey = Exclude<keyof InventoryFilters, 'sensitive' | 'analysis_status' | 'gateway_bypass' | 'zombie'>;
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -161,6 +162,7 @@ function Row({ a, runId, picked, onPick, showBaseUrl }: { a: ApiListItem; runId:
       </TableCell>
       <TableCell className="text-right tabular-nums">
         <LookText look={callsLook(a.usage)} />
+        {a.history.zombie && <span className="ml-1.5"><ListLook look={ZOMBIE_LOOK} /></span>}
       </TableCell>
       <TableCell className={cn('whitespace-nowrap', LEFT_CELL)}>
         <span className="inline-flex gap-1" data-sources="">
@@ -343,6 +345,13 @@ function ApiTable({ runId, picked, onPick }: { runId: string; picked: string | n
       clear: ['kind'],
       sections: [section('kind', ROW_KINDS.map(value => ({ value, label: t(KIND_LABEL[value]),
         count: value === 'api' ? counts?.apis : counts?.hidden?.[value] })))],
+    },
+    {
+      key: 'zombie',
+      label: t('Zombie'),
+      clear: ['zombie'],
+      hidden: true,
+      sections: [one('zombie', filters.zombie ? 'true' : undefined, [{ value: 'true', label: t('Not called for 30 days of service logs') }])],
     },
     {
       key: 'gateway_bypass',

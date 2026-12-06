@@ -284,6 +284,8 @@ def _api_filters(
         bool | None, Query(description="Reachable by a code or settings gateway route. APIs with null match neither")
     ] = None,
     gateway_bypass: Annotated[bool | None, Query(description="Only `true`: APIs that skip the gateway")] = None,
+    zombie: Annotated[bool | None, Query(description=(
+        "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)"))] = None,
     auth: Annotated[
         str | None, Query(pattern=_AUTH_PATTERN, description="access.auth_summary values, comma separated")
     ] = None,
@@ -324,6 +326,7 @@ def _api_filters(
         access_scope=_split(access_scope),
         reachable=reachable,
         gateway_bypass=gateway_bypass,
+        zombie=zombie or None,
         auth=_split(auth),
         usage=_split(usage),
         label=_split(label),
