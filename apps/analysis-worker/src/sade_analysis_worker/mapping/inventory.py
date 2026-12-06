@@ -410,14 +410,10 @@ class InventoryBuilder:
         """(observed key, declared APIs, rewrite) for a log API: fixed matches of the path as seen and of its
         gateway rewrites first, then matches where a declared `{}` takes a plain value (`/products/iphone-15`)."""
         variants = self._log_variants(log)
-        for fixed_first in (True, False):
-            for observed_key, rewrite in variants:
-                candidates = self._candidates(log.group, log.method, observed_key, fixed_first)
-                if candidates:
-                    return observed_key, candidates, rewrite
         if scoped := self._scoped.get(log.group):
             # Per API: the repository whose code declares this method and path. When several do (copies of one
-            # repository), which one was called cannot be told, so the log stays apart.
+            # repository), which one was called cannot be told, so the log stays apart. Checked before the logged
+            # name's own APIs, which are then only an uploaded spec that kept the name.
             for fixed_first in (True, False):
                 for observed_key, rewrite in variants:
                     found = {group: candidates for group in scoped
@@ -428,6 +424,11 @@ class InventoryBuilder:
                     if found:
                         self._ambiguous_logs[id(log)] = [entry for entries in found.values() for entry in entries]
                         return log.path_key, [], None
+        for fixed_first in (True, False):
+            for observed_key, rewrite in variants:
+                candidates = self._candidates(log.group, log.method, observed_key, fixed_first)
+                if candidates:
+                    return observed_key, candidates, rewrite
         return log.path_key, [], None
 
     def _forward(self, log: LogApi) -> tuple[Entry, str, Callable[[str], str] | None] | None:
