@@ -25,6 +25,7 @@
 | N4 | 개인정보 sink 대상을 서비스 이름으로 | `test_a_node_sink_to_a_php_service_takes_the_linked_service_name` (`bff/src/app.js:15`) | target billing(Compose 키) → billing-api(연결된 서비스 이름) | 결정 3 |
 
 - 기존에 버려지던 Node 호출: 없음.
+- 기본값 전환(2026-12-06): 판정용 표본 8개에서 출력 차이 0, 정답 대비 새 차이 0. 개발용 표본에서 바뀐 것은 N1~N3과 그에 따른 스캔 상태(이슈가 생겨 `completed` → `partial`, 기존 규칙)뿐.
 - 변화 없음으로 확인: nodemailer 메일 sink(`test_mail_sent_with_nodemailer_is_an_outbound_flow`)는 HTTP Call 사실이 없어 기존 값 그대로.
 - 전환 때 고칠 기존 고정값: link_rules_shop 스냅샷(출력 고정값). 다른 테스트가 깨지면 이 목록의 항목인지 먼저 확인한다.
 

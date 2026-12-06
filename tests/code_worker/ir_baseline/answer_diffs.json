@@ -5,9 +5,7 @@
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
  "link_rules_shop": [
-  "call target: batch/src/app.js:7 GET answer=host members scanner=service members (resolved)",
   "call target: members/src/main/java/rules/members/MemberController.java:23 GET answer=host order-svc scanner=service order-svc (resolved)",
-  "call target: reports/src/app.js:7 GET answer=host orders scanner=service order-svc (resolved)",
   "route auth: batch POST /jobs/members/{id} answer=anonymous scanner=none_declared",
   "route auth: catalog GET /featured answer=anonymous scanner=none_declared",
   "route auth: catalog GET /items answer=anonymous scanner=none_declared",

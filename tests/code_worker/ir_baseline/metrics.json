@@ -66,8 +66,8 @@
   "routes": 11,
   "inactive_routes": 0,
   "http_calls": 5,
-  "linked_calls": 4,
-  "linked_with_target_api": 4,
+  "linked_calls": 2,
+  "linked_with_target_api": 2,
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
@@ -78,6 +78,7 @@
   "issues": {
    "MEDIA_TYPE_UNRESOLVED": 4,
    "RESPONSE_HEADERS_UNRESOLVED": 2,
+   "SERVICE_TARGET_AMBIGUOUS": 1,
    "TYPE_UNRESOLVED": 7
   }
  },
