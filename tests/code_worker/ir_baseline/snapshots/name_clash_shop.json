@@ -459,6 +459,16 @@
       "file": "cart-api/public/index.php",
       "line": 6
      }
+    ],
+    "aliases": [
+     {
+      "name": "bff",
+      "kind": "app_name",
+      "source": {
+       "file": "cart-api/composer.json",
+       "line": 1
+      }
+     }
     ]
    },
    "service_legacy_orders_legacy_orders": {
@@ -468,6 +478,16 @@
      {
       "file": "legacy-orders/public/index.php",
       "line": 6
+     }
+    ],
+    "aliases": [
+     {
+      "name": "orders",
+      "kind": "app_name",
+      "source": {
+       "file": "legacy-orders/composer.json",
+       "line": 1
+      }
      }
     ]
    }

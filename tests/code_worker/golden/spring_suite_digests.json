@@ -3006,7 +3006,7 @@
   "scan:aa3f9f0fb5873a245d644ad80c8ad9c6e77eac2a7d823124dab9b034736fdf7a"
  ],
  "tests/code_worker/test_php_laravel.py::test_compose_names_the_service_and_configures_the_database": [
-  "scan:0b3a226aa6a14e4619f4a4e268321b81c299363f4ba4e89066e4912664099b59"
+  "scan:e43d437c3e1246cdf6b3be6ac24ea55c3e9757539274605a4b0eb165ebb58cab"
  ],
  "tests/code_worker/test_php_laravel.py::test_database_and_http_calls_in_the_handler": [
   "scan:092c6202759b9ee0db7ecd494c1e5f9bfad8dcbaae153032ab94dad3521811b3"
