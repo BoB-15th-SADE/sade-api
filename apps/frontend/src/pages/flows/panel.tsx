@@ -75,10 +75,10 @@ function Estimated() {
   );
 }
 
-function Labels({ labels }: { labels: readonly string[] }) {
+function Labels({ labels, className }: { labels: readonly string[]; className?: string }) {
   const shown = clip(labels, SENSITIVE_SHOWN);
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className={cn('inline-flex flex-wrap items-center gap-1', className)}>
       {shown.shown.map(l => (
         <LabelTag key={l}>{l}</LabelTag>
       ))}
@@ -170,10 +170,10 @@ export function ApiTable({ runId, service, total, onRelations }: { runId: string
                 <Link to={`/apis/${encodeApiRef(a.api_key)}?run_id=${encodeURIComponent(runId)}`} className="group flex min-w-0 flex-1 items-baseline gap-2" title={`${a.method} ${a.path_template}`}>
                   <Method method={a.method} /><span className="min-w-0 truncate font-mono text-[13.5px] group-hover:underline">{a.path_template}</span>
                 </Link>
+                {a.sensitive_labels.length > 0 && <span className="min-w-0 max-w-[45%] shrink-0" title={a.sensitive_labels.join(', ')}><Labels labels={a.sensitive_labels} className="max-w-full flex-nowrap [&>span]:min-w-0 [&>span]:truncate" /></span>}
                 <PriorityBadge priority={a.priority} />
                 <Hint hint={t('Relations show current graph evidence, not a recorded request trace.')}><button type="button" className="grid size-7 flex-none place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground" onClick={() => onRelations(a)} aria-label={t('View relations for {method} {path}', { method: a.method, path: a.path_template })}><Icon name="graph" className="size-3.5" /></button></Hint>
               </div>
-              {a.sensitive_labels.length > 0 && <span className="text-[13px]"><Labels labels={a.sensitive_labels} /></span>}
             </li>)}
           </ul>
         ) : <p className="text-[13px] text-muted-foreground">{t(search.trim() ? 'No APIs match this search.' : 'No additional APIs on this page.')}</p>}
