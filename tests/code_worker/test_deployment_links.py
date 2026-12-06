@@ -4,6 +4,8 @@ import json
 from io import BytesIO
 from zipfile import ZipFile
 
+import pytest
+
 from sade_code_worker.analysis.sensitive.validation import validate
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
@@ -165,3 +167,39 @@ def test_a_scoped_scan_ignores_another_services_workflow_report(tmp_path):
     inventory = artifacts["code_inventory.json"]
     assert {api["service"]["name"] for api in inventory["apis"]} == {"order-service"}
     assert "BUILD_EVIDENCE_OUT_OF_SCOPE" in {issue["code"] for issue in inventory["scan"]["issues"]}
+
+
+@pytest.mark.parametrize("case", ["declared_alias", "scoped_alias", "unrelated_name", "shared_module", "shared_build",
+                                  "wrong_jar", "unverified_module"])
+def test_indexed_deployment_links_a_declared_alias_to_its_application(tmp_path, case):
+    evidence_name = "order-service" if case != "unrelated_name" else "warehouse"
+    path, raw = deploy(tmp_path, "prod", 12, "/orders/{id}")
+    cd = json.loads(raw)
+    cd["service"] = evidence_name
+    ci = collect_build_evidence(tmp_path / "app.jar", evidence_name, revision=COMMIT)
+    if case == "wrong_jar":
+        cd["build"]["sha256"] = "b" * 64
+    ci_path = ".sade-ci/modules/order/sade-build-evidence.json"
+    files = {**{f"order/{name}": text for name, text in SOURCE.items()},
+             "docker-compose.yml": "services:\n  orders:\n    build: ./order\n    environment:\n      OTEL_SERVICE_NAME: orders-observed\n",
+             "deploy/prod/nginx.conf": nginx("orders:8080"), ci_path: json.dumps(ci), path: json.dumps(cd)}
+    if case == "shared_module":
+        files["order/src/main/java/shop/Other.java"] = SOURCE["src/main/java/shop/App.java"].replace("class App", "class Other")
+    modules = {} if case == "unverified_module" else {ci_path: "order"}
+    if case == "shared_build":
+        duplicate_ci = ".sade-ci/modules/warehouse/sade-build-evidence.json"
+        files[duplicate_ci] = files[ci_path]
+        modules[duplicate_ci] = "warehouse"
+    snapshot = SourceSnapshot("acme/shop", "https://github.com/acme/shop", COMMIT,
+                              "order" if case == "scoped_alias" else None, files,
+                              verified_build_modules=modules)
+    inventory = scan_snapshot(snapshot, "s1")["code_inventory.json"]
+    validate("inventory", inventory)
+    api = next(api for api in inventory["apis"] if api["path"] == "/orders/{id}" and api["service"]["name"] == "orders-observed")
+    evidence = next(row for row in inventory["build_evidence"] if row["file"] == path)
+    assert evidence["service"] == evidence_name
+    assert evidence["ci_build_match"] == ("different" if case == "wrong_jar" else "match")
+    registered = case in {"declared_alias", "scoped_alias"}
+    assert evidence.get("resolved_service") == ("orders-observed" if registered else None)
+    assert (api["code"].get("environments", {}).get("prod") == "registered") is registered
+    assert (api["exposure"]["urls"][0].get("route_status") == "deployed") is registered

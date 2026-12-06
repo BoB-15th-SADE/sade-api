@@ -137,6 +137,90 @@ def test_response_entity_numeric_and_dynamic_statuses():
     assert any(issue["code"] == "RESPONSE_STATUS_UNRESOLVED" for issue in inv["scan"]["issues"])
 
 
+def test_optional_response_entity_reads_success_and_problem_detail_advice():
+    result = _scan({
+        "app/pom.xml": """<project><dependencies><dependency><groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId></dependency></dependencies></project>""",
+        "app/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+        "app/src/main/java/x/C.java": '''package x;
+            import org.springframework.http.HttpStatus;
+            import org.springframework.http.ProblemDetail;
+            import org.springframework.http.ResponseEntity;
+            record Item(String code) {}
+            @RestController class C {
+              private Items items;
+              @GetMapping("/items/{code}") ResponseEntity<Item> item(@PathVariable String code) {
+                return items.find(code).map(ResponseEntity::ok).orElseThrow(() -> MissingItem.forCode(code));
+              }
+              @GetMapping("/lookup/{code}") ResponseEntity<Item> lookup(@PathVariable String code) {
+                return ResponseEntity.of(items.find(code));
+              }
+            }
+            class MissingItem extends RuntimeException {
+              static MissingItem forCode(String code) { return new MissingItem(); }
+            }
+            @RestControllerAdvice class Advice {
+              @ExceptionHandler(MissingItem.class) ProblemDetail missing(MissingItem error) {
+                ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "missing");
+                problem.setTitle("Not found");
+                return problem;
+              }
+            }
+        ''',
+        "app/src/main/java/x/Items.java": '''package x;
+            import java.util.Optional;
+            class Items { Optional<Item> find(String code) { return Optional.empty(); } }''',
+    })
+    apis = {api["path"]: api for api in result["code_inventory.json"]["apis"]}
+    api = apis["/items/{code}"]
+    responses = {response["status_code"]: response for response in api["fields"]["responses"]}
+    assert set(responses) == {"200", "404"}
+    assert responses["200"]["headers"] == []
+    assert responses["200"]["body"]["content"][0]["schema"] == {"$ref": "#/$defs/Item"}
+    assert responses["404"]["body"]["content"][0]["schema"]["properties"]["status"]["type"] == "integer"
+    assert responses["404"]["body"]["content"][0]["media_type"] == "application/problem+json"
+    operation = result["OpenAPI/app.json"]["paths"]["/items/{code}"]["get"]
+    assert "application/problem+json" in operation["responses"]["404"]["content"]
+    lookup = {response["status_code"]: response for response in apis["/lookup/{code}"]["fields"]["responses"]}
+    assert set(lookup) == {"200", "404"}
+    assert lookup["404"]["body"] == {"state": "absent"}
+
+
+def test_widened_response_entity_infers_body_type_and_named_headers():
+    result = _scan({"app/src/main/java/x/C.java": '''package x;
+        import org.springframework.http.MediaType;
+        import org.springframework.http.ResponseEntity;
+        import org.springframework.http.ProblemDetail;
+        record Created(String id) {}
+        @RestController class C {
+          @PostMapping(path="/items", produces="application/json") ResponseEntity<Object> create(java.net.URI link) {
+            var dto = new Created("42");
+            return ResponseEntity.created(link).header("X-Trace", "v").body(dto);
+          }
+          @GetMapping("/problem") ResponseEntity<Object> problem() {
+            ProblemDetail problem = ProblemDetail.forStatus(422);
+            return ResponseEntity.status(422).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
+          }
+          @GetMapping("/ambient") ResponseEntity<?> ambient(String name) {
+            return ResponseEntity.ok().header(name, "dynamic").body(null);
+          }
+          @GetMapping("/dynamic-status") ProblemDetail dynamic(boolean flag) {
+            var problem = ProblemDetail.forStatus(404);
+            if (flag) problem.setStatus(422);
+            return problem;
+          }
+        }'''})
+    by_path = {api["path"]: api["fields"]["responses"][0] for api in result["code_inventory.json"]["apis"]}
+    assert by_path["/items"]["status_code"] == "201"
+    assert {header["name"] for header in by_path["/items"]["headers"]} == {"location", "x-trace"}
+    assert by_path["/items"]["body"]["content"][0]["schema"] == {"$ref": "#/$defs/Created"}
+    assert by_path["/problem"]["status_code"] == "422"
+    assert by_path["/problem"]["body"]["content"][0]["schema"]["properties"]["detail"]["type"] == "string"
+    assert by_path["/ambient"]["headers"] is None
+    assert by_path["/ambient"]["body"] == {"state": "absent"}
+    assert by_path["/dynamic-status"]["status_code"] is None
+
+
 def test_response_status_exception_preserves_explicit_and_unknown_status():
     result = _scan({"app/src/main/java/x/C.java": '''package x;
         @RestController class C {

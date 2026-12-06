@@ -2,9 +2,11 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
+from textwrap import dedent
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,13 +20,16 @@ from sade_code_worker.scan.compose_config import ComposeIndex, ComposeService
 from sade_code_worker.scan import call_probe
 from sade_code_worker.scan.ci_inputs import CompilerInput
 from sade_code_worker.scan.service_names import aliases as name_aliases, choose
-from sade_common.spring_project import _service_candidates, _service_name
+from sade_common.spring_project import _compose_matches_module, _service_candidates, _service_name
 from sade_common.spring_profiles import expand_groups
 from sade_code_worker.scan.spring_boot.expression_types import ExpressionTypes
 from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
-from sade_code_worker.scan.spring_boot.http_client import HttpCallFact, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call, _webclient_call
+from sade_code_worker.scan.spring_boot.http_client import (
+    HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
+    _webclient_call,
+)
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
 from sade_code_worker.scan.spring_boot.jpa_access import JpaCallFact, JpaIndex, _jpql_refs
 from sade_code_worker.scan.spring_boot.mybatis_access import MyBatisCallFact, MyBatisIndex
@@ -44,19 +49,21 @@ from sade_code_worker.scan.spring_boot.java_mapping import (
 )
 from sade_code_worker.scan.spring_boot.dto_schemas import project_dto_schemas
 from sade_code_worker.scan.spring_boot.library_endpoints import LibraryEndpoints
-from sade_code_worker.scan.routing import analyze_routing
+from sade_code_worker.scan.routing import analyze_routing, flow_rewrite
+from sade_code_worker.scan.routing.gateway_routes import Extractor, spring_optional_slash_rewrites
 from sade_code_worker.scan.spring_boot.privacy_flows import CallGraph, PrivacyFlows
 from sade_code_worker.scan.spring_boot.mvc_matcher import match_target_api
 from sade_code_worker.scan.spring_boot.functional_routes import functional_routes
 from sade_code_worker.scan.spring_boot.generated_api import generated_sources
-from sade_code_worker.scan.spring_boot.code_declarations import extract_declaration
+from sade_code_worker.scan.spring_boot.code_declarations import (
+    _annotations as _java_annotations, _attributes as _java_annotation_attributes, extract_declaration,
+)
 from sade_code_worker.scan.spring_boot.path_prefix import path_prefix_rules, prefix_for
 from sade_code_worker.scan.spring_boot.gateway_auth import UnreadAuth, apply_gateway_auth
 from sade_code_worker.scan.spring_boot.security_rules import SecurityRules
 
 _CONTROLLERS = {"RestController", "Controller", "RepositoryRestController", "BasePathAwareController"}
 _DATA_REST_CONTROLLERS = {"RepositoryRestController", "BasePathAwareController"}
-SECURITY_FILTER_LIBRARIES = {"spring-security", "spring-authorization-server"}
 
 
 def _controller_kinds(clazz: JavaClass, composed: dict) -> set[str]:
@@ -212,6 +219,7 @@ class Analysis:
     classes: dict[tuple[str, str], JavaClass] = field(default_factory=dict, repr=False)   # CI enrichment reads them
     inactive_apis: list[dict] = field(default_factory=list)
     active_profiles: dict[str, dict] = field(default_factory=dict)
+    spring_service_aliases: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)
 
 
 def _exception_distance(thrown: str, handled: str, owner: JavaClass,
@@ -273,8 +281,9 @@ def _advice_order(advice: JavaClass) -> int | None:
 
 def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node: Node,
                          controller: JavaClass, classes: dict[tuple[str, str], JavaClass],
-                         definitions: dict,
-                         application: ApplicationContext | None = None) -> tuple[list[dict], str | None]:
+                         definitions: dict, types: ExpressionTypes,
+                         application: ApplicationContext | None = None, *,
+                         problem_json: bool = False) -> tuple[list[dict], str | None]:
     if thrown is None:
         return [], "Exception type unresolved"
     candidates = []
@@ -310,7 +319,7 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
         if len(selected) != 1:
             return [], f"Multiple exception handlers match {thrown}"
         _, _, _, owner, method = selected[0]
-        return _response(method, owner, classes, definitions) or [], None
+        return _response(method, owner, classes, definitions, types, problem_json=problem_json) or [], None
     if thrown.rsplit(".", 1)[-1] == "ResponseStatusException" and source_owner.language == "kotlin":
         from sade_code_worker.scan.spring_boot.kotlin_native import calls as kotlin_calls
         expression = next(iter(throw_node.named_children), None)
@@ -320,8 +329,8 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
         return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
                  for code in codes], None)
     if thrown.rsplit(".", 1)[-1] == "ResponseStatusException":
-        expression = next(iter(throw_node.named_children), None)
-        args = expression.child_by_field_name("arguments") if expression else None
+        expression = (next(iter(throw_node.named_children), None) if throw_node.type == "throw_statement" else throw_node)
+        args = expression.child_by_field_name("arguments") if expression and expression.type == "object_creation_expression" else None
         first = args.named_children[0] if args and args.named_children else None
         codes = _status_values(first, source_owner) if first else [None]
         return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
@@ -722,18 +731,34 @@ def _operation(method_name: str) -> str | None:
 def _repository_query(clazz: JavaClass, candidates: list[JavaMethod]) -> tuple[dict | None, str | None, dict | None]:
     if len(candidates) != 1:
         return None, None, None
-    for name, raw, line in candidates[0].annotations:
+    method = candidates[0]
+    for name, raw, line in method.annotations:
         if name != "Query":
             continue
         source = {"file": clazz.file, "line": line}
-        named = bool(re.search(r"\bvalue\s*=", raw))
-        values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
-        expression = re.split(r"\bvalue\s*=", raw, maxsplit=1)[1] if named else raw.partition("(")[2]
-        if (not values or not values[0].strip()
-                or not re.match(r'\s*"(?:\\.|[^"\\])*"\s*(?:,|\)|$)', expression)):
+        if clazz.language == "java":
+            annotation = next((node for _, node in _java_annotations(method.node, clazz, {"Query"})
+                               if node.start_point.row + 1 == line), None)
+            attributes = _java_annotation_attributes(annotation, clazz) if annotation and not annotation.has_error else {}
+            value = attributes.get("value")
+            if value is None or value.type != "string_literal":
+                return None, None, source
+            literal = _text(value, clazz.source)
+            # Include the closing delimiter when removing the text block's incidental indentation.
+            query = dedent(literal[3:]).removesuffix('"""').strip() if literal.startswith('"""') else literal[1:-1]
+            native = _text(attributes.get("nativeQuery"), clazz.source) == "true"
+        else:
+            named = bool(re.search(r"\bvalue\s*=", raw))
+            values = _annotation_attribute(raw, "value") if named else _literal_strings(raw)
+            expression = re.split(r"\bvalue\s*=", raw, maxsplit=1)[1] if named else raw.partition("(")[2]
+            if not values or not re.match(r'\s*"(?:\\.|[^"\\])*"\s*(?:,|\)|$)', expression):
+                return None, None, source
+            query = values[0]
+            native = bool(re.search(r"nativeQuery\s*=\s*true", raw))
+        if not query.strip():
             return None, None, source
-        statement = re.sub(r"'[^']*'", ":literal", values[0])
-        language = "sql" if re.search(r"nativeQuery\s*=\s*true", raw) else "jpql"
+        statement = re.sub(r"'[^']*'", ":literal", query)
+        language = "sql" if native else "jpql"
         leading = statement.lstrip()
         while leading.startswith(("/*", "--")):
             if leading.startswith("/*"):
@@ -830,9 +855,18 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
         # Header=, RemoteAddr=, Cookie=, Query=, ...: who the route takes, not read here (Weight only splits traffic)
         conditions = sorted({str(fact.value).split("=", 1)[0].strip().lower() for fact in predicates
                              if "=" in str(fact.value)} - {"path", "method", "host", "weight"})
+        route_filters = _gateway_shortcuts(facts, "filters")
+        common_filters = default_filters.get((module, uri.profile), [])
+        variants = ()
+        if match_value and match_value["kind"] == "segment_prefix" and route_filters:
+            defaults_for_profile = common_filters or default_filters.get((module, None), [])
+            variants = spring_optional_slash_rewrites(
+                {"segment_prefix": match_value["path"]},
+                [Extractor.scg_args(fact.value) for fact in [*defaults_for_profile, *route_filters]],
+            )
         rewrite = {"kind": "identity"} if not filters else None
         raw_rewrite = None
-        if match_value:
+        if match_value and not variants:
             for fact in filters:
                 value = str(fact.value)
                 if value.startswith("SetPath="):
@@ -851,7 +885,7 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                                    "detail": f"Regex rewrite unresolved in {fact.file}:{fact.line}"})
         if raw_rewrite:
             rewrite = None
-        elif match_value and rewrite is None:
+        elif match_value and rewrite is None and not variants:
             # an own filter, or one not read as a path change: the path the target gets is not known, and is said
             issues.append({"code": "GATEWAY_REWRITE_UNRESOLVED", "at": f"/edges/{len(edges)}/route/rewrite",
                            "detail": f"Gateway filters not read as a path rewrite in {filters[0].file}:{filters[0].line}"})
@@ -885,8 +919,7 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
             issues.append({"code": "GATEWAY_URI_UNRESOLVED", "at": "/edges", "detail": f"Gateway target unresolved in {uri.file}"})
         evidence = [{"file": fact.file, "line": fact.line} for fact in [uri, *predicates, *filters]]
         evidence.extend(source for source in target_sources if source not in evidence)
-        names = {str(item.value).split("=", 1)[0].strip() for item in
-                 [*_gateway_shortcuts(facts, "filters"), *default_filters.get((module, uri.profile), [])]}
+        names = {str(item.value).split("=", 1)[0].strip() for item in [*route_filters, *common_filters]}
         passthrough = False if names & BODY_CHANGING_FILTERS else True if names <= BODY_KEEPING_FILTERS else None
         route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": passthrough}
         if uri.profile:
@@ -902,7 +935,14 @@ def _gateway_edges(config: ConfigIndex, compose: ComposeIndex, nodes: dict[str, 
                 "route": route}
         if target_id:
             edge["basis"] = "service_name" if parsed and parsed.scheme == "lb" else "route_rule"
-        edges.append(edge)
+        if variants:
+            for matcher, change in variants:
+                kind, path = next(iter(matcher.items()))
+                rewritten = {**route, "match": {**match_value, "kind": kind, "path": path},
+                             "rewrite": flow_rewrite(change.emit())}
+                edges.append({**edge, "route": rewritten})
+        else:
+            edges.append(edge)
         if passthrough is None:
             issues.append({"code": "GATEWAY_PAYLOAD_UNRESOLVED", "at": f"/edges/{len(edges)-1}/route/payload_passthrough",
                            "detail": f"Gateway payload behavior unresolved in {uri.file}: filter "
@@ -1186,6 +1226,9 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     url = fact.address
     service_name_hint = fact.service_name
     configured_feign_url = False
+    if fact.library == "HttpServiceProxyFactory" and url and "${" in url:
+        url, sources = resolve_config_text(url, config, compose, module, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
     if fact.library == "OpenFeign":
         if url is not None:
             url, sources = _resolve_feign_annotation_url(url, module, config, compose, profiles)
@@ -1202,6 +1245,10 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     base_url = fact.base_url
     if fact.base_property_key:
         base_url, sources = resolve_property(config, compose, module, fact.base_property_key, profiles)
+        evidence.extend(source for source in sources if source not in evidence)
+    base_template = bool(base_url and "${" in base_url and (fact.base_from_bean or fact.library == "HttpServiceProxyFactory"))
+    if base_template:
+        base_url, sources = resolve_config_text(base_url, config, compose, module, profiles)
         evidence.extend(source for source in sources if source not in evidence)
     if url and base_url and _relative_address(url):
         url = base_url.rstrip("/") + "/" + url.lstrip("/")
@@ -1227,6 +1274,8 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
             detail["path"] = parsed.path or "/"
         elif fact.address and _relative_address(fact.address) and "${" not in fact.address:
             detail["path"] = "/" + (fact.address.rstrip("/") + fact.suffix).lstrip("/")
+        elif fact.library == "HttpServiceProxyFactory" and url and _relative_address(url) and "${" not in url:
+            detail["path"] = "/" + url.lstrip("/")
         elif fact.suffix.startswith("/"):
             detail["path"] = fact.suffix
     target_id = None
@@ -1240,10 +1289,12 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     edge = {"from": service_id, "to": target_id, "kind": "http_call",
             "resolution": "resolved" if target_id else "unresolved",
             "evidence": evidence, "via": via, "http_call": detail}
-    if fact.property_key or fact.base_property_key:
+    if (fact.property_key or fact.base_property_key) and (target_id or not (
+            fact.base_from_bean or fact.library == "HttpServiceProxyFactory")):
         edge["_address_property_key"] = fact.property_key or fact.base_property_key
     if target_id:
-        edge["basis"] = "configured_address" if fact.property_key or fact.base_property_key or configured_feign_url else "code_reference"
+        edge["basis"] = ("configured_address" if fact.property_key or fact.base_property_key or base_template
+                         or configured_feign_url else "code_reference")
     if fact.hint:
         edge["target_hint"] = fact.hint
     if service_name_hint:
@@ -1673,6 +1724,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
+    http_clients = SpringHttpClients(project_classes, constants)
     unread_auth = UnreadAuth(snapshot.files, classes)
     security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
@@ -1866,7 +1918,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                            "schema": {"type": "string", "state": "unresolved"}})
                         meta["parameters_required"].append(True)
                         bound_paths.add(path_name)
-            response = (_response(api_method, api_owner, classes, definitions) if route_source is None else
+            response = (_response(api_method, api_owner, classes, definitions, expression_types, problem_json=json_default)
+                        if route_source is None else
                         [{"status_code": None, "headers": None, "body": {"state": "unresolved"}}])
             if json_default:
                 meta["infer_request_json"] = implicit_json_allowed(api_method, api_owner, "consumes")
@@ -1883,11 +1936,14 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             "handler": method.name, "access": access,
                             "access_declarations": {"schema_version": "code-access-declarations-v1",
                                                     "items": access_declarations}}}
-            if auth_evidence := security_rules.evidence(
+            auth_evidence, openapi_security = security_rules.evidence(
                     application, module, api_path, method_name, access_declarations,
                     servlet_path=bool(config.values(module, "spring.mvc.servlet.path")),
-                    boot_2=application is not None and application.source_file in boot_2_apps):
+                    boot_2=application is not None and application.source_file in boot_2_apps)
+            if auth_evidence:
                 api["code"]["auth_evidence"] = auth_evidence
+            if openapi_security:
+                meta["security"] = openapi_security
             if method_owner.language == "kotlin":
                 api["code"]["language"] = "kotlin"
             if application is not None and (why := activated.get((application.source_file, clazz.file, clazz.name))):
@@ -1982,8 +2038,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 if body_node is None:
                     continue
                 try:                      # a Kotlin function the scan fails on costs only what it reads there
+                    exceptions = _thrown_exceptions(current, owner, expression_types)
                     thrown_facts.extend((type_name, owner, throw_node)
-                                        for type_name, throw_node, local_catches in _thrown_exceptions(current, owner)
+                                        for type_name, throw_node, local_catches in exceptions
                                         if type_name is None or not any(
                                             _exception_distance(type_name, caught, owner, classes) is not None
                                             for caught in caught_context | local_catches))
@@ -2289,7 +2346,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
                                                 "detail": f"JDK HTTP request partly unresolved at {owner.file}:{call.start_point.row + 1}"})
                         continue
-                    restclient = (_restclient_call(call, owner, current, classes, constants)
+                    restclient = (_restclient_call(
+                        call, owner, current, classes, constants, bean_base=lambda receiver: http_clients.restclient_base(
+                            owner, current, receiver, module, application, pctx.is_active))
                                   or _webclient_call(call, owner, current, constants, classes))
                     if restclient:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
@@ -2405,6 +2464,15 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             continue
                         _append_http_edge(feign, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
+                    elif target and (proxy := http_clients.call(target, matches, call_ref, owner, current,
+                                                               receiver, module, application)):
+                        call_probe.note("java", "sink", owner.file, site_line, site_text)
+                        covered_sites.add((owner.file, call.start_byte))
+                        _append_http_edge(proxy, module, service_id, next_via, entry,
+                                          config, compose, nodes, edges, profile_cache.get(module))
+                        if edges[-1]["to"] is None or any(edges[-1]["http_call"][key] is None for key in ("method", "path")):
+                            flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
+                                                "detail": f"HTTP service proxy request partly unresolved at {owner.file}:{site_line}"})
                     elif target and expression_types.declaring(target, target_method) is not None:
                         bean_evidence = []
                         callees = [(target, matches, target)]
@@ -2458,7 +2526,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                         owner.file, site_line, site_text)
             for type_name, throw_owner, throw_node in thrown_facts:
                 added, unresolved = _exception_responses(type_name, throw_owner, throw_node, clazz, classes,
-                                                         definitions, application)
+                                                         definitions, expression_types, application, problem_json=json_default)
                 for item in added:
                     if item not in api["fields"]["responses"]:
                         api["fields"]["responses"].append(item)
@@ -2473,6 +2541,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     for class_index, clazz in enumerate(project_classes.values()):
         if on_progress:
             on_progress(0.8 + 0.15 * class_index / len(project_classes))
+        http_owners = [app for app in applications if app.scans(clazz) is True]
+        http_application = http_owners[0] if len(http_owners) == 1 else None
+        http_module = http_application.module if http_application else clazz.module
+        http_profiles = profile_cache.get(http_module)
         for methods in clazz.methods.values():
             for method in methods:
                 body = method.node.child_by_field_name("body")
@@ -2563,7 +2635,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 "detail": f"No Controller path confirmed for database call at {clazz.file}:{call.start_point.row + 1}"})
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
-                             or _restclient_call(call, clazz, method, classes, constants)
+                             or _restclient_call(
+                                 call, clazz, method, classes, constants, bean_base=lambda receiver: http_clients.restclient_base(
+                                     clazz, method, receiver, http_module, http_application,
+                                     http_profiles.is_active if http_profiles else None))
                              or _webclient_call(call, clazz, method, constants, classes))
                     if found is None:
                         continue
@@ -2573,12 +2648,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     covered_sites.add(site)
                     source_module = clazz.module
                     if applications:
-                        owners = [app for app in applications if app.scans(clazz) is True]
-                        if len(owners) != 1:
+                        if http_application is None:
                             flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
                                                 "detail": f"No unique application for outbound call at {clazz.file}:{found.evidence[0]['line']}"})
                             continue
-                        source_module = owners[0].module
+                        source_module = http_module
                     name = _service_name(source_module, config, compose)
                     service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", source_module + "_" + name).strip("_")
                     nodes.setdefault(service_id, {"kind": "service", "name": name,
@@ -2604,12 +2678,16 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         # Login, logout and authorization-server endpoints are answered by security filters before those rules.
         owners = service_applications.get(api["service"]["name"].lower()) or []
         library_name = (api["code"].get("registration") or {}).get("library")
-        if len(owners) == 1 and api["path"] and library_name not in SECURITY_FILTER_LIBRARIES and (
-                auth_evidence := security_rules.evidence(
+        if len(owners) == 1 and api["path"] and library_name != "spring-authorization-server":
+            auth_evidence, openapi_security = security_rules.evidence(
                 owners[0], owners[0].module, api["path"], api["method"], [],
                 servlet_path=bool(config.values(owners[0].module, "spring.mvc.servlet.path")),
-                boot_2=owners[0].source_file in boot_2_apps)):
-            api["code"]["auth_evidence"] = auth_evidence
+                boot_2=owners[0].source_file in boot_2_apps,
+                filter_handler=api["code"]["handler"] if library_name == "spring-security" else None)
+            if auth_evidence:
+                api["code"]["auth_evidence"] = auth_evidence
+            if openapi_security:
+                meta["security"] = openapi_security
         apis.append(api)
         openapi_meta.append(meta)
         api_history_eligible.append(False)
@@ -2673,8 +2751,17 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
         if service in (requested_profiles or {}):
             row["requested_profiles"] = list(requested_profiles[service])
         profile_summary[module] = row
+    application_counts = Counter(app.module for app in applications)
+    service_counts = Counter(row["service"] for row in profile_summary.values())
+    service_aliases = {}
+    for module, row in profile_summary.items():
+        name = row["service"]
+        if (application_counts[module] <= 1 and service_counts[name] == 1
+                and sum(_compose_matches_module(service, module) for service in compose.services.values()) <= 1):
+            declared = name_aliases(name, _service_candidates(module, config, compose)) if application_counts[module] else ()
+            service_aliases[module] = (name, frozenset(alias["name"] for alias in declared))
     return Analysis(apis, definitions, nodes, edges, inv_issues, flow_issues,
                     server_urls, server_issues, openapi_meta,
                     openapi_constraints, definition_sources,
                     api_history_eligible, routing, graph.output(), privacy.output(), code_declarations, classes,
-                    inactive_apis=inactive_apis, active_profiles=profile_summary)
+                    inactive_apis=inactive_apis, active_profiles=profile_summary, spring_service_aliases=service_aliases)

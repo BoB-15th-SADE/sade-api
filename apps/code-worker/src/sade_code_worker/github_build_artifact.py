@@ -341,8 +341,12 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
     if index_id is not None and deploy:
         from sade_code_worker.indexed_build_artifact import _matching_deployments
         matched = _matching_deployments(build, modules, deploy, snapshot.commit)
-        if deploy.keys() != matched.keys():
-            deploy_problems.add("A deployment report did not match a build selected by the requested index.")
+        for path in deploy.keys() - matched.keys():
+            parts = PurePosixPath(path).parts
+            if len(parts) == 4 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", parts[2]):
+                deploy_problems.add(f"Deployment evidence did not match the indexed CI build for {parts[2]}.")
+            else:
+                deploy_problems.add("A deployment report did not match a build selected by the requested index.")
         deploy = matched
     issues = []
     if build_problems:

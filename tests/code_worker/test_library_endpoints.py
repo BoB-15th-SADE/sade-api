@@ -4,6 +4,7 @@ import textwrap
 
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
+from sade_code_worker.scan.contract_validation import validate_artifacts
 
 APP = """
 package demo;
@@ -285,6 +286,57 @@ def test_security_custom_login_page_and_oauth2():
     assert set(apis) == {("POST", "/signin"), ("POST", "/bye"), ("GET", "/oauth2/authorization/google"),
                          ("GET", "/login/oauth2/code/google")}
     assert apis[("POST", "/signin")]["code"]["file"] == "src/main/java/demo/Sec.java"
+
+
+def test_oauth2_login_and_logout_evidence_uses_the_serving_chain():
+    result = scan("spring-boot-starter-security", "spring-boot-starter-oauth2-client",
+                  config="spring.security.oauth2.client.registration.acme.client-id: abc\n", java={
+        "Sec": '''
+            package demo;
+            @Configuration class Sec {
+                @Bean @Order(1) SecurityFilterChain admin(HttpSecurity http) throws Exception {
+                    return http.securityMatcher("/admin").authorizeHttpRequests(a -> a.anyRequest().authenticated())
+                        .httpBasic(Customizer.withDefaults()).build();
+                }
+                @Bean SecurityFilterChain chain(HttpSecurity http) throws Exception {
+                    http.authorizeHttpRequests(a -> a.requestMatchers("/public").permitAll().anyRequest().authenticated())
+                        .oauth2Login(Customizer.withDefaults())
+                        .logout(l -> l.clearAuthentication(true).invalidateHttpSession(true)
+                            .logoutSuccessHandler(logoutHandler()));
+                    return http.build();
+                }
+            }
+        ''',
+        "Controller": '''package demo;
+            @RestController class Controller {
+                @GetMapping("/public") String open() { return "ok"; }
+                @GetMapping("/private") String protectedPage() { return "ok"; }
+                @GetMapping("/admin") String admin() { return "ok"; }
+            }
+        ''',
+    })
+    validate_artifacts(result)
+    doc = result["OpenAPI/service.json"]
+    protected = doc["paths"]["/private"]["get"]
+    assert protected["x-sade-authentication"] == "required"
+    assert protected["x-sade-authentication-mechanism"] == "oauth2-login"
+    assert "security" not in protected
+    assert doc["components"]["securitySchemes"] == {"BasicAuth": {"type": "http", "scheme": "basic"}}
+    assert doc["paths"]["/admin"]["get"]["security"] == [{"BasicAuth": []}]
+    assert doc["paths"]["/public"]["get"]["security"] == []
+    apis = library(result, "spring-security")
+    for path in ("/login", "/oauth2/authorization/acme", "/login/oauth2/code/acme"):
+        assert doc["paths"][path]["get"]["security"] == []
+        assert apis["GET", path]["code"]["auth_evidence"]["mode"] == "anonymous"
+    logout = apis["POST", "/logout"]["code"]["auth_evidence"]
+    assert logout["mode"] == "anonymous"
+    assert set(logout["declarations"][0]["values"]) == {
+        "/logout", "clearAuthentication(true)", "invalidateHttpSession(true)", "logoutSuccessHandler(...)"}
+    assert doc["paths"]["/logout"]["post"]["security"] == []
+    assert "security" not in doc["paths"]["/logout"]["get"]
+    unresolved = {i["at"]: i["detail"] for i in doc["x-sade"]["scan"]["issues"] if i["code"] == "SECURITY_UNRESOLVED"}
+    assert set(unresolved) == {"/paths/~1private/get", "/paths/~1logout/get"}
+    assert "session credential" in unresolved["/paths/~1private/get"]
 
 
 def test_security_disabled_form_login_and_logout():

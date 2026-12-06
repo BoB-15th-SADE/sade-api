@@ -200,6 +200,47 @@ def test_artifact_lookup_failure_preserves_full_fresh_matrix(reactor, monkeypatc
     assert "test-token" not in capsys.readouterr().err
 
 
+def test_deployment_targets_select_services_and_skip_a_cached_target(reactor, monkeypatch):
+    from deploy.integrations.ci import indexed
+
+    root, env = reactor
+    write(root, "deploy.sh", "exit 0")
+    targets = [{"module": f"services/{service}", "service": service, "script": "deploy.sh"}
+               for service in ("cart", "order")]
+    env = {**env, "GITHUB_SHA": commit(root), "DEPLOY_TARGETS": json.dumps(targets)}
+    index, matrix, selected = indexed.plan(root, env)
+    fingerprints = {row["module"]: row["fingerprint"] for row in index["modules"]}
+    assert selected == [{**target, "fingerprint": fingerprints[target["module"]]} for target in targets]
+    assert {row["module"] for row in matrix if row.get("deploy")} == {"services/cart", "services/order"}
+
+    monkeypatch.setattr(indexed, "_find_artifact", lambda opener, env, digest:
+                        {"id": 89, "workflow_run": {"id": 123}} if digest == fingerprints["services/order"] else None)
+    index, matrix, selected = indexed.plan(root, {**env, "GH_TOKEN": "test-token", "GITHUB_RUN_ID": "456"})
+    assert [row["module"] for row in selected] == ["services/cart"]
+    assert next(row for row in index["modules"] if row["module"] == "services/order")["artifact_id"] == 89
+
+
+@pytest.mark.parametrize("invalid", ["duplicate_service", "untracked_script", "unknown_module", "mixed_inputs"])
+def test_invalid_deployment_target_configuration_is_rejected(reactor, invalid):
+    from deploy.integrations.ci.indexed import plan
+
+    root, env = reactor
+    write(root, "deploy.sh", "exit 0")
+    targets = [{"module": "services/cart", "service": "cart", "script": "deploy.sh"},
+               {"module": "services/order", "service": "order", "script": "deploy.sh"}]
+    env["GITHUB_SHA"] = commit(root)
+    if invalid == "duplicate_service":
+        targets[1]["service"] = "cart"
+    elif invalid == "untracked_script":
+        targets[1]["script"] = "not-tracked.sh"
+    elif invalid == "unknown_module":
+        targets[1]["module"] = "missing"
+    elif invalid == "mixed_inputs":
+        env["MODULE"] = "services/cart"
+    with pytest.raises(ValueError, match="deploy-targets"):
+        plan(root, {**env, "DEPLOY_TARGETS": json.dumps(targets)})
+
+
 def test_ci_index_script_writes_index_and_fresh_matrix(reactor):
     root, env = reactor
     index_file, github_output = root / "sade-build-index.json", root / "output"

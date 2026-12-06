@@ -144,6 +144,51 @@ class SpringCloudGateway(unittest.TestCase):
         self.assertIsNone(route(doc, 'api-gateway', 'GET', '/api/v1/users/1'))
         self.assertTrue(any('port 8082' in s['reason'] for s in doc['skipped']))
 
+    def test_optional_slash_rewrite(self):
+        snapshot = {}
+        write(snapshot, {'gateway/src/main/resources/application.yml': r'''
+            spring:
+              application.name: api-gateway
+              cloud.gateway.default-filters:
+                - DedupeResponseHeader=X-Origin RETAIN_FIRST
+              cloud.gateway.routes:
+                - id: catalog
+                  uri: lb://catalog-service
+                  predicates: [Path=/catalog/**, Method=GET]
+                  filters:
+                    - RewritePath=/catalog/?(?<segment>.*), /${segment}
+                - id: orders
+                  uri: lb://order-service
+                  predicates: [Path=/orders/**]
+                  filters:
+                    - name: RewritePath
+                      args:
+                        replacement: /internal/$\{segment}
+                        regexp: ^/orders/?(?<segment>.*)$
+                - id: openapi
+                  uri: lb://docs-service
+                  predicates: [Path=/v3/api-docs/**]
+                  filters:
+                    - RewritePath=/v3/api-docs/?(?<segment>.*), /${segment}/v3/api-docs
+                - id: chained
+                  uri: lb://catalog-service
+                  predicates: [Path=/chained/**]
+                  filters:
+                    - RewritePath=/chained/?(?<segment>.*), /${segment}
+                    - PrefixPath=/internal
+        '''})
+        doc = extract_route_map(snapshot, {'operations': []})
+        for path, target_path in [('/catalog', '/'), ('/catalog/', '/'),
+                                  ('/catalog/api/products', '/api/products'), ('/catalog//api', '//api')]:
+            self.assertEqual(route(doc, 'api-gateway', 'GET', path), ('catalog-service', target_path))
+        self.assertEqual(route(doc, 'api-gateway', 'GET', '/orders'), ('order-service', '/internal/'))
+        self.assertEqual(route(doc, 'api-gateway', 'GET', '/orders/42'), ('order-service', '/internal/42'))
+        self.assertIsNone(route(doc, 'api-gateway', 'GET', '/catalogue'))
+        self.assertIsNone(route(doc, 'api-gateway', 'POST', '/catalog/api/products'))
+        self.assertIsNone(route(doc, 'api-gateway', 'GET', '/chained/api'))
+        self.assertEqual(len(doc['skipped']), 2)
+        self.assertIn('/v3/api-docs/**', doc['skipped'][0]['reason'])
+
 
 class OtherGateways(unittest.TestCase):
     def setUp(self):

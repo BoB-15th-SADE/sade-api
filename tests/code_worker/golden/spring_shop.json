@@ -22,11 +22,6 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/2/fields/responses/0/body/content/0/schema",
-     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:31"
-    },
-    {
-     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/responses/0/body/content/0/schema",
      "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:38"
     },
@@ -274,7 +269,7 @@
          {
           "media_type": null,
           "schema": {
-           "state": "unresolved"
+           "$ref": "#/$defs/OrderDto"
           }
          }
         ]
@@ -1107,7 +1102,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "security": []
     },
     "delete": {
      "responses": {
@@ -1124,7 +1120,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "x-sade-authentication": "required"
     }
    },
    "/api/v1/orders": {
@@ -1153,14 +1150,16 @@
        }
       },
       "required": true
-     }
+     },
+     "x-sade-authentication": "required"
     },
     "get": {
      "responses": {
       "200": {
        "description": ""
       }
-     }
+     },
+     "security": []
     }
    },
    "/api/v1/orders/search": {
@@ -1246,7 +1245,8 @@
        }
       },
       "required": true
-     }
+     },
+     "x-sade-authentication": "required"
     }
    },
    "/api/v1/orders/legacy/export": {
@@ -1262,7 +1262,8 @@
         }
        }
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1280,8 +1281,23 @@
      },
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1api~1v1~1orders/post",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1v1~1orders~1search/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1v1~1orders~1{id}~1attachments/post",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1v1~1orders~1{id}/delete",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
      }
     ]
    },

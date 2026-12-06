@@ -2,14 +2,16 @@
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from tree_sitter import Node
 
+from sade_code_worker.scan.spring_boot.application_context import ApplicationContext
 from sade_code_worker.scan.spring_boot.java_mapping import (
-    JavaClass, JavaMethod, JavaSymbols, _PARSER, _annotation_attribute, _join_path,
-    _literal_strings, _mapping, _receiver_type, _resolve_class, _text, _walk,
+    JavaClass, JavaMethod, JavaSymbols, _PARSER, _annotation_attribute, _annotations, _join_path,
+    _literal_strings, _mapping, _receiver_binding, _receiver_type, _resolve_class, _text, _walk,
     configuration_property_key, value_property,
 )
 
@@ -27,6 +29,7 @@ class HttpCallFact:
     base_property_key: str | None = None
     hint: str | None = None
     service_name: str | None = None
+    base_from_bean: bool = False
 
 
 def _relative_address(value: str) -> bool:
@@ -120,6 +123,365 @@ def _local_value(name: str, before: int, method: JavaMethod,
     if len(values) != 1:
         return None
     return values[0], declaration.start_byte
+
+
+_PROXY_FACTORY = "org.springframework.web.service.invoker.HttpServiceProxyFactory"
+_REST_CLIENT = "org.springframework.web.client.RestClient"
+_WEB_CLIENT = "org.springframework.web.reactive.function.client.WebClient"
+_EXCHANGE_PACKAGE = "org.springframework.web.service.annotation"
+_EXCHANGE = {"HttpExchange", "GetExchange", "PostExchange", "PutExchange", "PatchExchange", "DeleteExchange"}
+
+
+def _spring_type(owner: JavaClass, written: str, qualified: str) -> bool:
+    return (written == qualified or owner.imports.get(written) == qualified or
+            any(prefix + "." + written == qualified for prefix in owner.wildcard_imports))
+
+
+def _invocation(node: Node | None, owner: JavaClass) -> tuple[str, Node | None, list[Node]]:
+    if node is None or node.type != "method_invocation":
+        return "", None, []
+    args = node.child_by_field_name("arguments")
+    return (_text(node.child_by_field_name("name"), owner.source), node.child_by_field_name("object"),
+            list(args.named_children) if args else [])
+
+
+def _bound_expression(node: Node | None, owner: JavaClass, method: JavaMethod) -> Node | None:
+    while node is not None and node.type == "identifier":
+        bound = _local_value(_text(node, owner.source), node.start_byte, method, owner)
+        if not bound or bound[0].start_byte >= node.start_byte:
+            break
+        node = bound[0]
+    return node
+
+
+def _returned_expression(method: JavaMethod) -> Node | None:
+    body = method.node.child_by_field_name("body")
+    if body is None:
+        return None
+    returns = [node for node in _walk(body) if node.type == "return_statement"]
+    if len(returns) != 1 or returns[0].parent != body or len(returns[0].named_children) != 1:
+        return None
+    return returns[0].named_children[0]
+
+
+def _configured_base(node: Node, owner: JavaClass, method: JavaMethod, classes: dict,
+                     constants: JavaSymbols) -> tuple[str | None, str | None, list[dict]]:
+    expression = _bound_expression(node, owner, method)
+    value = constants.value(expression, owner.source, owner)
+    key = None
+    if value is None and expression.type == "identifier":
+        value = next((values[0] for name, _, annotations in method.params if name == _text(expression, owner.source)
+                      for annotation, raw, _ in annotations if annotation == "Value"
+                      and len(values := _literal_strings(raw)) == 1), None)
+    if value is None:
+        key = _property_key(expression, owner, method, classes)
+    return value, key, [owner.source_ref(node.start_point.row + 1)]
+
+
+def _builder_base(node: Node | None, owner: JavaClass) -> tuple[Node | None, Node | None]:
+    """Only read fluent settings on the builder being used. A custom URI factory can replace its base URL."""
+    base = None
+    while node is not None and node.type == "method_invocation":
+        name, receiver, args = _invocation(node, owner)
+        if name == "builder" and not args:
+            return node, base
+        if name == "baseUrl" and len(args) == 1 and base is None:
+            base = args[0]
+        elif name not in {"requestFactory", "defaultHeader", "defaultHeaders", "messageConverters",
+                         "requestInterceptor", "requestInterceptors", "requestInitializer", "defaultStatusHandler"}:
+            return None, None
+        node = receiver
+    return node, base
+
+
+def _client_base_expression(client: Node | None, client_type: str, owner: JavaClass, method: JavaMethod
+                            ) -> tuple[Node | None, bool]:
+    """Return the declared base expression and whether an untouched injected builder supplies its defaults."""
+    name, receiver, args = _invocation(_bound_expression(client, owner, method), owner)
+    if name == "create" and len(args) == 1 and _spring_type(owner, _text(receiver, owner.source), client_type):
+        return args[0], False
+    if name != "build" or args:
+        return None, False
+    root, base = _builder_base(receiver, owner)
+    if root is None:
+        return None, False
+    if root.type == "method_invocation":
+        _, client_owner, _ = _invocation(root, owner)
+        return (base if _spring_type(owner, _text(client_owner, owner.source), client_type) else None), False
+    root_name = _text(root, owner.source)
+    builder_type = client_type.rsplit(".", 1)[-1] + ".Builder"
+    injected = any(pname == root_name and kind in {builder_type, client_type + ".Builder"} and not annotations
+                   for pname, kind, annotations in method.params)
+    body = method.node.child_by_field_name("body")
+    if not injected or any(node.type == "identifier" and node != root and _text(node, owner.source) == root_name
+                           for node in _walk(body)):
+        return None, False
+    return base, base is None
+
+
+def _conditional_bean(owner: JavaClass, method: JavaMethod) -> bool:
+    return any(name == "Profile" or name.startswith("Conditional") for name, _, _ in
+               [*owner.annotations, *method.annotations])
+
+
+def _injected_field(owner: JavaClass, method: JavaMethod, receiver: Node
+                    ) -> tuple[str, list[tuple[str, str, int]], dict] | None:
+    """Annotations at the proven field or constructor injection point."""
+    _, name = _receiver_binding(owner, method, receiver, owner.source)
+    if not name or owner.node is None:
+        return None
+    writes = []
+    for node in _walk(owner.node):
+        if node.type == "variable_declarator" and node.parent.type == "field_declaration" and (
+                _text(node.child_by_field_name("name"), owner.source) == name and node.child_by_field_name("value")):
+            return None
+        if node.type == "assignment_expression" and _text(node.child_by_field_name("left"), owner.source) in {name, f"this.{name}"}:
+            writes.append(node)
+    if not writes:
+        annotations = owner.field_annotations.get(name, [])
+        for annotation, _, line in annotations:
+            if annotation in {"Autowired", "Inject", "Resource"}:
+                return name, annotations, owner.source_ref(line)
+        return None
+    if len(writes) != 1:
+        return None
+    statement = writes[0].parent
+    body = statement.parent if statement is not None and statement.type == "expression_statement" else None
+    constructor = body.parent if body is not None and body.type == "constructor_body" else None
+    if constructor is None or constructor.type != "constructor_declaration":
+        return None
+    constructors = [item for item in constructor.parent.named_children if item.type == "constructor_declaration"]
+    if len(constructors) > 1 and not any(
+            annotation in {"Autowired", "Inject"} for annotation, _, _ in _annotations(constructor, owner.source)):
+        return None
+    assigned = writes[0].child_by_field_name("right")
+    params = constructor.child_by_field_name("parameters")
+    if assigned is not None and assigned.type == "identifier" and params is not None:
+        for param in params.named_children:
+            if (param.type == "formal_parameter" and
+                    _text(param.child_by_field_name("name"), owner.source) == _text(assigned, owner.source) and
+                    _text(param.child_by_field_name("type"), owner.source) == owner.fields.get(name)):
+                return name, _annotations(param, owner.source), owner.source_ref(param.start_point.row + 1)
+    return None
+
+
+def _bean_names(bean: JavaMethod, declaration: str) -> list[str]:
+    names = _annotation_attribute(declaration, "name") or _annotation_attribute(declaration, "value")
+    positional = declaration.partition("(")[2].lstrip()
+    if not names and positional.startswith(('"', '{')):
+        names = _literal_strings(positional)
+    if not names and re.search(r"\b(?:name|value)\s*=", declaration):
+        return []
+    return names or [bean.name]
+
+
+def _bean_profile_state(annotations: list[tuple[str, str, int]], profile_active: Callable[[str], bool | None] | None
+                       ) -> bool | None:
+    unknown = False
+    for name, raw, _ in annotations:
+        if name == "Profile":
+            args = raw.partition("(")[2].rpartition(")")[0]
+            values = _literal_strings(args)
+            remainder = re.sub(r'"(?:\\.|[^"\\])*"', '', args).strip().removeprefix("value").lstrip()
+            if not profile_active or not values or re.search(r"[^\s={},]", remainder):
+                unknown = True
+                continue
+            states = [profile_active(value) for value in values]
+            if all(state is False for state in states):
+                return False
+            unknown |= True not in states
+        elif name.startswith("Conditional"):
+            unknown = True
+    return None if unknown else True
+
+
+class SpringHttpClients:
+    """Read Java @Bean factories for injected Spring clients and HTTP service proxies."""
+
+    def __init__(self, classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols):
+        self.classes, self.constants = classes, constants
+        self.beans: dict[tuple[str, str], list[tuple[JavaClass, JavaMethod]]] = {}
+        self.rest_clients: dict[str, list[tuple[JavaClass, JavaMethod]]] = {}
+        self.customizers: dict[str, list[tuple[JavaClass, JavaMethod]]] = {}
+        self.builders: set[str] = set()
+        self.implementations: set[tuple[str, str, str]] = set()
+        self.factories: dict[tuple[str, int, str | None], tuple[str | None, str | None, list[dict]] | None] = {}
+        for owner in classes.values():
+            for name in owner.interfaces:
+                if target := _resolve_class(classes, owner, name):
+                    self.implementations.add((owner.module, target.module, target.qualified_name))
+            if owner.language != "java":
+                continue
+            for methods in owner.methods.values():
+                for method in methods:
+                    if not any(name == "Bean" for name, _, _ in method.annotations):
+                        continue
+                    if _spring_type(owner, method.returns, _REST_CLIENT):
+                        self.rest_clients.setdefault(owner.module, []).append((owner, method))
+                    if _spring_type(owner, method.returns, _REST_CLIENT + ".Builder") or (
+                            method.returns == "RestClient.Builder" and _spring_type(owner, "RestClient", _REST_CLIENT)):
+                        self.builders.add(owner.module)
+                    if any(_spring_type(owner, method.returns, name) for name in (
+                            "org.springframework.boot.web.client.RestClientCustomizer",
+                            "org.springframework.boot.restclient.RestClientCustomizer")):
+                        self.customizers.setdefault(owner.module, []).append((owner, method))
+                    if (target := _resolve_class(classes, owner, method.returns)) and target.kind == "interface_declaration":
+                        self.beans.setdefault((target.module, target.qualified_name), []).append((owner, method))
+
+    def restclient_base(self, owner: JavaClass, method: JavaMethod, receiver: Node, module: str,
+                        application: ApplicationContext | None, profile_active: Callable[[str], bool | None] | None
+                        ) -> tuple[str | None, str | None, list[dict]] | None:
+        injection = _injected_field(owner, method, receiver)
+        if injection is None:
+            return None
+        field, annotations, injection_ref = injection
+        qualifier = None
+        for name, raw, _ in annotations:
+            if name == "Qualifier":
+                values = _literal_strings(raw)
+                if len(values) != 1:
+                    return None
+                qualifier = values[0]
+            elif name == "Resource":
+                values = _annotation_attribute(raw, "name")
+                if not values and re.search(r"\bname\s*=", raw):
+                    return None
+                qualifier = values[0] if values else field
+        modules = application.runtime_modules if application and application.runtime_modules is not None else {module}
+        candidates = []
+        for source_module in sorted(modules):
+            for clazz, bean in self.rest_clients.get(source_module, ()):
+                declaration, line = next((raw, line) for name, raw, line in bean.annotations if name == "Bean")
+                if re.search(r"\bautowireCandidate\s*=\s*false\b", declaration):
+                    continue
+                if qualifier is not None:
+                    names = _bean_names(bean, declaration)
+                    names += [value for name, raw, _ in bean.annotations if name == "Qualifier"
+                              for value in _literal_strings(raw)]
+                    if qualifier not in names:
+                        continue
+                elif re.search(r"\bdefaultCandidate\s*=\s*false\b", declaration):
+                    continue
+                scanned = application.scans(clazz) if application is not None else True
+                if scanned is False:
+                    continue
+                state = _bean_profile_state([*clazz.annotations, *bean.annotations], profile_active)
+                if state is False:
+                    continue
+                if scanned is None or state is None:
+                    return None
+                candidates.append((clazz, bean, line))
+        if len(candidates) > 1:
+            candidates = [candidate for candidate in candidates
+                          if any(name == "Primary" for name, _, _ in candidate[1].annotations)]
+        if len(candidates) != 1:
+            return None
+        clazz, bean, line = candidates[0]
+        expression, defaults = _client_base_expression(_returned_expression(bean), _REST_CLIENT, clazz, bean)
+        if expression is not None:
+            value, key, sources = _configured_base(expression, clazz, bean, self.classes, self.constants)
+        elif defaults:
+            value, key, sources = self._customizer_base(clazz.module, application)
+        else:
+            return None
+        return value, key, [injection_ref, clazz.source_ref(line, bean.name), *sources]
+
+    def _customizer_base(self, module: str, application: ApplicationContext | None
+                         ) -> tuple[str | None, str | None, list[dict]]:
+        customizers = [(owner, method) for owner, method in self.customizers.get(module, ())
+                       if application is None or application.scans(owner) is not False]
+        if len(customizers) != 1 or module in self.builders:
+            return None, None, []
+        owner, method = customizers[0]
+        expression = _returned_expression(method)
+        if (expression is None or expression.type != "lambda_expression" or _conditional_bean(owner, method)
+                or (application is not None and application.scans(owner) is not True)):
+            return None, None, []
+        params = expression.child_by_field_name("parameters")
+        root, base = _builder_base(expression.child_by_field_name("body"), owner)
+        if (root is None or root.type != "identifier" or base is None or
+                _text(root, owner.source) != _text(params, owner.source).strip("() ")):
+            return None, None, []
+        return _configured_base(base, owner, method, self.classes, self.constants)
+
+    def _factory(self, target: JavaClass, owner: JavaClass, method: JavaMethod, application: ApplicationContext | None
+                 ) -> tuple[str | None, str | None, list[dict]] | None:
+        result = _returned_expression(method)
+        name, receiver, args = _invocation(result, owner)
+        if name != "createClient" or len(args) != 1 or args[0].type != "class_literal":
+            return None
+        if _resolve_class(self.classes, owner, _text(args[0], owner.source).removesuffix(".class")) is not target:
+            return None
+        factory = _bound_expression(receiver, owner, method)
+        name, receiver, args = _invocation(factory, owner)
+        if name != "build" or args:
+            return None
+        name, receiver, args = _invocation(_bound_expression(receiver, owner, method), owner)
+        if name not in {"builderFor", "builder"} or len(args) != 1 or not _spring_type(
+                owner, _text(receiver, owner.source), _PROXY_FACTORY):
+            return None
+        adapter = _bound_expression(args[0], owner, method)
+        name, receiver, args = _invocation(adapter, owner)
+        adapters = {"org.springframework.web.client.support.RestClientAdapter": _REST_CLIENT,
+                    "org.springframework.web.reactive.function.client.support.WebClientAdapter": _WEB_CLIENT}
+        client_type = next((client for qualified, client in adapters.items()
+                            if _spring_type(owner, _text(receiver, owner.source), qualified)), None)
+        if client_type is None or name not in {"create", "forClient"} or len(args) != 1:
+            return None
+        evidence = [owner.source_ref(result.child_by_field_name("name").start_point.row + 1, method.name)]
+        base, use_builder_defaults = _client_base_expression(args[0], client_type, owner, method)
+        if base is not None:
+            value, key, sources = _configured_base(base, owner, method, self.classes, self.constants)
+            return value, key, evidence + sources
+        if use_builder_defaults and client_type == _REST_CLIENT:
+            value, key, sources = self._customizer_base(owner.module, application)
+            return value, key, evidence + sources
+        return None, None, evidence
+
+    def call(self, target: JavaClass, matches: list[JavaMethod], call_ref: dict, owner: JavaClass,
+             method: JavaMethod, receiver: Node | None, module: str,
+             application: ApplicationContext | None) -> HttpCallFact | None:
+        if receiver is None or target.kind != "interface_declaration" or len(matches) != 1:
+            return None
+        key = (target.module, target.qualified_name)
+        beans = [(clazz, bean) for clazz, bean in self.beans.get(key, ())
+                 if clazz.module == module and (application is None or application.scans(clazz) is True)]
+        if (len(beans) != 1 or (module, *key) in self.implementations or _conditional_bean(*beans[0])
+                or not _injected_field(owner, method, receiver)):
+            return None
+        bean_owner, bean = beans[0]
+        bean_key = (bean_owner.file, bean.node.start_byte, application.source_file if application else None)
+        if bean_key not in self.factories:
+            self.factories[bean_key] = self._factory(target, bean_owner, bean, application)
+        if (factory := self.factories[bean_key]) is None:
+            return None
+        declaration = matches[0]
+
+        def exchanges(annotations):
+            return [(name, raw, line) for name, raw, line in annotations if name in _EXCHANGE and _spring_type(
+                target, raw.split("(", 1)[0].lstrip("@").strip(), _EXCHANGE_PACKAGE + "." + name)]
+
+        annotations = exchanges(declaration.annotations)
+        if len(annotations) != 1:
+            return None
+        mappings = _mapping(annotations, self.constants, owner=target)
+        type_mappings = _mapping(exchanges(target.annotations), self.constants, owner=target) or [("*", "")]
+        verb, path = mappings[0] if len(mappings) == 1 else (None, None)
+        type_verb, prefix = type_mappings[0] if len(type_mappings) == 1 else (None, None)
+        if verb == "*":
+            verb = type_verb if type_verb != "*" else None
+        if any(target.imports.get(kind, kind) == "org.springframework.http.HttpMethod"
+               for _, kind, _ in declaration.params):
+            verb = None
+        if any(target.imports.get(kind, kind) in {"java.net.URI", "org.springframework.web.util.UriBuilderFactory"}
+               for _, kind, _ in declaration.params):
+            path = None       # a method argument can replace the URL or the client's base URL
+        if path is not None and _relative_address(path):
+            path = (prefix.rstrip("/") + "/" + path.lstrip("/") if prefix and not _relative_address(prefix)
+                    else _join_path(prefix, path))
+        base, key, sources = factory
+        return HttpCallFact(verb, "HttpServiceProxyFactory", path, None, "", path is not None,
+                            [call_ref, target.source_ref(annotations[0][2], declaration.name), *sources], base, key)
 
 
 def _jdk_uri(expression: Node, owner: JavaClass, method: JavaMethod,
@@ -467,7 +829,9 @@ def _webclient_call(call: Node, owner: JavaClass, method: JavaMethod,
 
 
 def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
-                     classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols) -> HttpCallFact | None:
+                     classes: dict[tuple[str, str], JavaClass], constants: JavaSymbols, *,
+                     bean_base: Callable[[Node], tuple[str | None, str | None, list[dict]] | None] | None = None
+                     ) -> HttpCallFact | None:
     if _text(call.child_by_field_name("name"), owner.source) != "uri":
         return None
     chain = call.child_by_field_name("object")
@@ -479,7 +843,7 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
         candidate = _text(chain.child_by_field_name("name"), owner.source).upper()
         receiver = chain.child_by_field_name("object")
         if candidate in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"} and receiver is not None:
-            if _receiver_type(owner, method, receiver, owner.source) == "RestClient":
+            if _receiver_type(owner, method, receiver, owner.source) in {"RestClient", _REST_CLIENT}:
                 verb = candidate
                 client_receiver = receiver
                 break
@@ -577,6 +941,7 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
                     path_known = False
     base_url = None
     base_property_key = None
+    base_from_bean = False
     if url and _relative_address(url) and client_receiver is not None:
         field_name = _text(client_receiver, owner.source).removeprefix("this.")
         roots = _PARSER.parse(owner.source).root_node
@@ -605,8 +970,12 @@ def _restclient_call(call: Node, owner: JavaClass, method: JavaMethod,
             base_url = bases[0][0]
             base_property_key = bases[0][1]
             evidence.append(owner.source_ref(bases[0][2]))
+        elif not bases and bean_base and (bound := bean_base(client_receiver)):
+            base_url, base_property_key, sources = bound
+            evidence.extend(item for item in sources if item not in evidence)
+            base_from_bean = True
     return HttpCallFact(verb, "RestClient", url, property_key, "".join(paths),
-                        path_known, evidence, base_url, base_property_key, hint)
+                        path_known, evidence, base_url, base_property_key, hint, base_from_bean=base_from_bean)
 
 
 def _feign_call(target: JavaClass, declaration: JavaMethod, call_ref: dict,

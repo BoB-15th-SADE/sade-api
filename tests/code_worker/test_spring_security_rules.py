@@ -20,8 +20,7 @@ CONTROLLER = """package shop;
 """
 
 
-def _auth(security: str | None, controller: str = CONTROLLER, *,
-          boot: str | None = None) -> dict[tuple[str, str], str | None]:
+def _artifacts(security: str | None, controller: str = CONTROLLER, *, boot: str | None = None) -> dict:
     files = {"src/main/java/shop/ShopController.java": controller,
              "src/main/java/shop/ShopApplication.java": "package shop; @SpringBootApplication class ShopApplication {}"}
     if security is not None:
@@ -33,6 +32,12 @@ def _auth(security: str | None, controller: str = CONTROLLER, *,
     artifacts = scan_snapshot(SourceSnapshot("example/shop", "https://github.com/example/shop", "a" * 40, None, files),
                               "security-rules")
     validate_artifacts(artifacts)
+    return artifacts
+
+
+def _auth(security: str | None, controller: str = CONTROLLER, *,
+          boot: str | None = None) -> dict[tuple[str, str], str | None]:
+    artifacts = _artifacts(security, controller, boot=boot)
     return {(api["method"], api["path"]): (api["code"].get("auth_evidence") or {}).get("mode")
             for api in artifacts["code_inventory.json"]["apis"]}
 
@@ -64,6 +69,75 @@ def test_first_matching_rule_decides_each_api():
 
 def test_method_security_annotation_wins_over_an_open_path():
     assert _auth(LAMBDA_CHAIN)[("GET", "/public/admin")] == "required"
+
+
+@pytest.mark.parametrize("reactive", [False, True])
+def test_openapi_exports_anonymous_jwt_and_roles_for_the_matching_requests(reactive):
+    chain = LAMBDA_CHAIN.replace("return http.build();", "return http.oauth2ResourceServer(o -> o.jwt(withDefaults())).build();")
+    if reactive:
+        chain = (chain.replace("SecurityFilterChain", "SecurityWebFilterChain").replace("HttpSecurity", "ServerHttpSecurity")
+                 .replace("authorizeHttpRequests", "authorizeExchange").replace("requestMatchers", "pathMatchers")
+                 .replace("anyRequest", "anyExchange"))
+    doc = next(doc for name, doc in _artifacts(chain).items() if name.startswith("OpenAPI/"))
+    paths = doc["paths"]
+    assert doc["components"]["securitySchemes"]["BearerAuth"] == {
+        "type": "http", "scheme": "bearer", "bearerFormat": "JWT",
+    }
+    assert paths["/public/info"]["get"]["security"] == []
+    assert paths["/orders"]["get"]["security"] == [{"BearerAuth": []}]
+    assert "x-sade-required-roles" not in paths["/orders"]["get"]
+    for path, method in (("/orders", "post"), ("/public/admin", "get")):
+        assert paths[path][method]["security"] == [{"BearerAuth": []}]
+        assert paths[path][method]["x-sade-required-roles"] == ["ADMIN"]
+    assert "security" not in paths["/users/{id}"]["get"]
+    assert any(issue["code"] == "SECURITY_UNRESOLVED" and issue["at"] == "/paths/~1users~1{id}/get"
+               for issue in doc["x-sade"]["scan"]["issues"])
+
+
+def test_openapi_uses_only_the_selected_chain_and_preserves_an_unknown_scheme():
+    chain = """
+    @Configuration class SecurityConfig {
+        @Bean @Order(1) SecurityFilterChain internal(HttpSecurity http) throws Exception {
+            return http.securityMatcher("/internal/**").authorizeHttpRequests(a -> a.anyRequest().authenticated())
+                .httpBasic(Customizer.withDefaults()).build();
+        }
+        @Bean SecurityFilterChain remaining(HttpSecurity http) throws Exception {
+            return http.authorizeHttpRequests(a -> a.requestMatchers("/public/**").denyAll().anyRequest().authenticated())
+                .oauth2ResourceServer(this::configureResourceServer).build();
+        }
+    }
+    """
+    doc = next(doc for name, doc in _artifacts(chain).items() if name.startswith("OpenAPI/"))
+    assert doc["components"]["securitySchemes"] == {"BasicAuth": {"type": "http", "scheme": "basic"}}
+    assert doc["paths"]["/internal/stats"]["get"]["security"] == [{"BasicAuth": []}]
+    operation = doc["paths"]["/orders"]["get"]
+    assert operation["x-sade-authentication"] == "required" and "security" not in operation
+    denied = doc["paths"]["/public/info"]["get"]
+    assert denied["x-sade-authentication"] == "denied" and "security" not in denied
+    assert any(issue["code"] == "SECURITY_UNRESOLVED" and issue["at"] == "/paths/~1orders/get"
+               for issue in doc["x-sade"]["scan"]["issues"])
+
+
+def test_openapi_leaves_a_callback_configurer_unconfirmed():
+    chain = LAMBDA_CHAIN.replace("return http.build();", """
+        configureLater(() -> http.oauth2ResourceServer(o -> o.jwt(withDefaults())));
+        return http.build();
+    """)
+    doc = next(doc for name, doc in _artifacts(chain).items() if name.startswith("OpenAPI/"))
+    operation = doc["paths"]["/orders"]["post"]
+    assert "security" not in operation
+    assert operation["x-sade-authentication"] == "required"
+    assert operation["x-sade-required-roles"] == ["ADMIN"]
+
+
+@pytest.mark.parametrize("customizer", ["AbstractHttpConfigurer::disable", "this::configureLogin", "c -> c.disable()"])
+def test_openapi_leaves_opaque_or_disabled_oauth2_login_unconfirmed(customizer):
+    chain = LAMBDA_CHAIN.replace("return http.build();", f"return http.oauth2Login({customizer}).build();")
+    doc = next(doc for name, doc in _artifacts(chain).items() if name.startswith("OpenAPI/"))
+    operation = doc["paths"]["/orders"]["post"]
+    assert operation["x-sade-authentication"] == "required"
+    assert "x-sade-authentication-mechanism" not in operation
+    assert "security" not in operation
 
 
 def test_unreadable_rule_stops_the_decision_for_later_rules():

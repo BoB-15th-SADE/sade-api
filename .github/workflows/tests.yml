@@ -106,7 +106,7 @@ jobs:
       - name: Compare two Spring profiles in one packaged JAR
         run: uv run --frozen python tests/code_worker/fixtures/spring_build_evidence/run_proof.py --out spring-scan-proof --revision "$GITHUB_SHA"
       - name: Verify Java binding and privacy regressions
-        run: uv run --frozen pytest -q tests/code_worker/test_java_call_evidence.py tests/code_worker/test_compiler_plugin_calls.py tests/code_worker/test_library_bytecode.py tests/code_worker/test_privacy_precision.py
+        run: uv run --frozen pytest -q tests/code_worker/test_java_call_evidence.py tests/code_worker/test_compiler_plugin_calls.py tests/code_worker/test_javac_capture.py tests/code_worker/test_library_bytecode.py tests/code_worker/test_privacy_precision.py
       - uses: actions/upload-artifact@v4
         with:
           name: sade-spring-scan-proof
