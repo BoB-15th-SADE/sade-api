@@ -454,6 +454,27 @@ def test_a_failing_output_step_leaves_the_calls_as_the_analyzers_wrote_them(monk
     assert _http_rows("link_rules_shop")[0] == expected
 
 
+def test_a_failing_linking_step_is_reported_and_marks_the_scan_partial(monkeypatch):
+    # the IR is the only linker: a failure must not leave the edges unlinked silently
+    from sade_code_worker.scan.ir import output
+    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
+    linked = scan("spring_shop")["code_flow.json"]
+    assert linked["scan"] == {"id": "ir-spring_shop", "status": "completed", "issues": []}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected")
+    monkeypatch.setattr("sade_code_worker.scan.ir.shadow.stage5_links", fail)
+    flow = scan("spring_shop")["code_flow.json"]
+    assert flow["scan"]["status"] == "partial"
+    assert flow["scan"]["issues"] == [{"code": "SERVICE_LINKING_FAILED", "at": "/edges",
+                                       "detail": "Service linking failed (RuntimeError); HTTP call edges are left "
+                                                 "unlinked as the analyzers wrote them"}]
+    assert output.OUTPUT_REPORTS[-1]["failed"] is True
+    calls = [edge for edge in flow["edges"] if edge["kind"] == "http_call"]
+    assert calls and not any("target_api" in edge for edge in calls)
+    assert any("target_api" in edge for edge in linked["edges"] if edge["kind"] == "http_call")
+
+
 def test_a_link_by_service_name_is_written_as_a_candidate():
     # docs/contracts/code_flow.json: basis api_match or service_name -> resolution candidate (OpenFeign name=, as the
     # Spring analyzer writes it)

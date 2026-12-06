@@ -222,7 +222,8 @@ def _put(issues: list, placed: dict, spring_at: tuple | None) -> None:
 
 
 def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
-    """Write the call edges' links and the privacy sinks; a failure leaves the analysis as the analyzers wrote it.
+    """Write the call edges' links and the privacy sinks; a failure leaves the analysis as the analyzers wrote it,
+    with SERVICE_LINKING_FAILED (the code_flow scan is then partial).
     replay: the scan merged its languages (or is PHP alone), where the old linker named services after the analyzers."""
     import copy
     from .facts import Ledger
@@ -303,9 +304,13 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
         for node_id in [key for key, node in nodes.items() if node["kind"] == "http_endpoint" and key not in referenced]:
             del nodes[node_id]
         report["sinks"] = _sinks(analysis, links)
-    except Exception:                                   # noqa: BLE001 - the analyzers' output stays
+    except Exception as error:                          # noqa: BLE001 - the analyzers' output stays
         analysis.nodes, analysis.edges, analysis.flow_issues, analysis.privacy_flows, analysis.apis = saved
         LOG.exception("shared-IR output failed; the call edges stay unlinked")
+        # the only linker since stage 9: say the edges are unlinked (an issue makes the code_flow scan partial)
+        analysis.flow_issues.append({"code": "SERVICE_LINKING_FAILED", "at": "/edges",
+                                     "detail": f"Service linking failed ({type(error).__name__}); HTTP call edges are "
+                                               "left unlinked as the analyzers wrote them"})
         report["failed"] = True
     OUTPUT_REPORTS.append(report)
     return report
