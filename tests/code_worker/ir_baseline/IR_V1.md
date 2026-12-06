@@ -131,6 +131,13 @@ Fastify, Next.js, Laravel, Symfony, Slim은 새로 해석하지 않는다. 기�
 - PHP (`php/ir_facts.py`): 행과 서비스 설정(`record_services`, 언어 `php`)을 옮기고, HTTP 호출마다 Call 하나를 남긴다. 분석기는 정적인 절대 http(s) URL만 읽으므로 그 밖의 URL은 `Unknown`(unresolved)이다. 개인정보 sink 키를 위해 PHP `Sink`에 호출 시작 바이트(`start`)를 더했다. 출력에는 나가지 않는다.
 - Composer 프로젝트가 아닌 plain PHP(프레임워크 `php`)는 대상이 아니다.
 
+**경로는 옮겨 적기로 둔다 (2026-12-06 결정)**
+
+- Fastify, Next.js, Laravel, Symfony, Slim의 경로는 각 분석기가 계산한 값을 옮겨 적는다. 공통 계산기로 다시 계산하지 않는다.
+- 9단계(기존 코드 제거)에서 이 다섯 분석기의 경로 계산 코드는 제거 대상이 아니다. 공통 계산기가 그 경로를 계산하지 않으므로, 지우면 경로가 없어진다.
+- 공통 계산기로 다시 계산하는 일은 9단계 이후 프레임워크별로 따로 진행한다(§7의 표현 항목이 그때 필요하다).
+- 경로를 못 푼 행을 null 경로로 남기는 규칙(`LISTS_UNRESOLVED_PATHS`의 `listed`)은 승인됐다.
+
 **Spring 어댑터가 공통 단계에 넘기는 읽기 함수** (결정 3)
 
 공통 모듈은 Java나 Kotlin을 직접 읽지 않는다. 언어 계층(`languages.py`)이 아래 두 함수를 넘겨준다.
