@@ -52,7 +52,7 @@ def wording(apis: list[dict], service_name: str) -> Wording:
     frameworks = {framework_of(api) for api in apis if api["service"]["name"] == service_name}
     if len(frameworks) == 1:
         return Wording(DECLARATION_NOUN.get(next(iter(frameworks)), GENERIC_NOUN))
-    return Wording(DECLARATION_NOUN["spring"] if not frameworks else GENERIC_NOUN)
+    return Wording(GENERIC_NOUN)
 
 
 # ---------- path syntax ----------

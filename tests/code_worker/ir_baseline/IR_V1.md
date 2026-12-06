@@ -89,7 +89,7 @@
 - `spring-raw`: 애플리케이션 컨텍스트가 없는 경우다. `${}`를 그대로 둔다.
 - `nestjs`: Express에 한 번만 넘긴다.
 
-매칭 실패 문구는 대상 서비스의 프레임워크 명칭을 따른다. 대상 서비스가 Spring이면 기존 문구와 글자 하나까지 같다. 이유 코드(`TARGET_API_UNRESOLVED`)는 바뀌지 않는다.
+매칭 실패 문구는 대상 서비스의 프레임워크 명칭을 따른다. 대상 서비스가 Spring이면 기존 문구와 글자 하나까지 같다. 대상 서비스에 API가 하나도 없거나 프레임워크가 여럿이면 중립 문구(`API declaration`, 예: "No API declaration matches the call")를 쓴다(결정 7). 이유 코드(`TARGET_API_UNRESOLVED`)는 바뀌지 않는다.
 
 ## 5. 어댑터
 

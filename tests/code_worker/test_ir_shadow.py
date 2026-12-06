@@ -153,6 +153,7 @@ def test_the_wording_names_the_target_framework_and_keeps_the_spring_text():
     assert policy.wording(express, "e").none == "No Express route matches the call"
     assert policy.wording(spring + [{"service": {"name": "s"}, "code": {"framework": "nestjs"}}], "s").several == \
         "Multiple API declarations match the call"
+    assert policy.wording(express, "no-apis").none == "No API declaration matches the call"   # 결정 7: API 없는 서비스
 
 
 def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_shape():

@@ -259,10 +259,10 @@
   "scan:df6275b17b550f444bad90c54c63ad6e34e5ff2a1d04d7dfbab3c5c4f5a2f0be"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_gateway_rewrite_links_only_gateway_route_to_target_api": [
-  "scan:861ec5a26a9e35792a4bc8a401b1b6eac211faca907772debc09b82ac21d3d3b"
+  "scan:981ca777396e439afa2727e33beb4cec9e6386923f98f85ea6b596eeab74a71f"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_gateway_service_name_from_compose_environment_is_used_for_route": [
-  "scan:260bdfaa4e0a7e08c11e76fec479f299a604f0800840bbb2014ffadde2ad2b23"
+  "scan:94aa09e55ada28adc4ca9c8f1d2e5dd4c5bd50f0970d87d1e7539e1a71278ec8"
  ],
  "tests/code_worker/test_flow_target_matching.py::test_generic_property_service_name_is_candidate_without_address": [
   "scan:a8aa3964e5025c9cb3e39cbf094858cf1de2f180006a6edd63266a9f9700b694"
