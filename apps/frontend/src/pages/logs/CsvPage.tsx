@@ -6,7 +6,7 @@ import { matchesExtension, UploadZone } from '../../components/upload-zone';
 // Log line files (JSON lines such as Caddy's access log, nginx or Apache access logs) take the same steps with keys
 // instead of columns (LinesMap): one mapping for all of them, the service name typed on the screen.
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Icon } from '../../components/Icon';
 import { Section } from '../../components/section';
@@ -98,6 +98,12 @@ const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], s
 
 export function CsvPage() {
   const t = useT();
+  // Polling for stored rows stops when the page goes away: no state updates after unmount.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const fieldsQ = useQuery({ queryKey: ['logs', 'fields'], queryFn: logsApi.fields, staleTime: Infinity });
   const mappingQ = useQuery({ queryKey: ['logs', 'mapping'], queryFn: logsApi.mapping });
   const linesQ = useQuery({ queryKey: ['logs', 'lines-mapping'], queryFn: logsApi.linesMapping });
@@ -281,6 +287,7 @@ export function CsvPage() {
     let p: Preview = { rows: 0, sample: [] };
     for (let k = 0; k < 60 && same < 3; k++) {
       await sleep(1000);
+      if (!mounted.current) return;
       p = await logsApi.preview(since, 'csv');
       same = p.rows === last ? same + 1 : 0;
       last = p.rows;
@@ -330,9 +337,9 @@ export function CsvPage() {
         setPreview({ rows: 0, sample: [], waiting: false });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mounted.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
