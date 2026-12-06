@@ -18,8 +18,15 @@
 | symfony_demo | PHP Symfony | 없음 |
 | laravel_realworld | PHP Laravel | 없음 |
 | slim_skeleton | PHP Slim | 없음 |
+| piggymetrics (2차) | Spring Boot 2.0 + Spring Cloud (OpenFeign, Eureka, Config, OAuth2) | 있음 (account→auth·statistics, notification→account, account·statistics→auth 사용자 정보, statistics→외부 환율 API) |
+| microshop (2차) | Node(NestJS, Express) + PHP(Lumen) (+ Go·C#은 뺐음) | 있음 (Node→PHP, Node→Node, Node→Compose에 없는 이름) |
+| devboard (2차) | PHP(Laravel 11) + Node(Express) | 있음 (PHP→Node) |
 
 언어별 서비스 간 HTTP 호출은 robot_shop(Node·PHP·Spring)과 spring_petclinic_microservices(Spring)가 맡는다. Node만으로 된 표본과 PHP만으로 된 표본 중에는 서비스 간 HTTP 호출이 있는 공식·유명 예제를 찾지 못했다. Node→Node(cart→catalogue)와 PHP→Node(ratings→catalogue) 호출은 robot_shop에 있다.
+
+2차(2026-12-06)에는 OpenFeign을 많이 쓰는 Spring Cloud 예제(piggymetrics)와 Node·PHP가 HTTP로 서로 부르는 예제 둘(microshop: Node→PHP, devboard: PHP→Node)을 더했다. 가져온 방법은 1차와 같고, 줄 끝 문자 변환을 피하려고 파일마다 `git cat-file blob HEAD:<경로>`로 원본 바이트를 그대로 꺼냈다.
+
+Node↔PHP 예제는 널리 알려진 것을 찾지 못했다. 찾아본 것: GitHub 저장소 검색("polyglot microservices php", "nodejs php microservice", "laravel express microservices", "nestjs laravel microservices", "node lumen microservices", "express symfony microservices" 등), 웹 검색(polyglot·관측 데모, 워크숍 저장소), 관측 도구 데모(OpenTelemetry demo: PHP quote를 부르는 것은 Rust shipping뿐이라 Node↔PHP 직접 호출이 없다. Apache SkyWalking showcase: PHP 없음. elgris/microservice-app-example: PHP 없음. Honeycomb example-greeting-service: PHP 없음). 별이 적은 개인 저장소 중 OSI 라이선스가 있고 Compose 안에서 HTTP로 직접 부르는 것만 골랐다. 그 밖의 후보(energeX-ai: Lumen·Node가 Redis·DB만 공유, boiar/Microservice-Demo-Architecture: RabbitMQ와 게이트웨이 전달뿐, satya66123/polyglot-enterprise-devops: 직접 HTTP 호출 없음)는 서로 HTTP로 부르지 않아 뺐다.
 
 ## robot_shop
 
@@ -92,3 +99,31 @@
 - 고른 이유: Slim 4 공식 스켈레톤. `$app->group()` 안의 빈 경로(`''`), 정규식 자리표시자(`{routes:.*}`)를 쓰는 OPTIONS 라우트가 있다.
 - 남긴 파일(9): `LICENSE.md`, `composer.json`, `docker-compose.yml`, `public/index.php`, `app/{routes,middleware}.php`, `src/Application/Middleware/SessionMiddleware.php`, `src/Application/Actions/User/{ListUsersAction,ViewUserAction}.php`
 - 뺀 것: 설정·의존성 정의, 도메인·저장소 계층, 에러 핸들러, 테스트
+
+## piggymetrics (2차)
+
+- 저장소: https://github.com/sqshq/piggymetrics
+- 커밋: `6bb2cf9ddbca980b664d3edbb6ff775d75369278`
+- 라이선스: MIT (`LICENCE` 포함, 원본 파일 이름 그대로)
+- 고른 이유: 널리 쓰이는 Spring Cloud 마이크로서비스 예제. `@FeignClient` 네 개 중 셋은 `name=`(Eureka 서비스 ID: auth-service, statistics-service, account-service)이고 하나는 `url = "${rates.url}"`(외부 환율 API)이다. Feign 경로에 대상 서비스의 context-path(`/uaa`, `/statistics`, `/accounts`)가 들어 있고, 주소·포트·context-path가 각 서비스가 아니라 config 서버 모듈의 `shared/*.yml`(Spring Cloud Config native)에 있다. OAuth2 리소스 서버, `@PreAuthorize`, `permitAll` 예외가 섞여 있다. Compose는 image만 쓰는 `docker-compose.yml`과 build를 더하는 `docker-compose.dev.yml` 두 개다.
+- 남긴 파일(72): `LICENCE`, `docker-compose.yml`, `docker-compose.dev.yml`, 루트 `pom.xml`, `config/src/main/resources/application.yml`과 `config/src/main/resources/shared/*.yml` 9개, 서비스 4개(account-service, auth-service, statistics-service, notification-service)의 `Dockerfile`·`pom.xml`·`bootstrap.yml`·`*Application.java`와 Feign 클라이언트·폴백, 보안 설정, 컨트롤러, 요청 본문 도메인 클래스, Feign을 부르는 서비스 클래스, `CustomUserInfoTokenServices`
+- 뺀 것: gateway(Zuul, 직접 선언한 API 없음. 전달 규칙은 `shared/gateway.yml`에 남음), registry(Eureka 서버), monitoring·turbine-stream-service(Hystrix), config 모듈의 Java·pom·Dockerfile(설정 파일만 남김), mongodb 초기화, 저장소(repository)·변환기·메일 서비스, 프런트엔드 정적 자산, 테스트, `.env`(비밀번호 값)
+
+## microshop (2차)
+
+- 저장소: https://github.com/you97ssef/MicroShop
+- 커밋: `fce4629bcdfed755712eb6653dfc2f0859526a90`
+- 라이선스: MIT (`LICENSE` 포함)
+- 고른 이유: Compose 한 네트워크에서 NestJS 게이트웨이(Gatekepper)가 `@nestjs/axios` HttpService로 PHP Lumen(UserVerse), Node Express(PayShip), Go(ProdCat), C#(OrderPro)을 부른다. 주소는 `process.env`이고 값은 Dockerfile이 `.env.docker`를 `.env`로 복사해 정한다(저장소의 `.env`는 localhost). Compose build context가 `/UserVerse/.`처럼 슬래시로 시작하고, OrderPro의 Compose 키가 `orederpro`(오타)라 게이트웨이가 쓰는 이름 `orderpro`와 다르다. 역할별 검증 호출 `GET /${role}`이 PHP 라우트 셋 중 하나로 간다.
+- 남긴 파일(42): `LICENSE`, `docker-compose.yml`, Gatekepper의 `package.json`·`Dockerfile`·`.env`·`.env.docker`·`src/` 아래 16개(main, app.module, 컨트롤러 4, 서비스 4, 가드, helpers 5), PayShip의 `package.json`·`Dockerfile`·`run-app.sh`·`index.js`·`routes/api.js`·컨트롤러 3·`middlewares/errorHandler.js`, UserVerse의 `composer.json`·`Dockerfile`·`run-app.sh`·`public/index.php`·`bootstrap/app.php`·`routes/web.php`·`app/Http/Controllers/{Controller,AuthController}.php`·`app/Http/Middleware/Authenticate.php`·`app/Models/User.php`·`app/Providers/AppServiceProvider.php`
+- 뺀 것: ProdCat(Go)·OrderPro(C#)·DataVortex(PostgreSQL): 대상 언어가 아니다. PayShip의 Sequelize 모델·마이그레이션·DB 설정(비밀번호 값), UserVerse의 `.env.example`·`.env.docker.production`(APP_KEY·JWT_SECRET 값)·마이그레이션·시더·테스트·`composer.lock`, Gatekepper의 테스트·lint 설정·`package-lock.json`, Postman 컬렉션
+- `.env`·`.env.docker`는 이 저장소 `.gitignore`에 걸려 `git add -f`로 넣었다. 값은 포트와 서비스 주소뿐이다(비밀값 없음)
+
+## devboard (2차)
+
+- 저장소: https://github.com/masihghadimi/devboard
+- 커밋: `9826c0abca056655060eccb616a78d5a2c88304f`
+- 라이선스: MIT (`LICENSE` 포함)
+- 고른 이유: Compose 한 네트워크에서 Laravel 11 API가 `Http::` 파사드로 Node Express 알림 서비스의 웹훅(`http://node-service:4000/webhooks/application-status`)을 부른다(PHP→Node). 주소는 `config('services.devboard.node_webhook_url')` → `env('NODE_WEBHOOK_URL', 기본값)`이다. Laravel 11 `bootstrap/app.php`의 `withRouting(api:, health:)`, 사용자 정의 API 키 미들웨어와 `auth:sanctum`이 섞여 있다. 커밋 하나짜리 작은 저장소다(별 0개).
+- 남긴 파일(20): `LICENSE`, `docker-compose.yml`, backend-laravel의 `composer.json`·`Dockerfile`·`public/index.php`·`bootstrap/app.php`·`routes/api.php`·`config/{auth,sanctum,services}.php`·`app/Http/Controllers/Controller.php`·`app/Http/Controllers/Api/V1/{ApplicationController,AuthController,JobController}.php`·`app/Http/Middleware/VerifyApiKey.php`, node-service의 `package.json`·`Dockerfile`·`src/index.js`·`src/routes/{health,webhook}.js`
+- 뺀 것: backend-django(Python), WordPress 플러그인(Composer 프로젝트가 아닌 PHP), 정적 프런트엔드, 루트·backend-laravel의 `.env.example`(APP_KEY 값), `debug.php`, 모델·이벤트·요청·리소스 클래스, 나머지 config, node-service의 Redis 구독·큐·WebSocket 파일, 테스트, 문서
