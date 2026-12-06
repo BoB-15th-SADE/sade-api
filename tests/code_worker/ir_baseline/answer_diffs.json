@@ -10,10 +10,10 @@
   "route auth: bff POST /api/checkout answer=anonymous scanner=none_declared",
   "route auth: billing GET /api/invoices/{id} answer=anonymous scanner=none_declared",
   "route auth: billing POST /api/invoices answer=anonymous scanner=none_declared",
+  "route auth: member-service GET /error answer=anonymous scanner=none_declared",
   "route auth: member-service GET /members/{id} answer=anonymous scanner=none_declared",
   "route location: billing GET /api/invoices/{id} answer=billing/routes/api.php:5 scanner=billing/app/Http/Controllers/InvoiceController.php:8",
-  "route location: billing POST /api/invoices answer=billing/routes/api.php:6 scanner=billing/app/Http/Controllers/InvoiceController.php:13",
-  "route missing: member-service GET /error"
+  "route location: billing POST /api/invoices answer=billing/routes/api.php:6 scanner=billing/app/Http/Controllers/InvoiceController.php:13"
  ],
  "spring_shop": [
   "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",

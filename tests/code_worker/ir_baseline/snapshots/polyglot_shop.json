@@ -7,32 +7,37 @@
    "issues": [
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/1/fields/responses/0/body/content/0/schema/properties/invoice",
+     "at": "/apis/1/fields/responses/0/body",
+     "detail": "Source type could not be resolved at member-service/pom.xml:2"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/schema/properties/invoice",
      "detail": "Source type could not be resolved at bff/src/app.js:8"
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
+     "at": "/apis/3/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at bff/src/app.js:13"
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/3/fields/request/parameters/0/schema",
+     "at": "/apis/4/fields/request/parameters/0/schema",
      "detail": "Source type could not be resolved at billing/app/Http/Controllers/InvoiceController.php:8"
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/3/fields/responses/0/body/content/0/schema/properties/id",
+     "at": "/apis/4/fields/responses/0/body/content/0/schema/properties/id",
      "detail": "Source type could not be resolved at billing/app/Http/Controllers/InvoiceController.php:8"
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/4/fields/request/body/content/0/schema/properties/email",
+     "at": "/apis/5/fields/request/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at billing/app/Http/Controllers/InvoiceController.php:13"
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/4/fields/responses/0/body/content/0/schema/properties/email",
+     "at": "/apis/5/fields/responses/0/body/content/0/schema/properties/email",
      "detail": "Source type could not be resolved at billing/app/Http/Controllers/InvoiceController.php:13"
     },
     {
@@ -41,8 +46,13 @@
      "detail": "Response media type is not declared at member-service/src/main/java/poly/member/MemberController.java:15"
     },
     {
+     "code": "RESPONSE_HEADERS_UNRESOLVED",
+     "at": "/apis/1/fields/responses/0/headers",
+     "detail": "Response headers are determined dynamically at member-service/pom.xml:2"
+    },
+    {
      "code": "MEDIA_TYPE_UNRESOLVED",
-     "at": "/apis/4/fields/request/body/content/0/media_type",
+     "at": "/apis/5/fields/request/body/content/0/media_type",
      "detail": "Request media type is not declared at billing/app/Http/Controllers/InvoiceController.php:13"
     }
    ]
@@ -104,6 +114,70 @@
       "status": "not_analyzed",
       "findings": [],
       "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "member-service",
+       "exposure": "public",
+       "ports": [
+        "8081"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "member-service"
+    },
+    "method": "GET",
+    "path": "/error",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": null,
+       "body": {
+        "state": "unresolved"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "member-service/pom.xml",
+     "line": 2,
+     "handler": "spring-boot-error:basic-error-controller",
+     "access": [],
+     "registration": {
+      "kind": "library-generated",
+      "library": "spring-boot-error",
+      "dependency": {
+       "file": "member-service/pom.xml",
+       "line": 2,
+       "artifact": "spring-boot-starter-web"
+      },
+      "settings": [],
+      "all_methods": true,
+      "controller": "org.springframework.boot.autoconfigure.web.servlet.error.BasicErrorController"
      },
      "owner_candidates": [],
      "first_change": null,
@@ -608,6 +682,10 @@
     "name": "member-service",
     "evidence": [
      {
+      "file": "member-service/src/main/java/poly/member/MemberApplication.java",
+      "line": 6
+     },
+     {
       "file": "member-service/src/main/java/poly/member/MemberController.java",
       "line": 7
      }
@@ -1109,6 +1187,15 @@
       }
      ]
     }
+   },
+   "/error": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": ""
+      }
+     }
+    }
    }
   },
   "x-sade": {
@@ -1149,7 +1236,7 @@
     "artifact_sha256": null
    },
    "engine_version": "spring-mvc-code-evidence-v1",
-   "source_manifest_sha256": "449655150bb164e3cbad6905a26377291a8cced35ea77f833d34d9c1fa059beb",
+   "source_manifest_sha256": "d659328e3aa95f5c30f16c0d6c5adabfe877e9949929ccfed406e87465ff4424",
    "status": "partial",
    "reasons": [
     "implicit_parameter_name"
@@ -1215,7 +1302,7 @@
      "reason": "implicit_parameter_name"
     }
    ],
-   "artifact_id": "19e0914d820dcb19c47b1519b2cb447b9d008073c81806a79801e1e21098f286",
+   "artifact_id": "d696ea7636a98e72702db4a3b1c1aac1b6be1be154148304d2144d6559a81384",
    "scan_id": "ir-polyglot_shop"
   }
  }

@@ -10,7 +10,7 @@
 | 4 | 혼합 저장소에서 Node나 Spring 분석기 하나가 예외를 던지면 스캔 전체가 실패한다 | polyglot_shop | 3단계에서 해결: 실패한 언어만 빠지고 `LANGUAGE_ANALYSIS_FAILED` 이슈(상태 partial)가 남는다. 언어가 하나뿐이면 예전처럼 스캔 실패 (`test_mixed_failure_isolation.py`) |
 | 6 | Spring과 Node.js 분석기가 각자 Compose 이슈를 flow issue 앞에 넣어, 두 언어가 함께 있으면 같은 Compose 이슈가 두 번 나온다 | Compose 오류가 있는 Spring + Node 저장소 | 기록만(기존 출력 유지). PHP는 3단계에서 한 벌만 더하지 않도록 했다 |
 | 7 | PHP 서비스 이름이 다른 언어 서비스와 겹쳐도 바꾸지 않는다. Node.js는 `taken_names`로 피한다 | 아직 표본 없음 | 3단계 보고의 결정 사항 |
-| 8 | web 스타터가 있는 Spring 모듈인데 `/error`가 나오지 않는다. 원인: Boot가 등록하는 라이브러리 API(`/error`, Actuator, Security 페이지 등)는 `@SpringBootApplication` 클래스를 찾은 모듈에만 만든다(`analyzer.py` library.generate가 applications만 돈다). 컨트롤러는 그 클래스 없이도 목록에 오른다. security 유무와는 무관하다: 메인 클래스를 넣으면 security 없이도 `/error`가 나온다 | polyglot_shop member-service (메인 클래스 없음) | 원인 확인만, 고치지 않음. 메인 클래스 없는 모듈을 실행 가능한 앱으로 볼지가 정책 문제다 |
+| 8 | web 스타터가 있는 Spring 모듈인데 `/error`가 나오지 않았다. 원인: Boot가 등록하는 라이브러리 API(`/error`, Actuator, Security 페이지 등)는 `@SpringBootApplication` 클래스를 찾은 모듈에만 만든다(`spring_boot/library_endpoints.py:382` `LibraryEndpoints.generate`가 applications만 돈다. 호출은 `analyzer.py:2602`). 컨트롤러는 그 클래스 없이도 목록에 오른다. security 유무와는 무관하다(3단계 보고에서 security 때문이라고 쓴 것은 틀렸다) | polyglot_shop member-service | 표본 문제로 해소: 실행 가능한 앱이면 메인 클래스가 있어야 하므로 표본에 `MemberApplication.java`를 넣었다(정답 CHANGELOG 참고). 스캐너는 바꾸지 않았다. 메인 클래스 없는 모듈을 앱으로 볼지는 정하지 않은 채 둔다 |
 
 ## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
 

@@ -20,3 +20,16 @@
 
 PHP 편입 뒤의 결과를 보기 전에 원본 코드만 읽고 썼다. 1단계에서 이 표본의 Spring·Node.js 부분 출력은 이미 봤으므로, 3단계 판단에서 새 정보는 PHP 라우트와 언어 간 연결뿐이다.
 같은 때 비교 규칙도 고쳤다: 정답이 서비스 연결인데 스캐너가 같은 호스트의 일반 엔드포인트(http_endpoint)를 가리키면 이제 차이로 센다. 예전에는 이름만 비교해 맞음으로 쳤다. express_shop·spring_shop 차이 목록은 그대로다.
+
+## 2026-12-06 polyglot_shop 표본 보완 (개발용, 3·4단계 보고 후 결정)
+
+| 수정 | 이유 |
+|---|---|
+| `member-service/src/main/java/poly/member/MemberApplication.java`(`@SpringBootApplication`) 추가 | member-service는 실행 가능한 Spring Boot 앱으로 쓴 표본인데 메인 클래스를 빠뜨렸다. 스캐너는 메인 클래스가 있는 모듈에만 Boot 라이브러리 API(`/error` 등)를 만든다. 그래서 정답에 있는 `/error`가 나오지 않았다(버그 후보 8). 결과를 본 뒤 고친 것이라 여기 남긴다 |
+| 정답 파일(`polyglot_shop.json`)은 바꾸지 않음 | 처음부터 `/error`(pom.xml 2행, anonymous)를 적어 두었다. 바뀐 것은 표본 코드뿐이다 |
+
+기준값 재기록(`snapshots/polyglot_shop.json`, `metrics.json`, `answer_diffs.json`):
+
+- 라우트 5 → 6 (member-service `GET /error`, none_declared)
+- 이슈 `RESPONSE_HEADERS_UNRESOLVED` +1, `TYPE_UNRESOLVED` +1. `/error` 라이브러리 API에 붙는 이슈로, spring_shop의 `/error`와 같다
+- 차이 목록: `route missing: member-service GET /error`가 빠지고 `route auth: member-service GET /error answer=anonymous scanner=none_declared`가 생겼다. 다른 라우트와 같은 종류의 표기 차이다(security가 없는 서비스는 none_declared)
