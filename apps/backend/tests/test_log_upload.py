@@ -79,17 +79,22 @@ class _ClickHouse:
     def __init__(self):
         self.lines: set[str] = set()
         self.before: set[str] = set()
+        self.arrived: set[str] = set()
         self.mapped = ("service", "path", "req", "res")
 
     def query(self, sql, params=None, **_):
         if sql == logs.NEW_LINES:
             return [{"n": len(self.lines - self.before)}]
+        if sql == logs.ARRIVED_LINES:
+            return [{"n": len(self.arrived)}]
+        self.arrived = set()
         self.before = set(self.lines)
         return [{"now": "2026-11-08 12:00:00.000"}]
 
     def store(self, row, mapped=("service", "path", "req", "res")):
         if any(str(row.get(c) or "").strip() for c in mapped):  # vector drops a row with no mapped value
             self.lines.add(json.dumps(row, sort_keys=True))
+            self.arrived.add(json.dumps(row, sort_keys=True))
 
 
 class _Sent(list):

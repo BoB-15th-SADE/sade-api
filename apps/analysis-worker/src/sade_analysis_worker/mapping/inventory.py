@@ -20,7 +20,6 @@ from .names import ServiceNames
 from .paths import (LogPathRewriter, case_insensitive_groups, declared_match, join_path, last_param_takes_rest, log_shaped_path, match_rank,
                     server_path, split_candidates)
 
-NOT_FOUND_STATUSES = {"404", "405"}
 # Alias suggestions (chapter 2, 11-27): a log-only service and a code or spec service that share this many APIs.
 ALIAS_MIN_SHARED = 3
 ALIAS_ENOUGH_SHARED = 10
@@ -33,6 +32,13 @@ def _distinctive(path_key: str) -> bool:
     """A path that says which service it is: a fixed segment, and not only a health or metrics name."""
     fixed = [s for s in path_key.split("/") if s and s != "{}"]
     return bool(fixed) and not (len(fixed) == 1 and fixed[0].lower() in ALIAS_COMMON_PATHS)
+
+
+def served(status_counts: Mapping[str, int]) -> bool:
+    """Whether a log shows the service has the path: a 2xx answer. 404 and 405, 401 and 403 from an auth filter,
+    400, a redirect to a login page and 5xx can come back for a path no route has, so without a 2xx a log-only API
+    is not Shadow: whether the service has it is unknown."""
+    return any(str(status).startswith("2") and count for status, count in status_counts.items())
 
 
 @dataclass
@@ -225,6 +231,8 @@ class InventoryBuilder:
             (row["service"], row["method"], row["path"], row["version"], row["environment"]): row
             for row in (inputs.log_inventory or {}).get("sade.route_observations", [])
         }
+        # Log analysis kept only the newest route observations: a build missing from them may still be in the logs.
+        self.route_observations_truncated = bool((inputs.log_inventory or {}).get("sade.route_observations_truncated"))
         self.capture_identities = Counter(
             (item["service"], capture["deployment_version"], capture["environment"])
             for code in inputs.codes() for item in (code.code_inventory or {}).get("build_evidence", [])
@@ -367,9 +375,10 @@ class InventoryBuilder:
 
     # ---- logs ---------------------------------------------------------------------------------
 
-    def _candidates(self, group: str, method: str, observed_key: str, fixed_first: bool) -> list[Entry]:
+    def _candidates(self, group: str, method: str, observed_key: str, fixed_first: bool, counted: bool = False) -> list[Entry]:
         """Declared APIs a log key belongs to. `fixed_first`: only those that match without a `{}` taking a plain
-        segment (several are split by exact path). Otherwise the one closest API among those that need it."""
+        segment (several are split by exact path). Otherwise the one closest API among those that need it.
+        `counted`: the log key has `{}` positions counted from many values (declared_match)."""
         fold = self._ignore_case(group)
         matched, next_matches = [], []
         for entry in self.entries.values():
@@ -377,7 +386,7 @@ class InventoryBuilder:
                 route = next((ref.api["code"]["next_route"] for ref in entry.codes if "next_route" in ref.api["code"]), None)
                 catch_all = route.get("catch_all") if route else None
                 taken = declared_match(observed_key, entry.path_key, fold, self._tail and route is None,
-                                       next_catch_all=catch_all, next_file_route=route is not None)
+                                       next_catch_all=catch_all, next_file_route=route is not None, counted=counted)
                 if route is not None and taken is not None:
                     # Next resolves the pathname before dispatching the HTTP method.
                     segments = [0 if part != "{}" else 1 for part in entry.path_key.strip("/").split("/")]
@@ -411,6 +420,8 @@ class InventoryBuilder:
         """(observed key, declared APIs, rewrite) for a log API: fixed matches of the path as seen and of its
         gateway rewrites first, then matches where a declared `{}` takes a plain value (`/products/iphone-15`)."""
         variants = self._log_variants(log)
+        # A position log analysis made {id} by counting values (it lists examples then) can hold declared words.
+        counted = bool(log.row.get("sade.id_examples"))
         if scoped := self._scoped.get(log.group):
             # Per API: the repository whose code declares this method and path. When several do (copies of one
             # repository), which one was called cannot be told, so the log stays apart. Checked before the logged
@@ -418,7 +429,7 @@ class InventoryBuilder:
             for fixed_first in (True, False):
                 for observed_key, rewrite in variants:
                     found = {group: candidates for group in scoped
-                             if (candidates := self._candidates(group, log.method, observed_key, fixed_first))}
+                             if (candidates := self._candidates(group, log.method, observed_key, fixed_first, counted))}
                     if len(found) == 1:
                         self._log_resolved.update(found)
                         return observed_key, next(iter(found.values())), rewrite
@@ -427,7 +438,7 @@ class InventoryBuilder:
                         return log.path_key, [], None
         for fixed_first in (True, False):
             for observed_key, rewrite in variants:
-                candidates = self._candidates(log.group, log.method, observed_key, fixed_first)
+                candidates = self._candidates(log.group, log.method, observed_key, fixed_first, counted)
                 if candidates:
                     return observed_key, candidates, rewrite
         return log.path_key, [], None
@@ -488,14 +499,15 @@ class InventoryBuilder:
     def _split(self, log: LogApi, observed_key: str, candidates: list[Entry], rewrite: Callable[[str], str], extras: RowExtras) -> None:
         """Several declared APIs match (`/reports/2024` and `/reports/{year}`).
 
-        Fixed candidates are counted by exact path, given in the log's own shape (before the gateway
-        rewrite); every other call of the log API goes to the `{}` candidate, or stays log-only.
+        Fixed candidates are counted by path, given in the log's own shape (before the gateway rewrite) with
+        `{}` where they take any value; every other call of the log API goes to the `{}` candidate, or stays
+        log-only.
         """
         if self.count_calls is None:
             raise MappingRetryableError(f"count_calls_by_path is needed for {log.row.get('sade.api_key')}")
         extras = replace(extras, priority_ambiguous=True)
         by_key = {entry.path_key: entry for entry in candidates}
-        fixed, general, _ = split_candidates(observed_key, list(by_key))
+        fixed, general = split_candidates(observed_key, list(by_key))
         exact: dict[str, Entry] = {}
         for key in fixed:
             log_path = log_shaped_path(log.path_key, rewrite, key, self._ignore_case(log.group))
@@ -576,7 +588,7 @@ class InventoryBuilder:
         if candidates:
             if len(candidates) == 1:
                 return candidates[0], rewrite
-            _, general, _ = split_candidates(observed_key, [entry.path_key for entry in candidates])
+            _, general = split_candidates(observed_key, [entry.path_key for entry in candidates])
             return next((e for e in candidates if e.path_key == general), candidates[0]), rewrite
         for target, rewrite, _ in self.rewriter.forwards(log.group, log.method, log.template):
             observed = make_path_key(rewrite(log.template), "observed")
@@ -743,10 +755,7 @@ class InventoryBuilder:
         if sources["spec"]:
             return "documented"
         if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined:
-            statuses = set(entry.usage.status_counts)
-            if statuses and statuses <= NOT_FOUND_STATUSES:
-                return "unknown"
-            return "shadow"
+            return "shadow" if served(entry.usage.status_counts) else "unknown"
         if has_spec and sources["code"]:
             return "not_in_spec"
         return "unknown"
@@ -807,6 +816,8 @@ class InventoryBuilder:
             if row and self.capture_identities[(service, version, environment)] == 1:
                 observation = {key: row[key] for key in ("log_entries", "first_seen", "last_seen")}
                 capture = {**capture, "observation": observation}
+            elif not row and self.route_observations_truncated:
+                capture = {**capture, "observation_unavailable": True}
             enriched.append(capture)
         return {**library, "captures": enriched}
 

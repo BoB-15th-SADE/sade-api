@@ -127,6 +127,9 @@ export interface CsvSent {
   rows_stored: number;
   rows_already_sent: number;
   rows_empty: number;
+  // Rows that reached no known end: not among the lines ClickHouse received during the send (vector dropped them, or a
+  // merge folded a repeat away first). Absent from older backends.
+  rows_unconfirmed?: number;
   rows_sent: number;
   columns: string[];
   since: string;
@@ -146,6 +149,7 @@ export interface LinesSent {
   rows_stored: number;
   rows_already_sent: number;
   rows_empty: number;
+  rows_unconfirmed?: number;
   // neither JSON nor an access log line; a line with no request in it (no method, path, destination or trace)
   rows_unparsed: number;
   rows_not_request: number;

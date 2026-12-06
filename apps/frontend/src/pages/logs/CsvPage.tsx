@@ -384,7 +384,7 @@ export function CsvPage() {
     }
   }
 
-  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'older_than_retention' | 'rows_empty' | 'rows_unparsed' | 'rows_not_request') =>
+  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'rows_unconfirmed' | 'older_than_retention' | 'rows_empty' | 'rows_unparsed' | 'rows_not_request') =>
     sends.reduce((n, s) => n + (s[k] ?? 0), 0);
   let body: ReactNode = null;
 
@@ -508,16 +508,16 @@ export function CsvPage() {
       </Section>
     );
   } else if (step === 3) {
-    // Every row of the files is one of: stored now, already stored, older than the retention, or empty.
+    // Every row of the files is one of: stored now, already stored, older than the retention, empty, or unconfirmed.
     const sent = sends.length
-      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), old: sum('older_than_retention'), empty: sum('rows_empty'),
+      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), unconfirmed: sum('rows_unconfirmed'), old: sum('older_than_retention'), empty: sum('rows_empty'),
           unparsed: sum('rows_unparsed'), notRequest: sum('rows_not_request') }
       : null;
     const done = phase === 3;
     const stored = preview?.rows ?? 0;
     const pct = sent && preview ? Math.round(Math.min(1, stored / Math.max(1, sent.stored)) * 100) : null;
     const days = sends.find(s => s.retention_days)?.retention_days;
-    const nothingNew = done && !!sent && !sent.stored && sent.dup > 0;
+    const nothingNew = done && !!sent && !sent.stored && sent.dup > 0 && !sent.unconfirmed;
     // Fields an API needs that no stored row of this upload has (issue #48). With none of them, nothing can be applied.
     const unfilled = done && stored > 0 && preview?.filled ? Object.keys(preview.filled).filter(k => !preview.filled![k]) : [];
     const noApi = unfilled.length > 0 && unfilled.length === Object.keys(preview?.filled ?? {}).length;
@@ -532,6 +532,7 @@ export function CsvPage() {
             {sent.dup > 0 && <span className="ml-2 text-muted-foreground">{t('{n} rows were already stored', { n: count(sent.dup) })}</span>}
           </p>}
           {nothingNew && <Note>{t('All rows of these files were stored before, so nothing new was stored.')}</Note>}
+          {sent && sent.unconfirmed > 0 && <Note tone="danger">{t('{n} rows were not found in ClickHouse after sending, so whether they are stored is unknown. If the vector container log shows an error, fix it and send the files again; rows already stored are not stored twice.', { n: count(sent.unconfirmed) })}</Note>}
           {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}</Note>}
           {kind === 'csv' && sent && sent.empty > 0 && <Help>{t('{n} rows had no value in any mapped column, so they are not stored.', { n: sent.empty })}</Help>}
           {kind === 'lines' && sent && sent.unparsed > 0 && <Note>{t('{n} lines are neither JSON nor an nginx or Apache access log, so they are not stored.', { n: sent.unparsed })}</Note>}

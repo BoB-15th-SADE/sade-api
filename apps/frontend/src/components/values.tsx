@@ -92,7 +92,7 @@ export const STATUS_VIEW: Record<ApiStatus, { label: string; tone: Tone; hint: s
   documented: { label: 'Documented', tone: 'ok', hint: 'In the uploaded spec.' },
   not_in_spec: { label: 'Undocumented', tone: 'amber', hint: 'The service has a spec, but this API is only in code or logs.' },
   shadow: { label: 'Shadow', tone: 'danger', hint: 'Seen only in logs, although the service has code or a spec.' },
-  unknown: { label: 'Unknown', tone: 'neutral', hint: 'No code or spec for this service to compare with.' },
+  unknown: { label: 'Unknown', tone: 'neutral', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
 export function StatusBadge({ status }: { status: ApiStatus }) {

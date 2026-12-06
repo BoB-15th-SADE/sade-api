@@ -765,6 +765,8 @@ async def upload_csv(request: Request):
             # vector answers once the rows are in ClickHouse (acknowledgements in sinks/clickhouse.yaml), so they can be
             # counted right after.
             await run_in_threadpool(vector_client.send, cfg.vector_csv_url, rows, profile, body_columns, access)
+            # Read first: a background merge can fold a repeated line into the earlier row soon after.
+            arrived = int((await run_in_threadpool(clickhouse.query, ARRIVED_LINES, {"since": since}, cfg=cfg))[0]["n"])
             new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
             until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
         except vector_client.VectorUnavailable:
@@ -777,9 +779,14 @@ async def upload_csv(request: Request):
     #   rows_already_sent    equal to a log line already stored (sent before from any input, or repeated in this file)
     #   older_than_retention dropped by vector: the log time is older than the retention (normalize.yaml)
     #   rows_empty           dropped by vector: no value in any mapped column
+    #   rows_unconfirmed     none of the above could be confirmed: not found among the lines that reached ClickHouse
+    #                        during the send. vector acknowledged rows it did not store (a transform that rejects them,
+    #                        a reload in between), or a background merge already folded a repeat into the line stored
+    #                        before. Which one cannot be told, so they are neither "stored" nor "already stored".
     # rows_sent (= the file minus rows_already_sent) is kept for older screens.
     # time_mapped false: no @timestamp, so sending this file again stores its rows again (the screen says so).
-    already = max(0, len(rows) - older - empty - new)
+    unconfirmed = max(0, log_mapping.count_distinct_kept(saved[0], rows, days) - arrived)
+    already = max(0, len(rows) - older - empty - new - unconfirmed)
     upload_id = None
     try:
         with db.connect() as conn:
@@ -791,7 +798,7 @@ async def upload_csv(request: Request):
         pass  # the rows are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
     return {"rows_in_file": len(rows), "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
-            "rows_sent": len(rows) - already, "columns": columns, "since": since, "profile": profile,
+            "rows_unconfirmed": unconfirmed, "rows_sent": len(rows) - already, "columns": columns, "since": since, "profile": profile,
             "older_than_retention": older, "retention_days": days, "time_mapped": time_mapped, "upload_id": upload_id,
             **read}
 
@@ -867,6 +874,8 @@ async def upload_lines(request: Request):
         try:
             since = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
             await run_in_threadpool(line_upload.send, cfg.vector_lines_url, split.send)
+            # Read first: a background merge can fold a repeated line into the earlier row soon after.
+            arrived = int((await run_in_threadpool(clickhouse.query, ARRIVED_LINES, {"since": since}, cfg=cfg))[0]["n"])
             new = int((await run_in_threadpool(clickhouse.query, NEW_LINES, {"since": since}, cfg=cfg))[0]["n"])
             until = (await run_in_threadpool(clickhouse.query, "SELECT toString(now64(3)) AS now", None, cfg=cfg))[0]["now"]
         except vector_client.VectorUnavailable:
@@ -876,8 +885,10 @@ async def upload_lines(request: Request):
             return error(502, "ClickHouse is not reachable.")
     # Every line of the file is one of: stored now, equal to a line already stored, older than the retention, not a
     # JSON object or access log line (rows_unparsed), or no request in it (rows_not_request). The last two are the
-    # upload's rows_empty in its history.
-    already = max(0, len(split.send) - new)
+    # upload's rows_empty in its history. Different lines sent but not among the lines that reached ClickHouse are
+    # rows_unconfirmed (see the CSV upload).
+    unconfirmed = max(0, len(set(split.send)) - arrived)
+    already = max(0, len(split.send) - new - unconfirmed)
     empty = split.unparsed + split.not_request
     upload_id = None
     try:
@@ -890,7 +901,7 @@ async def upload_lines(request: Request):
         pass  # the lines are stored; only "cancel this upload" is missing for them
     log_store.forget_cache()
     return {"rows_in_file": len(lines), "rows_stored": new, "rows_already_sent": already, "rows_empty": empty,
-            "rows_unparsed": split.unparsed, "rows_not_request": split.not_request, "rows_sent": len(split.send),
+            "rows_unconfirmed": unconfirmed, "rows_unparsed": split.unparsed, "rows_not_request": split.not_request, "rows_sent": len(split.send),
             "since": since, "profile": log_mapping.LINES, "older_than_retention": split.older, "retention_days": days,
             "time_mapped": time_mapped, "upload_id": upload_id, **read}
 
@@ -906,6 +917,10 @@ NEW_LINES = ("SELECT uniqExact(`service.name`, `@timestamp`, content_hash) AS n 
              " (SELECT `service.name`, `@timestamp`, content_hash FROM logs WHERE ingested_at < {since:DateTime64(3)}"
              "  AND content_hash IN (SELECT content_hash FROM logs WHERE ingested_at >= {since:DateTime64(3)}"
              "  AND `log.source` = 'csv'))")
+# Log lines that reached ClickHouse since the upload began, new or equal to one stored before (until a merge folds it
+# into the earlier row). Fewer than the different lines sent: some could not be confirmed (rows_unconfirmed).
+ARRIVED_LINES = ("SELECT uniqExact(`service.name`, `@timestamp`, content_hash) AS n FROM logs"
+                 " WHERE ingested_at >= {since:DateTime64(3)} AND `log.source` = 'csv'")
 
 
 # ── Deleting stored rows (services/log_store.py): one CSV upload, or everything one input stored ──

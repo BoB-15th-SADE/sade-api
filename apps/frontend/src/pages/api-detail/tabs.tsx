@@ -240,7 +240,8 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
                 {[capture.profile, capture.environment, capture.deployment_version].filter(Boolean).join(', ') || t('Unlabeled capture')}
                 {capture.observation ? <div className="text-muted-foreground">
                   {t('Matching deployment logs')} {capture.observation.log_entries.toLocaleString()}, {date(capture.observation.first_seen)} ~ {date(capture.observation.last_seen)}
-                </div> : capture.deployment_version && capture.environment && <div className="text-muted-foreground">{t('No observation attached to this build.')}</div>}
+                </div> : capture.observation_unavailable ? <div className="text-muted-foreground">{t('Too many builds in the logs to check this one.')}</div>
+                  : capture.deployment_version && capture.environment && <div className="text-muted-foreground">{t('No observation attached to this build.')}</div>}
               </li>
             ))}
           </ul>}
