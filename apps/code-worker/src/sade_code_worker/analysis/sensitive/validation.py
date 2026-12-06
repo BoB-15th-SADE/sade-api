@@ -155,18 +155,25 @@ def issue_locations(document, scan, *, flow_diagnostics=None, spec_diagnostics=N
                     'target_pointer': issue['at'], 'error_type': 'ValueError', 'function': 'issue_locations',
                     'detail': 'A generated OpenAPI diagnostic points to a missing declaration; field classification continues.'})
                 continue
-            # Optional DB detail is not a field-classification input. Preserve the
+            # Optional DB detail and an unmatched target API are not field-classification inputs. Preserve the
             # producer defect without accepting broken node/API/schema references.
             match = re.fullmatch(r'/edges/(0|[1-9][0-9]*)/database/(query|entity_type|repository_call)', issue['at'])
-            if flow_diagnostics is None or match is None:
+            target = re.fullmatch(r'/edges/(0|[1-9][0-9]*)/target_api', issue['at'])
+            if flow_diagnostics is None or (match or target) is None:
                 raise
-            edge = document['edges'][int(match[1])] if int(match[1]) < len(document['edges']) else {}
-            detail = edge.get('database', {})
-            if edge.get('kind') != 'database_access' or match[2] in detail:
+            found = match or target
+            edge = document['edges'][int(found[1])] if int(found[1]) < len(document['edges']) else {}
+            if match and (edge.get('kind') != 'database_access' or match[2] in edge.get('database', {})):
+                raise
+            # TARGET_API_UNRESOLVED names the target_api an HTTP call edge could not be given (linking.py, spring_boot)
+            if target and (edge.get('kind') != 'http_call' or 'target_api' in edge
+                           or issue.get('code') != 'TARGET_API_UNRESOLVED'):
                 raise
             flow_diagnostics.append({'code': 'INPUT_DIAGNOSTIC_LOCATION_INVALID',
                 'artifact': 'code_flow.json', 'at': f'/scan/issues/{index}/at',
-                'detail': 'A diagnostic points to omitted optional database metadata; the original is unchanged.'})
+                'detail': 'A diagnostic points to omitted optional database metadata; the original is unchanged.'
+                          if match else
+                          'A diagnostic points to a target API that was not matched; the original is unchanged.'})
 
 def identity(api):
     return api['service']['name'], api['method'], api['path']
