@@ -412,6 +412,7 @@ describe('panel facts', () => {
         priority: LEGACY_PRIORITY,
         usage: { calls: 0, last_seen: null, reason: 'not_called' },
         history: { first_found_at: null, last_found_at: null, first_called_at: null, last_called_at: null, last_call: 'not_called' },
+        state: { value: null, missing: [], days: null, basis: true },
       }) as ApiListItem;
     const items = [api('/a', [], 'not_declared'), api('/b', ['EMAIL'], 'declared'), api('/c', ['PHONE'], 'not_declared'), api('/d', ['NAME'], 'unknown')];
     expect(apiPriority([...items, items[1]!]).map(a => a.path_template)).toEqual(['/c', '/d', '/b', '/a']);

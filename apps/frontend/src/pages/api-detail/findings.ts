@@ -2,7 +2,7 @@
 // not be checked. Pure, so API details, the Inventory panel and the tests read the same list.
 import type { ApiDetail, ApiField } from '../../api/types';
 import { analysisState } from '../../api/analysis';
-import { accessScopeLook, ANALYSIS_LOOK, AUTH, SENSITIVE_EMPTY, STATUS, ZOMBIE_LOOK } from '../inventory/display';
+import { accessScopeLook, ANALYSIS_LOOK, AUTH, SENSITIVE_EMPTY, STATUS } from '../inventory/display';
 
 export type FindingTone = 'danger' | 'caution' | 'unknown';
 export interface Finding {
@@ -59,8 +59,8 @@ export function apiFindings(api: ApiDetail): Finding[] {
       detail: accessScopeLook(scope).hint!,
     });
   }
-  if (api.history.zombie) {
-    out.push({ key: 'zombie', tone: 'caution', title: 'Not called for 30 days (Zombie)', detail: ZOMBIE_LOOK.hint! });
+  if (api.state.value === 'zombie') {
+    out.push({ key: 'zombie', tone: 'caution', title: 'No call in the logs (Zombie)', detail: 'In the spec or the code, but no stored log of its service calls it.' });
   }
   if (api.gateway_bypass) {
     out.push({ key: 'bypass', tone: 'caution', title: 'Gateway bypass classification', detail: 'Stored gateway classification may reflect service-level inference. Direct request bypass is not verified.' });

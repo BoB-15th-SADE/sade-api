@@ -20,6 +20,8 @@ export const INVENTORY_KO: Readonly<Record<string, string>> = {
   Documented: '등록됨',
   // 11-11: Spec 누락 (the service has a spec, this API is not in it) vs Spec 없음 (no spec to compare with).
   Undocumented: 'Spec 누락',
+  // State values stay English, like Shadow (12-06 meeting)
+  Zombie: 'Zombie',
   // Auth value
   Mismatch: '불일치',
   // Count row

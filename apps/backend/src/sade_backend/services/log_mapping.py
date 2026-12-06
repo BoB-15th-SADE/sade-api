@@ -28,7 +28,7 @@ FIELDS = [
     {"name": "parent.id", "description": "Span ID of the step that called this one", "group": "flow", "needs": "calls can be found only from direction and destination"},
     {"name": "event.category", "description": "Log category (e.g. web, database)", "group": "class", "needs": ""},
     {"name": "service.type", "description": "Role of the service (e.g. gateway)", "group": "class", "needs": "gateway logs are recognized only by having a destination"},
-    {"name": "http.response.status_code", "description": "HTTP response code (e.g. 200, 404)", "group": "detail", "needs": "status counts are empty"},
+    {"name": "http.response.status_code", "description": "HTTP response code (e.g. 200, 404)", "group": "required", "needs": "paths that only got 404 (scanners) are listed as Shadow APIs"},
     {"name": "http.route", "description": "Route template set by the server (e.g. /items/{id})", "group": "detail", "needs": "build route observations are unavailable"},
     {"name": "service.version", "description": "Deployment version emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},
     {"name": "deployment.environment.name", "description": "Deployment environment emitted by the service", "group": "detail", "needs": "logs cannot be matched to a build capture"},

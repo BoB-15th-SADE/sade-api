@@ -402,17 +402,20 @@ describe('Syslog', { timeout: 20_000 }, () => {
   });
 });
 
-it('passes attested CSV access provenance only when selected', async () => {
+it('derives CSV access provenance from the mapped client IP column, with no questions', async () => {
   const requests = recordRequests();
   const { container } = renderApp('/csv');
+  expect(await screen.findByText('Upload the access logs of the production environment.')).toBeInTheDocument();
   fireEvent.change(await fileInput(container), { target: { files: [await ORDERS()] } });
-  fireEvent.change(await screen.findByRole('combobox', { name: 'orders.csv Log role' }), { target: { value: 'app' } });
-  fireEvent.change(screen.getByRole('textbox', { name: 'orders.csv Environment' }), { target: { value: 'prod' } });
-  fireEvent.change(screen.getByRole('combobox', { name: 'orders.csv Client IP column' }), { target: { value: 'client_ip' } });
+  fireEvent.change(await screen.findByRole('combobox', { name: 'CSV column for client.ip' }), { target: { value: 'col:client_ip' } });
+  expect(screen.queryByRole('combobox', { name: 'orders.csv Log role' })).toBeNull();
+  expect(container.textContent).not.toContain('Access log evidence');
   fireEvent.click(screen.getByRole('button', { name: 'Save and continue' }));
   await waitFor(() => expect(requests().some(url => url.pathname === '/api/logs/csv')).toBe(true));
   const query = requests().find(url => url.pathname === '/api/logs/csv')!.searchParams;
   expect(query.get('access_environment')).toBe('prod');
   expect(query.get('access_role')).toBe('app');
   expect(query.get('access_source_ip_column')).toBe('client_ip');
+  // No destination.address mapped: an app log, so no gateway target.
+  expect(query.get('access_target_service')).toBeNull();
 });

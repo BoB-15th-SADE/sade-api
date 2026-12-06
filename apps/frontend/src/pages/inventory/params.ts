@@ -8,7 +8,8 @@ import {
   EXPOSURES,
   SORT_KEYS,
   SOURCE_FILTERS,
-  USAGE_REASONS,
+  API_STATES,
+  type ApiStateValue,
   PRIORITY_GRADES, PRIORITY_STATUSES, ROW_KINDS,
   type AccessScope,
   type PriorityGrade, type PriorityStatus, type RowKind,
@@ -42,7 +43,7 @@ export interface InventoryFilters {
   usage: UsageReason[];
   label: string[];
   gateway_bypass: boolean;
-  zombie: boolean;
+  state: ApiStateValue[];
   // Empty: APIs only (the server's default). Rows that are not APIs show only when picked here.
   kind: RowKind[];
 }
@@ -50,7 +51,7 @@ export interface InventoryFilters {
 export const FILTER_KEYS = [
   'priority_grade', 'priority_status',
   'service', 'external', 'access_scope', 'exposure', 'sensitive', 'analysis_status', 'auth', 'status', 'source', 'method', 'usage', 'label',
-  'gateway_bypass', 'zombie', 'kind', 'q', 'added_since_run_id', 'added_since_scan_id',
+  'gateway_bypass', 'state', 'kind', 'q', 'added_since_run_id', 'added_since_scan_id',
 ] as const;
 
 const listOf = <T extends string>(v: string | null, allowed?: readonly T[]): T[] =>
@@ -81,13 +82,16 @@ export function readInventoryParams(p: URLSearchParams) {
     sensitive: sensitive === 'true' || tab === 'sensitive' ? true : sensitive === 'false' ? false : undefined,
     analysis_status: listOf(p.get('analysis_status'), ANALYSIS_STATES)[0],
     auth: listOf(p.get('auth'), AUTH_SUMMARIES),
-    status: [...new Set([...listOf(p.get('status'), API_STATUSES), ...(tab === 'shadow' ? (['shadow'] as const) : [])])],
+    // Spec Status and Calls left the screen (12-06 meeting). An old address keeps no filter the bar cannot show:
+    // its Shadow (?tab=shadow, ?status=shadow) opens the State filter, the rest is dropped.
+    status: [],
     source: listOf(p.get('source'), SOURCE_FILTERS),
     method: listOf(p.get('method'), METHODS),
-    usage: listOf(p.get('usage'), USAGE_REASONS),
+    usage: [],
     label: listOf(p.get('label')),
     gateway_bypass: p.get('gateway_bypass') === 'true',
-    zombie: p.get('zombie') === 'true',
+    state: [...new Set([...listOf(p.get('state'), API_STATES),
+      ...(tab === 'shadow' || listOf(p.get('status'), API_STATUSES).includes('shadow') ? (['shadow'] as const) : [])])],
     kind: listOf(p.get('kind'), ROW_KINDS),
   };
   const sort = readSort(p.get('sort'));
@@ -111,7 +115,7 @@ export function readInventoryParams(p: URLSearchParams) {
     usage: filters.usage.length ? filters.usage : undefined,
     label: filters.label.length ? filters.label : undefined,
     gateway_bypass: filters.gateway_bypass || undefined,
-    zombie: filters.zombie || undefined,
+    state: filters.state.length ? filters.state : undefined,
     kind: filters.kind.length ? filters.kind : undefined,
     q,
     sort,

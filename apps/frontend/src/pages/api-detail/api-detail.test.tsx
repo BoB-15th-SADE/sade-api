@@ -29,7 +29,7 @@ describe('findings', () => {
 
   it('leaves declared auth out while it is hidden and shows the Public classification', () => {
     expect(SHOW_DECLARED_AUTH).toBe(false);
-    expect(keys(publicApi('/api/members/signup'))).toEqual(['sensitive', 'public']);
+    expect(keys(publicApi('/api/members/signup'))).toEqual(['sensitive', 'public', 'zombie']);
     expect(keys({ ...api('/internal/debug/cache'), access_scope: 'internal' })).toEqual(['shadow', 'sensitive_unknown']);
     expect(keys(api('/payments/{paymentId}/refund'))).toEqual(['scope_unknown']);
     expect(keys(publicApi('/admin/users'))).toEqual(['public', 'bypass', 'sensitive_unknown']);
@@ -180,11 +180,13 @@ describe('API details', () => {
     renderApp(`/apis/${signup.api_ref}`);
     const findings = await screen.findByRole('list', { name: 'Points to Check' });
     const items = within(findings).getAllByRole('listitem');
-    expect(items.map(li => li.getAttribute('data-finding'))).toEqual(['sensitive', 'public']);
+    expect(items.map(li => li.getAttribute('data-finding'))).toEqual(['sensitive', 'public', 'zombie']);
     expect(items[0]).toHaveTextContent('Sensitive labels recorded: EMAIL, PHONE, NAME');
     expect(items[1]).toHaveTextContent('Public access classification');
+    expect(items[2]).toHaveTextContent('No call in the logs (Zombie)');
     const facts = screen.getByLabelText('Key Facts');
-    expect([...facts.querySelectorAll('[data-fact]')].map(f => f.getAttribute('data-fact'))).toEqual(['Management Priority', 'Access Scope', 'Sensitive Data', 'Calls']);
+    expect([...facts.querySelectorAll('[data-fact]')].map(f => f.getAttribute('data-fact'))).toEqual(['Management Priority', 'Access Scope', 'Sensitive Data', 'Calls', 'State']);
+    expect(facts.querySelector('[data-fact="State"] [data-api-state]')).toHaveAttribute('data-api-state', 'zombie');
     // Declared Auth is hidden for now (11-11).
     expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual([
       'Points to Check',
@@ -403,24 +405,25 @@ describe('Inventory side panel', () => {
   it('filters the list by a count tile and keeps the whole-run counts', async () => {
     const requests = recordRequests();
     renderApp('/inventory');
-    const list = await screen.findByRole('list', { name: 'Run Priority Counts' });
+    const list = await screen.findByRole('list', { name: 'Run State Counts' });
     await waitFor(() => expect(list.querySelector('[data-tile="all"]')).toHaveTextContent('All APIs22'));
     const tile = (key: string) => list.querySelector<HTMLButtonElement>(`[data-tile="${key}"] button`)!;
+    expect([...list.querySelectorAll('[data-tile]')].map(li => li.getAttribute('data-tile'))).toEqual(['all', 'shadow', 'zombie']);
     expect(tile('all')).toHaveAttribute('aria-pressed', 'true');
     const asked = () => requests().filter(u => u.pathname === '/api/v1/apis').at(-1)!.searchParams;
 
-    fireEvent.click(tile('P2'));
-    await waitFor(() => expect(asked().get('priority_grade')).toBe('P2'));
-    expect(tile('P2')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(tile('shadow'));
+    await waitFor(() => expect(asked().get('state')).toBe('shadow'));
+    expect(tile('shadow')).toHaveAttribute('aria-pressed', 'true');
     expect(tile('all')).toHaveAttribute('aria-pressed', 'false');
     expect(list.querySelector('[data-tile="all"]')).toHaveTextContent('All APIs22');
 
-    fireEvent.click(tile('unassessed'));
-    await waitFor(() => expect(asked().get('priority_status')).toBe('unassessed'));
-    expect(asked().get('priority_grade')).toBeNull();
+    fireEvent.click(tile('zombie'));
+    await waitFor(() => expect(asked().get('state')).toBe('zombie'));
+    expect(tile('shadow')).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(tile('unassessed'));
+    fireEvent.click(tile('zombie'));
     await waitFor(() => expect(tile('all')).toHaveAttribute('aria-pressed', 'true'));
-    expect(tile('unassessed')).toHaveAttribute('aria-pressed', 'false');
+    expect(tile('zombie')).toHaveAttribute('aria-pressed', 'false');
   });
 });
