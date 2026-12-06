@@ -24,3 +24,16 @@ def record_listed_route(ledger, api, kind: str, syntax: str = LISTED) -> None:
                                Location(code["file"], code["line"]), syntax=syntax))
     route.auth.setdefault(chain_key((router,), ""), {})[path] = {"access": code.get("access"),
                                                                 "auth_evidence": code.get("auth_evidence")}
+
+
+def record_services(ledger, services, language: str = "node") -> None:
+    """Config facts of the Node.js (or PHP) services: name, Compose host and ports, deployment environment."""
+    for directory, settings in services.items():
+        ledger.config(settings.name, "name", settings.name)
+        ledger.config(settings.name, "language", language)
+        if settings.compose is not None:
+            ledger.config(settings.name, "host", settings.compose.key)
+        for port in settings.ports or []:
+            ledger.config(settings.name, "port", port)
+        for key, (value, _) in settings.env.items():
+            ledger.config(settings.name, "env:" + key, value)

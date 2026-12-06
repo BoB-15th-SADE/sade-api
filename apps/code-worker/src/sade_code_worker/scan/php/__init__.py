@@ -351,8 +351,7 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
     ledger = None
     if enabled(*PHP):                            # shadow mode: the rows and calls as read, transcribed (stage 6)
         from sade_code_worker.scan.ir.facts import Ledger
-        from sade_code_worker.scan.ir.listed import record_listed_route
-        from sade_code_worker.scan.node.ir_facts import record_services
+        from sade_code_worker.scan.ir.listed import record_listed_route, record_services
         ledger = Ledger()
         for api in apis:
             record_listed_route(ledger, api, "listed")

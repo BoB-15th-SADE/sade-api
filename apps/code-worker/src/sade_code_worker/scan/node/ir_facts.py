@@ -11,6 +11,7 @@ import re
 from sade_code_worker.scan.ir.facts import Call, EnvRef, Literal, Location, Mount, Param, Route, Status, Unknown, \
     PARTIAL, UNRESOLVED
 from sade_code_worker.scan.ir import enabled
+from sade_code_worker.scan.ir.listed import record_services  # noqa: F401 - re-exported for the Node.js adapter
 from sade_code_worker.scan.ir.paths import chain_key
 from sade_code_worker.scan.node.engine.node_eval import Const, EnvDefault, EnvValue, Unknown as EngineUnknown
 from sade_code_worker.scan.node.engine.node_index import line_of, string_value, text
@@ -164,19 +165,6 @@ def record_call(ledger, sink, site, service, framework: str = "node") -> None:
     site = f"{file}:{start if start is not None else line}"
     ledger.call(Call(f"{service}:{site}:{sink.method}:{url!r}:{base!r}", service, framework, Location(file, line, start),
                      sink.method, url, sink.library, base, status, path_known=sink.path_known))
-
-
-def record_services(ledger, services, language: str = "node") -> None:
-    """Config facts of the Node.js (or PHP) services: name, Compose host and ports, deployment environment."""
-    for directory, settings in services.items():
-        ledger.config(settings.name, "name", settings.name)
-        ledger.config(settings.name, "language", language)
-        if settings.compose is not None:
-            ledger.config(settings.name, "host", settings.compose.key)
-        for port in settings.ports or []:
-            ledger.config(settings.name, "port", port)
-        for key, (value, _) in settings.env.items():
-            ledger.config(settings.name, "env:" + key, value)
 
 
 class NestRecorder:
