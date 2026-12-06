@@ -71,11 +71,15 @@ def _with_aliases(inputs: MappingInputs, extra: list[Json]) -> MappingInputs:
     return dataclasses.replace(inputs, settings=settings)
 
 
-def _code_aliases(inputs: MappingInputs, blocked: set[str] | frozenset[str] = frozenset()) -> list[Json]:
+def _code_aliases(inputs: MappingInputs, blocked: set[str] | frozenset[str] = frozenset()) -> tuple[list[Json], dict]:
     """Names a code scan read for one of its services (Compose key, container_name, OTEL_SERVICE_NAME, app name):
-    a spec or log under such a name is that service. A name two code services claim, a name that is itself a code
-    service, and names in a person's merge rule are left alone. APIs that look alike are never a reason to merge:
-    they stay a suggestion (`sade.alias_suggestions`)."""
+    a spec or log under such a name is that service. A name two code services claim and names in a person's merge
+    rule are left alone. APIs that look alike are never a reason to merge: they stay a suggestion
+    (`sade.alias_suggestions`).
+
+    A name that is itself another code service (a service renamed because that name was taken, decision 8) cannot
+    take the whole log service: like equally named services of two scans (scopes.py), a log of that name is matched
+    per API to the one of the two whose code declares its method and path. Returned second, name -> both services."""
     settled = {name for a in inputs.settings.get("service_aliases") or [] for name in (a["alias"], a["service"])}
     services, claims = set(), {}
     for code in inputs.codes():
@@ -85,15 +89,18 @@ def _code_aliases(inputs: MappingInputs, blocked: set[str] | frozenset[str] = fr
             services.add(node["name"])
             for other in node.get("aliases") or []:
                 claims.setdefault(other["name"], {}).setdefault(node["name"], other["kind"])
-    found = []
+    found, contested = [], {}
     for alias, owners in sorted(claims.items()):
-        if len(owners) != 1 or alias in services or alias in settled or alias in blocked:
+        if len(owners) != 1 or alias in settled or alias in blocked:
             continue
         (service, kind), = owners.items()
         if service in settled:
             continue
-        found.append({"alias": alias, "service": service, "kind": kind})
-    return found
+        if alias in services:
+            contested[alias] = [alias, service]
+        else:
+            found.append({"alias": alias, "service": service, "kind": kind})
+    return found, contested
 
 
 def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath | None = None,
@@ -109,7 +116,7 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     """
     inputs, _ = with_entry_hosts(inputs)
     inputs, collisions, blocked_aliases = scope_collisions(inputs)
-    declared = _code_aliases(inputs, blocked_aliases)
+    declared, contested = _code_aliases(inputs, blocked_aliases)
     inputs = _with_aliases(inputs, [{"alias": a["alias"], "service": a["service"]} for a in declared])
     names, external = _service_names(inputs)
     rewrites = [LogPathRewriter.build(inputs.settings, code.code_flow, names.group) for code in inputs.codes()]
@@ -139,7 +146,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     flow = FlowBuilder(inputs, names, origin_address_sink=origin_address_sink)
     builder = InventoryBuilder(inputs, names, rewriter, count_calls_by_path, flow.db_node_id, exposure, addresses,
                                external_targets=external,
-                               scoped_names={item["name"]: [scope["service"] for scope in item["scopes"]] for item in collisions})
+                               scoped_names={**contested, **{item["name"]: [scope["service"] for scope in item["scopes"]]
+                                                             for item in collisions}})
     log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     inventory = builder.build()
     if collisions:

@@ -4,13 +4,12 @@ Pipeline per scan: Composer projects and their frameworks -> service names and e
 the project's .env) -> route registrations (scan/php/routes.py) -> API rows with the fields the handler declares
 (scan/php/handlers.py) -> database and HTTP calls from the handler and the application methods it calls, as
 code_flow edges.
-Then calls between the scan's services are linked (scan.linking) and personal request values are followed to
+The shared IR links the calls (scan/ir/output.py) once the scan's languages are in. Personal request values are followed to
 logs, responses, databases and HTTP calls (scan/php/privacy.py). Not read (reported, never guessed): responses of a
 shape the scan does not know.
 """
 
 import json
-from types import SimpleNamespace
 import posixpath
 import re
 from dataclasses import dataclass, field
@@ -22,7 +21,7 @@ from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
 from sade_code_worker.scan.php import handlers, routes
 from sade_code_worker.scan.php.source import Index, array_items, arguments, string_value, walk
-from sade_code_worker.scan.spring_boot.analyzer import Analysis
+from sade_code_worker.scan.model import Analysis
 
 SUPPORTED = {"laravel/framework": "laravel", "symfony/framework-bundle": "symfony", "slim/slim": "slim"}
 UNSUPPORTED = {
@@ -80,7 +79,7 @@ def service_node_id(directory: str, name: str) -> str:
     return "service_" + _slug(directory + "_" + name)
 
 
-def _services(projects, files, compose, requested_profiles, scan_root):
+def _services(projects, files, compose, requested_profiles, scan_root, taken=frozenset()):
     """Service settings per project, named like Node.js packages (compose service, else composer name)."""
     packages = []
     for project in projects:
@@ -89,7 +88,7 @@ def _services(projects, files, compose, requested_profiles, scan_root):
         # vendor/name -> name, as @scope/name is for npm; a framework skeleton's own name says nothing
         packages.append(NodePackage(project.directory, project.manifest_file,
                                     {"name": "@" + name} if isinstance(name, str) and name not in SKELETONS else {}))
-    services = resolve_services(packages, files, compose, requested_profiles, scan_root)
+    services = resolve_services(packages, files, compose, requested_profiles, scan_root, taken, suffix="-php")
     for directory, settings in services.items():
         dotenv = posixpath.join(directory, ".env") if directory != "." else ".env"
         if dotenv in files:                      # Laravel and Symfony load the project's .env themselves
@@ -173,7 +172,9 @@ def _named_database(index: Index, directory: str, connection: str, env: dict) ->
 
 def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str | None = None,
                 requested_profiles: dict[str, list[str]] | None = None,
-                sensitive_rules: dict | None = None) -> Analysis:
+                sensitive_rules: dict | None = None, taken_names: set[str] | frozenset = frozenset()) -> Analysis:
+    """taken_names: service names the scan's other languages already use; a PHP project declaring one of them takes its
+    folder path instead (SERVICE_NAME_FALLBACK), as a Node.js package does."""
     projects = php_projects(files, scan_root)
     inventory_issues: list[dict] = []
     flow_issues: list[dict] = list(compose.issues)
@@ -206,7 +207,7 @@ def analyze_php(files: dict[str, str], compose: ComposeIndex, *, scan_root: str 
     for path in index.parse_errors:
         inventory_issues.append({"code": "PHP_PARSE", "at": "/apis",
                                  "detail": f"{path} has syntax the parser could not read; routes in it may be missing"})
-    services = _services(supported, files, compose, requested_profiles, scan_root)
+    services = _services(supported, files, compose, requested_profiles, scan_root, taken_names)
     found: list[tuple[str, routes.Route]] = []
     for project in supported:
         for framework in project.frameworks:
@@ -334,17 +335,32 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
             continue
         evidence = [settings.name_source] if settings.name_source and settings.name_source.get("file") else \
             [{"file": rows[0]["code"]["file"], "line": rows[0]["code"]["line"]}]
-        nodes.setdefault(service_node_id(directory, settings.name),
-                         {"kind": "service", "name": settings.name, "evidence": evidence})
-        if settings.name_source is None:
+        node = nodes.setdefault(service_node_id(directory, settings.name),
+                                {"kind": "service", "name": settings.name, "evidence": evidence})
+        if settings.other_names:
+            node.setdefault("aliases", settings.other_names)
+        if settings.name_taken is not None:
+            inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
+                                     "detail": f"Another service of the scan is already named {settings.name_taken}; "
+                                               f"using the folder path {settings.name} for the service in {directory}"})
+        elif settings.name_source is None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Using folder name for service in {directory}"})
-    edges = _flows(apis, starts, services, calls, nodes, flow_issues)
+    from sade_code_worker.scan.ir import PHP, enabled
+    ledger = None
+    if enabled(*PHP):                            # the rows and calls as read, transcribed (stage 6); always true since stage 9
+        from sade_code_worker.scan.ir.facts import Ledger
+        from sade_code_worker.scan.ir.listed import record_listed_route, record_services
+        ledger = Ledger()
+        for api in apis:
+            record_listed_route(ledger, api, "listed")
+        record_services(ledger, services, "php")
+    edges = _flows(apis, starts, services, calls, nodes, flow_issues, ledger)
     flow_issues.extend(calls.issues)
     analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
                         api_history_eligible=eligible, call_graph=calls.call_graph())
-    from sade_code_worker.scan.linking import link_services
-    link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
+    if ledger is not None:
+        analysis.ir_ledger = ledger              # not a dataclass field: the analysis and its digest stay the same
     from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
     privacy = PhpPrivacy(index, calls, analysis.edges, analysis.nodes, sensitive_rules)
     for position, directory, owner, file, function, route in starts:
@@ -366,7 +382,8 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
     return analysis
 
 
-def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
+def _flows(apis, starts, services, calls, nodes, issues, ledger=None) -> list[dict]:
+    from sade_code_worker.scan.ir import enabled
     edges: list[dict] = []
     unresolved: dict[str, list] = {}
     for position, directory, owner, file, function, route in starts:
@@ -385,6 +402,9 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
             if sink.kind == "http":
+                if ledger is not None and enabled(route.framework):
+                    from sade_code_worker.scan.php.ir_facts import record_call
+                    record_call(ledger, sink, settings.name)
                 parsed = urlparse(sink.url) if sink.url and re.match(r"https?://", sink.url) else None
                 edge = {**base, "to": None, "kind": "http_call", "resolution": "unresolved",
                         "http_call": {"method": sink.method, "path": (parsed.path or "/") if parsed else None,

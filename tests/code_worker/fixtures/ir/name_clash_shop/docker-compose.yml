@@ -1,0 +1,11 @@
+services:
+  orders:
+    build: ./orders
+    ports:
+      - "8080:8080"
+  bff:
+    build: ./bff
+    ports:
+      - "3000:3000"
+    environment:
+      ORDERS_URL: http://orders:8080

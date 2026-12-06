@@ -1,5 +1,6 @@
-"""A scan with a Node.js backend: Spring (when Java or Kotlin modules exist) and Node.js analyses merged into one Analysis,
-then the language-independent stages once over the merged result."""
+"""A scan with more than one language, or with a Node.js backend: the Spring (Java / Kotlin modules), Node.js and PHP
+(Composer projects) analyses that apply, merged into one Analysis, then the language-independent stages once over the
+merged result. Each analyzer reads the files it read when it ran alone (spring_view, without_php, php_view)."""
 
 import copy
 import dataclasses
@@ -15,12 +16,26 @@ from sade_code_worker.scan.database_deployments import read_database_deployments
 from sade_code_worker.scan.node import analyze_node
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.routing import analyze_routing
-from sade_code_worker.scan.spring_boot.analyzer import Analysis, analyze
+from sade_code_worker.scan.model import Analysis
+from sade_code_worker.scan.spring_boot.analyzer import analyze
 from sade_code_worker.scan.spring_boot.ci_enrichment import enrich_code_artifact
 from sade_code_worker.scan.spring_boot.code_declarations import build_code_artifact
+from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
 from sade_code_worker.scan.spring_boot.spring_config import analyze_application_config
 
 SPRING_SOURCE = re.compile(r"\.(?:java|kt)$")
+
+
+def route_identity_for(path: str):
+    """The route identity reader of a source file's language, for API history: Kotlin and Java (the Spring adapter's),
+    JavaScript / TypeScript (the Node.js adapter's). Any other file takes the Java reader, as it always did."""
+    from sade_code_worker.scan.spring_boot.history import kotlin_identity, method_identity
+    if path.endswith(".kt"):
+        return kotlin_identity(path)
+    if path.endswith((".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx")):
+        from sade_code_worker.scan.node.history import route_identity
+        return route_identity
+    return method_identity
 
 
 def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_id: str,
@@ -32,44 +47,87 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     from sade_code_worker.scan import routing_deferred, spring_view
     from sade_code_worker.scan.ci_inputs import read_compiler_inputs
     from sade_code_worker.scan.node.compiler import compiler_reports
+    from sade_code_worker.scan import without_php
     spring_snapshot = spring_view(snapshot)
+    php_snapshot = php_view(snapshot) if snapshot.php_paths or snapshot.php_issues else None
+    original, snapshot = snapshot, without_php(snapshot)   # the Node.js view; PHP's files rejoin for the artifacts
     compose = analyze_compose(snapshot.files)
     has_spring_source = any(SPRING_SOURCE.search(path) for path in spring_snapshot.files)
     compiler_inputs, problems = (), set()
+    failed: list[dict] = []           # one issue per language analyzer that raised; the others' results are kept
+
+    def isolated(language: str, run: Callable[[], object]):
+        try:
+            return run()
+        except Exception as error:   # noqa: BLE001 - any analyzer bug; re-raised below when nothing else ran
+            failed.append({"language": language, "error": error})
+            return None
+
     spring = None
     if has_spring_source:
         config = analyze_application_config(spring_snapshot.files)
         compiler_inputs, build, problems = read_compiler_inputs(spring_snapshot, build)
         with routing_deferred():
-            spring = analyze(spring_snapshot, config, compose,
-                             (lambda fraction: on_progress(0.1 + 0.4 * fraction)) if on_progress else None,
-                             sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
-                             requested_profiles=profiles, routing_declaration=routing_declaration)
+            spring = isolated("Spring", lambda: analyze(
+                spring_snapshot, config, compose,
+                (lambda fraction: on_progress(0.1 + 0.4 * fraction)) if on_progress else None,
+                sensitive_rules=sensitive_rules, compiler_inputs=compiler_inputs,
+                requested_profiles=profiles, routing_declaration=routing_declaration))
+        if spring is None:
+            compiler_inputs = ()   # the compiler enrichment reads the Spring classes
     if on_progress:
         on_progress(0.5)
     taken = set()
     if spring is not None:
         taken = {api["service"]["name"] for api in spring.apis} | {
             value["name"] for value in spring.nodes.values() if value.get("kind") == "service"}
-    node = analyze_node(snapshot.files, compose, scan_root=snapshot.scan_root,
-                        requested_profiles=None if profiles_framework == "spring" else profiles,
-                        packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
-                        deployment_databases=read_database_deployments(snapshot), dependency_data=snapshot.node_dependency_data,
-                        compiler_reports=compiler_reports(snapshot))
+    node = None
+    if packages:
+        node = isolated("Node.js", lambda: analyze_node(
+            snapshot.files, compose, scan_root=snapshot.scan_root,
+            requested_profiles=None if profiles_framework == "spring" else profiles,
+            packages=packages, sensitive_rules=sensitive_rules, taken_names=taken,
+            deployment_databases=read_database_deployments(snapshot),
+            dependency_data=snapshot.node_dependency_data, compiler_reports=compiler_reports(snapshot)))
+    php = None
+    if php_snapshot is not None:
+        from sade_code_worker.scan.php import analyze_php
+        php = isolated("PHP", lambda: analyze_php(
+            php_snapshot.files, analyze_compose(php_snapshot.files), scan_root=php_snapshot.scan_root,
+            requested_profiles=None if profiles_framework == "spring" else profiles,
+            sensitive_rules=sensitive_rules,
+            taken_names=taken | ({settings.name for settings in node.services.values()} if node else set())))
+        if php is not None and (spring is not None or node is not None):
+            # every analyzer starts its flow issues with the Compose issues: keep one copy
+            php.flow_issues = php.flow_issues[len(compose.issues):]
     if on_progress:
         on_progress(0.8)
-    analysis = merge(spring, node.analysis)
-    from sade_code_worker.scan.linking import link_services
-    link_services(analysis, node, compose)
+    analysis = merge(merge(spring, node.analysis if node else None), php, "php")
+    if analysis is None:   # every language analyzer raised: the scan fails as it did before
+        raise failed[0]["error"]
+    for item in failed:
+        error = item["error"]
+        issue = {"code": "LANGUAGE_ANALYSIS_FAILED", "at": "/repo",
+                 "detail": f"The {item['language']} analysis failed and its APIs and calls are missing from this "
+                           f"result: {type(error).__name__}: {str(error).splitlines()[0][:300] if str(error) else ''}"}
+        analysis.inventory_issues.append(issue)
+        analysis.flow_issues.append(dict(issue))
+    ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None),
+               getattr(php, "ir_ledger", None)]
+    if any(ledgers):
+        _shared_ir(analysis, compose, ledgers)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
-                                       extra=node.gateway)
-    enrich_api_provenance(snapshot, analysis, history_reader)
+                                       extra=node.gateway if node else None, code_routes=read_gateway_routes)
+    if php_snapshot is not None:
+        snapshot = original
+    enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     build_evidence = import_build_reports(spring_snapshot, analysis, include_spring=has_spring_source,
-                                          node_services=frozenset(s.name for s in node.services.values()))
+                                          node_services=frozenset(s.name for s in node.services.values()) if node
+                                          else frozenset())
     if on_progress:
         on_progress(0.9)
-    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues])
+    full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.node_issues, *snapshot.php_issues])
     artifacts = build_artifacts(full, scan_id, analysis, build_evidence=build_evidence, requested_profiles=profiles)
     if snapshot.node_dependency_data:
         imports = [{"importer": importer, "specifier": spec, "mode": mode, "repository": record.repo,
@@ -88,6 +146,17 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     return artifacts
 
 
+def _shared_ir(analysis, compose, ledgers, replay: bool = True) -> None:
+    """Shadow mode compares the routes, never changes the analysis; then the shared IR writes the call links and sinks.
+    replay=False: a Spring-only scan (ir/output.py)."""
+    from sade_code_worker.scan.ir import shadow_requested
+    if shadow_requested():
+        from sade_code_worker.scan.ir.shadow import run
+        run(analysis, compose, *ledgers)
+    from sade_code_worker.scan.ir.output import apply
+    apply(analysis, compose, *ledgers, replay=replay)
+
+
 def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
                   on_progress: Callable[[float], None] | None = None, *,
                   history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
@@ -95,24 +164,32 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
                   routing_declaration: str | None = None) -> dict[str, dict]:
     """A scan of PHP projects (no Node.js backend, no Java / Kotlin sources)."""
     from sade_code_worker.scan.php import analyze_php
-    snapshot = dataclasses.replace(
-        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.node_paths},
-        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},
-        node_paths=frozenset(), node_issues=[])
+    snapshot = php_view(snapshot)
     compose = analyze_compose(snapshot.files)
     analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
                            sensitive_rules=sensitive_rules)
+    if getattr(analysis, "ir_ledger", None) is not None:
+        _shared_ir(analysis, compose, [analysis.ir_ledger])
     if on_progress:
         on_progress(0.8)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
-                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration)
-    enrich_api_provenance(snapshot, analysis, history_reader)
+                                       analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
+                                       code_routes=read_gateway_routes)
+    enrich_api_provenance(snapshot, analysis, history_reader, route_identity_for)
     full = dataclasses.replace(snapshot, issues=[*snapshot.issues, *snapshot.php_issues])
     artifacts = build_artifacts(full, scan_id, analysis, build_evidence=[])
     artifacts["code_evidence.json"] = build_code_artifact(full, scan_id, analysis, build)
     if on_progress:
         on_progress(1.0)
     return artifacts
+
+
+def php_view(snapshot: SourceSnapshot) -> SourceSnapshot:
+    """The snapshot as the PHP analyzer reads it: without the files only the Node.js phase added."""
+    return dataclasses.replace(
+        snapshot, files={path: text for path, text in snapshot.files.items() if path not in snapshot.node_paths},
+        blob_shas={path: sha for path, sha in snapshot.blob_shas.items() if path not in snapshot.node_paths},
+        node_paths=frozenset(), node_issues=[])
 
 
 def _rewrite_refs(value, renames: dict[str, str]):
@@ -142,12 +219,13 @@ def _shift(issues: list[dict], apis: int, edges: int) -> list[dict]:
     return shifted
 
 
-def merge(spring: Analysis | None, node: Analysis) -> Analysis:
-    """Spring rows first (their indices and issue locations stay), Node.js rows after them. A Node.js DTO whose name
-    a Spring DTO already uses is renamed <name>_node (and every $ref to it)."""
-    if spring is None:
-        return node
-    renames = {name: f"{name}_node" for name in node.definitions if name in spring.definitions}
+def merge(spring: Analysis | None, node: Analysis | None, language: str = "node") -> Analysis | None:
+    """The first analysis's rows first (their indices and issue locations stay), the second's after them: Spring then
+    Node.js, then that result and PHP. A DTO of the second whose name the first already uses is renamed
+    <name>_<language> (and every $ref to it); so is a module key of active_profiles (<language>:<module>)."""
+    if spring is None or node is None:
+        return node if spring is None else spring
+    renames = {name: f"{name}_{language}" for name in node.definitions if name in spring.definitions}
     node = copy.deepcopy(node) if renames else node
     if renames:
         node.apis = _rewrite_refs(node.apis, renames)
@@ -173,7 +251,7 @@ def merge(spring: Analysis | None, node: Analysis) -> Analysis:
         call_graph=_merge_graphs(spring.call_graph, node.call_graph),
         privacy_flows=_merge_privacy(spring.privacy_flows, node.privacy_flows),
         inactive_apis=[*spring.inactive_apis, *node.inactive_apis],
-        active_profiles={**spring.active_profiles, **{("node:" + module if module in spring.active_profiles else module): row
+        active_profiles={**spring.active_profiles, **{(f"{language}:{module}" if module in spring.active_profiles else module): row
                                                       for module, row in node.active_profiles.items()}},
     )
     return merged

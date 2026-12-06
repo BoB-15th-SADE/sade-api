@@ -1,0 +1,397 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-slim_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/0/fields/responses",
+     "detail": "No response the handler sends could be read at src/Action/ItemAction.php:13"
+    },
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/1/fields/responses",
+     "detail": "No response the handler sends could be read at src/Action/ItemAction.php:6"
+    },
+    {
+     "code": "RESPONSES_UNRESOLVED",
+     "at": "/apis/2/fields/responses",
+     "detail": "No response the handler sends could be read at public/index.php:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at src/Action/ItemAction.php:6"
+    },
+    {
+     "code": "MEDIA_TYPE_UNRESOLVED",
+     "at": "/apis/1/fields/request/body/content/0/media_type",
+     "detail": "Request media type is not declared at src/Action/ItemAction.php:6"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/slim_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/slim_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "slim-shop"
+    },
+    "method": "GET",
+    "path": "/api/items",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "src/Action/ItemAction.php",
+     "line": 13,
+     "handler": "list",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "php",
+     "framework": "slim",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "slim-shop"
+    },
+    "method": "POST",
+    "path": "/api/items",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": null,
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "src/Action/ItemAction.php",
+     "line": 6,
+     "handler": "__invoke",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "Auth",
+        "arguments": [],
+        "source": {
+         "file": "public/index.php",
+         "line": 11
+        },
+        "scope": "route_method",
+        "declared_at": {
+         "file": "public/index.php",
+         "line": 11
+        }
+       }
+      ]
+     },
+     "language": "php",
+     "framework": "slim",
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "src/Action/ItemAction.php",
+         "line": 9,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "log",
+         "call": "error_log",
+         "file": "src/Action/ItemAction.php",
+         "line": 9,
+         "function": "ItemAction.__invoke"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": [
+       "middleware_not_traced"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   },
+   {
+    "service": {
+     "name": "slim-shop"
+    },
+    "method": "GET",
+    "path": "/ping",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": null
+    },
+    "code": {
+     "file": "public/index.php",
+     "line": 14,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "php",
+     "framework": "slim",
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    }
+   }
+  ],
+  "active_profiles": {
+   ".": {
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-slim_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/slim_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/slim_shop"
+  },
+  "nodes": {
+   "service_slim_shop": {
+    "kind": "service",
+    "name": "slim-shop",
+    "evidence": [
+     {
+      "file": "composer.json",
+      "line": 1
+     }
+    ]
+   }
+  },
+  "edges": [],
+  "routing": {
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from PHP API handlers to application methods ($this->m(), typed properties and parameters, new X(), static calls, app(X::class)); an interface is followed to its single implementation. Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "ItemAction.list",
+     "file": "src/Action/ItemAction.php",
+     "line": 13,
+     "end_line": 16,
+     "service": "slim-shop",
+     "entry_apis": [
+      {
+       "service": "slim-shop",
+       "method": "GET",
+       "path": "/api/items"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "ItemAction.__invoke",
+     "file": "src/Action/ItemAction.php",
+     "line": 6,
+     "end_line": 11,
+     "service": "slim-shop",
+     "entry_apis": [
+      {
+       "service": "slim-shop",
+       "method": "POST",
+       "path": "/api/items"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "(anonymous)",
+     "file": "public/index.php",
+     "line": 14,
+     "end_line": 14,
+     "service": "slim-shop",
+     "entry_apis": [
+      {
+       "service": "slim-shop",
+       "method": "GET",
+       "path": "/ping"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of PHP handlers (Laravel, Symfony, Slim) followed through locals, arrays and object properties, string concatenation, PHP's own string functions and calls into application methods, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "slim-shop",
+      "method": "POST",
+      "path": "/api/items"
+     },
+     "source": {
+      "field": "email",
+      "file": "src/Action/ItemAction.php",
+      "line": 9,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "log",
+      "call": "error_log",
+      "file": "src/Action/ItemAction.php",
+      "line": 9,
+      "function": "ItemAction.__invoke"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/slim-shop.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "slim-shop",
+   "version": "ir-slim_shop"
+  },
+  "paths": {
+   "/api/items": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     }
+    },
+    "post": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     }
+    }
+   },
+   "/ping": {
+    "get": {
+     "responses": {
+      "default": {
+       "description": "Response structure unresolved"
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-slim_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/slim_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/slim_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/slim_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "1ec3b26522acc0001771780b5aff0a1ef808fc6641e3396d2642b058892b2f54",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "49486876531ac79cba6016c4e441e1bc61cc6e90c969e711c438e45865f9a7d1",
+   "scan_id": "ir-slim_shop"
+  }
+ }
+}

@@ -3,7 +3,7 @@
 from sade_code_worker.github_source_reader import GitHubSourceReader, SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 from sade_code_worker.scan.contract_validation import validate_artifacts
-from sade_code_worker.scan.api_provenance import _identity_for
+from sade_code_worker.scan.languages import route_identity_for
 
 
 def _scan(files):
@@ -96,7 +96,7 @@ def test_kotlin_controller_survives_when_node_backend_is_detected():
 
 
 def test_kotlin_route_identity_survives_body_change():
-    identify = _identity_for("src/main/kotlin/shop/Orders.kt")
+    identify = route_identity_for("src/main/kotlin/shop/Orders.kt")
     first = identify('''package shop
         @RestController class Orders {
             @GetMapping("/orders") fun get(): String = "one"

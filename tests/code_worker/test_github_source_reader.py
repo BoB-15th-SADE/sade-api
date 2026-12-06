@@ -296,6 +296,7 @@ def test_a_kotlin_gateway_is_read_by_the_default_scan_and_gives_the_rules_a_decl
     """Spring Cloud Gateway written in Kotlin (RouteLocatorBuilder): the default scan reads it, and its rules are the
     ones a sade-routing.yml naming the file gives. A Java gateway stays as it was."""
     from sade_code_worker.scan.routing.gateway_routes import extract_route_map
+    from sade_code_worker.scan.spring_boot.gateway_dsl import read_gateway_routes
     kotlin = (b"package gw\nimport org.springframework.cloud.gateway.route.RouteLocator\n"
               b"import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder\n"
               b"class Routes {\n  fun routes(b: RouteLocatorBuilder): RouteLocator = b.routes()\n"
@@ -323,7 +324,7 @@ def test_a_kotlin_gateway_is_read_by_the_default_scan_and_gives_the_rules_a_decl
 
     def rules(files):
         return sorted((r["from_service"], r["target_service"], r["match"].get("segment_prefix") or r["match"].get("prefix"))
-                      for r in extract_route_map(files, {"operations": []})["rules"])
+                      for r in extract_route_map(files, {"operations": []}, code_routes=read_gateway_routes)["rules"])
 
     default = snapshot(contents)
     assert "gateway/src/main/kotlin/gw/Routes.kt" in default.files

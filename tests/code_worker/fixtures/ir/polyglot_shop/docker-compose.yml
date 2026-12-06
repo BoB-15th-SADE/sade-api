@@ -1,0 +1,17 @@
+services:
+  member-service:
+    build: ./member-service
+    ports:
+      - "8081:8081"
+    environment:
+      BFF_URL: http://bff:3000
+  bff:
+    build: ./bff
+    ports:
+      - "3000:3000"
+    environment:
+      BILLING_URL: http://billing:8000
+  billing:
+    build: ./billing
+    ports:
+      - "8000:8000"

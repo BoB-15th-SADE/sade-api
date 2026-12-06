@@ -1,0 +1,1 @@
+{"name": "orders", "main": "src/app.js", "dependencies": {"express": "^4.19.2", "axios": "^1.7.0"}}

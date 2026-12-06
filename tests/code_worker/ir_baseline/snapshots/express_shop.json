@@ -1,0 +1,1251 @@
+{
+ "code_inventory.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-express_shop",
+   "status": "partial",
+   "issues": [
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/request/body/content/0/schema/properties/userId",
+     "detail": "Source type could not be resolved at orders-api/src/routes/orders.js:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at orders-api/src/routes/orders.js:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/0/fields/responses/0/body/content/0/schema/properties/user",
+     "detail": "Source type could not be resolved at orders-api/src/routes/orders.js:14"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/schema/properties/email",
+     "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/request/body/content/0/schema/properties/name",
+     "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
+    },
+    {
+     "code": "TYPE_UNRESOLVED",
+     "at": "/apis/2/fields/responses/0/body/content/0/schema/properties/name",
+     "detail": "Source type could not be resolved at users-api/src/routes/users.js:10"
+    }
+   ]
+  },
+  "repo": {
+   "name": "fixture/express_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/express_shop"
+  },
+  "apis": [
+   {
+    "service": {
+     "name": "orders-api"
+    },
+    "method": "POST",
+    "path": "/api/v1/orders",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "userId": {
+            "state": "unresolved"
+           },
+           "email": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            },
+            "user": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "status_code": "401",
+       "headers": [],
+       "body": {
+        "state": "absent"
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders-api/src/routes/orders.js",
+     "line": 14,
+     "handler": "(inline handler)",
+     "access": [
+      {
+       "name": "checkToken",
+       "arguments": [],
+       "source": {
+        "file": "orders-api/src/routes/orders.js",
+        "line": 14
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "checkToken",
+        "arguments": [],
+        "source": {
+         "file": "orders-api/src/routes/orders.js",
+         "line": 14
+        },
+        "scope": "route_method",
+        "declared_at": {
+         "file": "orders-api/src/routes/orders.js",
+         "line": 14
+        }
+       }
+      ]
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "mount",
+       "file": "orders-api/src/app.js",
+       "line": 6
+      },
+      {
+       "kind": "declaration",
+       "file": "orders-api/src/routes/orders.js",
+       "line": 14
+      },
+      {
+       "kind": "handler",
+       "file": "orders-api/src/routes/orders.js",
+       "line": 14
+      }
+     ],
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "orders-api/src/routes/orders.js",
+         "line": 15,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "http",
+         "method": "POST",
+         "path": "/api/users",
+         "target": "users-api",
+         "file": "orders-api/src/routes/orders.js",
+         "line": 17,
+         "function": "(anonymous)"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": [
+       "request_fields_partial"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders-api",
+       "exposure": "public",
+       "ports": [
+        "3002"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 9
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "orders-api"
+    },
+    "method": "GET",
+    "path": "/api/v1/orders/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "orders-api/src/routes/orders.js",
+     "line": 21,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "mount",
+       "file": "orders-api/src/app.js",
+       "line": 6
+      },
+      {
+       "kind": "declaration",
+       "file": "orders-api/src/routes/orders.js",
+       "line": 21
+      },
+      {
+       "kind": "handler",
+       "file": "orders-api/src/routes/orders.js",
+       "line": 21
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "orders-api",
+       "exposure": "public",
+       "ports": [
+        "3002"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 9
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "users-api"
+    },
+    "method": "POST",
+    "path": "/api/users",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "content": [
+        {
+         "media_type": "application/json",
+         "schema": {
+          "type": "object",
+          "properties": {
+           "email": {
+            "state": "unresolved"
+           },
+           "name": {
+            "state": "unresolved"
+           }
+          }
+         }
+        }
+       ]
+      }
+     },
+     "responses": [
+      {
+       "status_code": "201",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "integer"
+            },
+            "name": {
+             "state": "unresolved"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "users-api/src/routes/users.js",
+     "line": 10,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "mount",
+       "file": "users-api/src/app.js",
+       "line": 7
+      },
+      {
+       "kind": "declaration",
+       "file": "users-api/src/routes/users.js",
+       "line": 10
+      },
+      {
+       "kind": "handler",
+       "file": "users-api/src/routes/users.js",
+       "line": 10
+      }
+     ],
+     "privacy_taint": {
+      "status": "partial",
+      "findings": [
+       {
+        "source": {
+         "field": "email",
+         "file": "users-api/src/routes/users.js",
+         "line": 11,
+         "types": [
+          "email"
+         ]
+        },
+        "sink": {
+         "kind": "log",
+         "call": "console.log",
+         "file": "users-api/src/routes/users.js",
+         "line": 12,
+         "function": "(anonymous)"
+        },
+        "via": []
+       }
+      ],
+      "unresolved": [
+       "request_fields_partial"
+      ]
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "users-api",
+       "exposure": "public",
+       "ports": [
+        "3001"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "users-api"
+    },
+    "method": "GET",
+    "path": "/api/users/{id}",
+    "fields": {
+     "request": {
+      "parameters": [
+       {
+        "in": "path",
+        "name": "id",
+        "schema": {
+         "type": "string"
+        }
+       }
+      ],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "id": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "status_code": "401",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "text/plain",
+          "schema": {
+           "type": "string"
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "users-api/src/routes/users.js",
+     "line": 6,
+     "handler": "(inline handler)",
+     "access": [
+      {
+       "name": "passport.authenticate('jwt', { session: false })",
+       "arguments": [
+        "jwt"
+       ],
+       "source": {
+        "file": "users-api/src/routes/users.js",
+        "line": 6
+       }
+      }
+     ],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": [
+       {
+        "name": "passport.authenticate('jwt', { session: false })",
+        "arguments": [
+         "jwt"
+        ],
+        "source": {
+         "file": "users-api/src/routes/users.js",
+         "line": 6
+        },
+        "scope": "route_method",
+        "declared_at": {
+         "file": "users-api/src/routes/users.js",
+         "line": 6
+        }
+       }
+      ]
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "mount",
+       "file": "users-api/src/app.js",
+       "line": 7
+      },
+      {
+       "kind": "declaration",
+       "file": "users-api/src/routes/users.js",
+       "line": 6
+      },
+      {
+       "kind": "handler",
+       "file": "users-api/src/routes/users.js",
+       "line": 6
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "users-api",
+       "exposure": "public",
+       "ports": [
+        "3001"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   },
+   {
+    "service": {
+     "name": "users-api"
+    },
+    "method": "GET",
+    "path": "/health",
+    "fields": {
+     "request": {
+      "parameters": [],
+      "body": {
+       "state": "absent"
+      }
+     },
+     "responses": [
+      {
+       "status_code": "200",
+       "headers": [],
+       "body": {
+        "content": [
+         {
+          "media_type": "application/json",
+          "schema": {
+           "type": "object",
+           "properties": {
+            "ok": {
+             "type": "boolean"
+            }
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "code": {
+     "file": "users-api/src/app.js",
+     "line": 8,
+     "handler": "(inline handler)",
+     "access": [],
+     "access_declarations": {
+      "schema_version": "code-access-declarations-v1",
+      "items": []
+     },
+     "language": "javascript",
+     "framework": "express",
+     "registration_chain": [
+      {
+       "kind": "declaration",
+       "file": "users-api/src/app.js",
+       "line": 8
+      },
+      {
+       "kind": "handler",
+       "file": "users-api/src/app.js",
+       "line": 8
+      }
+     ],
+     "privacy_taint": {
+      "status": "not_analyzed",
+      "findings": [],
+      "unresolved": []
+     },
+     "owner_candidates": [],
+     "first_change": null,
+     "last_change": null
+    },
+    "exposure": {
+     "status": "EXPOSED",
+     "urls": [],
+     "direct": [
+      {
+       "kind": "compose",
+       "name": "users-api",
+       "exposure": "public",
+       "ports": [
+        "3001"
+       ],
+       "basis": "ports published on the host by docker compose",
+       "evidence": {
+        "file": "docker-compose.yml",
+        "line": 3
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "active_profiles": {
+   "orders-api": {
+    "service": "orders-api",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   },
+   "users-api": {
+    "service": "users-api",
+    "framework": "node",
+    "profiles": [],
+    "unknown": false,
+    "sources": []
+   }
+  }
+ },
+ "code_flow.json": {
+  "schema_version": "1.0.0",
+  "scan": {
+   "id": "ir-express_shop",
+   "status": "completed",
+   "issues": []
+  },
+  "repo": {
+   "name": "fixture/express_shop",
+   "commit": "ffffffffffffffffffffffffffffffffffffffff",
+   "url": "https://github.com/fixture/express_shop"
+  },
+  "nodes": {
+   "service_orders_api_orders_api": {
+    "kind": "service",
+    "name": "orders-api",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 9
+     }
+    ],
+    "aliases": [
+     {
+      "name": "orders",
+      "kind": "app_name",
+      "source": {
+       "file": "orders-api/package.json",
+       "line": 1
+      }
+     }
+    ]
+   },
+   "service_users_api_users_api": {
+    "kind": "service",
+    "name": "users-api",
+    "evidence": [
+     {
+      "file": "docker-compose.yml",
+      "line": 3
+     }
+    ],
+    "aliases": [
+     {
+      "name": "users",
+      "kind": "app_name",
+      "source": {
+       "file": "users-api/package.json",
+       "line": 1
+      }
+     }
+    ]
+   }
+  },
+  "edges": [
+   {
+    "from": "service_orders_api_orders_api",
+    "evidence": [
+     {
+      "file": "orders-api/src/routes/orders.js",
+      "line": 16
+     }
+    ],
+    "via": [
+     {
+      "file": "orders-api/src/routes/orders.js",
+      "line": 14
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/v1/orders"
+    },
+    "to": "service_users_api_users_api",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "GET",
+     "path": "/api/users/{userId}",
+     "library": "axios"
+    },
+    "basis": "configured_address",
+    "target_api": {
+     "method": "GET",
+     "path": "/api/users/{id}"
+    }
+   },
+   {
+    "from": "service_orders_api_orders_api",
+    "evidence": [
+     {
+      "file": "orders-api/src/routes/orders.js",
+      "line": 17
+     }
+    ],
+    "via": [
+     {
+      "file": "orders-api/src/routes/orders.js",
+      "line": 14
+     }
+    ],
+    "entry_api": {
+     "method": "POST",
+     "path": "/api/v1/orders"
+    },
+    "to": "service_users_api_users_api",
+    "kind": "http_call",
+    "resolution": "resolved",
+    "http_call": {
+     "method": "POST",
+     "path": "/api/users",
+     "library": "axios"
+    },
+    "basis": "configured_address",
+    "target_api": {
+     "method": "POST",
+     "path": "/api/users"
+    }
+   }
+  ],
+  "routing": {
+   "catalog": [
+    {
+     "kind": "compose",
+     "name": "users-api",
+     "service": "users-api",
+     "ports": [
+      "3001"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 3,
+     "observation_level": "deploy"
+    },
+    {
+     "kind": "compose",
+     "name": "orders-api",
+     "service": "orders-api",
+     "ports": [
+      "3002"
+     ],
+     "exposure": "public",
+     "file": "docker-compose.yml",
+     "line": 9,
+     "observation_level": "deploy"
+    }
+   ],
+   "source": "automatic"
+  },
+  "call_graph": {
+   "scope": "Calls declared in source from API handlers, resolved by static evaluation of the JavaScript / TypeScript sources (imports, Nest constructor injection, class methods, callbacks). Not runtime proof.",
+   "functions": [
+    {
+     "id": 0,
+     "function": "(anonymous)",
+     "file": "orders-api/src/routes/orders.js",
+     "line": 14,
+     "end_line": 19,
+     "service": "orders-api",
+     "entry_apis": [
+      {
+       "service": "orders-api",
+       "method": "POST",
+       "path": "/api/v1/orders"
+      }
+     ]
+    },
+    {
+     "id": 1,
+     "function": "(anonymous)",
+     "file": "orders-api/src/routes/orders.js",
+     "line": 21,
+     "end_line": 23,
+     "service": "orders-api",
+     "entry_apis": [
+      {
+       "service": "orders-api",
+       "method": "GET",
+       "path": "/api/v1/orders/{id}"
+      }
+     ]
+    },
+    {
+     "id": 2,
+     "function": "(anonymous)",
+     "file": "users-api/src/routes/users.js",
+     "line": 10,
+     "end_line": 14,
+     "service": "users-api",
+     "entry_apis": [
+      {
+       "service": "users-api",
+       "method": "POST",
+       "path": "/api/users"
+      }
+     ]
+    },
+    {
+     "id": 3,
+     "function": "(anonymous)",
+     "file": "users-api/src/routes/users.js",
+     "line": 6,
+     "end_line": 8,
+     "service": "users-api",
+     "entry_apis": [
+      {
+       "service": "users-api",
+       "method": "GET",
+       "path": "/api/users/{id}"
+      }
+     ]
+    },
+    {
+     "id": 4,
+     "function": "(anonymous)",
+     "file": "users-api/src/app.js",
+     "line": 8,
+     "end_line": 8,
+     "service": "users-api",
+     "entry_apis": [
+      {
+       "service": "users-api",
+       "method": "GET",
+       "path": "/health"
+      }
+     ]
+    }
+   ],
+   "edges": [],
+   "truncated": false
+  },
+  "privacy_flows": {
+   "status": "ran",
+   "rules": "sade_common.sensitive",
+   "scope": "Personal request values of Node.js handlers followed through locals, destructuring, spread, object literals, calls the static evaluator resolves and their return values, to logs, API responses, databases and outbound HTTP calls in source. Per-API status and what was not read are in each API's code.privacy_taint. Not runtime proof.",
+   "flows": [
+    {
+     "entry_api": {
+      "service": "orders-api",
+      "method": "POST",
+      "path": "/api/v1/orders"
+     },
+     "source": {
+      "field": "email",
+      "file": "orders-api/src/routes/orders.js",
+      "line": 15,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "http",
+      "method": "POST",
+      "path": "/api/users",
+      "target": "users-api",
+      "file": "orders-api/src/routes/orders.js",
+      "line": 17,
+      "function": "(anonymous)"
+     },
+     "via": []
+    },
+    {
+     "entry_api": {
+      "service": "users-api",
+      "method": "POST",
+      "path": "/api/users"
+     },
+     "source": {
+      "field": "email",
+      "file": "users-api/src/routes/users.js",
+      "line": 11,
+      "types": [
+       "email"
+      ]
+     },
+     "sink": {
+      "kind": "log",
+      "call": "console.log",
+      "file": "users-api/src/routes/users.js",
+      "line": 12,
+      "function": "(anonymous)"
+     },
+     "via": []
+    }
+   ],
+   "truncated": false
+  }
+ },
+ "OpenAPI/orders-api.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "orders-api",
+   "version": "ir-express_shop"
+  },
+  "paths": {
+   "/api/v1/orders": {
+    "post": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           },
+           "user": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      },
+      "401": {
+       "description": ""
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "userId": {
+           "x-sade-unknown": "unresolved"
+          },
+          "email": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/v1/orders/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-express_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "REQUIRED_UNRESOLVED",
+      "at": "/paths/~1api~1v1~1orders/post/requestBody",
+      "detail": "Request body requiredness is not declared in source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/express_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/express_shop"
+   }
+  }
+ },
+ "OpenAPI/users-api.json": {
+  "openapi": "3.1.0",
+  "info": {
+   "title": "users-api",
+   "version": "ir-express_shop"
+  },
+  "paths": {
+   "/api/users": {
+    "post": {
+     "responses": {
+      "201": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "integer"
+           },
+           "name": {
+            "x-sade-unknown": "unresolved"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "requestBody": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "email": {
+           "x-sade-unknown": "unresolved"
+          },
+          "name": {
+           "x-sade-unknown": "unresolved"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/users/{id}": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      },
+      "401": {
+       "description": "",
+       "content": {
+        "text/plain": {
+         "schema": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "parameters": [
+      {
+       "in": "path",
+       "name": "id",
+       "schema": {
+        "type": "string"
+       },
+       "required": true
+      }
+     ]
+    }
+   },
+   "/health": {
+    "get": {
+     "responses": {
+      "200": {
+       "description": "",
+       "content": {
+        "application/json": {
+         "schema": {
+          "type": "object",
+          "properties": {
+           "ok": {
+            "type": "boolean"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "x-sade": {
+   "schema_version": "1.0.0",
+   "source_type": "code",
+   "scan": {
+    "id": "ir-express_shop",
+    "status": "partial",
+    "issues": [
+     {
+      "code": "REQUIRED_UNRESOLVED",
+      "at": "/paths/~1api~1users/post/requestBody",
+      "detail": "Request body requiredness is not declared in source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "",
+      "detail": "Security requirements are not declared in source"
+     },
+     {
+      "code": "SERVERS_UNRESOLVED",
+      "at": "",
+      "detail": "Server origin is not declared in source"
+     }
+    ]
+   },
+   "repo": {
+    "name": "fixture/express_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "url": "https://github.com/fixture/express_shop"
+   }
+  }
+ },
+ "code_evidence.json": {
+  "schema_version": "code-evidence-v1",
+  "kind": "code_artifact",
+  "payload": {
+   "build": {
+    "repository_id": "github.com/fixture/express_shop",
+    "commit": "ffffffffffffffffffffffffffffffffffffffff",
+    "module": ".",
+    "build_id": null,
+    "artifact_sha256": null
+   },
+   "engine_version": "spring-mvc-code-evidence-v1",
+   "source_manifest_sha256": "b2ea0985f5e1e9c948b26e414e7e160fe1c4255c3538058c15bfc04b0445a05e",
+   "status": "complete",
+   "reasons": [],
+   "definitions": [],
+   "evidence": [],
+   "artifact_id": "9d91c313d61fa3ca8d11d05ea86a9a803764f11c38f4fcc071d859d75fe39701",
+   "scan_id": "ir-express_shop"
+  }
+ }
+}
