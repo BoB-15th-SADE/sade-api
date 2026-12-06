@@ -155,6 +155,15 @@ def test_the_wording_names_the_target_framework_and_keeps_the_spring_text():
         "Multiple API declarations match the call"
 
 
+def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_shape():
+    from sade_code_worker.scan.api_matching import match_target_api
+    slim = [{"service": {"name": "inventory"}, "method": "GET", "path": "/items/{id}", "code": {"framework": "slim"}}]
+    spring = [{"service": {"name": "orders"}, "method": "GET", "path": "/orders", "code": {}}]
+    assert match_target_api("POST", "/nowhere", slim, "inventory") == (None, "No Slim route matches the call")
+    assert match_target_api("POST", "/nowhere", spring, "orders") ==         (None, "No supported Spring MVC mapping matches the call")
+    assert match_target_api("GET", "/items/1", slim, "inventory") == ({"method": "GET", "path": "/items/{id}"}, None)
+
+
 # ---------- shadow mode on the IR fixtures ----------
 
 @pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop"])

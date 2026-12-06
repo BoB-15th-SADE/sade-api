@@ -1,7 +1,10 @@
 """Choose the one API declaration a known request reaches, for every language's service links.
 
 The rules are the Spring MVC ones the Spring linker used first (literal segments beat {variables}, an exact method
-beats "*"); the reason texts are kept word for word because they reach the Flow issues."""
+beats "*"). The reason text names the target service's framework (ir.policy); for a Spring service it is word for word
+the text it always was, as it reaches the Flow issues."""
+
+from sade_code_worker.scan.ir.policy import wording
 
 
 def _path_score(pattern: str, path: str) -> tuple[int, int] | None:
@@ -43,12 +46,12 @@ def match_target_api(method: str | None, path: str | None,
             matches.append(((int(api["method"] == method), *score), api,
                             conditions[index] if conditions else {}))
     if not matches:
-        return None, "No supported Spring MVC mapping matches the call"
+        return None, wording(apis, service_name).none
     best = max(score for score, _, _ in matches)
     winners = [(api, condition) for score, api, condition in matches if score == best]
     if len(winners) != 1:
-        return None, "Multiple Spring MVC mappings match the call"
+        return None, wording(apis, service_name).several
     api, condition = winners[0]
     if condition:
-        return None, "Spring MVC mapping conditions cannot be confirmed from the call"
+        return None, wording(apis, service_name).conditional
     return {"method": api["method"], "path": api["path"]}, None

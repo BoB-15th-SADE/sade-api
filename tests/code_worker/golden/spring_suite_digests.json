@@ -3499,7 +3499,7 @@
   "scan:fd43d224e6afa5cb8474afc635ee8ee3677ca328b3a88225056c6537c3643420"
  ],
  "tests/code_worker/test_php_scan.py::test_a_service_is_also_found_by_its_name_without_compose": [
-  "scan:376cf826c1c6793adb640d394b07a30393804dd6be470052003dd7f02c06a63b"
+  "scan:6e96341fba58ffb442c6f3f18d72e878538b160d5a84762868da6cf559263ab2"
  ],
  "tests/code_worker/test_php_scan.py::test_archive_reader_keeps_php_files_apart": [
   "scan:dc269dc4dbd757c4a0dfed8d644ed2bf953e4a214db954aa2c8bf54980a27c85"
@@ -3535,7 +3535,7 @@
   "scan:f1223f61974ca549a370fecc24ee598bd682be40a36239511e756c9c08cc87da"
  ],
  "tests/code_worker/test_php_scan.py::test_http_calls_between_the_scan_s_services_are_linked": [
-  "scan:56c7f559915bef7b638fc27fb0cfa9bba8becb94daaa455838ea6832802651d3"
+  "scan:70eb189f8ce66cb907486f2fedd7dfe03c078a253306e7edd5bc05aa033cd577"
  ],
  "tests/code_worker/test_php_scan.py::test_parse_errors_and_contract_values": [
   "scan:bf7126cb2b1e534677b195b881aa47f762ea353deade373c1318e57a9ac976b4"
