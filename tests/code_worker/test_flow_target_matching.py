@@ -497,6 +497,74 @@ def test_invalid_declared_http_address_keeps_call_unresolved(address):
     assert edge["resolution"] == "unresolved"
 
 
+@pytest.mark.parametrize(("selection", "configured_url", "expected_host"), [
+    ("unique", "http://target:8080/api", "target"),
+    ("qualified", "http://target:8080/api", "target"),
+    ("ambiguous", "http://target:8080/api", None),
+    ("active_profile", "http://target:8080/api", "target"),
+    ("unknown_profile", "http://target:8080/api", None),
+    ("primary", "http://target:8080/api", "target"),
+    ("unique", "${CATALOG_URL}", None),
+])
+def test_restclient_resolves_injected_bean_base_url(selection, configured_url, expected_host):
+    qualifier = '@Qualifier("items") ' if selection == "qualified" else ""
+    main_bean = "@Primary" if selection == "primary" else (
+        '@Profile("staging")' if selection.endswith("profile") else "")
+    other_bean = '@Profile("prod")' if selection.endswith("profile") else ""
+    competitors = f'''@Bean {other_bean} RestClient unrelated() {{
+        return RestClient.create("http://unrelated:8080");
+    }}''' if selection != "unique" else ""
+    files = _services(
+        '''package x;
+        @RestController class Target {
+            @GetMapping("/api/items/{id}") String item(@PathVariable String id) { return id; }
+        }''',
+        f'''package x;
+            import org.springframework.web.client.RestClient;
+            import org.springframework.beans.factory.annotation.Qualifier;
+            @RestController class Caller {{
+                private final RestClient client;
+                Caller({qualifier}RestClient injected) {{ this.client = injected; }}
+                @GetMapping("/start/{{id}}") String start(@PathVariable String id) {{
+                    return client.get().uri("/items/{{id}}", id).retrieve().body(String.class);
+                }}
+            }}''',
+        {
+            "caller/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+            "target/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+            "caller/src/main/java/x/Clients.java": f'''package x;
+                import org.springframework.context.annotation.*;
+                import org.springframework.web.client.RestClient;
+                import org.springframework.boot.context.properties.ConfigurationProperties;
+                @Configuration class Clients {{
+                    @Bean(name="items") {main_bean}
+                    RestClient catalogClient(RestClient.Builder builder, Settings settings) {{
+                        return builder.baseUrl(settings.itemsUrl()).requestFactory(requestFactory()).build();
+                    }}
+                    {competitors}
+                }}
+                @ConfigurationProperties(prefix="inventory") record Settings(String itemsUrl) {{}}''',
+        },
+    )
+    files["caller/src/main/resources/application.properties"] += f"inventory.items-url={configured_url}\n"
+    if selection == "active_profile":
+        files["caller/src/main/resources/application.properties"] += "spring.profiles.active=staging\n"
+    artifacts = _scan(files)
+    validate_artifacts(artifacts)
+    flow = artifacts["code_flow.json"]
+    edge, = (edge for edge in flow["edges"] if edge["kind"] == "http_call")
+    assert edge["http_call"] == {"method": "GET", "path": "/api/items/{id}" if expected_host else "/items/{id}",
+                                  "library": "RestClient"}
+    if expected_host:
+        assert flow["nodes"][edge["to"]]["name"] == expected_host
+        assert edge["target_api"] == {"method": "GET", "path": "/api/items/{id}"}
+        assert {row["file"] for row in edge["evidence"]} >= {
+            "caller/src/main/java/x/Clients.java", "caller/src/main/resources/application.properties"}
+    else:
+        assert edge["to"] is None and edge["resolution"] == "unresolved"
+    assert sum(i["code"] == "EDGE_UNRESOLVED" for i in flow["scan"]["issues"]) == (0 if expected_host else 1)
+
+
 def test_restclient_builder_base_url_joins_relative_uri():
     artifacts = _scan(_services(
         '@RestController class Target { @GetMapping("/items/{id}") String item(@PathVariable String id) { return id; } }',

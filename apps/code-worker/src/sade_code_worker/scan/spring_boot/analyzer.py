@@ -27,7 +27,7 @@ from sade_code_worker.scan.spring_boot.call_resolution import (
     CompilerCall, _annotation_string, binary_method_available, overload_candidates, plugin_calls, spring_field_candidate,
 )
 from sade_code_worker.scan.spring_boot.http_client import (
-    HttpCallFact, HttpServiceProxies, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
+    HttpCallFact, SpringHttpClients, _feign_call, _http_call, _jdk_http_call, _relative_address, _restclient_call,
     _webclient_call,
 )
 from sade_code_worker.scan.spring_boot.jdbc_access import JdbcCallFact, _datasource_name, raw_jdbc_call, spring_jdbc_call
@@ -1237,7 +1237,8 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     if fact.base_property_key:
         base_url, sources = resolve_property(config, compose, module, fact.base_property_key, profiles)
         evidence.extend(source for source in sources if source not in evidence)
-    elif fact.library == "HttpServiceProxyFactory" and base_url and "${" in base_url:
+    base_template = bool(base_url and "${" in base_url and (fact.base_from_bean or fact.library == "HttpServiceProxyFactory"))
+    if base_template:
         base_url, sources = resolve_config_text(base_url, config, compose, module, profiles)
         evidence.extend(source for source in sources if source not in evidence)
     if url and base_url and _relative_address(url):
@@ -1279,10 +1280,12 @@ def _append_http_edge(fact: HttpCallFact, module: str, service_id: str,
     edge = {"from": service_id, "to": target_id, "kind": "http_call",
             "resolution": "resolved" if target_id else "unresolved",
             "evidence": evidence, "via": via, "http_call": detail}
-    if (fact.property_key or fact.base_property_key) and (target_id or fact.library != "HttpServiceProxyFactory"):
+    if (fact.property_key or fact.base_property_key) and (target_id or not (
+            fact.base_from_bean or fact.library == "HttpServiceProxyFactory")):
         edge["_address_property_key"] = fact.property_key or fact.base_property_key
     if target_id:
-        edge["basis"] = "configured_address" if fact.property_key or fact.base_property_key or configured_feign_url else "code_reference"
+        edge["basis"] = ("configured_address" if fact.property_key or fact.base_property_key or base_template
+                         or configured_feign_url else "code_reference")
     if fact.hint:
         edge["target_hint"] = fact.hint
     if service_name_hint:
@@ -1712,7 +1715,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if on_progress:
         on_progress(0.25)
     constants = JavaSymbols(classes)
-    http_proxies = HttpServiceProxies(project_classes, constants)
+    http_clients = SpringHttpClients(project_classes, constants)
     unread_auth = UnreadAuth(snapshot.files, classes)
     security_rules = SecurityRules(classes, constants, config, unread_auth)
     mybatis_index = MyBatisIndex(snapshot.files, classes)
@@ -2292,7 +2295,9 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{len(edges)-1}",
                                                 "detail": f"JDK HTTP request partly unresolved at {owner.file}:{call.start_point.row + 1}"})
                         continue
-                    restclient = (_restclient_call(call, owner, current, classes, constants)
+                    restclient = (_restclient_call(
+                        call, owner, current, classes, constants, bean_base=lambda receiver: http_clients.restclient_base(
+                            owner, current, receiver, module, application, pctx.is_active))
                                   or _webclient_call(call, owner, current, constants, classes))
                     if restclient:
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
@@ -2408,7 +2413,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             continue
                         _append_http_edge(feign, module, service_id, next_via, entry,
                                           config, compose, nodes, edges, profile_cache.get(module))
-                    elif target and (proxy := http_proxies.call(target, matches, call_ref, owner, current,
+                    elif target and (proxy := http_clients.call(target, matches, call_ref, owner, current,
                                                                receiver, module, application)):
                         call_probe.note("java", "sink", owner.file, site_line, site_text)
                         covered_sites.add((owner.file, call.start_byte))
@@ -2485,6 +2490,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     for class_index, clazz in enumerate(project_classes.values()):
         if on_progress:
             on_progress(0.8 + 0.15 * class_index / len(project_classes))
+        http_owners = [app for app in applications if app.scans(clazz) is True]
+        http_application = http_owners[0] if len(http_owners) == 1 else None
+        http_module = http_application.module if http_application else clazz.module
+        http_profiles = profile_cache.get(http_module)
         for methods in clazz.methods.values():
             for method in methods:
                 body = method.node.child_by_field_name("body")
@@ -2575,7 +2584,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                 "detail": f"No Controller path confirmed for database call at {clazz.file}:{call.start_point.row + 1}"})
                         continue
                     found = (_jdk_http_call(call, clazz, method, classes, constants)
-                             or _restclient_call(call, clazz, method, classes, constants)
+                             or _restclient_call(
+                                 call, clazz, method, classes, constants, bean_base=lambda receiver: http_clients.restclient_base(
+                                     clazz, method, receiver, http_module, http_application,
+                                     http_profiles.is_active if http_profiles else None))
                              or _webclient_call(call, clazz, method, constants, classes))
                     if found is None:
                         continue
@@ -2585,12 +2597,11 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                     covered_sites.add(site)
                     source_module = clazz.module
                     if applications:
-                        owners = [app for app in applications if app.scans(clazz) is True]
-                        if len(owners) != 1:
+                        if http_application is None:
                             flow_issues.append({"code": "ENTRY_APP_UNRESOLVED", "at": "/edges",
                                                 "detail": f"No unique application for outbound call at {clazz.file}:{found.evidence[0]['line']}"})
                             continue
-                        source_module = owners[0].module
+                        source_module = http_module
                     name = _service_name(source_module, config, compose)
                     service_id = "service_" + re.sub(r"[^A-Za-z0-9_]+", "_", source_module + "_" + name).strip("_")
                     nodes.setdefault(service_id, {"kind": "service", "name": name,
