@@ -4,7 +4,7 @@
 
 | # | 문제 | 표본 | 처리 |
 |---|---|---|---|
-| 1 | Spring `@Value` 필드에 문자열을 이어 붙인 URL(`paymentUrl + "/v1/charges"`)의 RestTemplate 호출이 edge도 이슈도 없이 사라진다. 그 호출의 개인정보 흐름(cardNumber)도 같이 사라진다 | spring_shop `OrderController.java:25`, polyglot_shop `MemberController.java:17` | 지금 고치지 않음. `test_known_misses.py` xfail(strict). 4단계 요구: URL을 풀지 못한 호출도 Call 사실(partial + 사유)로 남긴다 |
+| 1 | Spring `@Value` 필드에 문자열을 이어 붙인 URL(`paymentUrl + "/v1/charges"`)의 RestTemplate 호출이 edge도 이슈도 없이 사라진다. 그 호출의 개인정보 흐름(cardNumber)도 같이 사라진다 | spring_shop `OrderController.java:25`, polyglot_shop `MemberController.java:17` | 호출은 7단계에서 해결: 새 경로 출력이 그 호출의 edge를 만든다(시작 API·내부 경로 포함, EXPECTED_CHANGES S1~S3). 개인정보 흐름은 개인정보 추적을 바꾸지 않으므로 그대로 놓친다(`test_known_misses.py` xfail(strict) 하나 남음) |
 | 2 | 같은 호출의 개인정보 sink 대상 경로(`/member/api/members`, context-path 포함)와 flow edge `target_api`(`/api/members`)가 다르다 | spring_shop `OrderController.java:24` | 4~5단계: 공통 계산기가 서비스 기준 경로와 전체 요청 경로를 모두 계산해 해소 |
 | 3 | Node 패키지가 있는 저장소에서 PHP 파일을 통째로 버린다 (`scan.without_php`). Spring + PHP 저장소도 같다 | polyglot_shop billing | 3단계에서 해결: PHP가 `languages.merge()`로 합쳐진다 (`test_php_in_merged_scan.py`) |
 | 4 | 혼합 저장소에서 Node나 Spring 분석기 하나가 예외를 던지면 스캔 전체가 실패한다 | polyglot_shop | 3단계에서 해결: 실패한 언어만 빠지고 `LANGUAGE_ANALYSIS_FAILED` 이슈(상태 partial)가 남는다. 언어가 하나뿐이면 예전처럼 스캔 실패 (`test_mixed_failure_isolation.py`) |
@@ -14,6 +14,22 @@
 | 9 | 결정 8로 이름이 바뀐 PHP 서비스의 런타임 로그가 선언한 이름(OTel service.name)을 쓰면, 매퍼(`mapping/names.py`)가 그 로그를 같은 이름의 다른 서비스에 붙였다. 같은 API가 폴더 이름 아래 코드만, 다른 서비스 아래 로그만으로 두 번 나왔다 | name_clash_shop + 로그 `orders GET /invoices/{id}` | 2026-12-06 해결: PHP 서비스 노드도 Node처럼 다른 이름(`aliases`: Compose 키, OTEL_SERVICE_NAME, composer 이름)을 남기고, 매퍼(`build._code_aliases`)는 다른 코드 서비스 이름과 같은 별칭을 버리지 않고 API 단위로 맞춘다(그 메서드·경로를 선언한 쪽, 둘 다 선언하면 붙이지 않음). 여러 스캔의 같은 이름(`scopes.py`)과 같은 규칙. `test_service_rename_mapping.py` |
 | 10 | 같은 파일을 다른 순서로 넣으면 Spring 출력이 달라진다. (가) 정렬만: API·이슈(`at` 위치 포함)·call graph 함수 id·privacy flow 순서. 위치 참조를 가리키는 대상으로 바꾸고 정렬하면 같다. (나) 내용: 서비스 노드 evidence가 "애플리케이션 클래스 + 처음 읽은 컨트롤러"(`analyzer.py` 서비스 노드 `setdefault`)라서, spring_shop member-service는 순서에 따라 `DebugController.java:7` 또는 `MemberController.java:7`을 가리킨다. API·흐름·이슈가 생기거나 없어지지는 않는다. 실제 스캔의 입력 경로(GitHub 아카이브, GitHub API, ZIP 업로드)는 모두 같은 키(`_read_order`: 설정·빌드 파일 → Java/Kotlin → 나머지, 각각 경로순)로 정렬해 넘기므로 드러나지 않는다. ZIP 항목 순서를 뒤집어도 읽는 순서와 출력이 같다(`test_a_zip_upload_reads_its_files_in_one_order_whatever_the_entry_order`, 2026-12-06 확인). 정렬하지 않은 입력(테스트의 rglob 순서, Windows↔Linux)에서만 드러난다 | spring_shop (가·나), link_rules_shop (가). 다른 IR 표본은 같은 출력 | 기록만. `test_known_misses.py` xfail(strict) 두 개: 출력 그대로 / 내용만 |
 | 11 | Composer 프로젝트가 아닌 PHP(웹 루트에서 파일 단위로 읽는 plain PHP)는 결정 8 규칙을 적용하지 않는다. Compose 키나 폴더 이름이 다른 언어 서비스 이름과 같아도 그대로 쓴다 | `test_php_in_merged_scan.py` 고정 테스트 | 기록만 |
+
+## 정확도 개선 후보 (판정용 표본, 옛·새 경로가 똑같이 틀림)
+
+7단계 판정(2026-12-06)에서 정답과 다르고, 기존 경로와 새 경로의 출력이 같은 것이다. 전환으로 생긴 차이가 아니므로 이번 작업에서는 고치지 않는다. 정답은 `judgement_answers/`.
+
+| # | 종류 | 표본 | 내용 |
+|---|---|---|---|
+| J1 | 서비스 이름 | express_realworld | package.json 이름 `@api/source`(정답)가 아니라 `source`로 나온다. 20개 라우트 모두 이 이름으로만 다르다 |
+| J2 | 서비스 이름 | slim_skeleton | Composer 이름 `slim-skeleton`(정답)이 아니라 `service`로 나온다. 4개 라우트 |
+| J3 | 놓친 라우트 | robot_shop ratings(PHP Symfony, `ratings/html/`) | `GET /api/fetch/{sku}`, `PUT /api/rate/{sku}/{score}`, `* /_health`가 나오지 않는다. 같은 서비스의 PHP→catalogue 호출(`CatalogueService.php:32`)도 없다 |
+| J4 | 놓친 라우트 | spring_security_jwt_login `/logout`, symfony_demo `* /logout` | 보안 설정이 등록하는 로그아웃 경로가 나오지 않는다 |
+| J5 | 놓친 호출 | spring_petclinic_microservices `CustomersServiceClient.java:36`, `VisitsServiceClient.java:43`(WebClient), robot_shop `CartHelper.java:40`(Apache HttpClient) | 서비스 간 호출이 edge로 나오지 않는다 |
+| J6 | 연결 못 한 호출 | spring_petclinic_microservices genai `AIDataProvider.java:43·71·80`, `VectorStoreController.java:67`; robot_shop `cart/server.js:362` | 정답은 서비스(customers-service, vets-service, catalogue)로 연결되는데 대상을 정하지 못한다(unresolved) |
+| J7 | 인증 판정 | laravel_realworld 7, robot_shop 32, spring_petclinic_microservices 20, symfony_demo 6, nest_auth_jwt 1 | 스캐너는 none_declared(nest는 declared), 정답은 anonymous. 정답 표기 기준 차이일 수도 있어 함께 본다 |
+| J8 | Actuator | spring_petclinic_microservices 5개 서비스, robot_shop shipping | 정답에 없는 Actuator 경로가 나온다(정답은 노출 설정을 보고 불확실로 둠). Actuator 목록은 바꾸지 않는다는 규칙이라 기록만 |
+| J9 | 경로·위치 | symfony_demo | `/{_locale}/blog/`·`/{_locale}/admin/post/` 끝 `/` 표기 차이, `BlogController.php` 라우트 두 개의 줄 번호(48 → 정답 49·50) |
 
 ## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
 
