@@ -22,8 +22,10 @@ HERE = Location("app.js", 1)
 # ---------- flag ----------
 
 @pytest.mark.parametrize("value, expected", [
-    ("", set()), ("express", {"express"}), ("node", {"express", "koa", "nestjs"}),
-    ("all", {"express", "koa", "nestjs", "spring"}), (" Spring , express ", {"spring", "express"}), ("php", set()),
+    ("", set()), ("express", {"express"}), ("node", {"express", "koa", "nestjs", "fastify", "nextjs"}),
+    ("php", {"laravel", "symfony", "slim"}),
+    ("all", {"express", "koa", "nestjs", "fastify", "nextjs", "spring", "laravel", "symfony", "slim"}),
+    (" Spring , express ", {"spring", "express"}), ("python", set()),
 ])
 def test_the_flag_turns_adapters_on_one_by_one(monkeypatch, value, expected):
     monkeypatch.setenv("SADE_IR_SHADOW", value)
@@ -169,7 +171,8 @@ def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_
 # ---------- shadow mode on the IR fixtures ----------
 
 @pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop", "name_clash_shop",
-                                  "link_rules_shop"])
+                                  "link_rules_shop", "fastify_shop", "next_shop", "laravel_shop", "symfony_shop",
+                                  "slim_shop"])
 def test_shadow_mode_changes_no_output_and_finds_no_difference(monkeypatch, name):
     monkeypatch.setenv("SADE_IR_SHADOW", "all")
     REPORTS.clear()
@@ -296,6 +299,46 @@ def test_a_node_sink_to_a_php_service_takes_the_linked_service_name(monkeypatch)
     assert report["stage5"]["sinks"]["filled"] == [{
         "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
         "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
+
+
+@pytest.mark.parametrize("adapters, processed, no_call", [("all", 2, 0), ("express,koa,nestjs,spring", 1, 1)])
+def test_a_php_sink_in_a_mixed_scan_is_post_processed_once_the_php_adapter_records_its_call(monkeypatch, adapters,
+                                                                                              processed, no_call):
+    # stage 6: the Laravel billing service calls the Node.js bff; without the PHP adapter its sink has no Call fact
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import scan_snapshot
+    found = files("polyglot_shop")
+    key = "billing/app/Http/Controllers/InvoiceController.php"
+    found[key] = found[key].replace(
+        "use Illuminate\\Http\\Request;", "use Illuminate\\Http\\Request;\nuse Illuminate\\Support\\Facades\\Http;").replace(
+        "        return ['email' => $request->input('email')];",
+        "        $email = $request->input('email');\n"
+        "        Http::post('http://bff:3000/api/checkout', ['email' => $email]);\n        return ['ok' => true];")
+    monkeypatch.setenv("SADE_IR_SHADOW", adapters)
+    REPORTS.clear()
+    output = scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
+                                          php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))),
+                           "x")
+    sinks = [flow["sink"] for flow in output["code_flow.json"]["privacy_flows"]["flows"]
+             if flow["sink"].get("kind") == "http"]
+    assert {"target": "bff", "method": "POST", "path": "/api/checkout", "file": key, "line": 17}.items() <= sinks[-1].items()
+    report, = REPORTS
+    assert report["diffs"] == []
+    assert report["stage5"]["sinks"] == {"filled": [], "not_filled": [], "unchanged": processed,
+                                         "kept_no_call": no_call, "kept_several_calls": 0}
+
+
+def test_a_transcribed_row_without_a_path_is_listed_with_a_null_path(monkeypatch):
+    # stage 6: an analyzer that lists a route it cannot compute (Laravel Route::get($uri, ...)) hands it over as it is
+    from sade_code_worker.scan.ir.listed import record_listed_route
+    monkeypatch.setenv("SADE_IR_SHADOW", "laravel")
+    ledger = Ledger()
+    for path in ("/orders/{id}", None):
+        record_listed_route(ledger, {"service": {"name": "shop"}, "method": "GET", "path": path,
+                                     "code": {"file": "routes/api.php", "line": 3, "framework": "laravel",
+                                              "access": [], "auth_evidence": None}}, "listed")
+    assert [(api["path"], api["code"]["access"]) for api in computed_apis(ledger)] == [
+        ("/orders/{id}", {"access": [], "auth_evidence": None}), (None, {"access": [], "auth_evidence": None})]
 
 
 def test_a_sink_to_a_spring_service_names_its_inventory_row_not_the_full_request_path(monkeypatch):

@@ -2,8 +2,8 @@
 resolve values and link services. It runs in shadow mode only: the new path is computed and compared with the
 existing output, which it never changes.
 
-SADE_IR_SHADOW turns it on per adapter: a comma list of express, koa, nestjs, spring, or node (= express, koa, nestjs)
-or all. Unset or empty: off, and no adapter records anything.
+SADE_IR_SHADOW turns it on per adapter: a comma list of express, koa, nestjs, fastify, nextjs, spring, laravel, symfony,
+slim, or node (= the five Node.js ones), php (= laravel, symfony, slim) or all. Unset or empty: off, and no adapter records anything.
 """
 
 import os
@@ -13,8 +13,10 @@ from contextvars import ContextVar
 # can ask for it without importing the IR modules when shadow mode is off.
 SPRING_RECORDER: ContextVar = ContextVar("spring_ir_recorder", default=None)
 
-ADAPTERS = ("express", "koa", "nestjs", "spring")
-_GROUPS = {"node": ("express", "koa", "nestjs"), "all": ADAPTERS}
+NODE = ("express", "koa", "nestjs", "fastify", "nextjs")
+PHP = ("laravel", "symfony", "slim")
+ADAPTERS = (*NODE, "spring", *PHP)
+_GROUPS = {"node": NODE, "php": PHP, "all": ADAPTERS}
 
 
 def enabled_adapters() -> set[str]:

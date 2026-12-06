@@ -119,8 +119,9 @@ def join(syntax: str, base: str | None, tail: str | None) -> str | None:
     return _spring_join(base, tail) if syntax.startswith("spring") else _join(base, tail)
 
 
-# a framework that lists a route whose path it cannot compute, with a null path and an issue
-LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw"}
+# a framework that lists a route whose path it cannot compute, with a null path and an issue; "listed": a row an analyzer
+# hands over as it lists it (ir/listed.py, stage 6)
+LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw", "listed"}
 
 
 def _express_templates(raw: str, syntax: str) -> list[str]:

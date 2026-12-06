@@ -68,8 +68,8 @@ def _engine(files: dict[str, str], services: dict[str, ServiceSettings], next_ap
                   "nextjs": bool(next_apps), "next_app_roots": next_apps, "source_startup": True, "entry_files": entry_files,
                   "analysis_timeout_seconds": ENGINE_TIMEOUT_SECONDS, "express_versions": express_versions(files)}
         adapter = NodeAdapter(root, config)
-        from sade_code_worker.scan.ir import enabled
-        if enabled("express", "koa", "nestjs"):
+        from sade_code_worker.scan.ir import NODE, enabled
+        if enabled(*NODE):
             from sade_code_worker.scan.ir.facts import Ledger
             adapter.ir = Ledger()
         adapter.ev.routing_controller_versions = package_versions(
@@ -302,6 +302,11 @@ def _analyze(files, packages, supported, services, adapter, report, applications
     inventory_issues.extend(convert.global_issues(report))
     from sade_code_worker.scan.node.library import library_apis
     declared = {(api["service"]["name"], api["method"], api["path"]) for api in apis}
+    if getattr(adapter, "ir", None) is not None:      # Fastify and Next.js: their listed rows, transcribed (stage 6)
+        from sade_code_worker.scan.ir.listed import record_listed_route
+        for api in apis:
+            if api["code"].get("framework") in ("fastify", "nextjs"):
+                record_listed_route(adapter.ir, api, "listed")
     for api in library_apis(adapter, report, packages, files, language_of, inventory_issues):
         if (api["service"]["name"], api["method"], api["path"]) in declared:
             continue                     # a handler declared on the same route wins, as for Spring

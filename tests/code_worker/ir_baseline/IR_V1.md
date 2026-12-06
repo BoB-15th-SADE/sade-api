@@ -1,12 +1,12 @@
-# 공통 IR v1 (4단계 확정본)
+# 공통 IR v1 (4단계 확정본, 6단계 어댑터 추가)
 
 코드: `apps/code-worker/src/sade_code_worker/scan/ir/`. 지금은 섀도 모드로만 동작한다. 새 경로를 계산해서 기존 출력과 비교만 하고, 출력은 기존 경로가 그대로 쓴다.
 
 ## 1. 켜고 끄기
 
 - 환경변수 `SADE_IR_SHADOW`에 쉼표로 어댑터를 적는다.
-  - 어댑터 이름: `express`, `koa`, `nestjs`, `spring`
-  - 묶음: `node`(= express, koa, nestjs), `all`
+  - 어댑터 이름: `express`, `koa`, `nestjs`, `fastify`, `nextjs`, `spring`, `laravel`, `symfony`, `slim`
+  - 묶음: `node`(= express, koa, nestjs, fastify, nextjs), `php`(= laravel, symfony, slim), `all`
   - 비어 있거나 설정하지 않으면 꺼진다. 이때 어떤 어댑터도 사실을 기록하지 않는다.
 - 켜면 스캔마다 `ir.shadow.REPORTS`에 보고서가 쌓인다(최근 20개). 차이가 있으면 로그에 경고를 남긴다.
 - 비교 중에 예외가 나도 스캔으로 전파하지 않고 로그만 남긴다.
@@ -78,7 +78,7 @@
 | 선언 명칭(사람이 읽는 문구) | `DECLARATION_NOUN`. 해당 없으면 `GENERIC_NOUN` = "API declaration" |
 | 경로 결합 | `join(syntax, base, tail)`. `spring*` 문법은 메서드 매핑의 끝 슬래시를 유지한다 |
 | 경로 문법 해석 | `templates(syntax, raw)`. 아래 참고 |
-| 경로를 못 풀어도 목록에 올리는지 | `LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw"}` |
+| 경로를 못 풀어도 목록에 올리는지 | `LISTS_UNRESOLVED_PATHS = {"spring", "spring-raw", "listed"}`. `listed`는 6단계 옮겨 적기 어댑터의 문법이다 |
 | route-handler 통과 조건 | `accepts(syntax, pattern, raw, verb)` |
 | 매칭 우선순위 | 모든 프레임워크 공통. 리터럴 세그먼트가 `{변수}`보다, 정확한 메서드가 `*`보다 우선한다(Spring 연결기 규칙) |
 
@@ -88,6 +88,7 @@
 - `spring`: `//`를 하나로 합치고 앞에 `/`를 붙인다.
 - `spring-raw`: 애플리케이션 컨텍스트가 없는 경우다. `${}`를 그대로 둔다.
 - `nestjs`: Express에 한 번만 넘긴다.
+- `listed`, `template`(라이브러리 API): 분석기가 계산한 경로를 그대로 쓴다.
 
 매칭 실패 문구는 대상 서비스의 프레임워크 명칭을 따른다. 대상 서비스가 Spring이면 기존 문구와 글자 하나까지 같다. 대상 서비스에 API가 하나도 없거나 프레임워크가 여럿이면 중립 문구(`API declaration`, 예: "No API declaration matches the call")를 쓴다(결정 7). 이유 코드(`TARGET_API_UNRESOLVED`)는 바뀌지 않는다.
 
@@ -118,6 +119,18 @@
   - 속성 주소는 ConfigRef다.
 - RestTemplate의 비문자열 URL은 partial Call로 남긴다(`:dropped`).
 
+**옮겨 적기 어댑터 (6단계)** (`ir/listed.py`, `record_listed_route`)
+
+Fastify, Next.js, Laravel, Symfony, Slim은 새로 해석하지 않는다. 기존 분석기가 목록에 올린 행을 그대로 사실로 옮긴다.
+
+- 서비스·프레임워크마다 root Mount 하나(`listed:<서비스>:<프레임워크>`), 행마다 Route 하나.
+- 경로는 `Literal` 하나. 분석기가 경로 없이 올린 행(PHP의 `API_MAPPING_UNRESOLVED`)은 `Unknown`이고, 문법 `listed`가 `LISTS_UNRESOLVED_PATHS`에 있어 null 경로로 목록에 오른다.
+- 인증 판정(`code.access`, `auth_evidence`)은 그대로 옮긴다.
+- 라이브러리 API(swagger-ui-express 등)도 같은 함수를 쓴다(`library:` 라우터, 문법 `template`, id는 4단계와 같음).
+- Fastify·Next.js: `node/__init__.py`가 라이브러리 API를 더하기 전에 옮긴다. 호출은 4단계부터 언어 공통으로 기록하던 `record_call` 그대로다.
+- PHP (`php/ir_facts.py`): 행과 서비스 설정(`record_services`, 언어 `php`)을 옮기고, HTTP 호출마다 Call 하나를 남긴다. 분석기는 정적인 절대 http(s) URL만 읽으므로 그 밖의 URL은 `Unknown`(unresolved)이다. 개인정보 sink 키를 위해 PHP `Sink`에 호출 시작 바이트(`start`)를 더했다. 출력에는 나가지 않는다.
+- Composer 프로젝트가 아닌 plain PHP(프레임워크 `php`)는 대상이 아니다.
+
 **Spring 어댑터가 공통 단계에 넘기는 읽기 함수** (결정 3)
 
 공통 모듈은 Java나 Kotlin을 직접 읽지 않는다. 언어 계층(`languages.py`)이 아래 두 함수를 넘겨준다.
@@ -132,8 +145,9 @@
 - (service, method, path)를 키로 비교한다. 위치(file, line)는 다중집합으로 비교한다.
 - `code.access`와 `auth_evidence`가 같은지 본다.
 
-**calls (Node)**
+**calls (Node, PHP)**
 
+- 둘 다 `linking.py`가 연결하므로 같은 재현으로 비교한다.
 - (서비스, 파일, 줄, 메서드, 대상 종류, 대상, 경로, target_api) 행 집합을 비교한다.
 
 **calls (Spring)**
@@ -177,6 +191,8 @@
 - 그림자가 꺼져 있으면 IR 모듈을 import하지 않는다. 남는 것은 플래그를 읽는 `ir/__init__.py`와 출력 문구에 쓰는 `ir/policy.py`뿐이다(`test_shadow_mode_off_imports_no_ir_module`).
 
 ## 7. 표현하지 못하는 것 (Next.js·PHP 점검 결과, v1 후보)
+
+6단계 어댑터는 분석기가 계산한 최종 경로를 옮겨 적으므로 아래 항목이 필요하지 않았다. 이 프레임워크들의 경로를 공통 계산기로 다시 계산하려 할 때 필요하다.
 
 | 항목 | 예 | 현재 처리 |
 |---|---|---|

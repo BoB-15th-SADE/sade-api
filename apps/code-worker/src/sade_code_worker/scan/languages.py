@@ -114,7 +114,8 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
         analysis.flow_issues.append(dict(issue))
     from sade_code_worker.scan.linking import link_services
     link_services(analysis, node, compose)
-    ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None)]
+    ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None),
+               getattr(php, "ir_ledger", None)]
     if any(ledgers):
         from sade_code_worker.scan.ir.shadow import run
         run(analysis, compose, *ledgers)               # shadow mode: compares, never changes the analysis
@@ -159,6 +160,9 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
     compose = analyze_compose(snapshot.files)
     analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
                            sensitive_rules=sensitive_rules)
+    if getattr(analysis, "ir_ledger", None) is not None:
+        from sade_code_worker.scan.ir.shadow import run
+        run(analysis, compose, analysis.ir_ledger)     # shadow mode: compares, never changes the analysis
     if on_progress:
         on_progress(0.8)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],

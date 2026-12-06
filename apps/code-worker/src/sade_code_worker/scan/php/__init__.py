@@ -347,10 +347,22 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
         elif settings.name_source is None:
             inventory_issues.append({"code": "SERVICE_NAME_FALLBACK", "at": "/apis",
                                      "detail": f"Using folder name for service in {directory}"})
-    edges = _flows(apis, starts, services, calls, nodes, flow_issues)
+    from sade_code_worker.scan.ir import PHP, enabled
+    ledger = None
+    if enabled(*PHP):                            # shadow mode: the rows and calls as read, transcribed (stage 6)
+        from sade_code_worker.scan.ir.facts import Ledger
+        from sade_code_worker.scan.ir.listed import record_listed_route
+        from sade_code_worker.scan.node.ir_facts import record_services
+        ledger = Ledger()
+        for api in apis:
+            record_listed_route(ledger, api, "listed")
+        record_services(ledger, services, "php")
+    edges = _flows(apis, starts, services, calls, nodes, flow_issues, ledger)
     flow_issues.extend(calls.issues)
     analysis = Analysis(apis, {}, nodes, edges, inventory_issues, flow_issues, openapi_meta=metas,
                         api_history_eligible=eligible, call_graph=calls.call_graph())
+    if ledger is not None:
+        analysis.ir_ledger = ledger              # not a dataclass field: the analysis and its digest stay the same
     from sade_code_worker.scan.linking import link_services
     link_services(analysis, SimpleNamespace(services=services), compose)    # calls between the scan's services
     from sade_code_worker.scan.php.privacy import PhpPrivacy, request_path
@@ -374,7 +386,8 @@ def _analysis(index, services, found, inventory_issues, flow_issues, compose, se
     return analysis
 
 
-def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
+def _flows(apis, starts, services, calls, nodes, issues, ledger=None) -> list[dict]:
+    from sade_code_worker.scan.ir import enabled
     edges: list[dict] = []
     unresolved: dict[str, list] = {}
     for position, directory, owner, file, function, route in starts:
@@ -393,6 +406,9 @@ def _flows(apis, starts, services, calls, nodes, issues) -> list[dict]:
             if api["method"] and api["path"]:
                 base["entry_api"] = {"method": api["method"], "path": api["path"]}
             if sink.kind == "http":
+                if ledger is not None and enabled(route.framework):
+                    from sade_code_worker.scan.php.ir_facts import record_call
+                    record_call(ledger, sink, settings.name)
                 parsed = urlparse(sink.url) if sink.url and re.match(r"https?://", sink.url) else None
                 edge = {**base, "to": None, "kind": "http_call", "resolution": "unresolved",
                         "http_call": {"method": sink.method, "path": (parsed.path or "/") if parsed else None,

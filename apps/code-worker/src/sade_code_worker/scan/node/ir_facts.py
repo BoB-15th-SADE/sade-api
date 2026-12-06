@@ -147,7 +147,7 @@ def sink_parts(ev, url_node, ctx, sink, base) -> dict:
     return {"url": url, "base": [Literal(base)] if base else None}
 
 
-def record_call(ledger, sink, site, service) -> None:
+def record_call(ledger, sink, site, service, framework: str = "node") -> None:
     """A Call fact for one HTTP sink, kept when the URL is not known (partial / unresolved + reason)."""
     parts = sink.ir or {}
     file, line, start = parts.get("where") or (site["file"], site["line"], None)
@@ -162,15 +162,15 @@ def record_call(ledger, sink, site, service) -> None:
         status = Status()
     # one call site can send several requests (a shared forwarder called with different arguments): one fact each
     site = f"{file}:{start if start is not None else line}"
-    ledger.call(Call(f"{service}:{site}:{sink.method}:{url!r}:{base!r}", service, "node", Location(file, line, start),
+    ledger.call(Call(f"{service}:{site}:{sink.method}:{url!r}:{base!r}", service, framework, Location(file, line, start),
                      sink.method, url, sink.library, base, status, path_known=sink.path_known))
 
 
-def record_services(ledger, services) -> None:
-    """Config facts of the Node.js services: name, Compose host and ports, deployment environment."""
+def record_services(ledger, services, language: str = "node") -> None:
+    """Config facts of the Node.js (or PHP) services: name, Compose host and ports, deployment environment."""
     for directory, settings in services.items():
         ledger.config(settings.name, "name", settings.name)
-        ledger.config(settings.name, "language", "node")
+        ledger.config(settings.name, "language", language)
         if settings.compose is not None:
             ledger.config(settings.name, "host", settings.compose.key)
         for port in settings.ports or []:
@@ -244,13 +244,5 @@ def nest_recorder(builder, ledger):
 def record_library_route(ledger, api) -> None:
     """An API a library registers (swagger-ui-express, SwaggerModule.setup): a Route on the service's library router,
     whose path the library itself computed; declared handlers on the same route already won (not recorded)."""
-    framework, code = api["code"]["framework"], api["code"]
-    if not enabled(framework):
-        return
-    service = api["service"]["name"]
-    router = f"library:{service}:{framework}"
-    ledger.frameworks.add(framework)
-    ledger.mount(Mount("root:" + router, service, None, router, [], None, kind="root"))
-    route = ledger.route(Route(f"{code['file']}:{code['line']}:{api['method']}:{api['path']}@{router}", framework, router,
-                               api["method"], [Literal(api["path"])], Location(code["file"], code["line"])))
-    route.auth.setdefault(chain_key((router,), ""), {})[api["path"]] = auth(code.get("access"), code.get("auth_evidence"))
+    from sade_code_worker.scan.ir.listed import record_listed_route
+    record_listed_route(ledger, api, "library", syntax="template")

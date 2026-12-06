@@ -108,9 +108,10 @@ def _row(*values) -> str:
 
 
 def _node_calls(ledger, analysis, compose, frameworks, ir_apis) -> tuple[list[str], int]:
-    """Node.js calls: URL, the service linking.py reaches and target_api, recomputed by the link calculator."""
-    covered = {item.service for item in ledger.configs if item.key == "language" and item.value == "node"}
-    calls = sorted((call for call in ledger.calls.values() if call.framework == "node"), key=lambda call: call.id)
+    """Node.js and PHP calls (both linked by linking.py): URL, the service linking.py reaches and target_api,
+    recomputed by the link calculator."""
+    covered = {item.service for item in ledger.configs if item.key == "language" and item.value in ("node", "php")}
+    calls = sorted((call for call in ledger.calls.values() if call.framework in ("node", "php")), key=lambda call: call.id)
     targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
     # stage 4 replays linking.py, which knows no target policy
     targets = [dataclasses.replace(target, framework=None) for target in targets]
