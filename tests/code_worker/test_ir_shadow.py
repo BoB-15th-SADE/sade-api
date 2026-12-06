@@ -28,9 +28,25 @@ HERE = Location("app.js", 1)
     (" Spring , express ", {"spring", "express"}), ("python", set()),
 ])
 def test_the_flag_turns_adapters_on_one_by_one(monkeypatch, value, expected):
+    _outputs_off(monkeypatch)
     monkeypatch.setenv("SADE_IR_SHADOW", value)
     assert enabled_adapters() == expected
     assert enabled("spring") == ("spring" in expected)
+
+
+def _outputs_off(monkeypatch) -> None:
+    for language in ("node", "spring", "php"):
+        monkeypatch.setenv(f"SADE_IR_OUTPUT_{language.upper()}", "0")
+
+
+def test_an_output_flag_records_its_language_without_the_shadow_flag(monkeypatch):
+    # stage 7: a switched language's adapters must record, or there is nothing to write
+    from sade_code_worker.scan.ir import switched
+    _outputs_off(monkeypatch)
+    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
+    monkeypatch.setenv("SADE_IR_OUTPUT_PHP", "on")
+    assert enabled_adapters() == {"laravel", "symfony", "slim"}
+    assert switched("php") and not switched("node")
 
 
 # ---------- value calculator ----------
@@ -315,6 +331,7 @@ def test_a_php_sink_in_a_mixed_scan_is_post_processed_once_the_php_adapter_recor
         "        $email = $request->input('email');\n"
         "        Http::post('http://bff:3000/api/checkout', ['email' => $email]);\n        return ['ok' => true];")
     monkeypatch.setenv("SADE_IR_SHADOW", adapters)
+    _outputs_off(monkeypatch)
     REPORTS.clear()
     output = scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
                                           php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))),
@@ -365,7 +382,47 @@ def test_shadow_mode_off_imports_no_ir_module(monkeypatch):
     from pathlib import Path
     tests = Path(__file__).resolve().parents[1]
     import os
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tests), *sys.path])}
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tests), *sys.path]),
+           **{f"SADE_IR_OUTPUT_{language}": "0" for language in ("NODE", "SPRING", "PHP")}}
     out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env,
                          cwd=tests.parent).stdout
     assert out.strip() == "['sade_code_worker.scan.ir', 'sade_code_worker.scan.ir.policy']"
+
+
+# ---------- stage 7: the output switch ----------
+
+def _http_rows(name):
+    flow = scan(name)["code_flow.json"]
+    nodes = flow["nodes"]
+    return {((nodes.get(edge["from"]) or {}).get("name"), edge["evidence"][0]["line"],
+             (nodes.get(edge["to"]) or {}).get("kind"), (edge.get("target_api") or {}).get("path"))
+            for edge in flow["edges"] if edge["kind"] == "http_call"}, flow["scan"]["issues"]
+
+
+def test_the_node_switch_rewrites_only_the_listed_links(monkeypatch):
+    # EXPECTED_CHANGES N1-N3 (link_rules_shop): Compose-less caller and OTel name lose the service link, the shared name
+    # stays an address with SERVICE_TARGET_AMBIGUOUS; every other edge stays as it was
+    from sade_code_worker.scan.ir.output import OUTPUT_REPORTS
+    _outputs_off(monkeypatch)
+    monkeypatch.delenv("SADE_IR_SHADOW", raising=False)
+    before, old_issues = _http_rows("link_rules_shop")
+    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
+    OUTPUT_REPORTS.clear()
+    after, new_issues = _http_rows("link_rules_shop")
+    assert before - after == {("batch", 7, "service", "/members/{id}"), ("reports", 7, "service", "/orders/{id}")}
+    assert after - before == {("batch", 7, "http_endpoint", None), ("reports", 7, "http_endpoint", None)}
+    assert [issue for issue in new_issues if issue not in old_issues] == [
+        {"code": "SERVICE_TARGET_AMBIGUOUS", "at": next(issue["at"] for issue in new_issues
+                                                         if issue["code"] == "SERVICE_TARGET_AMBIGUOUS"),
+         "detail": "Multiple services match the HTTP address host shop-api"}]
+    report, = OUTPUT_REPORTS
+    assert report["not_applied"] == [] and len(report["rewritten"]) == 3
+
+
+def test_a_failing_switch_keeps_the_existing_output(monkeypatch):
+    from sade_code_worker.scan.ir import output
+    _outputs_off(monkeypatch)
+    expected, _ = _http_rows("link_rules_shop")
+    monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
+    monkeypatch.setattr(output, "_rewrite", lambda *args: 1 / 0)
+    assert _http_rows("link_rules_shop")[0] == expected

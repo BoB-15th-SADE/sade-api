@@ -117,8 +117,7 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     ledgers = [node.ledger if node is not None else None, getattr(spring, "ir_ledger", None),
                getattr(php, "ir_ledger", None)]
     if any(ledgers):
-        from sade_code_worker.scan.ir.shadow import run
-        run(analysis, compose, *ledgers)               # shadow mode: compares, never changes the analysis
+        _shared_ir(analysis, compose, ledgers)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],
                                        analysis.nodes, analysis.edges, analysis.flow_issues, routing_declaration,
                                        extra=node.gateway if node else None, code_routes=read_gateway_routes)
@@ -149,6 +148,16 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     return artifacts
 
 
+def _shared_ir(analysis, compose, ledgers) -> None:
+    """Shadow mode compares, never changes the analysis; then a switched language's links and sinks are written."""
+    from sade_code_worker.scan.ir import shadow_requested
+    if shadow_requested():
+        from sade_code_worker.scan.ir.shadow import run
+        run(analysis, compose, *ledgers)
+    from sade_code_worker.scan.ir.output import apply
+    apply(analysis, compose, *ledgers)
+
+
 def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
                   on_progress: Callable[[float], None] | None = None, *,
                   history_reader: HistoryReader | None = None, sensitive_rules: dict | None = None,
@@ -161,8 +170,7 @@ def scan_with_php(snapshot: SourceSnapshot, scan_id: str,
     analysis = analyze_php(snapshot.files, compose, scan_root=snapshot.scan_root, requested_profiles=profiles,
                            sensitive_rules=sensitive_rules)
     if getattr(analysis, "ir_ledger", None) is not None:
-        from sade_code_worker.scan.ir.shadow import run
-        run(analysis, compose, analysis.ir_ledger)     # shadow mode: compares, never changes the analysis
+        _shared_ir(analysis, compose, [analysis.ir_ledger])
     if on_progress:
         on_progress(0.8)
     analysis.routing = analyze_routing(snapshot.files, analysis.apis, snapshot.repo.rsplit("/", 1)[-1],

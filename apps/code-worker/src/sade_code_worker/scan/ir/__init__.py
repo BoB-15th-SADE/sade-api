@@ -18,11 +18,28 @@ PHP = ("laravel", "symfony", "slim")
 ADAPTERS = (*NODE, "spring", *PHP)
 _GROUPS = {"node": NODE, "php": PHP, "all": ADAPTERS}
 
+# stage 7: the output flag of each language (ir/output.py); a switched language's adapters record without the shadow flag
+LANGUAGES = {"node": NODE, "spring": ("spring",), "php": PHP}
+DEFAULTS = {"node": False, "spring": False, "php": False}
+_ON, _OFF = {"1", "true", "on", "yes"}, {"0", "false", "off", "no"}
+
+
+def shadow_requested() -> bool:
+    return bool(os.environ.get("SADE_IR_SHADOW", "").strip())
+
+
+def switched(language: str) -> bool:
+    value = os.environ.get(f"SADE_IR_OUTPUT_{language.upper()}", "").strip().lower()
+    return True if value in _ON else False if value in _OFF else DEFAULTS[language]
+
 
 def enabled_adapters() -> set[str]:
     found: set[str] = set()
     for item in os.environ.get("SADE_IR_SHADOW", "").replace(" ", "").lower().split(","):
         found.update(_GROUPS.get(item, (item,) if item in ADAPTERS else ()))
+    for language, adapters in LANGUAGES.items():
+        if switched(language):
+            found.update(adapters)
     return found
 
 

@@ -205,15 +205,23 @@ def _link_rows(links) -> dict[tuple, set]:
     return found
 
 
+def stage5_links(ledger, analysis, compose, frameworks=None, ir_apis=None) -> list:
+    """Every Call linked under the common rule (policy.COMMON_RULE); the output switch (output.py) uses the same."""
+    if frameworks is None:
+        frameworks, ir_apis = sorted(ledger.frameworks), computed_apis(ledger)
+    calls = sorted(ledger.calls.values(), key=lambda call: call.id)
+    targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
+    apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
+    return link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose)
+
+
 def stage5(ledger, analysis, compose, frameworks, ir_apis) -> dict:
     """Stage 5, shadow: links under the common rule (policy.COMMON_RULE) against the existing edges, and the privacy
     sinks from them."""
     calls = sorted(ledger.calls.values(), key=lambda call: call.id)
-    targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
-    apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
     legacy = _legacy_rows(analysis)
     flows = (getattr(analysis, "privacy_flows", None) or {}).get("flows") or []
-    links = link_calls(calls, targets, apis, ledger.settings, common=policy.COMMON_RULE, compose=compose)
+    links = stage5_links(ledger, analysis, compose, frameworks, ir_apis)
     rows, reasons = _link_rows(links), {}
     for link in links:
         where = link.call.location
