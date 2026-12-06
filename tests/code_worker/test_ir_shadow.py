@@ -482,3 +482,21 @@ def test_a_failing_switch_keeps_the_existing_output(monkeypatch):
     monkeypatch.setenv("SADE_IR_OUTPUT_NODE", "1")
     monkeypatch.setattr(output, "_rewrite", lambda *args: 1 / 0)
     assert _http_rows("link_rules_shop")[0] == expected
+
+
+def test_a_link_by_service_name_is_written_as_a_candidate():
+    # docs/contracts/code_flow.json: basis api_match or service_name -> resolution candidate (OpenFeign name=, as the
+    # Spring analyzer writes it)
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.links import Link
+    from sade_code_worker.scan.ir.output import _rewrite
+    analysis = SimpleNamespace(nodes={"service_a": {"kind": "service", "name": "a"},
+                                      "service_b": {"kind": "service", "name": "b"}}, flow_issues=[])
+    edge = {"from": "service_a", "to": None, "kind": "http_call", "resolution": "unresolved",
+            "http_call": {"method": "GET", "path": "/x"}}
+    call = Call("a:A.java:3", "a", "spring", Location("A.java", 3), "GET", [Literal("/x")])
+    for basis in ("service_name", "api_match", "configured_address"):
+        link = Link(call, None, None, None, "/x", service="b", target_api={"method": "GET", "path": "/x"}, basis=basis)
+        assert _rewrite(analysis, 0, edge, link)
+        assert (edge["to"], edge["basis"], edge["resolution"]) == (
+            "service_b", basis, "resolved" if basis == "configured_address" else "candidate")

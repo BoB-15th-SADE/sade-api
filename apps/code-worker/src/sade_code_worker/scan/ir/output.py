@@ -62,6 +62,8 @@ def _rewrite(analysis, index: int, edge: dict, link, folder: str = "") -> bool:
     edge.pop("target_api", None)
     if link.service:
         edge["basis"] = link.basis or "configured_address"
+        if edge["basis"] in ("service_name", "api_match"):
+            edge["resolution"] = "candidate"          # code_flow contract: a name or API match is only a candidate
         if link.target_api:
             edge["target_api"] = link.target_api
         elif link.reasons:
