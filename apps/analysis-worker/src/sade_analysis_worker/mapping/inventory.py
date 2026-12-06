@@ -742,7 +742,12 @@ class InventoryBuilder:
         if evidence:
             if evidence["mode"] == "required":
                 code = "declared"
-            elif evidence["mode"] in {"optional", "anonymous"}:
+            # "optional" alone means the credential is read and no rejection was recognized, not that one is absent:
+            # only a skipped credential branch shows the request goes on without it (priority.code_anonymous). With
+            # several scans of one API, every one must show it (the merged conditions are a union).
+            elif evidence["mode"] == "anonymous" or evidence["mode"] == "optional" and all(
+                    "credential_branch_skipped" in (((ref.api.get("code") or {}).get("auth_evidence") or {})
+                                                    .get("conditions") or ()) for ref in entry.codes):
                 code = "not_declared"
         elif entry.code:
             values = [(ref.api.get("code") or {}).get("access") for ref in entry.codes]
