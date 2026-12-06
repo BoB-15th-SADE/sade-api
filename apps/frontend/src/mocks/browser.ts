@@ -15,6 +15,7 @@ export async function startMocks() {
   await Promise.all(registrations.map(r => r.unregister()));
 
   // ?flow=code-only|logs-only|no-servers|large|random before the # picks other fake Flow data.
+  // ?inventory=large before the # loads 1,054 sample APIs for pagination checks (mocks/data.ts).
   const flow = new URLSearchParams(window.location.search).get('flow');
   if (isFlowDataset(flow)) chooseFlowDataset(flow);
   const version = new URLSearchParams(window.location.search).get('priority');

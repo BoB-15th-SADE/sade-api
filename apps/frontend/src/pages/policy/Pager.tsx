@@ -1,4 +1,4 @@
-// Paging for the Policy screens: "1-10 of 33", previous / next, page numbers with gaps, and a page size.
+// Shared paging: item range, five-page groups, and a page size.
 import { useEffect, useState } from 'react';
 import { useT } from '../../i18n/i18n';
 import { Button } from '@/components/ui/button';
@@ -15,12 +15,11 @@ export function savePref(key: string, value: unknown) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* keep working without storage */ }
 }
 
-// At most seven slots, filling the window near either end; null marks an omitted range.
-export function pageList(page: number, pages: number): (number | null)[] {
-  if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
-  if (page <= 3) return [1, 2, 3, 4, 5, null, pages];
-  if (page >= pages - 2) return [1, null, pages - 4, pages - 3, pages - 2, pages - 1, pages];
-  return [1, null, page - 1, page, page + 1, null, pages];
+const PAGE_GROUP_SIZE = 5;
+
+export function pageList(page: number, pages: number): number[] {
+  const start = Math.floor((page - 1) / PAGE_GROUP_SIZE) * PAGE_GROUP_SIZE + 1;
+  return Array.from({ length: Math.min(PAGE_GROUP_SIZE, pages - start + 1) }, (_, i) => start + i);
 }
 
 // Client-side paging state. `reset` changes (a filter, a search) send the list back to page 1.
@@ -46,7 +45,10 @@ export function Pager({ page, size, total, setPage, setSize, label, canNext, alw
   const pages = Math.max(1, Math.ceil(total / size));
   if (!always && total <= size && page === 1 && !canNext) return null;
   const from = total ? (page - 1) * size + 1 : 0, to = Math.min(total, page * size);
-  const next = canNext ?? page < pages;
+  const groupStart = Math.floor((page - 1) / PAGE_GROUP_SIZE) * PAGE_GROUP_SIZE + 1;
+  const previousPage = canNext === undefined ? groupStart - PAGE_GROUP_SIZE : page - 1;
+  const nextPage = canNext === undefined ? groupStart + PAGE_GROUP_SIZE : page + 1;
+  const next = canNext ?? nextPage <= pages;
   return (
     <nav aria-label={label} className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-line px-5 py-2.5 text-[14px]">
       {setSize && <label className="flex items-center gap-2 text-muted-foreground">{t('Rows per page')}
@@ -57,14 +59,12 @@ export function Pager({ page, size, total, setPage, setSize, label, canNext, alw
       {/* Room for the widest range of this total (e.g. 188-188 / 188), so the buttons beside it never move. */}
       <span className="inline-block shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums" style={{ width: `${String(total).length * 3 + 6}ch` }}>{t('{from}-{to} of {total}', { from, to, total })}</span>
       <div className="flex shrink-0 items-center gap-1">
-        <Button variant="outline" size="icon-sm" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label={t('Previous page')}>‹</Button>
-        {canNext === undefined && <div className="grid shrink-0 gap-1" style={{ gridTemplateColumns: `repeat(7, max(2rem, ${String(pages).length + 2}ch))` }}>
-          {pageList(page, pages).map((n, i) => n === null
-            ? <span key={`gap${i}`} className="flex h-8 items-center justify-center text-muted-foreground">…</span>
-            : <Button key={n} variant={n === page ? 'default' : 'ghost'} size="sm" className="w-full min-w-0 px-0 tabular-nums" aria-current={n === page ? 'page' : undefined}
+        <Button variant="outline" size="icon-sm" disabled={previousPage < 1} onClick={() => setPage(previousPage)} aria-label={t(canNext === undefined ? 'Previous 5 pages' : 'Previous page')}>‹</Button>
+        {canNext === undefined && <div className="grid shrink-0 gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(PAGE_GROUP_SIZE, pages)}, max(2rem, ${String(pages).length + 2}ch))` }}>
+          {pageList(page, pages).map(n => <Button key={n} variant={n === page ? 'default' : 'ghost'} size="sm" className="w-full min-w-0 px-0 tabular-nums" aria-current={n === page ? 'page' : undefined}
                 aria-label={t('Page {n}', { n })} onClick={() => setPage(n)}>{n}</Button>)}
         </div>}
-        <Button variant="outline" size="icon-sm" disabled={!next} onClick={() => setPage(page + 1)} aria-label={t('Next page')}>›</Button>
+        <Button variant="outline" size="icon-sm" disabled={!next} onClick={() => setPage(nextPage)} aria-label={t(canNext === undefined ? 'Next 5 pages' : 'Next page')}>›</Button>
       </div>
     </nav>
   );
