@@ -14,7 +14,7 @@ HERE = Path(__file__).parent
 FIXTURES = HERE / "fixtures" / "ir"
 BASELINE = HERE / "ir_baseline"
 NAMES = ("express_shop", "spring_shop", "nest_shop", "fastify_shop", "next_shop",
-         "laravel_shop", "symfony_shop", "slim_shop", "polyglot_shop")
+         "laravel_shop", "symfony_shop", "slim_shop", "polyglot_shop", "name_clash_shop")
 
 
 def files(name: str) -> dict[str, str]:

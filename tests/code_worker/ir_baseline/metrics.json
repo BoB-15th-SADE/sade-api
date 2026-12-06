@@ -62,6 +62,27 @@
    "TYPE_UNRESOLVED": 3
   }
  },
+ "name_clash_shop": {
+  "routes": 5,
+  "inactive_routes": 0,
+  "http_calls": 1,
+  "linked_calls": 0,
+  "linked_with_target_api": 0,
+  "unresolved_calls": 0,
+  "unresolved_ratio": 0.0,
+  "auth": {
+   "none_declared": 5
+  },
+  "privacy_flows": 0,
+  "privacy_sinks": [],
+  "issues": {
+   "MEDIA_TYPE_UNRESOLVED": 1,
+   "RESPONSES_UNRESOLVED": 2,
+   "RESPONSE_HEADERS_UNRESOLVED": 1,
+   "SERVICE_TARGET_AMBIGUOUS": 1,
+   "TYPE_UNRESOLVED": 4
+  }
+ },
  "nest_shop": {
   "routes": 2,
   "inactive_routes": 0,

@@ -33,3 +33,9 @@ PHP 편입 뒤의 결과를 보기 전에 원본 코드만 읽고 썼다. 1단�
 - 라우트 5 → 6 (member-service `GET /error`, none_declared)
 - 이슈 `RESPONSE_HEADERS_UNRESOLVED` +1, `TYPE_UNRESOLVED` +1. `/error` 라이브러리 API에 붙는 이슈로, spring_shop의 `/error`와 같다
 - 차이 목록: `route missing: member-service GET /error`가 빠지고 `route auth: member-service GET /error answer=anonymous scanner=none_declared`가 생겼다. 다른 라우트와 같은 종류의 표기 차이다(security가 없는 서비스는 none_declared)
+
+## 2026-12-06 name_clash_shop.json 새로 작성 (개발용, 결정 8 전)
+
+PHP 서비스 이름 충돌(버그 후보 7)을 담은 표본이다. 스캐너 결과를 보기 전에 원본 코드만 읽고 썼다.
+서비스 이름은 결정 8의 규칙대로 적었다: 다른 언어 서비스가 이미 쓰는 이름이면 그 프로젝트의 폴더 경로(`legacy-orders`, `cart-api`).
+처음 기록한 기준값은 결정 8을 반영하기 전 출력이다. 차이 목록의 `route missing`·`route extra`와 `call target`(SERVICE_TARGET_AMBIGUOUS)이 이 버그다.
