@@ -1,38 +1,39 @@
 {
+ "_basis": "b4b4590 (3\ub2e8\uacc4 \ub05d, polyglot member-service \uba54\uc778 \ud074\ub798\uc2a4 \ucd94\uac00 \ub4a4 \ud45c\ubcf8): 377ddf0 \ub300\ube44 3\ub2e8\uacc4\uc5d0\uc11c PHP \ubd84\uc11d\uc774 \uc5ec\ub7ec \uc5b8\uc5b4 \uc800\uc7a5\uc18c\uc5d0 \ud569\uccd0\uc838(polyglot billing) \uae30\uc900\uc744 \uc62e\uae40. \uce21\uc815 \ubc29\ubc95\ub3c4 \ubc14\uafc8: \uc608\uc5f4 1\ud68c \ub4a4 \ubc14\uc774\ud2b8\ucf54\ub4dc \uce90\uc2dc\ub97c \ucf20 \uc0c1\ud0dc\ub85c 3\ud68c \uc911\uc559\uac12(\uc608\uc804 \uac12\uc740 \ubaa8\ub4c8 \ucef4\ud30c\uc77c \uc2dc\uac04\uc774 \uc11e\uc784)",
  "express_shop": {
-  "scan_seconds_median": 0.375,
-  "peak_working_set_mib": 88.0
+  "scan_seconds_median": 0.204,
+  "peak_working_set_mib": 74.7
  },
  "spring_shop": {
-  "scan_seconds_median": 0.151,
-  "peak_working_set_mib": 82.5
+  "scan_seconds_median": 0.132,
+  "peak_working_set_mib": 71.8
  },
  "nest_shop": {
-  "scan_seconds_median": 0.347,
-  "peak_working_set_mib": 88.1
+  "scan_seconds_median": 0.185,
+  "peak_working_set_mib": 74.9
  },
  "fastify_shop": {
-  "scan_seconds_median": 0.358,
-  "peak_working_set_mib": 88.2
+  "scan_seconds_median": 0.173,
+  "peak_working_set_mib": 75.0
  },
  "next_shop": {
-  "scan_seconds_median": 0.34,
-  "peak_working_set_mib": 87.9
+  "scan_seconds_median": 0.173,
+  "peak_working_set_mib": 74.9
  },
  "laravel_shop": {
-  "scan_seconds_median": 0.161,
-  "peak_working_set_mib": 81.7
+  "scan_seconds_median": 0.108,
+  "peak_working_set_mib": 72.1
  },
  "symfony_shop": {
-  "scan_seconds_median": 0.156,
-  "peak_working_set_mib": 82.1
+  "scan_seconds_median": 0.112,
+  "peak_working_set_mib": 72.0
  },
  "slim_shop": {
-  "scan_seconds_median": 0.152,
-  "peak_working_set_mib": 82.4
+  "scan_seconds_median": 0.099,
+  "peak_working_set_mib": 72.1
  },
  "polyglot_shop": {
-  "scan_seconds_median": 0.343,
-  "peak_working_set_mib": 88.6
+  "scan_seconds_median": 0.199,
+  "peak_working_set_mib": 76.2
  }
 }
