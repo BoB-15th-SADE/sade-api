@@ -22,11 +22,6 @@
     },
     {
      "code": "TYPE_UNRESOLVED",
-     "at": "/apis/2/fields/responses/0/body/content/0/schema",
-     "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:31"
-    },
-    {
-     "code": "TYPE_UNRESOLVED",
      "at": "/apis/3/fields/responses/0/body/content/0/schema",
      "detail": "Source type could not be resolved at order-service/src/main/java/com/shop/order/web/OrderController.java:38"
     },
@@ -274,7 +269,7 @@
          {
           "media_type": null,
           "schema": {
-           "state": "unresolved"
+           "$ref": "#/$defs/OrderDto"
           }
          }
         ]

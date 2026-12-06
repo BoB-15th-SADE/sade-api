@@ -336,6 +336,7 @@ def _annotation_attribute(raw: str, key: str) -> list[str]:
 
 _MEDIA_TYPES = {
     "APPLICATION_JSON_VALUE": "application/json",
+    "APPLICATION_PROBLEM_JSON_VALUE": "application/problem+json",
     "APPLICATION_XML_VALUE": "application/xml",
     "APPLICATION_FORM_URLENCODED_VALUE": "application/x-www-form-urlencoded",
     "APPLICATION_OCTET_STREAM_VALUE": "application/octet-stream",
@@ -1220,7 +1221,7 @@ def _openapi_constraints(classes: dict[tuple[str, str], JavaClass], definitions:
 
 
 _HTTP_STATUS_NAMES = {status.name: str(status.value) for status in HTTPStatus}
-_HTTP_STATUS_NAMES.update({"UNPROCESSABLE_ENTITY": "422"})
+_HTTP_STATUS_NAMES.update({"UNPROCESSABLE_ENTITY": "422", "UNPROCESSABLE_CONTENT": "422"})
 
 
 def _annotation_status(raw: str, clazz: JavaClass) -> str | None:
@@ -1237,7 +1238,9 @@ def _annotation_status(raw: str, clazz: JavaClass) -> str | None:
     return _HTTP_STATUS_NAMES.get(name)
 
 
-def _status_values(node: Node, clazz: JavaClass) -> list[str | None]:
+def _status_values(node: Node | None, clazz: JavaClass) -> list[str | None]:
+    if node is None:
+        return [None]
     if node.type == "ternary_expression":
         return list(dict.fromkeys(value for branch in ("consequence", "alternative")
                                   for value in _status_values(node.child_by_field_name(branch), clazz)))
@@ -1250,7 +1253,7 @@ def _status_values(node: Node, clazz: JavaClass) -> list[str | None]:
             return [str(number)] if 100 <= number <= 599 else [None]
         except ValueError:
             return [None]
-    if node.type == "field_access" and raw.startswith("HttpStatus."):
+    if node.type == "field_access" and raw.startswith(("HttpStatus.", "org.springframework.http.HttpStatus.")):
         return [_HTTP_STATUS_NAMES.get(raw.rsplit(".", 1)[-1])]
     if node.type == "identifier":
         imports = clazz.static_imports.get(raw, [])
@@ -1259,7 +1262,7 @@ def _status_values(node: Node, clazz: JavaClass) -> list[str | None]:
     if node.type == "method_invocation" and _text(node.child_by_field_name("name"), clazz.source) == "valueOf":
         receiver = _text(node.child_by_field_name("object"), clazz.source)
         args = node.child_by_field_name("arguments")
-        if receiver in {"HttpStatusCode", "HttpStatus"} and args and len(args.named_children) == 1:
+        if receiver.removeprefix("org.springframework.http.") in {"HttpStatusCode", "HttpStatus"} and args and len(args.named_children) == 1:
             return _status_values(args.named_children[0], clazz)
     return [None]
 
@@ -1314,14 +1317,53 @@ def _enclosing_catches(node: Node, owner: JavaClass) -> set[str]:
     return result
 
 
-def _thrown_exceptions(method: JavaMethod, owner: JavaClass) -> list[tuple[str | None, Node, set[str]]]:
+def _java_invocation(node: Node | None, source: bytes) -> tuple[str, Node | None, list[Node]]:
+    if node is None or node.type != "method_invocation":
+        return "", None, []
+    args = node.child_by_field_name("arguments")
+    return (_text(node.child_by_field_name("name"), source), node.child_by_field_name("object"),
+            [arg for arg in args.named_children if not arg.is_extra] if args else [])
+
+
+def _optional_receiver(node: Node | None, owner: JavaClass, method: JavaMethod, types) -> bool:
+    if types.library_type(owner, types.of(owner, method, node)) == "java.util.Optional":
+        return True
+    name, receiver, _ = _java_invocation(node, owner.source)
+    if not name:
+        return False
+    if name in {"map", "filter", "flatMap", "or"} and _optional_receiver(receiver, owner, method, types):
+        return True
+    # A service can import Optional even when its caller never names the type.
+    written = types.of(owner, method, receiver)
+    target = owner if receiver is None else types.resolve(owner, written.removeprefix("static:")) if written else None
+    declaring = types.declaring(target, name)
+    if declaring is None:
+        return False
+    from sade_code_worker.scan.spring_boot.call_resolution import overload_candidates
+    matches = overload_candidates(node, owner, method, declaring, name, types.classes, types)
+    return bool(matches) and all(types.library_type(declaring, item.returns) == "java.util.Optional" for item in matches)
+
+
+def _thrown_exceptions(method: JavaMethod, owner: JavaClass, types) -> list[tuple[str | None, Node, set[str]]]:
     body = method.node.child_by_field_name("body")
     result = []
     for node in _walk(body) if body else []:
-        if node.type != "throw_statement":
-            continue
-        type_name = _exception_type_at_throw(node, owner)
-        result.append((type_name, node, _enclosing_catches(node, owner)))
+        if node.type == "throw_statement":
+            result.append((_exception_type_at_throw(node, owner), node, _enclosing_catches(node, owner)))
+        elif node.type == "method_invocation":
+            name, receiver, args = _java_invocation(node, owner.source)
+            if name != "orElseThrow" or len(args) != 1 or not _optional_receiver(receiver, owner, method, types):
+                continue
+            supplier = args[0]
+            supplied = supplier.child_by_field_name("body") if supplier.type == "lambda_expression" else None
+            type_name = types.of(owner, method, supplied)
+            if supplier.type == "method_reference" and _text(supplier, owner.source).endswith("::new"):
+                type_name = _text(supplier.named_children[0], owner.source) if supplier.named_children else None
+            parent = node.parent
+            while parent is not None and parent != body and parent.type not in {"lambda_expression", "class_body"}:
+                parent = parent.parent
+            if parent == body:
+                result.append((type_name, supplied or supplier, _enclosing_catches(node, owner)))
     return result
 
 
@@ -1404,106 +1446,202 @@ def _kotlin_response(method: JavaMethod, clazz: JavaClass, classes: dict, defini
              "body": {"state": "unresolved"} if has_reason else body(declared_type)}]
 
 
-def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict) -> list[dict] | None:
+_ENTITY_STATUSES = {
+    "ok": "200", "created": "201", "accepted": "202", "noContent": "204",
+    "badRequest": "400", "unauthorized": "401", "forbidden": "403", "notFound": "404",
+    "unprocessableEntity": "422", "unprocessableContent": "422", "internalServerError": "500",
+}
+_BUILDER_HEADERS = {
+    "allow": "allow", "cacheControl": "cache-control", "contentLength": "content-length",
+    "eTag": "etag", "lastModified": "last-modified", "location": "location", "varyBy": "vary",
+}
+
+
+def _spring_http_type(written: str | None, name: str, clazz: JavaClass) -> bool:
+    qualified = "org.springframework.http." + name
+    return written == qualified or (written == name and (
+        clazz.imports.get(name) == qualified or "org.springframework.http" in clazz.wildcard_imports))
+
+
+def _method_returns(body: Node) -> list[Node]:
+    nodes = [body]
+    returns = []
+    while nodes:
+        node = nodes.pop()
+        if node.type == "return_statement":
+            returns.append(node)
+        elif node.type not in {"lambda_expression", "class_body", "method_declaration"}:
+            nodes.extend(reversed(node.named_children))
+    return returns
+
+
+def _response_local(expression: Node, body: Node, clazz: JavaClass) -> Node:
+    if expression.type != "identifier":
+        return expression
+    name = _text(expression, clazz.source)
+    declarations = [node for node in _walk(body) if node.type == "variable_declarator"
+                    and node.start_byte < expression.start_byte
+                    and _text(node.child_by_field_name("name"), clazz.source) == name]
+    reassigned = any(node.type == "assignment_expression" and node.start_byte < expression.start_byte
+                     and _text(node.child_by_field_name("left"), clazz.source) == name for node in _walk(body))
+    if len(declarations) == 1 and not reassigned:
+        return declarations[0].child_by_field_name("value") or expression
+    return expression
+
+
+def _problem_status(expression: Node, body: Node, clazz: JavaClass) -> list[str | None]:
+    origin = _response_local(expression, body, clazz)
+    name, receiver, args = _java_invocation(origin, clazz.source)
+    if name not in {"forStatus", "forStatusAndDetail"} or not args or not _spring_http_type(
+            _text(receiver, clazz.source), "ProblemDetail", clazz):
+        return [None]
+    statuses = _status_values(args[0], clazz)
+    if expression.type != "identifier":
+        return statuses
+    variable = _text(expression, clazz.source)
+    local = origin
+    while local.parent is not None and local.type != "local_variable_declaration":
+        local = local.parent
+    for node in _walk(body):
+        if not origin.end_byte < node.start_byte < expression.start_byte:
+            continue
+        operation, target, arguments = _java_invocation(node, clazz.source)
+        if _text(target, clazz.source) != variable:
+            continue
+        if operation == "setStatus" and len(arguments) == 1:
+            # Only a sequential write in the same block supersedes the factory status.
+            if node.parent is None or node.parent.type != "expression_statement" or node.parent.parent != local.parent:
+                return [None]
+            statuses = _status_values(arguments[0], clazz)
+    return statuses
+
+
+def _entity_return(expression: Node, method: JavaMethod, clazz: JavaClass, types
+                   ) -> tuple[list[str | None], Node | None, bool, list[dict] | None, str | None] | None:
+    terminal, receiver, args = _java_invocation(expression, clazz.source)
+    if terminal == "orElseThrow":
+        name, optional, mapper = _java_invocation(receiver, clazz.source)
+        if name == "map" and len(mapper) == 1 and mapper[0].type == "method_reference":
+            reference = re.sub(r"\s+", "", _text(mapper[0], clazz.source))
+            if reference in {"ResponseEntity::ok", "org.springframework.http.ResponseEntity::ok"} and (
+                    _optional_receiver(optional, clazz, method, types)):
+                return ["200"], None, False, [], None
+    chain = []
+    origin = expression
+    while origin is not None and origin.type == "method_invocation":
+        invocation = _java_invocation(origin, clazz.source)
+        chain.append(invocation)
+        origin = invocation[1]
+    if not chain or _text(origin, clazz.source) not in {"ResponseEntity", "org.springframework.http.ResponseEntity"}:
+        return None
+    factory, _, factory_args = chain[-1]
+    if factory == "of" and terminal == "of" and len(factory_args) == 1 and (
+            _optional_receiver(factory_args[0], clazz, method, types)):
+        return ["200", "404"], None, False, [], None
+    codes = _status_values(factory_args[0], clazz) if factory == "status" and len(factory_args) == 1 else [
+        _ENTITY_STATUSES.get(factory)]
+    if factory != "status" and factory not in _ENTITY_STATUSES:
+        return None
+    if terminal not in {"ok", "body", "build"} or terminal == "ok" and len(args) != 1:
+        return None
+    argument = args[0] if terminal in {"ok", "body"} and len(args) == 1 else None
+    no_body = terminal == "build" or (argument is not None and argument.type == "null_literal")
+    unknown_headers = False
+    names = ["location"] if factory == "created" and len(factory_args) == 1 else []
+    content_type = None
+    for name, _, values in reversed(chain[:-1]):
+        if name == "contentType":
+            content_type = _media_type_expression(values[0], clazz) if len(values) == 1 else None
+            unknown_headers |= content_type is None
+            names.append("content-type")
+        elif name == "header" and len(values) >= 2:
+            header = _literal_strings(_text(values[0], clazz.source)) if values[0].type == "string_literal" else []
+            if header:
+                names.append(header[0].lower())
+            else:
+                unknown_headers = True
+        elif name in _BUILDER_HEADERS and values:
+            names.append(_BUILDER_HEADERS[name])
+        elif name not in {"body", "build"}:
+            unknown_headers = True
+    headers = None if unknown_headers else [
+        {"name": name, "schema": {"type": "string"}} for name in dict.fromkeys(names)]
+    return codes, argument, no_body, headers, content_type
+
+
+def _response(method: JavaMethod, clazz: JavaClass, classes: dict, definitions: dict, types, *,
+              problem_json: bool = False) -> list[dict] | None:
     if clazz.language == "kotlin":
         return _kotlin_response(method, clazz, classes, definitions)
-    type_name = method.returns
-    if not type_name:
+    written = method.returns
+    if not written:
         return None
-    response_entity = type_name.startswith("ResponseEntity<")
-    if response_entity:
-        type_name = type_name[len("ResponseEntity<"):-1]
+    base = written.split("<", 1)[0]
+    entity = base in {"ResponseEntity", "org.springframework.http.ResponseEntity"}
+    type_name = written[len(base) + 1:-1] if entity and "<" in written else None if entity else written
     produces = _media_types(method, clazz, "produces")
-    body = {"state": "absent"} if type_name == "void" else {"content": [
-        {"media_type": media_type, "schema": _schema(type_name, classes, clazz.module, definitions, owner=clazz)}
-        for media_type in (produces or [None])]}
-    if response_entity:
-        source_body = method.node.child_by_field_name("body")
-        returns = [node for node in _walk(source_body) if node.type == "return_statement"] if source_body else []
-        factories = {"ok": "200", "created": "201", "accepted": "202", "noContent": "204",
-                     "badRequest": "400", "unauthorized": "401", "forbidden": "403",
-                     "notFound": "404", "unprocessableEntity": "422", "internalServerError": "500"}
-        result = []
-        recognized = 0
+
+    def body_for(response_type: str | None, media_type: str | None = None) -> dict:
+        if response_type in {"void", "Void", "java.lang.Void"}:
+            return {"state": "absent"}
+        if not response_type or response_type == "?":
+            return {"state": "unresolved"}
+        if _spring_http_type(response_type, "ProblemDetail", clazz):
+            schema = {"type": "object", "properties": {
+                "type": {"type": "string", "format": "uri-reference"}, "title": {"type": "string"},
+                "status": {"type": "integer"}, "detail": {"type": "string"},
+                "instance": {"type": "string", "format": "uri-reference"},
+            }}
+            default_media = "application/problem+json" if problem_json else None
+        else:
+            schema = _schema(response_type, classes, clazz.module, definitions, owner=clazz)
+            default_media = None
+        return {"content": [{"media_type": media, "schema": schema}
+                            for media in ([media_type] if media_type else produces or [default_media])]}
+
+    source = method.node.child_by_field_name("body")
+    returns = _method_returns(source) if source is not None else []
+    if entity and source is not None:
+        variants = []
+        recognized = False
         for statement in returns:
-            expression_node = next(iter(statement.named_children), statement)
-            if expression_node.type == "identifier" and source_body:
-                variable = _text(expression_node, clazz.source)
-                declarations = [node for node in _walk(source_body)
-                                if node.type == "variable_declarator" and node.start_byte < statement.start_byte
-                                and _text(node.child_by_field_name("name"), clazz.source) == variable]
-                reassigned = any(node.type == "assignment_expression" and node.start_byte < statement.start_byte
-                                 and _text(node.child_by_field_name("left"), clazz.source) == variable
-                                 for node in _walk(source_body))
-                if len(declarations) == 1 and not reassigned:
-                    expression_node = declarations[0].child_by_field_name("value") or expression_node
-            expression = _text(expression_node, clazz.source)
-            codes = []
-            status_call = next((node for node in _walk(expression_node) if node.type == "method_invocation"
-                                and _text(node.child_by_field_name("name"), clazz.source) == "status"
-                                and _text(node.child_by_field_name("object"), clazz.source) == "ResponseEntity"), None)
-            if status_call:
-                args = status_call.child_by_field_name("arguments")
-                codes = _status_values(args.named_children[0], clazz) if args and args.named_children else [None]
-            else:
-                factory = re.search(r"\bResponseEntity\.(\w+)\s*\(", expression)
-                if factory and factory.group(1) in factories:
-                    codes = [factories[factory.group(1)]]
-            if not codes:
+            returned = next((item for item in statement.named_children if not item.is_extra), None)
+            if returned is None:
                 continue
-            recognized += 1
-            no_body = type_name == "void" or ".build()" in expression
-            headers = []
-            dynamic_headers = bool(re.search(r"\.(?:headers|location|eTag|lastModified|cacheControl|varyBy)\s*\(", expression))
-            content_types = []
-            for content_call in (node for node in _walk(expression_node) if node.type == "method_invocation"
-                                 and _text(node.child_by_field_name("name"), clazz.source) == "contentType"
-                                 and _text(node.child_by_field_name("object"), clazz.source).startswith("ResponseEntity.")):
-                args = content_call.child_by_field_name("arguments")
-                first = args.named_children[0] if args and args.named_children else None
-                content_types.append(_media_type_expression(first, clazz) if first else None)
-            if content_types:
-                if len(content_types) != 1 or content_types[0] is None:
-                    dynamic_headers = True
-                else:
-                    headers.append({"name": "content-type", "schema": {"type": "string"}})
-            for header_call in (node for node in _walk(expression_node) if node.type == "method_invocation"
-                                and _text(node.child_by_field_name("name"), clazz.source) == "header"
-                                and _text(node.child_by_field_name("object"), clazz.source).startswith("ResponseEntity.")):
-                args = header_call.child_by_field_name("arguments")
-                first = args.named_children[0] if args and args.named_children else None
-                values = _literal_strings(_text(first, clazz.source)) if first and first.type == "string_literal" else []
-                if not values:
-                    dynamic_headers = True
-                    continue
-                header = {"name": values[0].lower(), "schema": {"type": "string"}}
-                if header not in headers:
-                    headers.append(header)
+            expression = _response_local(returned, source, clazz)
+            decoded = _entity_return(expression, method, clazz, types)
+            if decoded is None:
+                variants.append({"status_code": None, "headers": None, "body": {"state": "unresolved"}})
+                continue
+            codes, argument, absent, headers, content_type = decoded
+            recognized = True
+            response_type = type_name
+            if argument is not None and (not response_type or response_type in {"?", "Object", "java.lang.Object"}
+                                         or response_type.startswith("? ")):
+                value = _response_local(argument, source, clazz)
+                response_type = types.of(clazz, method, argument)
+                if response_type in {None, "var", "Object", "java.lang.Object"}:
+                    response_type = types.of(clazz, method, value)
             for code in codes:
-                response_body = body
-                if not no_body and len(content_types) == 1 and content_types[0]:
-                    response_body = {"content": [{"media_type": content_types[0],
-                                                  "schema": _schema(type_name, classes, clazz.module,
-                                                                    definitions, owner=clazz)}]}
-                item = {"status_code": code, "headers": None if dynamic_headers else headers,
-                        "body": {"state": "absent"} if no_body else response_body}
-                if item not in result:
-                    result.append(item)
-        if result and recognized < len(returns):
-            result.append({"status_code": None, "headers": None,
-                           "body": {"state": "unresolved"}})
-        if result:
-            return result
+                empty = absent or (code == "404" and _java_invocation(expression, clazz.source)[0] == "of")
+                variants.append({"status_code": code, "headers": headers,
+                                 "body": {"state": "absent"} if empty else body_for(response_type, content_type)})
+        if recognized:
+            return [variant for index, variant in enumerate(variants) if variant not in variants[:index]]
+    if _spring_http_type(type_name, "ProblemDetail", clazz):
+        statuses = [code for statement in returns for expression in statement.named_children
+                    if not expression.is_extra for code in _problem_status(expression, source, clazz)]
+        return [{"status_code": code, "headers": [], "body": body_for(type_name)}
+                for code in dict.fromkeys(statuses or [None])]
     declared_status, declared, has_reason = _declared_response_status(method, clazz)
-    source_body = method.node.child_by_field_name("body")
-    if type_name != "void" and source_body and not any(node.type == "return_statement" for node in _walk(source_body)):
-        throws = [node for node in _walk(source_body) if node.type == "throw_statement"]
+    if type_name != "void" and source is not None and not returns:
+        throws = [node for node in _walk(source) if node.type == "throw_statement"]
         if throws and all((_exception_type_at_throw(node, clazz) or "").rsplit(".", 1)[-1] == "ResponseStatusException"
                           for node in throws):
             return []
-    status = None if response_entity else declared_status if declared else "200"
-    return [{"status_code": status, "headers": None if response_entity else [],
-             "body": {"state": "unresolved"} if has_reason else body}]
+    status = None if entity else declared_status if declared else "200"
+    return [{"status_code": status, "headers": None if entity else [],
+             "body": {"state": "unresolved"} if has_reason else body_for(type_name)}]
 
 
 def _access(clazz: JavaClass, method: JavaMethod,

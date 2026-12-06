@@ -280,8 +280,9 @@ def _advice_order(advice: JavaClass) -> int | None:
 
 def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node: Node,
                          controller: JavaClass, classes: dict[tuple[str, str], JavaClass],
-                         definitions: dict,
-                         application: ApplicationContext | None = None) -> tuple[list[dict], str | None]:
+                         definitions: dict, types: ExpressionTypes,
+                         application: ApplicationContext | None = None, *,
+                         problem_json: bool = False) -> tuple[list[dict], str | None]:
     if thrown is None:
         return [], "Exception type unresolved"
     candidates = []
@@ -317,10 +318,10 @@ def _exception_responses(thrown: str | None, source_owner: JavaClass, throw_node
         if len(selected) != 1:
             return [], f"Multiple exception handlers match {thrown}"
         _, _, _, owner, method = selected[0]
-        return _response(method, owner, classes, definitions) or [], None
+        return _response(method, owner, classes, definitions, types, problem_json=problem_json) or [], None
     if thrown.rsplit(".", 1)[-1] == "ResponseStatusException":
-        expression = next(iter(throw_node.named_children), None)
-        args = expression.child_by_field_name("arguments") if expression else None
+        expression = (next(iter(throw_node.named_children), None) if throw_node.type == "throw_statement" else throw_node)
+        args = expression.child_by_field_name("arguments") if expression and expression.type == "object_creation_expression" else None
         first = args.named_children[0] if args and args.named_children else None
         codes = _status_values(first, source_owner) if first else [None]
         return ([{"status_code": code, "headers": None, "body": {"state": "unresolved"}}
@@ -1905,7 +1906,8 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                            "schema": {"type": "string", "state": "unresolved"}})
                         meta["parameters_required"].append(True)
                         bound_paths.add(path_name)
-            response = (_response(api_method, api_owner, classes, definitions) if route_source is None else
+            response = (_response(api_method, api_owner, classes, definitions, expression_types, problem_json=json_default)
+                        if route_source is None else
                         [{"status_code": None, "headers": None, "body": {"state": "unresolved"}}])
             if json_default:
                 meta["infer_request_json"] = implicit_json_allowed(api_method, api_owner, "consumes")
@@ -2021,7 +2023,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                 if body_node is None:
                     continue
                 thrown_facts.extend((type_name, owner, throw_node)
-                                    for type_name, throw_node, local_catches in _thrown_exceptions(current, owner)
+                                    for type_name, throw_node, local_catches in _thrown_exceptions(current, owner, expression_types)
                                     if type_name is None or not any(
                                         _exception_distance(type_name, caught, owner, classes) is not None
                                         for caught in caught_context | local_catches))
@@ -2468,7 +2470,7 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                                         owner.file, site_line, site_text)
             for type_name, throw_owner, throw_node in thrown_facts:
                 added, unresolved = _exception_responses(type_name, throw_owner, throw_node, clazz, classes,
-                                                         definitions, application)
+                                                         definitions, expression_types, application, problem_json=json_default)
                 for item in added:
                     if item not in api["fields"]["responses"]:
                         api["fields"]["responses"].append(item)
