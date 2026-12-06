@@ -13,7 +13,7 @@ export function ExternalCalls({ parts }: { parts: readonly FlowEdge[] }) {
   const t = useT(), calls = externalCalls(parts);
   return <span className="tabular-nums">{!calls.observed ? t('Calls unknown') : calls.unknown
     ? t('{n} known calls; additional calls unknown', { n: calls.known.toLocaleString('en-US') })
-    : t('{n} service calls', { n: calls.known.toLocaleString('en-US') })}</span>;
+    : t(calls.known === 1 ? '1 service call' : '{n} service calls', { n: calls.known.toLocaleString('en-US') })}</span>;
 }
 
 export function ExternalPanel({ members, nodes, edges, truncated, focused, labelOf, onPick, onClose }: {

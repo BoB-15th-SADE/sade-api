@@ -53,7 +53,8 @@ export interface ApiInfo {
   method: string;
   path: string;
   apiRef: string | null;
-  fields: { name: string; part: string | null; direction: 'request' | 'response' }[];
+  // direction null: the logs found the type in a value, so whether it came in or went out is not known.
+  fields: { name: string; part: string | null; direction: 'request' | 'response' | null }[];
   evidence: Evidence[];
   tables: DataFlowTable[];
   file: string | null;
@@ -100,7 +101,7 @@ export function apisOf(type: DataFlowType): Map<string, ApiInfo> {
     if (!row.method || !row.path) continue;
     const info = at(row);
     if (row.kind === 'collect' || row.kind === 'respond') {
-      info.fields.push({ name: row.field ?? '', part: row.part, direction: row.kind === 'collect' ? 'request' : 'response' });
+      info.fields.push({ name: row.field ?? '', part: row.part, direction: row.kind === 'respond' ? 'response' : row.field ? 'request' : row.direction });
       // The graph's edge into the API: a gateway route edge ends in "#route".
       info.routed ||= row.edge_ids.some(id => id.endsWith('#route'));
       info.evidence = [...new Set([...info.evidence, ...row.evidence])];
@@ -202,7 +203,7 @@ export const prefixOf = (path: string) => {
   }
   return '/' + out.join('/');
 };
-const fieldsLine = (apis: ApiInfo[]) => fewOf([...new Set(apis.flatMap(a => a.fields.map(f => f.name)))]);
+const fieldsLine = (apis: ApiInfo[]) => fewOf([...new Set(apis.flatMap(a => a.fields.map(f => f.name).filter(Boolean)))]);
 
 export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showAll: boolean): Graph {
   // Calls between services carrying the type. A response goes back from the callee to the caller.
@@ -259,7 +260,8 @@ export function buildGraph(type: DataFlowType, apis: Map<string, ApiInfo>, showA
   // another API calls is reached through that call, and from Clients too only when a gateway route reaches it.
   const callees = new Set(calls.map(c => c.callee));
   const fromClients = (id: string, members: ApiInfo[]) => {
-    const fields = members.flatMap(a => a.fields);
+    // A field with no direction (a value the logs found) draws no arrow: it is not known to come in or go out.
+    const fields = members.flatMap(a => a.fields).filter(f => f.direction);
     if (fields.length && (!callees.has(id) || members.some(a => a.routed)))
       line('clients', id, members.flatMap(a => a.evidence), !fields.some(f => f.direction === 'request'));
   };
@@ -360,8 +362,10 @@ export function Tag({ icon, children, className }: { icon?: IconName; children: 
   );
 }
 
-// A field and where it sits in the request or response.
-export function FieldTag({ name, direction, part, icon = false }: { name: string; direction: 'request' | 'response'; part: string | null; icon?: boolean }) {
+// A field and where it sits in the request or response. No name: the logs found the type in a value, not a field.
+export function FieldTag({ name, direction, part, icon = false }: { name: string; direction: 'request' | 'response' | null; part: string | null; icon?: boolean }) {
+  const t = useT();
+  if (!name) return <Tag>{t('Field unknown')}</Tag>;
   return (
     <Tag icon={icon ? (direction === 'request' ? 'enter' : 'back') : undefined}>
       <span className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{name}</span>

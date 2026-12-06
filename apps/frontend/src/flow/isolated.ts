@@ -4,8 +4,8 @@ import type { Highlight } from './trace';
 import type { FlowView, ViewNode } from './view';
 
 export const ISOLATED_GROUP_ID = 'view:unconnected';
-// One lonely service is shown as itself.
-const MIN_MEMBERS = 2;
+// Even one: the box sits in a corner of the screen, apart from the callers that start every flow.
+const MIN_MEMBERS = 1;
 
 export function isolatedServices(view: FlowView): ViewNode[] {
   const linked = new Set(view.edges.flatMap(e => [e.source, e.target]));

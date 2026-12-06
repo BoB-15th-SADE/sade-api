@@ -1,0 +1,146 @@
+// The State column (12-06 meeting) and the Sensitive Data icons of the Inventory list.
+// State: Shadow, Zombie or a dash, decided by the server from where the API was found and its service's logs
+// (models.api_state). Its note on hover always has the same two lines, built from fixed phrases: what is missing
+// (spec, then code, then calls), and one thing to do.
+// Sensitive Data: one icon per category (personal, financial, credential) the API's labels fall in; hovering an
+// icon lists the labels. The category of each label comes from the data type rules (/rules/sensitive).
+import type { ReactElement } from 'react';
+import { CreditCard, KeyRound, Shapes, UserRound, type LucideIcon } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { usePolicyGet } from '../../api/policy';
+import type { SensitiveRules } from '../../api/policy';
+import type { ApiListItem } from '../../api/types';
+import { Icon } from '../../components/Icon';
+import { cn } from '@/lib/utils';
+import { DASH, lookClass, sensitiveLook } from './display';
+import { LookText } from './look';
+import { useInventoryT } from './words';
+
+type Phrase = readonly [string, Record<string, string | number>?];
+export interface StateNote {
+  what: Phrase[];
+  todo: string;
+}
+
+const MISSING: Record<'spec' | 'code', string> = { spec: 'Not in the spec', code: 'Not in the code' };
+
+// The two lines of the hover note, or null when a dash has nothing to say (found everywhere it should be).
+export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'>): StateNote | null {
+  const { value, missing, days, basis } = a.state;
+  const gaps = (['spec', 'code'] as const).filter(place => missing.includes(place));
+  const what: Phrase[] = gaps.map(place => [MISSING[place]]);
+  if (value === 'zombie') {
+    // Never called: no number of days, only that no call was ever seen. Called before: days since that call.
+    what.push(days === null ? ['No call records'] : ['Last call {n} days ago', { n: days }]);
+    const todo = gaps.includes('code') ? 'Check whether to remove it from the spec'
+      : gaps.includes('spec') ? 'Check whether to remove it from the code' : 'Check whether this API is still used';
+    return { what, todo };
+  }
+  if (value === 'shadow') {
+    return { what: what.length ? what : [[MISSING.spec]], todo: gaps.includes('code') ? 'Check the code scan results' : 'Add it to the spec' };
+  }
+  if (missing.includes('log')) return { what: [['No logs']], todo: 'Connect the logs' };
+  if (!basis) return { what: [['No spec or code']], todo: 'Connect a spec or code' };
+  if (a.sources.spec && gaps.includes('code')) return { what: [[MISSING.code]], todo: 'Check the code directly' };
+  return null;
+}
+
+function NoteTip({ note, children }: { note: StateNote; children: ReactElement }) {
+  const t = useInventoryT();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild tabIndex={0} className="cursor-help">{children}</TooltipTrigger>
+      <TooltipContent className="max-w-[320px]">
+        <span className="block font-semibold">{note.what.map(([en, vars]) => t(en, vars)).join(', ')}</span>
+        <span className="block">{t(note.todo)}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+const STATE_LOOK = {
+  shadow: { text: 'Shadow', tone: 'danger' },
+  zombie: { text: 'Zombie', tone: 'caution' },
+} as const;
+
+export function StateCell({ a }: { a: ApiListItem }) {
+  const t = useInventoryT();
+  const note = stateNote(a);
+  const value = a.state.value;
+  if (value) {
+    const badge = <span className={lookClass(STATE_LOOK[value])} data-api-state={value}>{t(STATE_LOOK[value].text)}</span>;
+    return note ? <NoteTip note={note}>{badge}</NoteTip> : badge;
+  }
+  if (!note) return <span className="text-faint" data-api-state="none">{DASH}</span>;
+  return (
+    <NoteTip note={note}>
+      <span className="inline-flex items-center gap-1 text-faint" data-api-state="none">
+        {DASH}
+        <Icon name="info" className="size-3.5" />
+      </span>
+    </NoteTip>
+  );
+}
+
+// API details: the same state and note, written out instead of on hover.
+export function StateDetail({ api }: { api: Pick<ApiListItem, 'state' | 'sources'> }) {
+  const t = useInventoryT();
+  const note = stateNote(api);
+  const value = api.state.value;
+  return (
+    <div data-api-state={value ?? 'none'}>
+      {value ? <span className={lookClass(STATE_LOOK[value])}>{t(STATE_LOOK[value].text)}</span> : <span className="text-faint">{DASH}</span>}
+      {note && <div className="mt-1 text-[13px] text-muted-foreground">
+        <div>{note.what.map(([en, vars]) => t(en, vars)).join(', ')}</div>
+        <div>{t(note.todo)}</div>
+      </div>}
+    </div>
+  );
+}
+
+type Category = 'personal' | 'financial' | 'credential' | 'other';
+const CATEGORIES: { key: Category; label: string; icon: LucideIcon }[] = [
+  { key: 'personal', label: 'Personal data', icon: UserRound },
+  { key: 'financial', label: 'Financial data', icon: CreditCard },
+  { key: 'credential', label: 'Authentication data', icon: KeyRound },
+  // A label the data type rules do not list (an old run, a type removed since): kept visible, never dropped.
+  { key: 'other', label: 'Other sensitive data', icon: Shapes },
+];
+
+// Label (or type id) to category, from the data type rules. Upper case keys: labels come as NAME or name.
+export function useLabelCategories(): Map<string, Category> {
+  const rules = usePolicyGet<SensitiveRules>('/rules/sensitive');
+  const map = new Map<string, Category>();
+  for (const type of rules.data?.types ?? []) {
+    const category = (['personal', 'financial', 'credential'] as const).find(c => c === type.category) ?? 'other';
+    map.set(type.label.toUpperCase(), category);
+    map.set(type.id.toUpperCase(), category);
+  }
+  return map;
+}
+
+export function SensitiveIcons({ a, categories }: { a: ApiListItem; categories: Map<string, Category> }) {
+  const t = useInventoryT();
+  const look = sensitiveLook(a);
+  // No icon: a dash, with why on hover (nothing found, not analysed yet, analysis partial).
+  if ('empty' in look) return <LookText look={{ text: DASH, tone: 'quiet', hint: look.empty.hint ?? look.empty.text }} />;
+  const groups = CATEGORIES.map(c => ({ ...c, labels: a.sensitive_labels.filter(l => (categories.get(l.toUpperCase()) ?? 'other') === c.key) }))
+    .filter(c => c.labels.length > 0);
+  return (
+    <span className="inline-flex items-center gap-1.5" data-sensitive="">
+      {groups.map(({ key, label, icon: Glyph, labels }) => (
+        <Tooltip key={key}>
+          <TooltipTrigger asChild tabIndex={0} className="cursor-help">
+            <span className={cn('grid size-6 place-items-center rounded-sm bg-danger-bg text-danger')} aria-label={`${t(label)}: ${labels.join(', ')}`} data-category={key}>
+              <Glyph className="size-3.5" strokeWidth={2} />
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-[320px]">
+            <span className="block font-semibold">{t(label)}</span>
+            <span className="block font-mono text-[12.5px]">{labels.join(', ')}</span>
+          </TooltipContent>
+        </Tooltip>
+      ))}
+    </span>
+  );
+}

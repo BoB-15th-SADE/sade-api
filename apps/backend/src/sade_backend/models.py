@@ -22,7 +22,10 @@ from pydantic import (
 ApiStatus = Literal["documented", "not_in_spec", "shadow", "unknown"]
 Auth = Literal["declared", "not_declared", "unknown"]
 SensitiveState = Literal["analyzed", "not_analyzed", "value_unavailable"]
-UsageReason = Literal["ok", "no_logs_for_service", "not_called"]
+UsageReason = Literal["ok", "no_logs_for_service", "not_called", "undetermined"]
+# undetermined: the logs cannot tell whether this API was called. same_name_repositories: several scanned repositories
+# declare this method and path under the service name the logs carry.
+UsageUndetermined = Literal["same_name_repositories"]
 # history.last_call: called (a call time is known), not_called (the service has logs, no call of this API was seen),
 # unknown (no logs of the service, so whether it is called cannot be told)
 LastCall = Literal["called", "not_called", "unknown"]
@@ -123,6 +126,7 @@ class UsageSummary(Model):
     calls: int
     last_seen: datetime | None
     reason: UsageReason
+    undetermined: UsageUndetermined | None = None
 
 
 class Usage(UsageSummary):
@@ -268,6 +272,9 @@ class LibraryCapture(Model):
     environment: str | None = None
     context_path: str | None = None
     observation: LibraryMappingObservation | None = None
+    # true: log analysis kept only the newest route observations and this build is not among them, so whether its
+    # logs exist is unknown (not "no observation").
+    observation_unavailable: bool | None = None
 
 
 class LibraryMapping(Model):
@@ -426,11 +433,45 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
                   "last_called_at": usage.get("last_seen") if called else None}
     if stored.get("last_called_at"):
         last_call = "called"
-    elif usage.get("reason") == "no_logs_for_service":
+    elif usage.get("reason") in ("no_logs_for_service", "undetermined"):
         last_call = "unknown"
     else:
         last_call = "not_called"
     return {**stored, "last_call": last_call}
+
+
+def _time(value: Any) -> datetime | None:
+    if isinstance(value, datetime) or value is None:
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], history: dict[str, Any],
+              service_sources: dict[str, Any] | None) -> dict[str, Any]:
+    """`state` of an API from where it was found and whether its service's logs call it (12-06 meeting).
+    zombie: in the spec or code, the service has logs, and no stored log calls it. shadow: called, and missing from
+    what the service declares (in the code but not the spec of a service with a spec, or in neither: sade.status
+    shadow). Same rule as services.results.STATE_SQL. `missing` lists the places the service has (spec, code) that
+    this API is not in, and `log` when the service has no logs; `basis` false: a log-only API of a service with
+    neither a spec nor code, nothing to compare with. `days`: for a Zombie that was called before (an older log), the
+    days from that last call to its service's last call; null when no call of it was ever seen."""
+    reason = usage.get("reason")
+    service = service_sources or {}
+    if reason == "not_called":
+        value = "zombie"
+    elif status == "shadow" or (status == "not_in_spec" and reason == "ok"):
+        value = "shadow"
+    else:
+        value = None
+    missing = [place for place in ("spec", "code") if service.get(place) and not sources.get(place)]
+    if reason == "no_logs_for_service":
+        missing.append("log")
+    days = None
+    if value == "zombie":
+        last, called = _time(history.get("service_last_called_at")), _time(history.get("last_called_at"))
+        days = (last - called).days if last and called and last >= called else None
+    basis = bool(sources.get("spec") or sources.get("code") or service.get("spec") or service.get("code"))
+    return {"value": value, "missing": missing, "days": days, "basis": basis}
 
 
 class ApiHistory(Model):
@@ -442,6 +483,18 @@ class ApiHistory(Model):
     first_called_at: datetime | None
     last_called_at: datetime | None
     last_call: LastCall
+    # 12-06: the first and last call of any API of the same service (state.days). Null: not known.
+    service_first_called_at: datetime | None = None
+    service_last_called_at: datetime | None = None
+
+
+class ApiState(Model):
+    """Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither."""
+
+    value: Literal["shadow", "zombie"] | None
+    missing: list[Literal["spec", "code", "log"]]
+    days: int | None
+    basis: bool
 
 
 PriorityGrade = Literal["P1", "P2", "P3", "P4", "P5"]
@@ -801,6 +854,7 @@ class ApiListItem(ResponseWithDefaults):
     # Rows written before read as false
     gateway_probe: bool = Field(default=False, validation_alias="sade.gateway_probe")
     history: ApiHistory  # ops.api_history: kept across mapping runs and after the stored logs are gone (#87)
+    state: ApiState
 
     @field_validator("priority", mode="before")
     @classmethod
@@ -816,8 +870,12 @@ class ApiListItem(ResponseWithDefaults):
     @classmethod
     def _history(cls, data: Any) -> Any:
         if isinstance(data, dict):
-            data = {**data, "history": api_history(data.get("sade.usage") or {}, data.get("history")),
-                    "sade.sources": read_sources(data.get("sade.sources", data.get("sources")))}
+            sources = read_sources(data.get("sade.sources", data.get("sources")))
+            usage = data.get("sade.usage") or {}
+            history = api_history(usage, data.get("history"))
+            data = {**data, "history": history, "sade.sources": sources,
+                    "state": api_state(data.get("sade.status") or "unknown", sources.model_dump(), usage, history,
+                                       data.get("sade.service_sources"))}
         return data
 
 
@@ -926,6 +984,14 @@ class StatusCounts(Model):
     unknown: int
 
 
+class StateCounts(Model):
+    """APIs by state.value (models.api_state); none: neither Shadow nor Zombie."""
+
+    shadow: int
+    zombie: int
+    none: int
+
+
 class PriorityGradeCounts(Model):
     P1: int
     P2: int
@@ -967,6 +1033,7 @@ class Counts(Model):
     exposed_apis: int  # external = public
     bypass_apis: int  # gateway_bypass true
     by_status: StatusCounts
+    by_state: StateCounts
     by_analysis: AnalysisCounts
     by_priority: PriorityGradeCounts
     by_priority_status: PriorityStatusCounts

@@ -44,7 +44,7 @@ describe('stored typed client origins', () => {
   });
 
   it('keeps whole-run External and Partner API metrics independent of client source scopes', () => {
-    const counts = { apis: 1, exposed_apis: 1, sensitive_apis: 0, bypass_apis: 0, services: 1, by_status: { documented: 1, not_in_spec: 0, shadow: 0, unknown: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS, unknown: 1 }, by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 1 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 1 }, hidden: { gateway_probe: 0, external_target: 0 } };
+    const counts = { apis: 1, exposed_apis: 1, sensitive_apis: 0, bypass_apis: 0, services: 1, by_status: { documented: 1, not_in_spec: 0, shadow: 0, unknown: 0 }, by_state: { shadow: 0, zombie: 0, none: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS, unknown: 1 }, by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 1 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 1 }, hidden: { gateway_probe: 0, external_target: 0 } };
     const api = { ...API_DETAILS[0]!, access_scope: 'partner' as const };
     for (const scope of ['public', 'partner', 'internal', 'unknown', 'legacy'] as const) {
       const rows = flowSummary({ nodes: [client(origin(scope))], counts, services: [], accessScopeCounts: { public: 0, partner: 1, internal: 0, unknown: 0 },

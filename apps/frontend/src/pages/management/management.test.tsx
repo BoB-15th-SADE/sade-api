@@ -457,6 +457,34 @@ describe('Management dashboard', () => {
     expect(names()).toHaveLength(4);
   });
 
+  it.each([true, false])('distinguishes unresolved routes from an empty scan (unresolved=%s)', async unresolved => {
+    const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };
+    const reason = 'src/routes.ts:18: Fastify plugin is not statically known';
+    server.use(
+      http.get('/api/v1/sources/code', () => HttpResponse.json({ items: [source] })),
+      http.get('/api/v1/sources/code/current/repos', () => HttpResponse.json({ items: [
+        { name: 'acme/shop', default_branch: 'main', branches: ['main'] },
+      ] })),
+      http.get('/api/v1/sources/code/scans', () => HttpResponse.json({ items: [
+        { job_id: 'job-1', scan_id: 'scan-1', source_id: 'current', repo: 'acme/shop', branch: 'main',
+          status: 'done', progress: 100, api_count: 0, inventory_available: true },
+      ] })),
+      http.get('/api/v1/sources/code/scans/scan-1', () => HttpResponse.json({
+        repo: { name: 'acme/shop' }, scan_status: unresolved ? 'partial' : 'completed',
+        issues: unresolved ? [{ artifact: 'code_inventory', code: 'API_MAPPING_UNRESOLVED', detail: reason, at: '/apis' }] : [],
+        artifacts: [{ name: 'code_inventory', scan_status: unresolved ? 'partial' : 'completed' }],
+      })),
+    );
+    renderApp('/code', { lang: 'ko' });
+    fireEvent.click(await screen.findByRole('button', { name: /\(100%\)/ }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(await dialog.findByText(unresolved ? '일부 API 확인 필요' : '발견된 API 없음')).toBeInTheDocument();
+    if (unresolved) {
+      expect(dialog.getByText(reason)).toBeInTheDocument();
+      expect(dialog.queryByText('발견된 API 없음')).toBeNull();
+    }
+  });
+
   it.each([
     {
       lang: 'en', code: 'BUILD_ARTIFACT_UNAVAILABLE', kind: 'CI build', title: 'CI build evidence unavailable',

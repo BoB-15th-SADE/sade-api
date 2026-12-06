@@ -1432,6 +1432,9 @@ class Evaluator:
                 mv = self.module_value(base.file)
                 if isinstance(mv, ObjV) and 'default' in mv.props: return self.obj_get(mv, 'default')   # module.exports = { default: r }
                 return mv
+            if (base.file.es_exports and prop not in base.file.es_exports and not base.file.star_exports
+                    and not base.file.cjs_props and base.file.cjs_whole is None):
+                return Const(None)  # absent named property of a known ES module namespace
             return self.export_value(base.file.rel, prop)
         if isinstance(base, ObjV):
             return self.obj_get(base, prop)
@@ -2047,6 +2050,10 @@ class Evaluator:
     # ---------- framework calls ----------
     def ext_call(self, callee, node, args, ctx):
         mod, path = callee.module, callee.path
+        if mod in ('url', 'node:url') and path == ('fileURLToPath',) and len(args) == 1:
+            value = self.ev(args[0], ctx)
+            if isinstance(value, Const) and isinstance(value.value, str) and value.value.startswith(ROOT_MARK + '/'):
+                return value  # import.meta.url and local new URL(...) already use the snapshot path marker
         if mod == 'global' and path == ('process', 'cwd') and self.entry_directory is not None:
             return Const(posixpath.normpath(posixpath.join(ROOT_MARK, self.entry_directory)))
         if mod == 'dotenv' and path == ('config',) and args and self.from_entry:

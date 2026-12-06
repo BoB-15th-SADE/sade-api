@@ -47,7 +47,7 @@ export function apiAnswers(api: ApiDetail, impact: ApiImpact, t: T): Answer[] {
   const calls = unique(impact.downstream.flatMap(s => s.api_key ? [s.api_key] : []));
   const depth = Math.max(0, ...impact.downstream.map(s => s.depth));
   const reach: Answer = calls.length || impact.downstream.length
-    ? { question: t('How far does it go?'), answer: t('{n} APIs, up to {d} calls away: {chain}', { n: calls.length, d: depth, chain: longestChain(api.service, impact.downstream).join(' → ') }), tone: depth >= 2 ? 'warn' : 'plain' }
+    ? { question: t('How far does it go?'), answer: t(depth === 1 ? '{n} APIs, up to 1 call away: {chain}' : '{n} APIs, up to {d} calls away: {chain}', { n: calls.length, d: depth, chain: longestChain(api.service, impact.downstream).join(' → ') }), tone: depth >= 2 ? 'warn' : 'plain' }
     : { question: t('How far does it go?'), answer: t('Calls no other API'), tone: 'plain' };
 
   const tables = groupTables(impact.tables, false);

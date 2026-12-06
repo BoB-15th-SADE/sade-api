@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw/http';
 import { decodeApiRef, encodeApiRef } from '../api/client';
 import {
   ACCESS_SCOPES,
-  API_STATUSES, MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION,
+  API_STATUSES, API_STATES, MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION,
   AUTH_SUMMARIES,
   EXTERNALS,
   EXPOSURES,
@@ -250,7 +250,7 @@ function compareBy(key: SortKey): (x: ApiDetail, y: ApiDetail) => number {
     case 'auth':
       return (x, y) => rank(WATCH_FIRST.auth, x.access.auth_summary) - rank(WATCH_FIRST.auth, y.access.auth_summary);
     case 'status':
-      return (x, y) => rank(WATCH_FIRST.status, x.status) - rank(WATCH_FIRST.status, y.status);
+      return (x, y) => rank(API_STATES, x.state.value ?? 'none') - rank(API_STATES, y.state.value ?? 'none');
     case 'sensitive':
       return (x, y) => y.sensitive_labels.length - x.sensitive_labels.length;
     case 'calls':
@@ -276,6 +276,7 @@ function filterApis(url: URL, run: MockState['runs'][number]): ApiDetail[] | Res
   if (grades.some(v => !(PRIORITY_GRADES as readonly string[]).includes(v)) || assessments.some(v => !(PRIORITY_STATUSES as readonly string[]).includes(v)))
     return problem(422, 'Validation error', 'Invalid priority filter');
   const status = list(url, 'status');
+  const state = list(url, 'state');
   const source = list(url, 'source');
   const external = list(url, 'external');
   const exposure = list(url, 'exposure');
@@ -311,6 +312,7 @@ function filterApis(url: URL, run: MockState['runs'][number]): ApiDetail[] | Res
       (!service.length || service.includes(a.service)) &&
       (!method.length || method.includes(a.method)) &&
       (!status.length || status.includes(a.status)) &&
+      (!state.length || state.includes(a.state.value ?? 'none')) &&
       (!source.length || source.some(s => s === 'unknown' ? !SOURCES.some(k => a.sources[k]) : a.sources[s as keyof typeof a.sources])) &&
       (!external.length || external.includes(a.external)) &&
       (!exposure.length || exposure.includes(a.exposure ?? 'unknown')) &&
@@ -364,6 +366,7 @@ function statusBody(run: MockState['runs'][number]): StatusResponse {
       exposed_apis: API_DETAILS.filter(a => a.external === 'public').length,
       bypass_apis: API_DETAILS.filter(a => a.gateway_bypass === true).length,
       by_status,
+      by_state: Object.fromEntries(API_STATES.map(s => [s, API_DETAILS.filter(a => (a.state.value ?? 'none') === s).length])) as StatusResponse['counts']['by_state'],
       by_priority, by_priority_status,
       by_analysis: { ...EMPTY_ANALYSIS_COUNTS, ...Object.fromEntries(ANALYSIS_STATES.map(state => [state, API_DETAILS.filter(a => analysisState(a) === state).length])) },
       hidden: hiddenCounts(),
@@ -517,6 +520,7 @@ export const handlers = [
     } : { state: 'no_completed_run', run: null, assessment_score: { score: null, evaluated: 0, satisfied: 0, excluded: 0, status: 'not_assessed' }, metric_history: [], counts: {
       apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
       by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 },
+      by_state: { shadow: 0, zombie: 0, none: 0 },
       by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
       by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, P5: 0, unassessed: 0 },
       by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 },

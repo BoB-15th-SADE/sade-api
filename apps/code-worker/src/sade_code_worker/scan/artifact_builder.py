@@ -111,6 +111,25 @@ def _openapi_schema(node: dict) -> dict:
     return result
 
 
+def _request_required(schema: dict, declaration: dict) -> None:
+    """Restore property presence from the request contract after inventory type projection."""
+    if not isinstance(declaration, dict) or "$ref" in schema or "x-sade-unknown" in schema:
+        return
+    required = declaration.get("required")
+    if isinstance(required, list) and required and all(isinstance(name, str) for name in required):
+        schema["required"] = list(dict.fromkeys(required))
+    for key, child in schema.get("properties", {}).items():
+        _request_required(child, (declaration.get("properties") or {}).get(key))
+    for key in ("items", "additionalProperties"):
+        if isinstance(schema.get(key), dict):
+            _request_required(schema[key], declaration.get(key))
+    for key in ("oneOf", "anyOf", "allOf"):
+        branches = declaration.get(key)
+        if isinstance(branches, list) and len(branches) == len(schema.get(key, [])):
+            for child, original in zip(schema.get(key, []), branches):
+                _request_required(child, original)
+
+
 def _openapi_content(body: dict, infer_json: bool) -> dict:
     entries = body.get("content", [])
     content = {item["media_type"]: {"schema": _openapi_schema(item["schema"])}
@@ -252,6 +271,9 @@ def _openapi_operation(api: dict, template: str, canonical: str, meta: dict | No
         operation["parameters"] = parameters
     body = api["fields"]["request"]["body"]
     if content := _openapi_content(body, meta.get("infer_request_json", False)):
+        for media, declaration in meta.get("request_schemas", {}).items():
+            if media in content:
+                _request_required(content[media]["schema"], declaration)
         operation["requestBody"] = {"content": content}
         if meta.get("body_required") is not None:
             operation["requestBody"]["required"] = meta["body_required"]

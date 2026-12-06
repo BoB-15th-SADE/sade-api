@@ -37,8 +37,9 @@ def _slug(value: str, limit: int) -> str:
 def scope_collisions(inputs: MappingInputs) -> tuple[MappingInputs, list[dict], set[str]]:
     """Scope only cross-scan name collisions; preserve original source documents and references.
 
-    Log/spec names with an ambiguous original remain separate. A human may later give an
-    explicit alias, but same spelling alone cannot assign a log to one repository.
+    The same spelling alone cannot assign a whole log service to one repository, so a log of that name is matched per
+    API instead (InventoryBuilder._find): to the one repository whose code declares the method and path, and to none
+    when several do.
     """
     codes = inputs.codes()
     if len(codes) < 2:
@@ -123,6 +124,6 @@ def scope_collisions(inputs: MappingInputs) -> tuple[MappingInputs, list[dict], 
                                                 generated_specs=specs, code_sensitive=sensitive))
 
     notes = [{"name": name, "scopes": sorted(scopes, key=lambda item: item["service"]),
-              "log_matching": "unassigned_without_explicit_scope"}
+              "log_matching": "per_api"}
              for name, scopes in sorted(warnings.items())]
     return dataclasses.replace(inputs, code_bundles=tuple(replacements)), notes, collisions

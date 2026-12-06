@@ -114,12 +114,15 @@ export type SortKey = Exclude<ApiSort, `-${string}`>;
 export const ACCESS_SCOPES = ['public', 'partner', 'internal', 'unknown'] as const;
 same<(typeof ACCESS_SCOPES)[number], AccessScope>(true);
 export const API_STATUSES = ['documented', 'not_in_spec', 'shadow', 'unknown'] as const;
+// state.value of the list filter (GET /apis?state=); none: neither Shadow nor Zombie.
+export const API_STATES = ['shadow', 'zombie', 'none'] as const;
+export type ApiStateValue = (typeof API_STATES)[number];
 export const SOURCES = ['code', 'spec', 'log'] as const;
 export const SOURCE_FILTERS = [...SOURCES, 'unknown'] as const satisfies readonly SourceFilter[];
 export const AUTH_SUMMARIES = ['required', 'none', 'mismatch', 'unknown'] as const;
 export const EXTERNALS = ['public', 'none', 'unknown'] as const;
 export const EXPOSURES = ['public', 'partner', 'internal', 'unknown'] as const satisfies readonly Exposure[];
-export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service'] as const;
+export const USAGE_REASONS = ['ok', 'not_called', 'no_logs_for_service', 'undetermined'] as const;
 export const SORT_KEYS = ['priority', 'path', 'service', 'base_url', 'external', 'access_scope', 'sensitive', 'auth', 'status', 'calls', 'last_seen'] as const;
 export const PRIORITY_GRADES = ['P1', 'P2', 'P3', 'P4', 'P5'] as const satisfies readonly PriorityGrade[];
 export const MATRIX_PRIORITY_VERSION = 'api-priority-v4';
@@ -181,6 +184,7 @@ export interface ApiListQuery {
   usage?: UsageReason[];
   label?: string[];
   gateway_bypass?: true;
+  state?: ApiStateValue[];
   kind?: RowKind[];
   q?: string;
   sort?: ApiSort;

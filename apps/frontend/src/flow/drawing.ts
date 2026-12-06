@@ -40,7 +40,7 @@ export const databaseSystem = (v: ViewNode): string | null => {
   return system ? SYSTEM_NAME[system.toLowerCase()] ?? system : null;
 };
 
-export const nodeName = (v: ViewNode) => v.externalGroup ? `External (${v.externalGroup.members.length})`
+export const nodeName = (v: ViewNode) => v.unknownCallers ? 'Unknown callers' : v.externalGroup ? `External (${v.externalGroup.members.length})`
   : v.isolatedGroup ? `Unconnected services (${v.isolatedGroup.members.length})` : nodeLabel(v.node);
 // A box of the API graph also has a smaller line above its name (api-view.ts kicker); the box fits the wider of the two.
 const KICKER_SCALE = 0.85;

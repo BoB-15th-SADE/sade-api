@@ -350,6 +350,77 @@ def test_period_call_counts_reconcile_to_selected_log_input(conn, client, monkey
             conn.execute("DELETE FROM staging.log_inventory WHERE id = %s", (log_id,))
 
 
+def test_period_call_counts_of_a_gateway_access_log_are_read_through_the_gateway(conn, client, monkeypatch):
+    # A gateway access log is written by the gateway; the API belongs to the service the gateway forwarded to.
+    run = "checks-gateway-period-" + uuid4().hex
+    log_id, flow_id = uuid4(), uuid4()
+    apis = [api("order-service", "POST", "/orders", status="documented", sources="code+log", calls=2, minutes_ago=5),
+            api("order-service", "GET", "/health", status="documented", sources="code+log", calls=1, minutes_ago=5),
+            api("payment-service", "GET", "/health", status="documented", sources="code+log", calls=1, minutes_ago=5)]
+    raw = {"sade.window": {"from": "2026-11-28T00:00:00Z", "to": "2026-11-30T00:00:00Z"},
+           "sade.apis": [{"sade.api_key": a["sade.api_key"], "sade.service": a["sade.service"],
+                          "http.request.method": a["http.request.method"], "sade.calls": a["sade.usage"]["calls"]}
+                         for a in apis]}
+    flow = {"sade.calls": [{"from": "clients", "to": "gateway", "to_type": "service", "count": 4},
+                           {"from": "gateway", "to": "order-service", "to_type": "service", "count": 3},
+                           {"from": "gateway", "to": "payment-service", "to_type": "service", "count": 1}]}
+    rows = [
+        {"day": "2026-11-28", "service": "gateway", "method": "POST", "path_template": "/orders", "calls": "2"},
+        {"day": "2026-11-28", "service": "gateway", "method": "GET", "path_template": "/health", "calls": "2"},
+    ]
+    def query(_sql, parameters, **_options):
+        assert "gateway" in parameters["services"]
+        return rows
+    monkeypatch.setattr(log_daily.clickhouse, "query", query)
+    with conn.transaction():
+        insert_run(conn, run, apis, fake_services(), latest=False)
+        conn.execute("INSERT INTO staging.log_inventory (id, source_ref, status, payload)"
+                     " VALUES (%s, '{}', 'done', %s)", (log_id, Jsonb(raw)))
+        conn.execute("INSERT INTO staging.log_flow (id, source_ref, parent_id, status, payload)"
+                     " VALUES (%s, '{}', %s, 'done', %s)", (flow_id, log_id, Jsonb(flow)))
+        conn.execute("UPDATE result.run SET inputs=%s WHERE run_id=%s", (Jsonb({"log": {
+            "id": str(log_id), "flow_id": str(flow_id), "sha256": digest([raw, flow])}}), run))
+    try:
+        check = _find(client.get("/api/v1/framework-checks", params={"run_id": run}).json(), "3.2.4-3")
+        by_path = {(f["service"], f["path"]): f for f in check["findings"]}
+        assert check["counts"] == {"targets": 3, "pass": 1, "unknown": 2, "fail": 0}
+        # Both services answer GET /health behind the same gateway: its daily count cannot be split.
+        assert "나눌 수 없습니다" in by_path[("order-service", "/health")]["evidence"]
+        assert "나눌 수 없습니다" in by_path[("payment-service", "/health")]["evidence"]
+    finally:
+        with conn.transaction():
+            conn.execute("DELETE FROM result.run WHERE run_id = %s", (run,))
+            conn.execute("DELETE FROM staging.log_flow WHERE id = %s", (flow_id,))
+            conn.execute("DELETE FROM staging.log_inventory WHERE id = %s", (log_id,))
+
+
+def test_gateway_bypass_is_judged_only_for_apis_with_logged_calls():
+    called = api("order-service", "GET", "/orders", status="documented", sources="code+log", calls=3, minutes_ago=5)
+    idle = api("order-service", "GET", "/orders/{id}", status="documented", sources="code+log")
+    for payload in (called, idle):
+        payload["sade.gateway_bypass"] = False
+    check = _find(checks.evaluate([_detail(called), _detail(idle)]), "3.3.2-3")
+    assert check["counts"] == {"targets": 1, "fail": 0, "unknown": 0, "pass": 1}
+
+
+def test_an_external_api_without_a_known_address_needs_evidence_for_https():
+    called = api("order-service", "GET", "/orders", status="documented", sources="log", calls=3, minutes_ago=5,
+                 base_urls=[])
+    payload = {**called, "sade.external": "public"}
+    check = _find(checks.evaluate([_detail(payload)]), "3.5.4-1")
+    assert check["status"] == "unknown" and "프로토콜" in check["findings"][0]["evidence"]
+
+
+def test_without_a_connected_spec_the_code_and_spec_comparison_needs_evidence():
+    code_only = _detail(api("order-service", "GET", "/orders", status="unknown", sources="code"))
+    check = _find(checks.evaluate([code_only]), "3.2.2-1")
+    assert check["status"] == "unknown" and check["counts"]["unknown"] == 1
+    documented = _detail(api("order-service", "GET", "/orders/{id}", status="documented", sources="code+spec"))
+    check = _find(checks.evaluate([code_only, documented]), "3.2.2-1")
+    # Once a spec is connected, an API missing from it is 3.2.1-1's finding, not a comparison.
+    assert check["counts"]["targets"] == 1
+
+
 def test_credentials_seen_only_in_logs_fail_and_upper_case_labels_still_read():
     # Log labels sit on the API, not on a field (mapping_rules.md): a label no field carries came from the logs.
     logged = api("user-service", "POST", "/login", status="documented", sources="spec+log", calls=5, minutes_ago=5,

@@ -1,12 +1,12 @@
 import { FileSpreadsheet } from 'lucide-react';
 import { matchesExtension, UploadZone } from '../../components/upload-zone';
-// Upload CSV: Choose files → Pick columns → Done (stored rows, then the analysis).
+// Upload log files: Choose files → Pick columns → Done (stored rows, then the analysis).
 // Several files can be uploaded together (a company may export gateway, service and outbound-call logs apart).
 // Files with the same columns share one mapping; each mapping is saved for its header shape.
 // Log line files (JSON lines such as Caddy's access log, nginx or Apache access logs) take the same steps with keys
 // instead of columns (LinesMap): one mapping for all of them, the service name typed on the screen.
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Icon } from '../../components/Icon';
 import { Section } from '../../components/section';
@@ -73,10 +73,22 @@ interface Sent extends Partial<CsvSent>, Partial<Pick<LinesSent, 'rows_unparsed'
   name: string;
   error?: string;
 }
-type AccessChoice = { environment: string; role: '' | 'gateway' | 'app'; sourceIpColumn: string;
-  targetService: string; upstreamStatusColumn: string; verifiedForwarded: boolean };
-const emptyAccess = (): AccessChoice => ({ environment: '', role: '', sourceIpColumn: '', targetService: '', upstreamStatusColumn: '', verifiedForwarded: false });
 const forwardedColumn = (name: string) => /forwarded|header|xff|xrealip/.test(name.toLowerCase().replace(/[^a-z0-9]/g, ''));
+const ACCESS_NAME = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+
+// Access log evidence without questions (12-06 meeting). An upload is read as the production access log, and the
+// evidence comes from the columns picked above: client.ip is the caller; a mapped destination.address (upstream)
+// makes the file a gateway log of the app fixed as service.name. A forwarded IP column can be forged, so such a file
+// stays unconfirmed, as does a gateway log whose app is not one fixed name. Unconfirmed: no access parameters.
+function accessOf(g: CsvGroup | undefined): Parameters<typeof logsApi.sendCsv>[1] {
+  const column = (name: string) => { const r = g?.mapping[name]; return r?.kind === 'column' && r.column ? r.column : undefined; };
+  const ip = column('client.ip');
+  if (!g || !ip || forwardedColumn(ip)) return undefined;
+  if (!g.mapping['destination.address']) return { environment: 'prod', role: 'app', sourceIpColumn: ip };
+  const service = g.mapping['service.name'], status = column('http.response.status_code');
+  if (service?.kind !== 'fixed' || !ACCESS_NAME.test(service.value) || !status) return undefined;
+  return { environment: 'prod', role: 'gateway', sourceIpColumn: ip, targetService: service.value, upstreamStatusColumn: status };
+}
 
 function ruleText(t: T, r: Rule | null | undefined): ReactNode {
   if (!r || (r.kind === 'column' && !r.column)) return <span className="text-muted-foreground">{t('Not mapped')}</span>;
@@ -98,6 +110,12 @@ const NO_LINES: LinesChoice = { choice: {}, cleared: new Set(), highlight: [], s
 
 export function CsvPage() {
   const t = useT();
+  // Polling for stored rows stops when the page goes away: no state updates after unmount.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const fieldsQ = useQuery({ queryKey: ['logs', 'fields'], queryFn: logsApi.fields, staleTime: Infinity });
   const mappingQ = useQuery({ queryKey: ['logs', 'mapping'], queryFn: logsApi.mapping });
   const linesQ = useQuery({ queryKey: ['logs', 'lines-mapping'], queryFn: logsApi.linesMapping });
@@ -106,7 +124,6 @@ export function CsvPage() {
   const [lineFiles, setLineFiles] = useState<LinesFile[]>([]);
   const [lines, setLines] = useState<LinesChoice>(NO_LINES);
   const [files, setFiles] = useState<CsvFile[]>([]);
-  const [accessChoices, setAccessChoices] = useState<AccessChoice[]>([]);
   const [groups, setGroups] = useState<CsvGroup[]>([]);
   const [active, setActive] = useState(0);
   const [error, setError] = useState('');
@@ -125,7 +142,7 @@ export function CsvPage() {
       <Link to="/logs"><Icon name="back" /></Link>
     </Button>
   );
-  const head = <PageHead title={t('Upload CSV')} back={back} />;
+  const head = <PageHead title={t('Upload log files')} back={back} />;
   if (fieldsQ.isError || mappingQ.isError || linesQ.isError)
     return (
       <>
@@ -208,7 +225,6 @@ export function CsvPage() {
     const filled: CsvGroup[] = [];
     for (const group of groupFiles(read)) filled.push(suggestGroup(group, fields, [...filled.map(x => x.mapping), lastMapping], profiles, true));
     setFiles(read);
-    setAccessChoices(read.map(emptyAccess));
     setGroups(filled);
     setActive(0);
     setSends([]);
@@ -281,6 +297,7 @@ export function CsvPage() {
     let p: Preview = { rows: 0, sample: [] };
     for (let k = 0; k < 60 && same < 3; k++) {
       await sleep(1000);
+      if (!mounted.current) return;
       p = await logsApi.preview(since, 'csv');
       same = p.rows === last ? same + 1 : 0;
       last = p.rows;
@@ -305,15 +322,10 @@ export function CsvPage() {
       // backend sends the rows once vector runs the transform built from the saved mapping (issue #48)
       let since: string | null = null;
       const done: Sent[] = [];
-      for (const [index, f] of (kind === 'lines' ? lineFiles : files).entries()) {
+      for (const f of (kind === 'lines' ? lineFiles : files)) {
         let s: Sent;
         try {
-          const choice = accessChoices[index];
-          const access = kind === 'csv' && choice?.role ? {
-            environment: choice.environment.trim(), role: choice.role, sourceIpColumn: choice.sourceIpColumn,
-            ...(choice.role === 'gateway' ? { targetService: choice.targetService.trim(), upstreamStatusColumn: choice.upstreamStatusColumn,
-              verifiedForwarded: choice.verifiedForwarded } : {}),
-          } : undefined;
+          const access = kind === 'csv' ? accessOf(groups.find(x => x.files.includes(f.name))) : undefined;
           s = { name: f.name, ...(await (kind === 'lines' ? logsApi.sendLines(f.file) : logsApi.sendCsv(f.file, access))) };
         } catch (e) {
           s = { name: f.name, error: e instanceof Error ? e.message : String(e) };
@@ -330,9 +342,9 @@ export function CsvPage() {
         setPreview({ rows: 0, sample: [], waiting: false });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (mounted.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -353,17 +365,10 @@ export function CsvPage() {
     const needed = missingAll().filter(f => fields.find(x => x.name === f.name)?.group === 'required');
     if (needed.length) {
       setGroups(gs => gs.map((x, i) => ({ ...x, highlight: needed.filter(f => f.fileGroup === i).map(f => f.name) })));
-      setError(t('Pick a column for the highlighted fields.'));
+      // Name the fields: a file without such a column (one app's log has no service name) needs a fixed value instead.
+      setError(t('Pick a column for {fields}. If the file has no such column, choose "Fixed value" and type the value, such as the service name.',
+        { fields: [...new Set(needed.map(f => f.name))].join(', ') }));
       return;
-    }
-    for (const [index, choice] of accessChoices.entries()) {
-      if (!choice.role) continue;
-      if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(choice.environment.trim()) || !choice.sourceIpColumn ||
-          (forwardedColumn(choice.sourceIpColumn) && !choice.verifiedForwarded) ||
-          (choice.role === 'gateway' && (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(choice.targetService.trim()) || !choice.upstreamStatusColumn))) {
-        setError(t('Complete the trusted access log fields for {name}.', { name: files[index]?.name ?? '' }));
-        return;
-      }
     }
     void run(action);
   }
@@ -384,7 +389,7 @@ export function CsvPage() {
     }
   }
 
-  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'older_than_retention' | 'rows_empty' | 'rows_unparsed' | 'rows_not_request') =>
+  const sum = (k: 'rows_in_file' | 'rows_stored' | 'rows_already_sent' | 'rows_unconfirmed' | 'older_than_retention' | 'rows_empty' | 'rows_unparsed' | 'rows_not_request') =>
     sends.reduce((n, s) => n + (s[k] ?? 0), 0);
   let body: ReactNode = null;
 
@@ -396,6 +401,7 @@ export function CsvPage() {
             onChange={e => void pick(e.target.files)} />
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Up to {n} files, 200 MB each. The first line must be the column names.', { n: CSV_MAX_FILES })}</p>
           <p className="m-0 text-center text-xs text-muted-foreground">{t('Log files: one JSON object per line (Caddy, Traefik) or nginx and Apache access log lines.')}</p>
+          <p className="m-0 text-center text-xs text-muted-foreground">{t('Upload the access logs of the production environment.')}</p>
           {notice && <Help>{notice}</Help>}
           {error && <Note tone="danger">{error}</Note>}
         </div>
@@ -452,53 +458,6 @@ export function CsvPage() {
             value={f => csvResolve(g, f.name)}
             source={(f, miss) => <td className="px-3 py-2 align-middle"><RuleSelect field={f.name} group={g} miss={miss} onRule={setRule} onPatch={patchRule} /></td>}
           />
-          <div className="rounded-md border border-line p-4">
-            <strong>{t('Access log evidence')}</strong>
-            <p className="mt-1 text-sm text-muted-foreground">{t('Select a role only when you know the file origin. Without it, external access stays unconfirmed.')}</p>
-            {files.map((file, index) => !g.files.includes(file.name) ? null : (() => {
-              const choice = accessChoices[index] ?? emptyAccess();
-              const patch = (update: Partial<AccessChoice>) => setAccessChoices(current => current.map((item, i) => i === index ? { ...item, ...update } : item));
-              const ipColumns = g.columns.filter(column => choice.role === 'gateway' || !forwardedColumn(column));
-              return <div key={`${file.name}-${index}`} className="mt-3 grid gap-3 border-t border-line pt-3 md:grid-cols-2">
-                <label className="text-sm">{file.name}: {t('Log role')}
-                  <select className={selectClass} aria-label={`${file.name} ${t('Log role')}`} value={choice.role} onChange={e => patch({ role: e.target.value as AccessChoice['role'] })}>
-                    <option value="">{t('Unconfirmed (default)')}</option>
-                    <option value="gateway">{t('Gateway access log')}</option>
-                    <option value="app">{t('App access log')}</option>
-                  </select>
-                </label>
-                {choice.role && <>
-                  <label className="text-sm">{t('Environment')}
-                    <input className={inputClass} aria-label={`${file.name} ${t('Environment')}`} value={choice.environment} onChange={e => patch({ environment: e.target.value })} placeholder="prod" />
-                  </label>
-                  <label className="text-sm">{t('Client IP column')}
-                    <select className={selectClass} aria-label={`${file.name} ${t('Client IP column')}`} value={choice.sourceIpColumn} onChange={e => patch({ sourceIpColumn: e.target.value, verifiedForwarded: false })}>
-                      <option value="">{t('Choose column')}</option>
-                      {ipColumns.map(column => <option key={column} value={column}>{column}</option>)}
-                    </select>
-                  </label>
-                  {choice.role === 'gateway' && forwardedColumn(choice.sourceIpColumn) &&
-                    <label className="col-span-full flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={choice.verifiedForwarded} onChange={e => patch({ verifiedForwarded: e.target.checked })} />
-                      {t('I confirm this gateway validates and rewrites the forwarded IP header.')}
-                    </label>}
-                  {choice.role === 'gateway' && <>
-                    <label className="text-sm">{t('Single target app service')}
-                      <input className={inputClass} aria-label={`${file.name} ${t('Single target app service')}`} value={choice.targetService} onChange={e => patch({ targetService: e.target.value })} placeholder="shop-api" />
-                    </label>
-                    <label className="text-sm">{t('Upstream status column')}
-                      <select className={selectClass} aria-label={`${file.name} ${t('Upstream status column')}`} value={choice.upstreamStatusColumn} onChange={e => patch({ upstreamStatusColumn: e.target.value })}>
-                        <option value="">{t('Choose column')}</option>
-                        {g.columns.map(column => <option key={column} value={column}>{column}</option>)}
-                      </select>
-                    </label>
-                  </>}
-                </>}
-              </div>;
-            })())}
-            {files.some((file, index) => g.files.includes(file.name) && accessChoices[index]?.role === 'gateway') &&
-              <p className="mt-3 text-xs text-muted-foreground">{t('Only rows whose destination matches the named app are used as access evidence. Map destination.address and response status above; configure internal network ranges for accurate exposure results.')}</p>}
-          </div>
           {error && <Note tone="danger">{error}</Note>}
           <Actions>
             <Button variant="ghost" onClick={() => setStep(1)}>{t('Change files')}</Button>
@@ -508,16 +467,16 @@ export function CsvPage() {
       </Section>
     );
   } else if (step === 3) {
-    // Every row of the files is one of: stored now, already stored, older than the retention, or empty.
+    // Every row of the files is one of: stored now, already stored, older than the retention, empty, or unconfirmed.
     const sent = sends.length
-      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), old: sum('older_than_retention'), empty: sum('rows_empty'),
+      ? { in: sum('rows_in_file'), stored: sum('rows_stored'), dup: sum('rows_already_sent'), unconfirmed: sum('rows_unconfirmed'), old: sum('older_than_retention'), empty: sum('rows_empty'),
           unparsed: sum('rows_unparsed'), notRequest: sum('rows_not_request') }
       : null;
     const done = phase === 3;
     const stored = preview?.rows ?? 0;
     const pct = sent && preview ? Math.round(Math.min(1, stored / Math.max(1, sent.stored)) * 100) : null;
     const days = sends.find(s => s.retention_days)?.retention_days;
-    const nothingNew = done && !!sent && !sent.stored && sent.dup > 0;
+    const nothingNew = done && !!sent && !sent.stored && sent.dup > 0 && !sent.unconfirmed;
     // Fields an API needs that no stored row of this upload has (issue #48). With none of them, nothing can be applied.
     const unfilled = done && stored > 0 && preview?.filled ? Object.keys(preview.filled).filter(k => !preview.filled![k]) : [];
     const noApi = unfilled.length > 0 && unfilled.length === Object.keys(preview?.filled ?? {}).length;
@@ -532,7 +491,9 @@ export function CsvPage() {
             {sent.dup > 0 && <span className="ml-2 text-muted-foreground">{t('{n} rows were already stored', { n: count(sent.dup) })}</span>}
           </p>}
           {nothingNew && <Note>{t('All rows of these files were stored before, so nothing new was stored.')}</Note>}
-          {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}</Note>}
+          {sent && sent.unconfirmed > 0 && <Note tone="danger">{t('{n} rows were not found in ClickHouse after sending, so whether they are stored is unknown. If the vector container log shows an error, fix it and send the files again; rows already stored are not stored twice.', { n: count(sent.unconfirmed) })}</Note>}
+          {sent && sent.old > 0 && <Note>{t('{n} rows are older than the log retention ({days} days), so they are not stored.', { n: sent.old, days: days ?? 30 })}
+            <span className="block">{t('To keep older logs, raise SADE_LOG_RETENTION_DAYS in the server .env and restart SADE, then send the files again.')}</span></Note>}
           {kind === 'csv' && sent && sent.empty > 0 && <Help>{t('{n} rows had no value in any mapped column, so they are not stored.', { n: sent.empty })}</Help>}
           {kind === 'lines' && sent && sent.unparsed > 0 && <Note>{t('{n} lines are neither JSON nor an nginx or Apache access log, so they are not stored.', { n: sent.unparsed })}</Note>}
           {kind === 'lines' && sent && sent.notRequest > 0 && <Help>{t('{n} lines hold no request (no method, path or call), so they are not stored.', { n: sent.notRequest })}</Help>}

@@ -9,7 +9,7 @@ def test_uncertain_checks_do_not_turn_failed_checks_into_unknown():
         "latest_question": "'확인 필요'가 가장 많은 점검은 무엇인가요?",
         "framework": {"most_unknown_by_api": [], "status_counts": {"fail": 7}},
     }
-    assert _answer_from_facts(payload) == "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없습니다."
+    assert _answer_from_facts(payload) == "이번 분석에서 ‘확인 필요’로 집계된 자동 점검은 없어요."
 
 
 def test_uncertain_checks_name_the_control_and_followup():
@@ -45,7 +45,7 @@ def test_public_zero_calls_does_not_count_missing_logs():
         }}},
     }
     answer = _answer_from_facts(payload)
-    assert "호출이 0건으로 확인된 API는 없습니다" in answer
+    assert "호출이 0건으로 확인된 API는 없어요" in answer
     assert "2개는 서비스 로그가 없어" in answer
 
 
@@ -91,4 +91,4 @@ def test_top_review_handles_no_ranked_apis():
         "latest_question": "지금 가장 먼저 고쳐야 할 API 3개와 이유는?",
         "inventory": {"run_facts": {"top_review_candidates": []}},
     }
-    assert _answer_from_facts(payload) == "이 분석에서 관리 우선순위가 평가된 API가 없습니다."
+    assert _answer_from_facts(payload) == "이 분석에서는 관리 우선순위가 평가된 API가 없어요."

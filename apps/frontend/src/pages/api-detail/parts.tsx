@@ -139,7 +139,7 @@ export function Exposure({ api }: { api: ApiDetail }) {
                 <TableCell className={cn(mono, i > 0 && 'first:pl-3')}>{u.url}</TableCell>
                 <TableCell className={evidence}>
                   {t(BASE_URL_FROM[u.from])}
-                  {u.calls !== null && `, ${t('{n} calls', { n: u.calls.toLocaleString('en-US') })}`}
+                  {u.calls !== null && `, ${t(u.calls === 1 ? '1 call' : '{n} calls', { n: u.calls.toLocaleString('en-US') })}`}
                 </TableCell>
               </TableRow>
             ))
@@ -308,6 +308,8 @@ const NO_CALL_WHY: Record<Exclude<ApiDetail['history']['last_call'], 'called'>, 
   not_called: 'No call seen in logs',
   unknown: 'Unknown: no logs for this service',
 };
+// The logs exist, but several same-name repositories declare this API (usage.reason undetermined).
+const UNDETERMINED_CALL_WHY = 'Unknown: several repositories declare this API under the logged service name';
 
 function History({ api }: { api: ApiDetail }) {
   const t = useInventoryT();
@@ -315,7 +317,7 @@ function History({ api }: { api: ApiDetail }) {
   return (
     <div className="border-t border-line" role="group" aria-label={t('API History')}>
       <KeyValueList lined>
-      <KeyValue label={t('First Found')}>
+      <KeyValue label={t('First found by SADE')}>
         <Time value={h.first_found_at} why="Found before the history was kept" />
       </KeyValue>
       <KeyValue label={t('Last Call')}>
@@ -324,7 +326,7 @@ function History({ api }: { api: ApiDetail }) {
         ) : (
           // The reason on hover, like every other dash (11-12).
           <span data-last-call={h.last_call}>
-            <NoValue why={NO_CALL_WHY[h.last_call]} />
+            <NoValue why={h.last_call === 'unknown' && api.usage.reason === 'undetermined' ? UNDETERMINED_CALL_WHY : NO_CALL_WHY[h.last_call]} />
           </span>
         )}
       </KeyValue>

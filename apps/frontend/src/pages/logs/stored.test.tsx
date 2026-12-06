@@ -213,7 +213,7 @@ describe('Dashboard strip and Inventory', { timeout: 20_000 }, () => {
       run: { run_id: 'run-1', finished_at: '2026-11-09T00:00:00Z', input_scope: null },
       inputs: { code: { connected: false, updated_at: null }, spec: { connected: false, updated_at: null }, log: { connected: true, updated_at: null } },
       results_stale: true,
-      counts: { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0, by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS }, by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 }, hidden: { gateway_probe: 0, external_target: 0 } },
+      counts: { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0, by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_state: { shadow: 0, zombie: 0, none: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS }, by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 }, hidden: { gateway_probe: 0, external_target: 0 } },
       logs: { ...FRESH, deletions_since_analysis: 1, rows_deleted_since_analysis: 40 },
     };
     server.use(http.get('/api/v1/status', () => HttpResponse.json(body, { headers: { 'SADE-Run-Id': 'run-1' } })));

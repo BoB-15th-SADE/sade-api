@@ -74,7 +74,7 @@ export function LogsChangedBanner({ logs }: { logs: LogFreshness }) {
     >
       <span>
         {when
-          ? t('Logs changed after the last log analysis ({when}): {what}. Analyze again to show them.', { when, what: freshnessText(logs, t) || t('rows stored or deleted') })
+          ? t('Logs changed after the last log analysis ({when}): {what}. Run the analysis again to reflect this.', { when, what: freshnessText(logs, t) || t('rows stored or deleted') })
           : t('Logs are stored but not analyzed yet. Analyze them to build Inventory and Flows.')}
       </span>
       <span className="ml-auto"><AnalyzeAgain variant="outline" /></span>
@@ -357,6 +357,9 @@ export function CsvUploads() {
                       {[u.rows_empty ? t('{n} empty', { n: num(u.rows_empty) }) : '',
                         u.older_than_retention ? t('{n} too old', { n: num(u.older_than_retention) }) : ''].filter(Boolean).join(', ')}
                     </span>
+                  )}
+                  {!!u.rows_unconfirmed && (
+                    <span className="block text-[13px] text-danger">{t('{n} unconfirmed', { n: num(u.rows_unconfirmed) })}</span>
                   )}
                 </td>
                 <td className="py-2 text-right">

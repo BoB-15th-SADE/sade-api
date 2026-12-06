@@ -1,7 +1,8 @@
 """Where each sensitive data type goes, from the run as stored (no model call, nothing saved).
 
 Per data type, six kinds of place, each one a fact from code, spec or logs:
-- collect / respond: an API whose request or response field carries the type (field detection).
+- collect / respond: an API whose request or response field carries the type (field detection). A type the API's logs
+  found in no named field is a collect row with no field and no direction.
 - transfer: one service's API calls another's and the call carries the type (flow edge `apis` labels).
 - store: code traces the field into a database write (privacy taint `database` sink, with its table). A read only looks
   a row up and is no store. A call taken for a database call by its name (`guessed`) has no table and no evidence.
@@ -160,6 +161,12 @@ def analyze(graph: flows.Graph, apis: list[ApiDetail]) -> DataFlows:
                 add(lb, kind="collect" if f.direction == "request" else "respond", evidence=evidence,
                     field=".".join(f.field_path) or f.name, direction=f.direction,
                     **{**base, "part": f.part, "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
+        # A type the API's logs found only in a value (a JWT, an email address): no field and no direction is known.
+        # It is listed as collected, the API taking part in it, so every type Inventory lists for the API is here.
+        named = {_label(lb) for f in api.fields for lb in f.sensitive.labels}
+        for lb in sorted({_label(lb) for lb in api.sensitive_labels} - named):
+            add(lb, kind="collect", evidence=["log"], field=None, direction=None,
+                **{**base, "tables": tables, "outside": sorted(outside_of.get(api.api_key, ()))})
         for trace in (code.privacy_taint.findings if code and code.privacy_taint else []):
             sink = trace.sink
             for lb in map(_label, trace.source.types):

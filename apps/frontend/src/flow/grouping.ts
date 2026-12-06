@@ -2,7 +2,7 @@
 // share a server. Read only from contract fields (type, hosts, route edges with code), never from names.
 import type { FlowEdge, FlowNode } from '../api/types';
 
-export type NodeRole = 'public_clients' | 'partner_clients' | 'internal_clients' | 'unknown_clients' | 'legacy_clients' | 'host' | 'gateway' | 'service' | 'database' | 'external';
+export type NodeRole = 'public_clients' | 'partner_clients' | 'internal_clients' | 'unknown_clients' | 'legacy_clients' | 'unknown_callers' | 'host' | 'gateway' | 'service' | 'database' | 'external';
 
 export const clientScope = (node: FlowNode) => node.type === 'clients' ? node.client_origin?.scope ?? 'legacy' : null;
 export const externalOrigin = (node: FlowNode) => clientScope(node) === 'public' || clientScope(node) === 'partner';

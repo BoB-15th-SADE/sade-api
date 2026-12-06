@@ -52,7 +52,7 @@ function ClientIpPages({ runId, nodeId }: { runId: string; nodeId: string }) {
           {data.items.length ? <ul className="m-0 list-none p-0" aria-label={t('Indexed source IPs')}>
             {data.items.map(row => <li key={row.ip} className="flex items-baseline justify-between gap-3 border-b border-line py-2 text-[13px] last:border-b-0">
               <span className="font-mono [overflow-wrap:anywhere]">{row.ip}</span>
-              <span className="flex-none tabular-nums" title={t('Observed root aggregate count')}>{t('{n} calls', { n: row.count.toLocaleString('en-US') })}</span>
+              <span className="flex-none tabular-nums" title={t('Observed root aggregate count')}>{t(row.count === 1 ? '1 call' : '{n} calls', { n: row.count.toLocaleString('en-US') })}</span>
             </li>)}
           </ul> : <p className="my-3 text-[13px] text-muted-foreground">{t(search ? 'No indexed IPs match this search.' : 'No valid source IPs in this snapshot.')}</p>}
           </StablePage>

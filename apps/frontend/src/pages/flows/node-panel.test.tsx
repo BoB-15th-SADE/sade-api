@@ -105,7 +105,7 @@ describe('flow node perspectives', () => {
     const outside = screen.getByRole('list', { name: 'External APIs that reach it' });
     expect(outside).toHaveTextContent('/api/orders');
     expect(within(outside).getByText('External')).toBeInTheDocument();
-    expect(outside).toHaveTextContent('Through POST /orders, 1 calls away');
+    expect(outside).toHaveTextContent('Through POST /orders, 1 call away');
   });
 
   it('names a database whose address the code does not give by its kind, and says the address is unknown', async () => {

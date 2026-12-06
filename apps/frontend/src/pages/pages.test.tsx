@@ -28,13 +28,6 @@ async function pickFromMenu(trigger: HTMLElement, item: string | RegExp) {
   fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 }
-// Inventory: the main filters are on the bar from the start; another joins it from "More filters", by name.
-async function addFilter(name: string) {
-  if (within(screen.getByLabelText('Filters')).queryByRole('button', { name: new RegExp(`^${name}`) })) return;
-  fireEvent.keyDown(screen.getByRole('button', { name: 'More filters' }), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('menuitem', { name }));
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-}
 const lastApis = (urls: URL[]) => urls.filter(u => u.pathname === '/api/v1/apis').at(-1)!;
 // Every page of the fake /apis for a query, in order.
 async function allApis(query: string): Promise<ApiListItem[]> {
@@ -54,16 +47,16 @@ describe('Inventory', () => {
     const requests = recordRequests();
     const { container } = renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
-    expect(columnNames()).toEqual(['Method', 'Path', 'Service', 'Management Priority', 'Access Scope', 'Spec Status', 'Calls', 'Source', 'Base URL']);
+    expect(columnNames()).toEqual(['Method', 'Path', 'Service', 'Management Priority', 'Sensitive Data', 'Access Scope', 'State', 'Calls', 'Source', 'Base URL']);
     const q = lastApis(requests()).searchParams;
     expect([q.get('sort'), q.get('limit'), q.get('offset')]).toEqual(['priority', '10', '0']);
     const items = await allApis('sort=priority');
     const order = [...items].sort((x, y) => x.api_key.localeCompare(y.api_key));
     expect(items.map(a => a.api_key)).toEqual(order.map(a => a.api_key));
     // The count row starts with every API of the run; the search row carries no count.
-    const counts = screen.getByRole('list', { name: 'Run Priority Counts' });
+    const counts = screen.getByRole('list', { name: 'Run State Counts' });
     await waitFor(() => expect(counts.querySelector('[data-tile="all"]')).toHaveTextContent('All APIs22'));
-    expect(counts.firstElementChild).toHaveAttribute('data-tile', 'all');
+    expect([...counts.children].map(li => li.getAttribute('data-tile'))).toEqual(['all', 'shadow', 'zombie']);
     expect(screen.queryByText(/^\d+ APIs$/)).toBeNull();
     expect(screen.queryAllByRole('tab')).toEqual([]);
     expect(container.innerHTML).not.toMatch(/line-through/);
@@ -85,7 +78,7 @@ describe('Inventory', () => {
     const NAME = { code: 'Code', spec: 'Spec', log: 'Log' } as const;
     bodyRows().forEach((row, i) => {
       const want = (['code', 'spec', 'log'] as const).filter(s => items[i]!.sources[s]).map(s => NAME[s]);
-      const cell = within(row).getAllByRole('cell')[7]!;
+      const cell = within(row).getAllByRole('cell')[8]!;
       expect([...cell.querySelectorAll('[data-sources] > span')].map(s => s.textContent)).toEqual(want);
     });
   });
@@ -159,23 +152,19 @@ describe('Inventory', () => {
     const text = container.textContent ?? '';
     for (const word of ['Not in Spec', 'Required', 'None']) expect(text).not.toContain(word);
     // Column titles: plain words in Korean, API and Base URL as they are.
-    expect(columnNames()).toEqual(['메서드', '경로', '서비스', '관리 우선순위', '접근 범위', 'Spec 등록', '호출 수', '출처', 'Base URL']);
+    expect(columnNames()).toEqual(['메서드', '경로', '서비스', '관리 우선순위', '민감정보', '접근 범위', '상태', '호출 수', '출처', 'Base URL']);
     // Source tags: Code and Log in Korean, Spec as it is.
     const tags = new Set([...container.querySelectorAll('[data-sources] > span')].map(s => s.textContent));
     expect([...tags].sort()).toEqual(['Spec', '로그', '코드']);
-    // Values and the count row in Korean; Shadow stays the industry term.
-    for (const word of ['외부 노출', 'Spec 누락', 'Shadow', '미평가', '모든 API']) expect(text).toContain(word);
-    // The sidebar menus stay English (Access Scope, Log Sources); Inventory itself does not.
+    // Values and the count row in Korean; Shadow and Zombie stay the industry terms.
+    for (const word of ['외부 노출', 'Shadow', 'Zombie', '모든 API', 'Zombie API']) expect(text).toContain(word);
+    expect(within(screen.getByRole('navigation', { name: '주 메뉴' })).getByRole('link', { name: /^인벤토리/ })).toHaveAttribute('aria-current', 'page');
     const page = container.querySelector('main')!.textContent ?? '';
     for (const word of ['Service', 'Source', 'Access Scope', 'Calls', 'Public', 'Undocumented', 'Documented', 'Internal', '미승인']) expect(page).not.toContain(word);
-    // Filter names on the bar and in "More filters" too.
+    // Filter names on the bar, all of them there from the start.
     const filterBar = within(screen.getByLabelText('필터'));
-    expect(filterBar.getAllByRole('button').map(b => b.textContent).slice(0, 5)).toEqual(['민감정보 종류', '접근 범위', '메서드', '호출 수', '서비스']);
-    fireEvent.keyDown(screen.getByRole('button', { name: '필터 더 보기' }), { key: 'Enter' });
-    const names = (await screen.findAllByRole('menuitem')).map(m => m.textContent);
-    expect(names).toEqual(['관리 우선순위', '출처', '관측 접근 범위', 'Spec 등록', '항목 종류']);
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(filterBar.getAllByRole('button').map(b => b.textContent).slice(0, 7)).toEqual(['관리 우선순위', '메서드', '민감정보 종류', '상태', '접근 범위', '서비스', '출처']);
+    expect(screen.queryByRole('button', { name: '필터 더 보기' })).toBeNull();
     // And the values in the filter menus.
     fireEvent.keyDown(filterBar.getByRole('button', { name: '접근 범위' }), { key: 'Enter' });
     const scope = (await screen.findAllByRole('menuitemcheckbox')).map(m => m.textContent);
@@ -185,7 +174,7 @@ describe('Inventory', () => {
   it('writes every value, normal ones in quiet grey, and not knowing as the dash (11-11, #148: no blank cells)', async () => {
     const LIST = {
       accessScope: { public: 'Public', partner: 'Partner', internal: 'Internal', unknown: '—' },
-      status: { documented: 'Documented', not_in_spec: 'Undocumented', shadow: 'Shadow', unknown: '—' },
+      state: { shadow: 'Shadow', zombie: 'Zombie', none: '—' },
     } as const;
     renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
@@ -193,10 +182,13 @@ describe('Inventory', () => {
     const cells = bodyRows().map(r => within(r).getAllByRole('cell').map(c => c.textContent));
     cells.forEach((row, i) => {
       const a = items[i]!;
-      expect(row[4]).toBe(LIST.accessScope[a.access_scope ?? 'unknown']);
-      expect(row[5]).toBe(LIST.status[a.status]);
-      // No blank cell in the value columns.
-      for (const c of row.slice(1)) expect(c).not.toBe('');
+      expect(row[5]).toBe(LIST.accessScope[a.access_scope ?? 'unknown']);
+      expect(row[6]).toBe(LIST.state[a.state.value ?? 'none']);
+      // No blank cell in the value columns; Sensitive Data shows icons (named for screen readers) or the dash.
+      for (const c of [...row.slice(1, 4), ...row.slice(5)]) expect(c).not.toBe('');
+      const sensitive = within(bodyRows()[i]!).getAllByRole('cell')[4]!;
+      if (a.sensitive_labels.length) expect(sensitive.querySelectorAll('[data-category][aria-label]').length).toBeGreaterThan(0);
+      else expect(row[4]).toBe('—');
     });
     // A normal value reads as quiet grey text, not a badge.
     fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
@@ -211,7 +203,7 @@ describe('Inventory', () => {
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
     const header = screen.getByRole('columnheader', { name: 'Access Scope' });
     const button = within(header).getByRole('button', { name: 'Access Scope' });
-    const scopes = () => bodyRows().map(row => within(row).getAllByRole('cell')[4]!.textContent);
+    const scopes = () => bodyRows().map(row => within(row).getAllByRole('cell')[5]!.textContent);
 
     fireEvent.click(button);
     expect(header).toHaveAttribute('aria-sort', 'ascending');
@@ -236,16 +228,17 @@ describe('Inventory', () => {
     const bar = () => within(screen.getByLabelText('Filters'));
     expect(bar().getByRole('button', { name: 'Access Scope' })).toBeInTheDocument();
     await pickFromMenu(bar().getByRole('button', { name: 'Access Scope' }), 'Public');
-    await addFilter('Sensitive Type');
-    await pickFromMenu(bar().getByRole('button', { name: 'Sensitive Type' }), /^Any type/);
+    // A type a public API of the run has.
+    const label = API_DETAILS.find(a => a.access_scope === 'public' && a.sensitive_labels.length)!.sensitive_labels[0]!;
+    await pickFromMenu(bar().getByRole('button', { name: 'Sensitive Type' }), new RegExp(`^${label}\\d*$`));
     await waitFor(() => {
       const q = lastApis(requests()).searchParams;
-      expect([q.get('access_scope'), q.get('sensitive'), q.get('sort')]).toEqual(['public', 'true', 'external']);
+      expect([q.get('access_scope'), q.get('label'), q.get('sort')]).toEqual(['public', label, 'external']);
       expect(q.has('external')).toBe(false);
     });
     // A picked filter shows its values on its button.
     expect(bar().getByRole('button', { name: 'Access Scope: Public' })).toBeInTheDocument();
-    expect(bar().getByRole('button', { name: 'Sensitive Type: Any type' })).toBeInTheDocument();
+    expect(bar().getByRole('button', { name: `Sensitive Type: ${label}` })).toBeInTheDocument();
     // The old rows stay on screen until the filtered ones come.
     await waitFor(() => {
       expect(bodyRows().length).toBeGreaterThan(0);
@@ -254,7 +247,7 @@ describe('Inventory', () => {
     // 22 rows re-render on every click; this one needs more than the default 5 s on a busy machine.
   }, 15_000);
 
-  it('colours methods (text), Public, Sensitive labels and the values to watch (badges) in a row', async () => {
+  it('colours methods (text), Public, Sensitive Data icons and the values to watch (badges) in a row', async () => {
     renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
     // Pick 50 rows a page so all 22 APIs of the run are on screen.
@@ -270,14 +263,15 @@ describe('Inventory', () => {
           expect(el.className).not.toMatch(/\bbg-/);
           methodColours.add(`${text}:${method[1]}`);
         } else {
-          const publicBadge = text === 'Public' && /\bbg-/.test(el.className);
-          const label = el.className.includes('bg-danger-bg') && /^[A-Z_]+$/.test(text);
-          // Shadow and No Auth Declared are red badges; Undocumented and Mismatch yellow filled ones.
+          const scopeBadge = ['Public', 'Partner'].includes(text) && /\bbg-/.test(el.className);
+          // Sensitive Data: one red filled icon per category.
+          const label = el.className.includes('bg-danger-bg') && el.hasAttribute('data-category');
+          // Shadow and No Auth Declared are red badges; Zombie and Mismatch yellow filled ones.
           const danger = ['Shadow', 'No Auth Declared'].includes(text) && el.className.includes('bg-danger-bg');
-          const caution = ['Undocumented', 'Mismatch'].includes(text) && el.className.includes('text-amber') && /\bbg-/.test(el.className);
+          const caution = ['Zombie', 'Mismatch'].includes(text) && el.className.includes('text-amber') && /\bbg-/.test(el.className);
           // Source tags (Code, Spec, Log): one filled colour each.
           const source = ['Code', 'Spec', 'Log'].includes(text) && !!el.closest('[data-sources]') && /\bbg-/.test(el.className);
-          expect(publicBadge || label || danger || caution || source).toBe(true);
+          expect(scopeBadge || label || danger || caution || source).toBe(true);
         }
       }
     }
@@ -285,36 +279,37 @@ describe('Inventory', () => {
     expect([...methodColours].sort()).toEqual(['DELETE:delete', 'GET:get', 'PATCH:patch', 'POST:post']);
   });
 
-  it('offers No Spec in Spec Status for APIs with no spec to compare with (#92)', async () => {
+  it('offers Neither in State for APIs that are neither Shadow nor Zombie', async () => {
+    const requests = recordRequests();
     renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
     const bar = () => within(screen.getByLabelText('Filters'));
-    await addFilter('Spec Status');
-    await pickFromMenu(bar().getByRole('button', { name: 'Spec Status' }), /^No Spec/);
-    const unknown = API_DETAILS.filter(a => a.status === 'unknown').length;
-    await waitFor(() => expect(bodyRows()).toHaveLength(unknown));
-    expect(unknown).toBeGreaterThan(0);
-  });
+    await pickFromMenu(bar().getByRole('button', { name: 'State' }), /Neither/);
+    await waitFor(() => expect(lastApis(requests()).searchParams.get('state')).toBe('none'));
+    const neither = API_DETAILS.filter(a => a.state.value === null).length;
+    expect(neither).toBeGreaterThan(0);
+    await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Pages' })).getByText(`1-${Math.min(neither, PAGE)} of ${neither}`)).toBeInTheDocument());
+    for (const row of bodyRows()) expect(row.querySelector('[data-api-state]')).toHaveAttribute('data-api-state', 'none');
+  }, 15_000);
 
   it('opens old tab addresses as filters', async () => {
+    const requests = recordRequests();
     renderApp('/inventory?tab=shadow');
-    await waitFor(() => expect(bodyRows()).toHaveLength(2));
-    expect(within(screen.getByLabelText('Filters')).getByRole('button', { name: 'Spec Status: Shadow' })).toBeInTheDocument();
+    const shadow = API_DETAILS.filter(a => a.state.value === 'shadow').length;
+    await waitFor(() => expect(bodyRows()).toHaveLength(Math.min(shadow, PAGE)));
+    expect(lastApis(requests()).searchParams.get('state')).toBe('shadow');
+    expect(within(screen.getByLabelText('Filters')).getByRole('button', { name: 'State: Shadow' })).toBeInTheDocument();
   });
 
-  it('shows the main filters from the start, and adds the others after them in the order added', async () => {
-    renderApp('/inventory');
-    await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
-    const bar = within(screen.getByLabelText('Filters'));
-    expect(bar.getAllByRole('button').map(b => b.textContent).slice(0, 5)).toEqual(['Sensitive Type', 'Access Scope', 'Method', 'Calls', 'Service']);
-    fireEvent.keyDown(screen.getByRole('button', { name: 'More filters' }), { key: 'Enter' });
-    const offered = (await screen.findAllByRole('menuitem')).map(m => m.textContent);
-    expect(offered).toEqual(['Management Priority', 'Source', 'Observed Access Scope', 'Spec Status', 'Row Kind']);
-    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
-    await addFilter('Spec Status');
-    await addFilter('Source');
-    expect(bar.getAllByRole('button').map(b => b.textContent).slice(5, 7)).toEqual(['Spec Status', 'Source']);
+  it('shows every main filter from the start, and the others after them only while the address has their values', async () => {
+    renderApp('/inventory?kind=api&exposure=public');
+    const bar = within(await screen.findByLabelText('Filters'));
+    await waitFor(() => expect(bar.getAllByRole('button').map(b => b.textContent).slice(0, 9)).toEqual([
+      'Management Priority', 'Method', 'Sensitive Type', 'State', 'Access Scope', 'Service', 'Source',
+      'Observed Access Scope: Public', 'Row Kind: APIs',
+    ]));
+    expect(screen.queryByRole('button', { name: 'More filters' })).toBeNull();
+    for (const gone of ['Calls', 'Spec Status']) expect(bar.queryByRole('button', { name: new RegExp(`^${gone}`) })).toBeNull();
   }, 15_000);
 
   it('lists APIs only, says how many other rows it left out, and shows them on a click (mapping_rules.md 4장)', async () => {
@@ -348,57 +343,68 @@ describe('Inventory', () => {
 
   it('picks row kinds from the Row Kind filter, with their counts', async () => {
     const requests = recordRequests();
-    renderApp('/inventory');
-    await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
-    await addFilter('Row Kind');
-    fireEvent.keyDown(within(screen.getByLabelText('Filters')).getByRole('button', { name: 'Row Kind' }), { key: 'Enter' });
+    // Row Kind is on the bar only while the address has a kind (from the Not listed note or a link).
+    renderApp('/inventory?kind=external_target');
+    await waitFor(() => expect(bodyRows()).toHaveLength(1));
+    fireEvent.keyDown(within(screen.getByLabelText('Filters')).getByRole('button', { name: /^Row Kind/ }), { key: 'Enter' });
     const options = await screen.findAllByRole('menuitemcheckbox');
     expect(options.map(o => o.textContent)).toEqual([`APIs${API_DETAILS.length}`, 'Probes at the gateway1', 'External targets1']);
     fireEvent.click(options[1]!);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    await waitFor(() => expect(lastApis(requests()).searchParams.get('kind')).toBe('gateway_probe'));
-    await waitFor(() => expect(bodyRows()).toHaveLength(1));
+    await waitFor(() => expect(lastApis(requests()).searchParams.get('kind')).toBe('external_target,gateway_probe'));
+    await waitFor(() => expect(bodyRows()).toHaveLength(2));
   }, 15_000);
 
-  it('lists the sensitive types and Calls answers of the run on the main filters, and filters by them', async () => {
+  it('lists the sensitive types with None and the states of the run on the main filters, and filters by them', async () => {
     const requests = recordRequests();
     renderApp('/inventory');
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
     const facets = await (await fetch('/api/v1/apis/facets')).json();
+    const status = await (await fetch('/api/v1/status')).json();
     const bar = () => within(screen.getByLabelText('Filters'));
-    // The main filters are there before anything is picked.
-    for (const name of ['Service', 'Method', 'Calls', 'Sensitive Type']) expect(bar().getByRole('button', { name })).toBeInTheDocument();
+    // The main filters are there before anything is picked; Calls is gone.
+    for (const name of ['Service', 'Method', 'State', 'Sensitive Type']) expect(bar().getByRole('button', { name })).toBeInTheDocument();
+    expect(bar().queryByRole('button', { name: /^Calls/ })).toBeNull();
 
+    // Sensitive Type is one list: Any type, the run's types, then None. None clears the types, and a type clears None.
     const label = facets.labels[0];
-    await addFilter('Sensitive Type');
+    fireEvent.keyDown(bar().getByRole('button', { name: 'Sensitive Type' }), { key: 'Enter' });
+    const types = await screen.findAllByRole('menuitemcheckbox');
+    expect(types.map(o => o.textContent)).toEqual([`Any type${API_DETAILS.filter(a => a.sensitive_labels.length).length}`,
+      ...facets.labels.map((f: { value: string; count: number }) => `${f.value}${f.count}`), 'None']);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     await pickFromMenu(bar().getByRole('button', { name: 'Sensitive Type' }), new RegExp(`^${label.value}`));
     await waitFor(() => expect(lastApis(requests()).searchParams.get('label')).toBe(label.value));
+    await pickFromMenu(bar().getByRole('button', { name: /^Sensitive Type/ }), /^None$/);
+    await waitFor(() => {
+      const q = lastApis(requests()).searchParams;
+      expect([q.get('sensitive'), q.get('label')]).toEqual(['false', null]);
+    });
+    await pickFromMenu(bar().getByRole('button', { name: /^Sensitive Type/ }), new RegExp(`^${label.value}`));
+    await waitFor(() => {
+      const q = lastApis(requests()).searchParams;
+      expect([q.get('sensitive'), q.get('label')]).toEqual([null, label.value]);
+    });
 
-    // Calls has two answers by the API; "Has no calls" also takes the APIs whose service sent no logs.
-    await addFilter('Calls');
-    fireEvent.keyDown(bar().getByRole('button', { name: 'Calls' }), { key: 'Enter' });
+    // State has Shadow, Zombie and Neither, with the run's counts.
+    fireEvent.keyDown(bar().getByRole('button', { name: 'State' }), { key: 'Enter' });
     const answers = await screen.findAllByRole('menuitemcheckbox');
-    const count = (r: string) => facets.usage.find((f: { value: string; count: number }) => f.value === r)?.count ?? 0;
     expect(answers.map(a => a.textContent)).toEqual([
-      `Has calls${count('ok')}`,
-      `Has no calls${count('not_called') + count('no_logs_for_service')}`,
+      `Shadow${status.counts.by_state.shadow}`,
+      `Zombie${status.counts.by_state.zombie}`,
+      `— Neither${status.counts.by_state.none}`,
     ]);
     fireEvent.click(answers[1]!);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-    await waitFor(() => expect(lastApis(requests()).searchParams.get('usage')).toBe('not_called,no_logs_for_service'));
-    expect(bar().getByRole('button', { name: 'Calls: Has no calls' })).toBeInTheDocument();
+    await waitFor(() => expect(lastApis(requests()).searchParams.get('state')).toBe('zombie'));
+    expect(bar().getByRole('button', { name: 'State: Zombie' })).toBeInTheDocument();
 
     // Clear selection empties a main filter, which stays on the bar.
-    fireEvent.keyDown(bar().getByRole('button', { name: /^Calls/ }), { key: 'Enter' });
+    fireEvent.keyDown(bar().getByRole('button', { name: /^State/ }), { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Clear selection' }));
-    await waitFor(() => expect(lastApis(requests()).searchParams.get('usage')).toBeNull());
-    expect(bar().getByRole('button', { name: 'Calls' })).toBeInTheDocument();
-
-    // Remove filter takes an added one off the bar.
-    await addFilter('Spec Status');
-    fireEvent.keyDown(bar().getByRole('button', { name: /^Spec Status/ }), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove filter' }));
-    await waitFor(() => expect(bar().queryByRole('button', { name: /^Spec Status/ })).toBeNull());
+    await waitFor(() => expect(lastApis(requests()).searchParams.get('state')).toBeNull());
+    expect(bar().getByRole('button', { name: 'State' })).toBeInTheDocument();
 
     fireEvent.click(bar().getByRole('button', { name: 'Clear Filters' }));
     await waitFor(() => expect(bodyRows()).toHaveLength(PAGE));
@@ -419,7 +425,7 @@ describe('Inventory', () => {
     const rank = (list: readonly string[]) => (v: string) => list.indexOf(v);
     expect(order(await allApis('sort=external'), a => rank(['public', 'unknown', 'none'])(a.external))).toBe(true);
     expect(order(await allApis('sort=auth'), a => rank(['none', 'mismatch', 'unknown', 'required'])(a.access.auth_summary))).toBe(true);
-    expect(order(await allApis('sort=status'), a => rank(['shadow', 'not_in_spec', 'unknown', 'documented'])(a.status))).toBe(true);
+    expect(order(await allApis('sort=status'), a => rank(['shadow', 'zombie', 'none'])(a.state.value ?? 'none'))).toBe(true);
     expect(order(await allApis('sort=-calls'), a => -a.usage.calls)).toBe(true);
     const sensitive = await allApis('sort=sensitive');
     const analysed = sensitive.filter(a => a.sensitive_state !== 'not_analyzed');
@@ -581,7 +587,7 @@ describe('API details', () => {
     renderApp(`/apis/${unknown.api_ref}`);
     await screen.findByRole('tab', { name: /Fields/ });
     expect(specStatus()).toBe('—');
-    expect(screen.queryByText('No code or spec for this service to compare with.')).toBeNull();
+    expect(screen.queryByText('Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.')).toBeNull();
     expect(specStatus()).not.toBe('Unknown');
   });
 

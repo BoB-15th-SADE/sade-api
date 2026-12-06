@@ -32,7 +32,7 @@ const spring = { type: 'spring', stiffness: 260, damping: 32 } as const;
 const reveal = { initial: { height: 0, opacity: 0 }, animate: { height: 'auto', opacity: 1 }, exit: { height: 0, opacity: 0 }, transition: { duration: 0.18 } } as const;
 const rowIn = (index: number) => ({ initial: { opacity: 0, y: 4 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.18, delay: Math.min(index, 10) * 0.02 } });
 // Fixed widths: filtering or selecting never re-measures the columns. Names take the rest and truncate.
-const INVENTORY_WIDTH = ['w-40', undefined, 'w-24', 'w-28', 'w-36', 'w-32', 'w-44', 'w-32'];
+const INVENTORY_WIDTH = ['w-36', undefined, 'w-20', 'w-24', 'w-32', 'w-32', 'w-40', 'w-28'];
 const rowClass = 'border-b border-line transition-colors hover:bg-hover data-[state=selected]:bg-muted';
 
 const ACTIVE = ['queued', 'running'];
@@ -97,7 +97,7 @@ function Connect({ hasConnections }: { hasConnections: boolean }) {
         <Field label={environment === 'github' ? 'GitHub organization URL or user URL' : environment === 'ghe' ? 'GHE.com address' : 'Enterprise Server address'}><Input type="url" value={base} onChange={e => setBase(e.target.value)} required placeholder={environment === 'github' ? 'https://github.com/OWNER' : environment === 'ghe' ? 'https://company.ghe.com' : 'https://github.company.com'} /></Field>
         <Field label={environment === 'github' ? 'Access token (optional)' : 'Access token'}><Input type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} required={environment !== 'github'} maxLength={1000} placeholder="github_pat_…" /></Field></div>
       {environment === 'github' && !token.trim() && <Note>{t('Without a token, only public repositories can be scanned.')}</Note>}
-      {save.error && <ErrorState error={save.error} what="connection" flush message={environment === 'github' && !token.trim() && save.error instanceof ApiError && save.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} />}<Button className="justify-self-end" type="submit" disabled={save.isPending || !base.trim() || (environment !== 'github' && !token.trim())}>{t(save.isPending ? 'Connecting…' : 'Check and connect')}</Button>
+      {save.error && <ErrorState error={save.error} what="connection" title="Could not connect" flush message={environment === 'github' && !token.trim() && save.error instanceof ApiError && save.error.problem.detail === 'GitHub API returned HTTP 403' ? 'GitHub의 비인증 REST API는 요청 IP당 시간당 60회로 제한됩니다.' : undefined} />}<Button className="justify-self-end" type="submit" disabled={save.isPending || !base.trim() || (environment !== 'github' && !token.trim())}>{t(save.isPending ? 'Connecting…' : 'Check and connect')}</Button>
     </form></motion.div>}</AnimatePresence>
   </Section>;
 }
@@ -170,7 +170,7 @@ function LocalUpload({ uploads, onDetails }: { uploads: Scan[]; onDetails: (scan
         </div>
       </div>
       {kind && !UPLOAD_NAME.test(name) && <p className="m-0 text-xs text-danger">{t("Name may use letters, digits, '.', '_' and '-'")}</p>}
-      {upload.error && <ErrorState error={upload.error} what="upload" flush />}
+      {upload.error && <ErrorState error={upload.error} what="upload" title="Could not upload the code" flush />}
     </form>
     {byName.size > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label={t('Uploaded code scans')}>
       {[...byName].map(([label, scans]) => <UploadRow key={label} label={label} scans={scans} onDetails={onDetails} />)}
@@ -193,32 +193,55 @@ function UploadRow({ label, scans, onDetails }: { label: string; scans: Scan[]; 
   return <li className="flex flex-wrap items-center justify-between gap-2 rounded border border-line px-3 py-2 text-sm">
     <span className="grid gap-0.5"><span className="font-medium">{label}
       {scans.length > 1 && <span className="ml-2 text-xs font-normal text-muted-foreground">{t('{n} uploads', { n: scans.length })}</span>}</span>
-      <ScanCounts scan={latest} /></span>
-    <span className="flex flex-wrap items-center gap-2"><Tag tone={STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
+      <ScanCounts scan={latest} reason={false} /></span>
+    <span className="flex flex-wrap items-center gap-2"><Tag tone={noApi(latest) ? 'amber' : STATUS_TONE[latest.status] ?? 'neutral'}>{t(latest.status)}</Tag>
       <Button variant="ghost" size="sm" disabled={!latest.scan_id} onClick={() => onDetails(latest)}>{t('Scan details')}</Button>
       <Button variant="ghost" size="sm" disabled={scanning} title={scanning ? t('Disconnect after the scan ends') : undefined} onClick={() => setConfirm(true)}>{t('Disconnect')}</Button></span>
     {confirm && <Editor title="Disconnect uploaded code" onClose={() => setConfirm(false)}><div className="grid gap-4">
       <Note>{t('Disconnect removes the uploaded files of {name}, their scans and code inventories, and maps again without them.', { name: label })}</Note>
-      {remove.error && <ErrorState error={remove.error} what="upload" flush />}
+      {remove.error && <ErrorState error={remove.error} what="upload" title="Could not remove the uploaded code" flush />}
       <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setConfirm(false)}>{t('Cancel')}</Button>
         <Button variant="destructive" disabled={remove.isPending} onClick={() => { followNextRun(); remove.mutate(undefined, { onSuccess: () => setConfirm(false) }); }}>{t('Disconnect')}</Button></div>
     </div></Editor>}
+    <NoApiReason scan={latest} />
   </li>;
 }
 
-// How far reading the source has gone, in files, and the APIs a finished scan found.
-function ScanCounts({ scan }: { scan: Scan }) {
+// A finished scan that found no API, and why, from what it read. "Files found" counts only files the scanner reads (the
+// sources of a supported framework, build and deployment files), so none found means the code is in a language or
+// layout it does not read; files found but no API means no route of a supported framework was recognized in them.
+const noApi = (scan: Scan) => scan.status === 'done' && scan.api_count === 0;
+const SUPPORTED = 'Supported: Spring Boot (Java, Kotlin), Express, NestJS, Fastify, Next.js, Laravel, Symfony, Slim and PHP.';
+// `unresolved`: whether the scan's issues name routes it found but could not resolve, known only from the scan details
+// (undefined in lists). Only what the counts prove is said: older scans without counts get no reason.
+function noApiReason(scan: Scan, unresolved?: boolean): string | null {
+  const files = scan.fetch ?? scan.files;
+  if (!noApi(scan) || !files) return null;
+  if (files.identified === 0) return 'No source file of a supported framework was found, so no API could be read.';
+  if (files.read === 0) return 'The files found could not be read, so no API could be read.';
+  if (unresolved === undefined) return 'No API was recognized in the files read. Scan details show why.';
+  return unresolved ? null : 'Files were read, but no route of a supported framework was found in them.';
+}
+function NoApiReason({ scan, unresolved }: { scan: Scan; unresolved?: boolean }) {
+  const t = useT(), reason = noApiReason(scan, unresolved);
+  return reason && <span className="basis-full text-xs text-amber" data-no-api-reason="">{t(reason)} {t(SUPPORTED)}</span>;
+}
+
+// How far reading the source has gone, in files, and the APIs a finished scan found (and, with none, why, unless the
+// caller shows the reason on a line of its own).
+function ScanCounts({ scan, reason = true, unresolved }: { scan: Scan; reason?: boolean; unresolved?: boolean }) {
   const t = useT(), files = scan.fetch ?? scan.files;
   if (!files && scan.api_count == null) return null;
   return <p className="m-0 flex flex-wrap gap-x-4 text-xs tabular-nums text-muted-foreground" data-scan-counts="">
     {files && <span>{t('{identified} files found, {read} read', { identified: files.identified, read: files.read })}</span>}
     {!!scan.fetch?.unread && <span className="text-amber">{t('{n} files could not be read', { n: scan.fetch.unread })}</span>}
     {scan.api_count != null && <span>{t('{n} APIs', { n: scan.api_count })}</span>}
+    {reason && <NoApiReason scan={scan} unresolved={unresolved} />}
   </p>;
 }
 
 // The commit read and how the source came in: files read, and the chosen files that could not be read.
-function ScanSource({ scan }: { scan: Scan }) {
+function ScanSource({ scan, unresolved }: { scan: Scan; unresolved?: boolean }) {
   const t = useT(), commit = scan.commit, fetch = scan.fetch;
   if (!commit && !fetch) return null;
   return <section className="grid gap-2 text-sm" aria-label={t('Source read')}>
@@ -226,11 +249,11 @@ function ScanSource({ scan }: { scan: Scan }) {
       {commit.committed_at && <span className="ml-2 text-muted-foreground"><Time value={commit.committed_at} why="Not available" /></span>}
       {commit.author && <span className="ml-2 text-muted-foreground">{commit.author}</span>}
       {commit.message && <span className="ml-2 text-muted-foreground">{commit.message}</span>}</p>}
-    <ScanCounts scan={scan} />
+    <ScanCounts scan={scan} unresolved={unresolved} />
     {!!fetch?.unread && <details className="rounded border border-border px-3 py-2">
       <summary className="cursor-pointer">{t('Files that could not be read')}</summary>
       <p className="mb-1 mt-2 text-xs text-muted-foreground">{t('Over a read limit, stored in Git LFS, or not UTF-8. APIs in these files are missing from the results.')}</p>
-      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs break-all">{fetch.unread_examples.map(path => <li key={path}>{path}</li>)}
+      <ul className="m-0 grid list-none gap-0.5 p-0 font-mono text-xs [overflow-wrap:anywhere]">{fetch.unread_examples.map(path => <li key={path}>{path}</li>)}
         {fetch.unread > fetch.unread_examples.length && <li className="text-muted-foreground">{t('and {n} more', { n: fetch.unread - fetch.unread_examples.length })}</li>}</ul>
     </details>}
   </section>;
@@ -238,8 +261,10 @@ function ScanSource({ scan }: { scan: Scan }) {
 
 function ScanCell({ scan, onDetails }: { scan: Scan; onDetails: (scan: Scan) => void }) {
   const t = useT(), percent = scan.status === 'done' ? 100 : scan.progress, terminal = ['failed','superseded'].includes(scan.status);
-  return <Button variant="ghost" className="h-auto flex-col gap-1 py-1.5" disabled={!scan.scan_id} onClick={() => onDetails(scan)}>
-    <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-1.5 rounded-full', scan.status === 'done' ? 'bg-ok' : scan.status === 'failed' ? 'bg-danger' : ACTIVE.includes(scan.status) ? 'bg-primary' : 'bg-faint')} />{t(scan.status)}{!terminal && ` (${percent}%)`}</span>
+  const reason = noApiReason(scan);
+  return <Button variant="ghost" className="h-auto flex-col gap-1 py-1.5" disabled={!scan.scan_id} onClick={() => onDetails(scan)} title={reason ? `${t(reason)} ${t(SUPPORTED)}` : undefined}>
+    <span className="flex items-center gap-1.5"><span aria-hidden className={cn('size-1.5 rounded-full', reason ? 'bg-amber' : scan.status === 'done' ? 'bg-ok' : scan.status === 'failed' ? 'bg-danger' : ACTIVE.includes(scan.status) ? 'bg-primary' : 'bg-faint')} />{t(scan.status)}{!terminal && ` (${percent}%)`}</span>
+    {reason && <span className="text-xs text-amber">{t('{n} APIs', { n: 0 })}</span>}
     {!terminal && scan.status !== 'done' && <Bar value={percent} className="h-1 w-16" />}
   </Button>;
 }
@@ -263,7 +288,7 @@ function DeploymentEvidenceSettings({ sourceId, repo, onClose }: { sourceId: str
   const link = setting.data;
   return <Editor title="Deployment evidence settings" onClose={onClose}>
     <div className="grid gap-4">
-      <p className="break-all font-mono text-sm">{repo}</p>
+      <p className="[overflow-wrap:anywhere] font-mono text-sm">{repo}</p>
       {setting.isPending ? <Loading rows={1} /> : setting.error ? <ErrorState error={setting.error} what="deployment evidence" onRetry={() => void setting.refetch()} flush />
         : link && link.deployment_repo !== repo.toLowerCase() ? <Note>{t('Deployment evidence comes from {repo}.', { repo: link.deployment_repo })}</Note>
         : <label className="flex items-center gap-2 text-sm">
@@ -405,14 +430,14 @@ function GitHub({ source, scans, history, onDetails }: { source: Source; scans: 
       repo={deploymentEvidenceRepo} onClose={() => setDeploymentEvidenceRepo(null)} />}
     {workflowTarget && <Editor title="Generate CI workflow" onClose={() => { setWorkflowTarget(null); workflow.reset(); }}>
       <div className="grid gap-4">
-        <p className="break-all font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
+        <p className="[overflow-wrap:anywhere] font-mono text-sm">{workflowTarget.repo} ({workflowTarget.branch})</p>
         {workflow.isPending && <Loading rows={2} />}
         {workflow.error && <ErrorState error={workflow.error} what="CI workflow" onRetry={() => workflow.mutate(workflowTarget)} flush />}
         {workflow.data && <CiWorkflowPreview workflow={workflow.data} />}
       </div>
     </Editor>}
 
-    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
+    {confirm && <Editor title="Disconnect GitHub" onClose={() => setConfirm(false)}><div className="grid gap-4"><Note>{t('Disconnect removes the saved connection and token. Existing scan results remain available.')}</Note>{remove.error && <ErrorState error={remove.error} what="connection" title="Could not disconnect" flush />}<Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(undefined,{ onSuccess: () => setConfirm(false) })}>{t('Disconnect')}</Button></div></Editor>}
   </Section>;
 }
 
@@ -425,7 +450,7 @@ function CiWorkflowPreview({ workflow }: { workflow: CiWorkflow }) {
     <Field label="CI workflow YAML">
       <textarea className="min-h-60 rounded-md border bg-sunk p-3 font-mono text-xs" readOnly value={workflow.yaml} />
     </Field>
-    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="break-all">{workflow.path}</code>.</p>
+    <p className="text-sm text-muted-foreground">{t('Save this file in the selected repository at')} <code className="[overflow-wrap:anywhere]">{workflow.path}</code>.</p>
     <Note>{t('Package downloads need GitHub Packages access. To read the uploaded evidence, give the SADE GitHub connection Actions read access.')}</Note>
     <div><Button asChild><a href={`data:text/yaml;charset=utf-8,${encodeURIComponent(workflow.yaml)}`}
       download={workflow.path.split('/').at(-1)}>{t('Download YAML')}</a></Button></div>
@@ -449,10 +474,14 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
   const artifactWarnings = new Map<string, ScanDetail['issues'][number]>();
+  const routeDetails = new Set<string>();
   const otherIssues: ScanDetail['issues'] = [];
   for (const issue of detail.data?.issues ?? []) {
     if (issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' || issue.code === 'DEPLOY_ARTIFACT_UNAVAILABLE') {
       artifactWarnings.set(`${issue.code}:${issue.detail}`, issue);
+    } else if (issue.artifact === 'code_inventory' &&
+        ['API_MAPPING_UNRESOLVED', 'PATH_PREFIX_UNRESOLVED', 'FRAMEWORK_UNSUPPORTED'].includes(issue.code)) {
+      routeDetails.add(issue.detail);
     } else {
       otherIssues.push(issue);
     }
@@ -463,9 +492,15 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
     {job.error && <ErrorState error={job.error} what="code scan" flush />}
     {job.data && <div className="mb-4 grid gap-2"><div className="flex items-center justify-between text-sm"><span>{t('Job status')}: <Tag tone={STATUS_TONE[job.data.status] ?? 'neutral'}>{t(job.data.status)}</Tag></span><span className="tabular-nums text-muted-foreground">{job.data.progress ?? 0}%</span></div><Bar value={status === 'done' ? 100 : job.data.progress ?? 0} tone={status === 'failed' ? 'danger' : status === 'done' ? 'ok' : 'primary'} /></div>}
     {job.data?.error && <Note error>{job.data.error}</Note>}
-    {info && <div className="mb-4"><ScanSource scan={info} /></div>}
+    {info && <div className="mb-4"><ScanSource scan={info} unresolved={detail.data ? routeDetails.size > 0 : undefined} /></div>}
     {detail.data && <div className="grid gap-4">
-      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono break-all">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono break-all">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono break-all"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono [overflow-wrap:anywhere]"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      {routeDetails.size > 0 ? <Note>
+        <strong className="block">{t('Some API routes need review')}</strong>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{[...routeDetails].map(reason =>
+          <li key={reason} className="[overflow-wrap:anywhere]">{reason}</li>)}</ul>
+      </Note> : info?.api_count === 0 && info.status === 'done' && detail.data.artifacts.some(a => a.name === 'code_inventory' && a.scan_status !== 'failed') &&
+        <Note>{t('No APIs found')}</Note>}
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
         <span>{issue.detail.split(/(?<=\.)\s+/).map(sentence => {
@@ -484,7 +519,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
             <span className="ml-2 text-muted-foreground" title={build.build_sha256}>{build.build_sha256.slice(0, 12)}</span>
           </summary>
           <p className="mb-2 mt-2 text-muted-foreground">{t('Registered library routes')} {build.registered_count ?? t('Not collected')}, {t('Library route candidates')} {build.candidate_count ?? t('Not collected')}</p>
-          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 break-all">
+          {build.ci_build_match && <dl className="mb-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
             <dt>{t('CI build')}</dt><dd>{t(build.ci_build_match === 'match' ? 'Artifact matches' : build.ci_build_match === 'different' ? 'Artifact differs' : 'Artifact unverified')}</dd>
             {build.image_digest && <><dt>{t('Image digest')}</dt><dd className="font-mono">{build.image_digest}</dd></>}
             {build.config_revision && <><dt>{t('Configuration revision')}</dt><dd>{build.config_revision}</dd></>}
@@ -498,7 +533,7 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
           </p>}
           {build.bytecode_complete === false && <p className="mb-2 text-muted-foreground">{t('Some library classes could not be inspected.')}</p>}
           <ul className="m-0 grid list-none gap-2 p-0">
-            {build.candidates.map((route, index) => <li key={index} className="break-all">
+            {build.candidates.map((route, index) => <li key={index} className="[overflow-wrap:anywhere]">
               <span className="font-mono">{route.method} {route.path}</span>
               <div className="text-xs text-muted-foreground">{route.archive}</div>
             </li>)}

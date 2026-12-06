@@ -319,6 +319,7 @@ def convert_operation(op: dict, service: str, language: str) -> tuple[dict, dict
     meta: dict = {"parameters_required": required_flags}
     if op.get("framework") == "fastify":
         meta["security"] = op.get("openapi_security")
+        meta["request_schemas"] = {_media(media): schema for media, schema in bodies.items()}
     if content and op.get("request_body_required") is not None:
         meta["body_required"] = bool(op["request_body_required"])
     conditions = [item.get("condition") for item in op.get("conditional") or [] if item.get("condition")]

@@ -45,11 +45,11 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('Inventory export (#119)', () => {
   it('asks for the list on screen as a workbook: the same filters and sort, the run, the language and time zone, no paging', () => {
-    const { query } = readInventoryParams(new URLSearchParams('status=not_in_spec&source=code&q=pay&sort=-calls'));
+    const { query } = readInventoryParams(new URLSearchParams('state=shadow&source=code&q=pay&sort=-calls'));
     const sent = exportQuery('run-1', query, 'ko', 540);
     const { limit: _limit, ...filters } = query;
     expect(sent).toEqual({ ...filters, run_id: 'run-1', lang: 'ko', utc_offset: 540, format: 'xlsx' });
-    expect(sent).toMatchObject({ status: ['not_in_spec'], source: ['code'], q: 'pay', sort: '-calls' });
+    expect(sent).toMatchObject({ state: ['shadow'], source: ['code'], q: 'pay', sort: '-calls' });
     expect('limit' in sent).toBe(false);
     expect(exportFileName('run-1')).toBe('sade-inventory-run-1.xlsx');
   });
@@ -57,8 +57,8 @@ describe('Inventory export (#119)', () => {
   it('saves as many rows as on screen, in the same order, a check per source, everything the Inventory shows', async () => {
     const requests = recordRequests();
     const files = catchDownloads();
-    renderApp('/inventory?status=not_in_spec&sort=-calls');
-    const want = API_DETAILS.filter(a => a.status === 'not_in_spec');
+    renderApp('/inventory?state=shadow&sort=-calls');
+    const want = API_DETAILS.filter(a => a.state.value === 'shadow');
     await waitFor(() => expect(bodyRows()).toHaveLength(want.length));
     fireEvent.click(screen.getByRole('button', { name: 'Export to Excel' }));
     await waitFor(() => expect(files.saved).toHaveLength(1));
@@ -66,8 +66,8 @@ describe('Inventory export (#119)', () => {
 
     const asked = requests().filter(u => u.pathname === '/api/v1/apis/export').at(-1)!.searchParams;
     const list = lastApis(requests()).searchParams;
-    expect([asked.get('status'), asked.get('sort'), asked.get('run_id'), asked.get('lang'), asked.get('format')]).toEqual([
-      'not_in_spec', '-calls', list.get('run_id'), 'en', 'xlsx',
+    expect([asked.get('state'), asked.get('sort'), asked.get('run_id'), asked.get('lang'), asked.get('format')]).toEqual([
+      'shadow', '-calls', list.get('run_id'), 'en', 'xlsx',
     ]);
     expect(asked.has('limit') || asked.has('offset')).toBe(false);
     expect(asked.get('utc_offset')).toBe(String(-new Date().getTimezoneOffset()));
@@ -81,21 +81,21 @@ describe('Inventory export (#119)', () => {
     ]);
     const shown = bodyRows().map(r => { const cells = within(r).getAllByRole('cell'); return cells[0]!.textContent! + cells[1]!.textContent!; });
     expect(rows.slice(1).map(l => l[0]! + l[1]!)).toEqual(shown);
-    // Spec 누락 APIs are in the code and not in the spec.
-    for (const l of rows.slice(1)) expect([l[3], l[4], l[9]]).toEqual(['✓', '', 'Undocumented']);
+    // Shadow APIs are called and not in the spec: Spec 누락 (in the code) or Shadow (in neither).
+    for (const l of rows.slice(1)) expect([l[4], l[9] === (l[3] ? 'Undocumented' : 'Shadow')]).toEqual(['', true]);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Export to Excel' })).toBeEnabled());
   }, 15_000);
 
   it('writes the Korean words when the screen is in Korean', async () => {
     const files = catchDownloads();
-    renderApp('/inventory?status=not_in_spec', { lang: 'ko' });
+    renderApp('/inventory?state=shadow', { lang: 'ko' });
     await waitFor(() => expect(bodyRows().length).toBeGreaterThan(0));
     fireEvent.click(screen.getByRole('button', { name: '엑셀 내려받기' }));
     await waitFor(() => expect(files.saved).toHaveLength(1));
     files.restore();
     const rows = await sheetRows(files.saved[0]!);
     expect(rows[0]!.slice(0, 12)).toEqual(['메서드', 'API', '서비스', '코드', 'Spec', '로그', 'Base URL', '접근 범위', '접근 범위 근거', 'Spec 등록', 'Spec 차이', '호출 수']);
-    expect(new Set(rows.slice(1).map(l => l[9]))).toEqual(new Set(['Spec 누락']));
+    expect(new Set(rows.slice(1).map(l => l[9]))).toEqual(new Set(API_DETAILS.filter(a => a.state.value === 'shadow').map(a => (a.status === 'shadow' ? 'Shadow' : 'Spec 누락'))));
     expect(rows.slice(1).some(l => l[6]!.includes(' (설정') || l[6]!.includes(' (로그'))).toBe(true);
   }, 15_000);
 

@@ -3,12 +3,12 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useRun } from '../api/run';
 import { ApiError } from '../api/client';
 import { useApiPage, useAssetOverview, useSensitiveTypes } from '../api/hooks';
-import { gradesInRun, EXPOSURES, type AssetOverview } from '../api/types';
+import { gradesInRun, EXPOSURES, type ApiListItem, type AssetOverview } from '../api/types';
 import { Empty, ErrorState, Loading } from '../components/states';
 import { Hint, Method, Time, Tag } from '../components/values';
 import { Icon } from '../components/Icon';
 import { PriorityBadge, priorityReason, reasonOrder } from '../components/priority';
-import { useLang, useT } from '../i18n/i18n';
+import { useLang, useT, type T } from '../i18n/i18n';
 import { PageHead } from '../layout/Shell';
 import { Card } from './policy/OverviewCard';
 import { CountChart } from './overview/Charts';
@@ -26,6 +26,14 @@ const chartColors = {
   navy: '#043b86', blue: '#4278bc', teal: '#27857c', purple: '#8662b0',
   amber: '#bd811b', red: '#ca4d57', slate: '#8294ab', unknown: '#b8c2cf', pending: '#d5dde7',
 };
+// The rule label repeats across rows, so each row also names what this API itself carries: its sensitive labels,
+// an API-linked DB write, and sensitive data seen in its responses. At most three, already stored on the API.
+function basisOf(api: ApiListItem, t: T): string[] {
+  const a = api.priority?.assessment;
+  return [...api.sensitive_labels.slice(0, 2), ...(a?.sort.db_write ? [t('DB write')] : []),
+    ...(a?.sensitive_response.includes('observed') ? [t('Sensitive data seen in responses')] : [])].slice(0, 3);
+}
+
 function TopPriorityApis({ runId, hasApis }: { runId: string; hasApis: boolean }) {
   const t = useT(), reduce = useReducedMotion();
   const query = useApiPage(runId, { sort: 'priority', priority_status: ['evaluated', 'provisional'] }, 1, 5);
@@ -42,6 +50,7 @@ function TopPriorityApis({ runId, hasApis }: { runId: string; hasApis: boolean }
           <TableCell><div className="flex flex-col items-start gap-1">
             <div className="flex flex-wrap gap-1">{api.priority?.matched_rules.length ? reasonOrder(api.priority).slice(0, 2).map(code => <Tag key={code} hint={code}>{priorityReason(api.priority!, code, t)}</Tag>) :
               <span className="text-[13px] text-muted-foreground">{t('No priority evidence recorded')}</span>}</div>
+            {basisOf(api, t).length > 0 && <span className="text-[13px] text-muted-foreground">{basisOf(api, t).join(', ')}</span>}
             <SourceBadges sources={api.sources} />
           </div></TableCell>
         </TableRow>)}</TableBody>
@@ -79,6 +88,8 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
     { label: 'Priority P1 + P2', value: counts.by_priority.P1 + counts.by_priority.P2, href: inventory + '&priority_grade=P1,P2', historyKey: 'priority_p1_p2' },
     { label: 'External Access APIs', value: scopesByResult.public + scopesByResult.partner, href: inventory + '&access_scope=public,partner' },
     { label: 'Sensitive APIs', value: counts.sensitive_apis, href: inventory + '&sensitive=true', historyKey: 'sensitive_apis' },
+    { label: 'Shadow APIs', value: counts.by_state.shadow, href: inventory + '&state=shadow' },
+    { label: 'Zombie APIs', value: counts.by_state.zombie, href: inventory + '&state=zombie' },
   ] as const;
   const priorities = [...gradesInRun(run.priority_rule_version).map((grade, i) => ({ name: grade, value: counts.by_priority[grade] ?? 0, href: inventory + '&priority_grade=' + grade,
     color: [chartColors.red, chartColors.amber, chartColors.blue, chartColors.slate, chartColors.teal][i]! })),
@@ -87,17 +98,10 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
   const scopeLabels = ko ? { public: '외부 노출', partner: '협력사', internal: '내부', unknown: '알 수 없음' } : { public: 'Public', partner: 'Partner', internal: 'Internal', unknown: 'Unknown' };
   const scopes = EXPOSURES.map((scope, i) => ({ name: scopeLabels[scope]!, value: scopesByResult[scope], href: inventory + '&access_scope=' + scope,
     color: [chartColors.navy, chartColors.purple, chartColors.teal, chartColors.unknown][i]! }));
-  const statusLabels = ko ? { documented: '등록됨', not_in_spec: 'Spec 누락', shadow: 'Shadow', unknown: 'Spec 없음' } : { documented: 'Documented', not_in_spec: 'Undocumented', shadow: 'Shadow', unknown: 'No Spec' };
-  const specRows = (['documented', 'not_in_spec', 'shadow', 'unknown'] as const).map((status, i) => ({
-    name: statusLabels[status], value: counts.by_status[status], href: inventory + '&status=' + status,
-    color: [chartColors.teal, chartColors.amber, chartColors.red, chartColors.unknown][i]!,
-  }));
   return <div className="contents">
-    <div className="grid grid-cols-3 gap-4 max-[1000px]:grid-cols-1" aria-label={t('Asset Snapshot Counts')}>
-      <Card title={t('Assessments Score')}>
-        <div className="flex h-full items-center justify-center"><ScoreSummary score={data.assessment_score} /></div>
-      </Card>
-      <div className="col-span-2 grid grid-cols-2 gap-4 max-[1000px]:col-span-1 max-[600px]:grid-cols-1">
+    {/* API status first (12-06 meeting): assets, priority, access, sensitive data, Shadow and Zombie. */}
+    <div aria-label={t('Asset Snapshot Counts')}>
+      <div className="grid grid-cols-3 gap-4 max-[1000px]:grid-cols-2 max-[600px]:grid-cols-1">
         {metrics.map((metric) => <Card key={metric.label} className="relative transition-colors hover:bg-hover">
           <div className="grid h-full min-h-[120px] grid-cols-[minmax(104px,0.6fr)_minmax(0,1.4fr)] items-end gap-3 px-5 py-4">
             <div className="min-w-0">
@@ -132,8 +136,8 @@ function AssetCards({ data }: { data: AssetOverview & { run: NonNullable<AssetOv
     </div>
     <div className={grid}>
       <SensitiveCard key={run.run_id} runId={run.run_id} inventory={inventory} />
-      <Card title={t('Spec Status')} aside={<AllLink to={inventory} label="View all specification statuses" />}>
-        <CountChart rows={specRows} label={t('Spec Status')} stacked donut />
+      <Card title={t('Assessments Score')}>
+        <div className="flex h-full items-center justify-center py-4"><ScoreSummary score={data.assessment_score} /></div>
       </Card>
     </div>
   </div>;

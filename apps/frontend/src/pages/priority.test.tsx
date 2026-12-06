@@ -176,12 +176,12 @@ it('sends server grade/state filters and displays whole-run grade counts', async
   }));
   renderApp('/inventory?priority_grade=P2,P3&priority_status=provisional');
   await waitFor(() => expect(document.querySelector('tbody')).toHaveTextContent('/priority/0'));
-  const counts = screen.getByLabelText('Run Priority Counts');
-  expect(counts.querySelector('[data-priority-count=P1]')).toHaveTextContent('7');
-  expect(counts.querySelector('[data-priority-count=unassessed]')).toHaveTextContent('10');
   const params = listRequests(requests()).at(-1)!.searchParams;
   expect([params.get('priority_grade'), params.get('priority_status'), params.get('sort'), params.get('run_id')]).toEqual(['P2,P3', 'provisional', 'priority', RUN]);
-  expect(counts.querySelector('[data-priority-count=P1]')).toHaveTextContent('7');
+  // The whole-run grade counts are in the Management Priority filter (the count row shows states since 12-06).
+  fireEvent.keyDown(within(screen.getByLabelText('Filters')).getByRole('button', { name: /^Management Priority/ }), { key: 'Enter' });
+  expect(await screen.findByRole('menuitemcheckbox', { name: /^P1/ })).toHaveTextContent('7');
+  expect(screen.getByRole('menuitemcheckbox', { name: /^P2/ })).toHaveTextContent('63');
 });
 
 it('adds an assessment state as one OR-list parameter without hiding unassessed results', async () => {

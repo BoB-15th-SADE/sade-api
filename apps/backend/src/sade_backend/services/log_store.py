@@ -29,8 +29,9 @@ DELETION_TABLE = """CREATE TABLE IF NOT EXISTS ops.log_deletion (
     id bigserial PRIMARY KEY, source text NOT NULL, upload_id bigint, rows bigint NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now())"""
 # 11-27 (202611271200_log_csv_upload_counts.sql): the other counts of each file. NULL on uploads stored before.
+# 12-06 (202612061200_log_csv_upload_unconfirmed.sql): rows_unconfirmed.
 UPLOAD_COUNTS = tuple(f"ALTER TABLE ops.log_csv_upload ADD COLUMN IF NOT EXISTS {name} integer"
-                      for name in ("rows_already_sent", "rows_empty", "older_than_retention"))
+                      for name in ("rows_already_sent", "rows_empty", "older_than_retention", "rows_unconfirmed"))
 TABLES = (UPLOAD_TABLE, DELETION_TABLE, *UPLOAD_COUNTS)
 
 SOURCES = ("csv", "syslog", "kafka")
@@ -118,29 +119,30 @@ def ch_time(value: dt.datetime | None) -> str:
 
 def record_upload(conn, *, file_name: str, profile: str, since: str, until: str, rows_in_file: int, rows_stored: int,
                   time_mapped: bool, rows_already_sent: int | None = None, rows_empty: int | None = None,
-                  older_than_retention: int | None = None) -> int | None:
+                  older_than_retention: int | None = None, rows_unconfirmed: int | None = None) -> int | None:
     tables(conn)
     row = conn.execute(
         """INSERT INTO ops.log_csv_upload (file_name, profile, since, until, rows_in_file, rows_stored, time_mapped,
-                                           rows_already_sent, rows_empty, older_than_retention)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                                           rows_already_sent, rows_empty, older_than_retention, rows_unconfirmed)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (file_name[:256], profile, since, until, rows_in_file, rows_stored, time_mapped,
-         rows_already_sent, rows_empty, older_than_retention)).fetchone()
+         rows_already_sent, rows_empty, older_than_retention, rows_unconfirmed)).fetchone()
     return int(row[0]) if row else None
 
 
 def uploads(conn, limit: int = UPLOADS_SHOWN) -> list[dict]:
-    """The newest uploads, cancelled ones too. rows_already_sent, rows_empty and older_than_retention are None on
-    uploads stored before they were kept."""
+    """The newest uploads, cancelled ones too. rows_already_sent, rows_empty, older_than_retention and
+    rows_unconfirmed are None on uploads stored before they were kept."""
     tables(conn)
     rows = conn.execute(
         """SELECT id, file_name, rows_in_file, rows_stored, time_mapped, created_at, deleted_at, deleted_rows,
-                  rows_already_sent, rows_empty, older_than_retention
+                  rows_already_sent, rows_empty, older_than_retention, rows_unconfirmed
            FROM ops.log_csv_upload ORDER BY created_at DESC, id DESC LIMIT %s""", (limit,)).fetchall()
     return [{"id": i, "file_name": f, "rows_in_file": n, "rows_stored": s, "time_mapped": tm,
              "created_at": c.isoformat(), "deleted_at": d.isoformat() if d else None, "deleted_rows": dr,
-             "rows_already_sent": already, "rows_empty": empty, "older_than_retention": older}
-            for i, f, n, s, tm, c, d, dr, already, empty, older in rows]
+             "rows_already_sent": already, "rows_empty": empty, "older_than_retention": older,
+             "rows_unconfirmed": unconfirmed}
+            for i, f, n, s, tm, c, d, dr, already, empty, older, unconfirmed in rows]
 
 
 def upload_summary(conn) -> dict:

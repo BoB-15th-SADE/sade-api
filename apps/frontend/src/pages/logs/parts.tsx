@@ -138,6 +138,21 @@ export function ValueCell({ field, r }: { field: LogField; r: Resolved }) {
 }
 
 // Which column feeds each field. The four fields an API needs come first; the rest wait under "More detail".
+// The mapping table in three parts (12-06 meeting: as simple as it can be, collecting everything needed):
+// required (an API needs them), recommended (who called, which way, where to), and every other field folded away.
+// Each field reads by a plain name first, its ECS name under it.
+export const RECOMMENDED_FIELDS: readonly string[] = ['network.direction', 'client.ip', 'destination.address'];
+export const FIELD_TITLE: Readonly<Record<string, string>> = {
+  '@timestamp': 'Request time',
+  'service.name': 'Service name',
+  'http.request.method': 'HTTP method',
+  'url.path': 'Request path',
+  'http.response.status_code': 'Status code',
+  'network.direction': 'Direction',
+  'client.ip': 'Client IP',
+  'destination.address': 'Destination (upstream)',
+};
+
 export function MapTables({ fields, source, value, fill = [] }: {
   fields: LogField[];
   sourceLabel?: string;
@@ -148,15 +163,19 @@ export function MapTables({ fields, source, value, fill = [] }: {
   const t = useT();
   const fieldHint = useFieldHint();
   const required = fields.filter(f => f.group === 'required');
+  const recommended = RECOMMENDED_FIELDS.map(name => fields.find(f => f.name === name)).filter((f): f is LogField => !!f && f.group !== 'required');
   const order = LOG_GROUPS.map(([id]) => id);
-  const rest = fields.filter(f => f.group !== 'required').sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
+  const rest = fields.filter(f => f.group !== 'required' && !RECOMMENDED_FIELDS.includes(f.name))
+    .sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
   const filled = rest.filter(f => value(f).hit > 0).length;
   const rows = (list: LogField[]) => list.map(f => {
     const miss = fill.includes(f.name) && f.group === 'required';
+    const title = FIELD_TITLE[f.name];
     return (
-      <tr key={f.name} data-field={f.name} className={cn('border-b border-line last:border-b-0', miss && 'bg-primary-soft')}>
+      <tr key={f.name} data-field={f.name} className={cn('border-b border-line last:border-b-0', miss && 'bg-primary-soft [box-shadow:inset_4px_0_0_var(--color-primary)]')}>
         <td className="w-[30%] px-4 py-2.5 align-middle">
-          <span className="block font-mono text-[13.5px] font-medium [overflow-wrap:anywhere]">{f.name}</span>
+          {title && <span className="block text-[14px] font-semibold">{t(title)}</span>}
+          <span className={cn('block font-mono [overflow-wrap:anywhere]', title ? 'text-[12px] text-muted-foreground' : 'text-[13.5px] font-medium')}>{f.name}</span>
           {fieldHint(f) && <span className="block text-[12.5px] leading-snug text-muted-foreground">{fieldHint(f)}</span>}
         </td>
         {source(f, miss)}
@@ -164,11 +183,24 @@ export function MapTables({ fields, source, value, fill = [] }: {
       </tr>
     );
   });
+  const head = (title: string, sub: string) => (
+    <div className="flex items-baseline gap-2 pt-1">
+      <strong className="text-[14.5px]">{t(title)}</strong>
+      <span className="text-[13px] text-muted-foreground">{t(sub)}</span>
+    </div>
+  );
   return (
     <>
+      {head('Required', 'Without these, the API list cannot be made')}
       <table className="w-full table-fixed border border-line text-[14.5px]" aria-label={t('Required columns')}>
         <tbody>{rows(required)}</tbody>
       </table>
+      {recommended.length > 0 && <>
+        {head('Recommended', 'Who called, and where the request went (external access and Flows)')}
+        <table className="w-full table-fixed border border-line text-[14.5px]" aria-label={t('Recommended columns')}>
+          <tbody>{rows(recommended)}</tbody>
+        </table>
+      </>}
       {rest.length > 0 && <details className="border border-line">
         <summary className="cursor-pointer px-4 py-3 font-semibold">{t('More detail')}
           <span className="ml-2 font-normal text-muted-foreground">{t('Optional, {n} of {total} set', { n: filled, total: rest.length })}</span></summary>
