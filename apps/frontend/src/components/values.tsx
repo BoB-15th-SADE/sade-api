@@ -217,6 +217,7 @@ export function Sensitive({ labels, state }: { labels: string[]; state: Sensitiv
 export const USAGE_EMPTY: Record<Exclude<ApiUsage['reason'], 'ok'>, { label: string; hint: string }> = {
   not_called: { label: 'Not Called', hint: 'This service has logs, but no call to this API.' },
   no_logs_for_service: { label: 'No Service Logs', hint: 'No logs for this service, so calls cannot be counted.' },
+  undetermined: { label: 'Cannot Tell', hint: 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.' },
 };
 
 export function UsageState({ reason }: { reason: Exclude<ApiUsage['reason'], 'ok'> }) {
@@ -224,7 +225,7 @@ export function UsageState({ reason }: { reason: Exclude<ApiUsage['reason'], 'ok
   const v = USAGE_EMPTY[reason];
   return (
     <Hint hint={t(v.hint)}>
-      <span className={cn(stateText, reason === 'no_logs_for_service' && pendingText)}>{t(v.label)}</span>
+      <span className={cn(stateText, (reason === 'no_logs_for_service' || reason === 'undetermined') && pendingText)}>{t(v.label)}</span>
     </Hint>
   );
 }

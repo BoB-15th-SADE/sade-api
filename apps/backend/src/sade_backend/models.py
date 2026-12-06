@@ -22,7 +22,10 @@ from pydantic import (
 ApiStatus = Literal["documented", "not_in_spec", "shadow", "unknown"]
 Auth = Literal["declared", "not_declared", "unknown"]
 SensitiveState = Literal["analyzed", "not_analyzed", "value_unavailable"]
-UsageReason = Literal["ok", "no_logs_for_service", "not_called"]
+UsageReason = Literal["ok", "no_logs_for_service", "not_called", "undetermined"]
+# undetermined: the logs cannot tell whether this API was called. same_name_repositories: several scanned repositories
+# declare this method and path under the service name the logs carry.
+UsageUndetermined = Literal["same_name_repositories"]
 # history.last_call: called (a call time is known), not_called (the service has logs, no call of this API was seen),
 # unknown (no logs of the service, so whether it is called cannot be told)
 LastCall = Literal["called", "not_called", "unknown"]
@@ -123,6 +126,7 @@ class UsageSummary(Model):
     calls: int
     last_seen: datetime | None
     reason: UsageReason
+    undetermined: UsageUndetermined | None = None
 
 
 class Usage(UsageSummary):
@@ -426,7 +430,7 @@ def api_history(usage: dict[str, Any], stored: dict[str, Any] | None) -> dict[st
                   "last_called_at": usage.get("last_seen") if called else None}
     if stored.get("last_called_at"):
         last_call = "called"
-    elif usage.get("reason") == "no_logs_for_service":
+    elif usage.get("reason") in ("no_logs_for_service", "undetermined"):
         last_call = "unknown"
     else:
         last_call = "not_called"

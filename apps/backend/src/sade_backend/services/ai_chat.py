@@ -398,6 +398,8 @@ def _not_collected(api: ApiDetail) -> list[str]:
         gaps.append("spec: no connected OpenAPI document declares this API")
     if api.usage.reason == "no_logs_for_service":
         gaps.append("logs: no access logs were collected for this service, so calls and runtime auth are unknown")
+    if api.usage.reason == "undetermined":
+        gaps.append("logs: several repositories declare this API under the logged service name, so calls are unknown")
     if not any(f.direction == "request" for f in api.fields):
         gaps.append("parameters: no request field was collected from code, spec or logs")
     if not any(f.direction == "response" for f in api.fields):

@@ -308,6 +308,8 @@ const NO_CALL_WHY: Record<Exclude<ApiDetail['history']['last_call'], 'called'>, 
   not_called: 'No call seen in logs',
   unknown: 'Unknown: no logs for this service',
 };
+// The logs exist, but several same-name repositories declare this API (usage.reason undetermined).
+const UNDETERMINED_CALL_WHY = 'Unknown: several repositories declare this API under the logged service name';
 
 function History({ api }: { api: ApiDetail }) {
   const t = useInventoryT();
@@ -324,7 +326,7 @@ function History({ api }: { api: ApiDetail }) {
         ) : (
           // The reason on hover, like every other dash (11-12).
           <span data-last-call={h.last_call}>
-            <NoValue why={NO_CALL_WHY[h.last_call]} />
+            <NoValue why={h.last_call === 'unknown' && api.usage.reason === 'undetermined' ? UNDETERMINED_CALL_WHY : NO_CALL_WHY[h.last_call]} />
           </span>
         )}
       </KeyValue>

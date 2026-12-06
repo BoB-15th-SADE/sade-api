@@ -266,7 +266,7 @@ _EXTERNAL = ("public", "none", "unknown")
 _EXPOSURE = ("public", "partner", "internal", "unknown")
 _AUTH = ("required", "none", "mismatch", "unknown")
 _STATUS = ("documented", "not_in_spec", "shadow", "unknown")
-_USAGE = ("ok", "no_logs_for_service", "not_called")
+_USAGE = ("ok", "no_logs_for_service", "not_called", "undetermined")
 _NODE = ("service", "clients", "database", "external", "host")
 _EDGE = ("http", "route", "database")
 

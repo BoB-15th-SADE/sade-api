@@ -152,7 +152,7 @@ def test_legacy_spec_exposure_sources_still_read(source):
 def test_list_item_leaves_out_detail_fields():
     out = ApiListItem.model_validate({**fake_apis()[0], "api_ref": "x"}).model_dump(mode="json", by_alias=True)
     assert "fields" not in out and "code" not in out and "mismatch" not in out
-    assert set(out["usage"]) == {"calls", "last_seen", "reason"}
+    assert set(out["usage"]) == {"calls", "last_seen", "reason", "undetermined"}
     assert {"external", "exposure", "reachable", "gateway_bypass", "base_urls"} <= set(out)
     assert "exposure_from" not in out and "external_paths" not in out
     assert "auth_summary" in out["access"]
