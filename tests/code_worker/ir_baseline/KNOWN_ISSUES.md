@@ -10,7 +10,7 @@
 | 4 | 혼합 저장소에서 Node나 Spring 분석기 하나가 예외를 던지면 스캔 전체가 실패한다 | polyglot_shop | 3단계에서 해결: 실패한 언어만 빠지고 `LANGUAGE_ANALYSIS_FAILED` 이슈(상태 partial)가 남는다. 언어가 하나뿐이면 예전처럼 스캔 실패 (`test_mixed_failure_isolation.py`) |
 | 6 | Spring과 Node.js 분석기가 각자 Compose 이슈를 flow issue 앞에 넣어, 두 언어가 함께 있으면 같은 Compose 이슈가 두 번 나온다 | Compose 오류가 있는 Spring + Node 저장소 | 기록만(기존 출력 유지). PHP는 3단계에서 한 벌만 더하지 않도록 했다 |
 | 7 | PHP 서비스 이름이 다른 언어 서비스와 겹쳐도 바꾸지 않는다. Node.js는 `taken_names`로 피한다 | 아직 표본 없음 | 3단계 보고의 결정 사항 |
-| 8 | security 의존성이 없는 Spring 모듈에서 `/error`가 나오지 않는다 (security가 있는 spring_shop에서는 나온다) | polyglot_shop member-service | 기록만 |
+| 8 | web 스타터가 있는 Spring 모듈인데 `/error`가 나오지 않는다. 원인: Boot가 등록하는 라이브러리 API(`/error`, Actuator, Security 페이지 등)는 `@SpringBootApplication` 클래스를 찾은 모듈에만 만든다(`analyzer.py` library.generate가 applications만 돈다). 컨트롤러는 그 클래스 없이도 목록에 오른다. security 유무와는 무관하다: 메인 클래스를 넣으면 security 없이도 `/error`가 나온다 | polyglot_shop member-service (메인 클래스 없음) | 원인 확인만, 고치지 않음. 메인 클래스 없는 모듈을 실행 가능한 앱으로 볼지가 정책 문제다 |
 
 ## 이번 리팩터링에서 고치지 않는 것 (별도 이슈)
 
@@ -22,3 +22,10 @@
 | 5b | Fastify | 라우트 옵션 `onRequest: [fastify.jwtVerify]`가 있어도 인증이 unknown이다 | fastify_shop `src/routes/items.js` GET /:id |
 | 5c | Slim | `->add(new Auth())`(미인증이면 401 반환)를 붙인 라우트가 none_declared다 | slim_shop `public/index.php` POST /api/items |
 | 5d | Next.js | 요청 본문의 `email`을 `fetch`로 보내는 흐름이 잡히지 않는다 | next_shop `app/api/users/[id]/route.ts` PUT |
+
+## 이동 후보 (기록만)
+
+| 대상 | 내용 |
+|---|---|
+| `spring_boot/jdbc_access.py`의 `_sql_details` | PHP(`php/plain.py`)가 빌려 쓴다. DB 공용 모듈 이동 후보. 이번 리팩터링에서는 옮기지 않는다 |
+| `spring_boot/privacy_flows.py`의 `person_type` | PHP 개인정보 엔진이 빌려 쓴다. 개인정보 엔진은 손대지 않으므로 그대로 둔다 |

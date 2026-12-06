@@ -25,7 +25,6 @@ _MODE = os.environ.get("SADE_GOLDEN", "")
 # inputs that differ on every run, not results: these tests build a jar in tmp_path whose zip entries carry the
 # current time, so its sha256 (copied into the result) changes; their own assertions still guard them.
 _UNSTABLE_INPUTS = ("tests/code_worker/test_deployment_links.py::",
-                    "tests/code_worker/test_library_deep_flow.py::",
                     "tests/code_worker/test_library_environments.py::",
                     "tests/code_worker/test_scan_build_and_privacy.py::")
 _IR_BASELINE_TESTS = ("tests/code_worker/test_ir_baseline.py::", "tests/code_worker/test_known_misses.py::",
