@@ -132,7 +132,7 @@ describe('API details', () => {
 
   it.each([
     ['complete', '확인 범위에서 개인정보 흐름 없음'],
-    ['not_analyzed', '추적할 개인정보 입력 없음'],
+    ['not_analyzed', '추적하지 않음: 지원하는 개인정보 입력이 없거나 아직 이 프레임워크는 추적하지 않습니다. 없다는 판정이 아닙니다.'],
   ] as const)('shows an empty privacy result as %s and identifies the matching deployment logs', async (status, text) => {
     const source = api('/api/orders', 'POST');
     const target = { ...source, code: { ...source.code!, privacy_taint: { status, findings: [], unresolved: [] },
