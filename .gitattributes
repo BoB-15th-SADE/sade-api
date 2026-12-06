@@ -13,3 +13,7 @@
 
 # Windows command scripts need CRLF to run in cmd.exe.
 *.cmd text eol=crlf
+
+# The shared-IR fixtures are scanned byte for byte (lines and call offsets are in the snapshots): LF on every checkout.
+tests/code_worker/fixtures/ir/** text eol=lf
+tests/code_worker/ir_baseline/** text eol=lf
