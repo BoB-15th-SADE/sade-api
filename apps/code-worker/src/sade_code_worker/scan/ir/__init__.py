@@ -20,7 +20,7 @@ _GROUPS = {"node": NODE, "php": PHP, "all": ADAPTERS}
 
 # stage 7: the output flag of each language (ir/output.py); a switched language's adapters record without the shadow flag
 LANGUAGES = {"node": NODE, "spring": ("spring",), "php": PHP}
-DEFAULTS = {"node": True, "spring": False, "php": False}
+DEFAULTS = {"node": True, "spring": True, "php": False}
 _ON, _OFF = {"1", "true", "on", "yes"}, {"0", "false", "off", "no"}
 
 

@@ -66,8 +66,8 @@
   "routes": 11,
   "inactive_routes": 0,
   "http_calls": 5,
-  "linked_calls": 2,
-  "linked_with_target_api": 2,
+  "linked_calls": 1,
+  "linked_with_target_api": 1,
   "unresolved_calls": 0,
   "unresolved_ratio": 0.0,
   "auth": {
@@ -198,7 +198,7 @@
   },
   "privacy_flows": 2,
   "privacy_sinks": [
-   "http order-service/src/main/java/shop/order/OrderController.java:24 -> {\"method\": \"POST\", \"path\": \"/member/api/members\", \"target\": \"member-service\"}",
+   "http order-service/src/main/java/shop/order/OrderController.java:24 -> {\"method\": \"POST\", \"path\": \"/api/members\", \"target\": \"member-service\"}",
    "log member-service/src/main/java/shop/member/MemberController.java:19 -> null"
   ],
   "issues": {

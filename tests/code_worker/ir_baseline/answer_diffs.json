@@ -5,7 +5,6 @@
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
  "link_rules_shop": [
-  "call target: members/src/main/java/rules/members/MemberController.java:23 GET answer=host order-svc scanner=service order-svc (resolved)",
   "route auth: batch POST /jobs/members/{id} answer=anonymous scanner=none_declared",
   "route auth: catalog GET /featured answer=anonymous scanner=none_declared",
   "route auth: catalog GET /items answer=anonymous scanner=none_declared",
@@ -39,7 +38,6 @@
  "spring_shop": [
   "call missing: order-service/src/main/java/shop/order/OrderController.java:25 POST",
   "privacy missing: order-service POST /api/orders cardNumber -> http order-service/src/main/java/shop/order/OrderController.java:25",
-  "privacy target path: order-service POST /api/orders email -> http order-service/src/main/java/shop/order/OrderController.java:24 answer=POST /api/members scanner=POST /member/api/members",
   "route auth: member-service POST /logout answer=anonymous scanner=none_declared",
   "route auth: order-service POST /logout answer=anonymous scanner=none_declared"
  ]

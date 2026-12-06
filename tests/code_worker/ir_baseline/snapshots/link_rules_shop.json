@@ -1096,6 +1096,18 @@
      }
     ]
    },
+   "http_ir_http_order_svc_8080": {
+    "kind": "http_endpoint",
+    "scheme": "http",
+    "host": "order-svc",
+    "port": 8080,
+    "evidence": [
+     {
+      "file": "members/src/main/java/rules/members/MemberController.java",
+      "line": 23
+     }
+    ]
+   },
    "http_ir_http_orders_8080": {
     "kind": "http_endpoint",
     "scheme": "http",
@@ -1149,7 +1161,7 @@
    },
    {
     "from": "service_members_members",
-    "to": "service_orders_order_svc",
+    "to": "http_ir_http_order_svc_8080",
     "kind": "http_call",
     "resolution": "resolved",
     "evidence": [
@@ -1174,10 +1186,6 @@
     "entry_api": {
      "method": "GET",
      "path": "/members/{id}/latest-order"
-    },
-    "target_api": {
-     "method": "GET",
-     "path": "/orders/{id}"
     }
    },
    {

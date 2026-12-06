@@ -482,7 +482,7 @@
         "sink": {
          "kind": "http",
          "method": "POST",
-         "path": "/member/api/members",
+         "path": "/api/members",
          "target": "member-service",
          "call": "register",
          "file": "order-service/src/main/java/shop/order/OrderController.java",
@@ -1383,7 +1383,7 @@
      "sink": {
       "kind": "http",
       "method": "POST",
-      "path": "/member/api/members",
+      "path": "/api/members",
       "target": "member-service",
       "call": "register",
       "file": "order-service/src/main/java/shop/order/OrderController.java",

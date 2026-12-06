@@ -40,6 +40,7 @@
 | S5 | 개인정보 sink 대상 경로를 서비스 기준으로 | spring_shop `OrderController.java:24` register | member-service `/member/api/members` → member-service `/api/members` | 결정 3 |
 
 - 전환 때 고칠 기존 고정값: `test_known_misses.py`의 버그 후보 1 xfail(strict) 3개가 통과로 바뀐다 → 표시 제거. spring_shop·polyglot_shop·link_rules_shop 스냅샷.
+- 기본값 전환(2026-12-06): 판정용 표본 8개에서 출력 차이 0, 정답 대비 새 차이 0. 개발용 표본에서 바뀐 것은 S4(link_rules_shop)·S5(spring_shop)뿐. S1~S3을 만들지 않으므로 `test_known_misses.py` xfail 3개와 polyglot_shop 스냅샷은 그대로다.
 
 **목록 밖 차이 X1·X2: 해결됨 (2026-12-06, 새 경로를 고침)**
 
