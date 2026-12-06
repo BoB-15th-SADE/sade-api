@@ -128,6 +128,8 @@
   "Pages Router"
  ],
  "exact": {
+  "No call records": "호출 기록 없음",
+  "Last call {n} days ago": "마지막 호출 후 {n}일",
   "HTTP method": "메서드",
   "Authentication data": "인증정보",
   "Connect the logs": "로그를 연결하세요",
@@ -150,7 +152,6 @@
   "Hover a state for what is missing and what to do": "상태에 마우스를 올리면 빠진 것과 할 일이 보입니다",
   "Not in the spec": "명세에 없음",
   "Not in the code": "코드에 없음",
-  "No calls for {n} days": "{n}일 호출 없음",
   "Check whether to remove it from the spec": "명세에서 지울지 확인하세요",
   "Check whether to remove it from the code": "코드에서 지울지 확인하세요",
   "Check whether this API is still used": "아직 쓰는 API인지 확인하세요",

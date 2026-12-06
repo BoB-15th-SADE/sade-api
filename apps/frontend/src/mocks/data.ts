@@ -447,7 +447,7 @@ function build(row: Row): ApiDetail {
       value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
       missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
         ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
-      days: row.reason === 'not_called' ? 30 : null,
+      days: null,
       basis: true,
     },
   };

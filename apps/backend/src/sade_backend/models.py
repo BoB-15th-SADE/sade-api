@@ -453,7 +453,8 @@ def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], hist
     what the service declares (in the code but not the spec of a service with a spec, or in neither: sade.status
     shadow). Same rule as services.results.STATE_SQL. `missing` lists the places the service has (spec, code) that
     this API is not in, and `log` when the service has no logs; `basis` false: a log-only API of a service with
-    neither a spec nor code, nothing to compare with. `days`: how many days of the service's logs show no call."""
+    neither a spec nor code, nothing to compare with. `days`: for a Zombie that was called before (an older log), the
+    days from that last call to its service's last call; null when no call of it was ever seen."""
     reason = usage.get("reason")
     service = service_sources or {}
     if reason == "not_called":
@@ -467,9 +468,8 @@ def api_state(status: str, sources: dict[str, bool], usage: dict[str, Any], hist
         missing.append("log")
     days = None
     if value == "zombie":
-        last = _time(history.get("service_last_called_at"))
-        since = _time(history.get("last_called_at")) or _time(history.get("service_first_called_at"))
-        days = max(1, (last - since).days) if last and since and last >= since else None
+        last, called = _time(history.get("service_last_called_at")), _time(history.get("last_called_at"))
+        days = (last - called).days if last and called and last >= called else None
     basis = bool(sources.get("spec") or sources.get("code") or service.get("spec") or service.get("code"))
     return {"value": value, "missing": missing, "days": days, "basis": basis}
 

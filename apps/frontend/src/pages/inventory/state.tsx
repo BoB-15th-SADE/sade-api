@@ -30,7 +30,8 @@ export function stateNote(a: Pick<ApiListItem, 'state' | 'sources'>): StateNote 
   const gaps = (['spec', 'code'] as const).filter(place => missing.includes(place));
   const what: Phrase[] = gaps.map(place => [MISSING[place]]);
   if (value === 'zombie') {
-    what.push(days ? ['No calls for {n} days', { n: days }] : ['No calls']);
+    // Never called: no number of days, only that no call was ever seen. Called before: days since that call.
+    what.push(days === null ? ['No call records'] : ['Last call {n} days ago', { n: days }]);
     const todo = gaps.includes('code') ? 'Check whether to remove it from the spec'
       : gaps.includes('spec') ? 'Check whether to remove it from the code' : 'Check whether this API is still used';
     return { what, todo };
