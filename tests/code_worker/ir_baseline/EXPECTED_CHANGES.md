@@ -9,11 +9,17 @@
 - 경로(API 목록)는 바뀌지 않는다. 4단계 그림자 비교에서 Express·NestJS·Spring 모두 차이 0이고, 6단계 다섯 프레임워크는 분석기 값을 옮겨 적는다.
 - 채우지 못한 개인정보 sink(`not_filled`: 주소 모름, 대상 모호)는 기존 값을 그대로 둔다. 출력 변화 없음.
 
+**전환 구현 뒤 확정한 것 (2026-12-06, 전환 코드 `ir/output.py`를 쓰고 개발용 표본으로 돌려 본 뒤)**
+
+- 연결하지 않은 이유(사유)는 출력에 넣지 않는다. 새 이슈 코드를 만들지 않기로 했으므로 그림자 보고(`stage5.links[].reasons`)에만 남는다.
+- 개인정보 sink 변화는 Flow의 `privacy_flows`와 Inventory API 행의 `privacy_taint.findings` 두 곳에 같이 나타난다(같은 sink를 두 곳에서 보여 준다).
+- S1~S3(기존 경로가 버리던 호출)은 이번 전환에서 나오지 않는다. 그 호출의 Call 사실에는 어느 API 처리 함수 안의 호출인지(entry_api)가 없어, 엣지를 만들면 Flow를 잘못 귀속시킬 수 있다. 기존에도 없던 것이라 새 누락이 아니다. 전환 보고의 `not_applied`에 남는다.
+
 ## Node.js (Express·NestJS, 1순위)
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| N1 | 없는 연결 제거: Compose 밖 호출자 | link_rules_shop `batch/src/app.js:7` GET | 서비스 members `/members/{id}` → 주소만(host members), 사유 "호출자 배포 정보 없음; 같은 이름 서비스: members" | 결정 2 (경우 5) |
+| N1 | 없는 연결 제거: Compose 밖 호출자 | link_rules_shop `batch/src/app.js:7` GET | 서비스 members `/members/{id}` → 주소만(host members). 사유 "호출자 배포 정보 없음; 같은 이름 서비스: members"는 그림자 보고에만 | 결정 2 (경우 5) |
 | N2 | 없는 연결 제거: OTel 이름·다른 네트워크 | link_rules_shop `reports/src/app.js:7` GET | 서비스 order-svc `/orders/{id}` → 주소만(host orders) | 결정 1 (OTEL_SERVICE_NAME은 주소가 아님) |
 | N3 | 같은 이름 후보가 여럿이면 연결하지 않음 | link_rules_shop `catalog/src/app.js:9` GET, `test_two_node_services_sharing_a_name_take_their_own_logs` | 주소(host shop-api) → 모호(ambiguous, 연결 없음) | 결정 1, link_rules_shop 정답 |
 | N4 | 개인정보 sink 대상을 서비스 이름으로 | `test_a_node_sink_to_a_php_service_takes_the_linked_service_name` (`bff/src/app.js:15`) | target billing(Compose 키) → billing-api(연결된 서비스 이름) | 결정 3 |
@@ -26,9 +32,9 @@
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| S1 | 기존에 버려지던 호출이 새로 나옴 | spring_shop `OrderController.java:25` POST | 없음 → 주소만(host pay.example.com), 개인정보 흐름(cardNumber)도 함께 | 버그 후보 1 |
-| S2 | 기존에 버려지던 호출이 새로 나옴 | polyglot_shop `MemberController.java:17` GET | 없음 → 서비스 bff `/api/carts/{id}` | 버그 후보 1, 정답과 같음 |
-| S3 | S2와 같은 호출, Node 분석이 실패한 스캔 | `test_node_failure_keeps_spring_and_php_results` | 없음 → 주소만(host bff) | 버그 후보 1 (bff 서비스가 없으므로 주소) |
+| S1 | 기존에 버려지던 호출이 새로 나옴 | spring_shop `OrderController.java:25` POST | 없음 → 주소만(host pay.example.com). 개인정보 흐름(cardNumber)은 개인정보 추적을 바꾸지 않으므로 나오지 않는다 | 버그 후보 1 (이번 전환에서는 나오지 않음, 위 참고) |
+| S2 | 기존에 버려지던 호출이 새로 나옴 | polyglot_shop `MemberController.java:17` GET | 없음 → 서비스 bff `/api/carts/{id}` | 버그 후보 1, 정답과 같음 (이번 전환에서는 나오지 않음) |
+| S3 | S2와 같은 호출, Node 분석이 실패한 스캔 | `test_node_failure_keeps_spring_and_php_results` | 없음 → 주소만(host bff) | 버그 후보 1 (이번 전환에서는 나오지 않음) |
 | S4 | 없는 연결 제거: 다른 네트워크 | link_rules_shop `MemberController.java:23` GET | 서비스 order-svc `/orders/{id}` → 주소만(host order-svc) | 결정 1 (경우 2) |
 | S5 | 개인정보 sink 대상 경로를 서비스 기준으로 | spring_shop `OrderController.java:24` register | member-service `/member/api/members` → member-service `/api/members` | 결정 3 |
 
@@ -49,7 +55,7 @@
 
 | # | 변화 | 표본·테스트 | 기존 → 전환 후 | 근거 |
 |---|---|---|---|---|
-| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_service_is_also_found_by_its_name_without_compose` (`orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory), 사유 "호출자 배포 정보 없음; 같은 이름 서비스: inventory" | 결정 2 |
+| P1 | 없는 연결 제거: Compose 밖 호출자 | `test_a_service_is_also_found_by_its_name_without_compose` (`orders/routes/api.php:4`·`5`·`6`) | 서비스 inventory(`/items/{id}` 또는 API 없음) → 주소만(host inventory). 사유는 그림자 보고에만 | 결정 2 |
 
 - 기존에 버려지던 PHP 호출: 없음.
 - 개인정보 sink: 바뀌는 것 없음. laravel_shop `OrderController.php:19`는 주소를 몰라 채우지 못함(기존과 같음), symfony_shop·polyglot(PHP→bff, 테스트)은 기존과 같음.
