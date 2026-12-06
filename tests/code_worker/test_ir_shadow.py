@@ -9,11 +9,12 @@ import pytest
 from sade_code_worker.scan.ir import enabled, enabled_adapters, policy
 from sade_code_worker.scan.ir.facts import (PARTIAL, RESOLVED, UNRESOLVED, Call, ConfigRef, EnvRef, Ledger, Literal,
                                             Location, Mount, Param, Route, Unknown)
+from sade_code_worker.scan.ir.sinks import post_process
 from sade_code_worker.scan.ir.links import Target, link_calls
 from sade_code_worker.scan.ir.shadow import REPORTS, computed_apis
 from sade_code_worker.scan.ir.values import resolve
 
-from .ir_baseline_harness import BASELINE, scan
+from .ir_baseline_harness import BASELINE, files, scan
 
 HERE = Location("app.js", 1)
 
@@ -167,7 +168,8 @@ def test_api_matching_reports_in_the_target_framework_words_and_keeps_its_issue_
 
 # ---------- shadow mode on the IR fixtures ----------
 
-@pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop", "name_clash_shop"])
+@pytest.mark.parametrize("name", ["express_shop", "nest_shop", "polyglot_shop", "spring_shop", "name_clash_shop",
+                                  "link_rules_shop"])
 def test_shadow_mode_changes_no_output_and_finds_no_difference(monkeypatch, name):
     monkeypatch.setenv("SADE_IR_SHADOW", "all")
     REPORTS.clear()
@@ -192,3 +194,105 @@ def test_without_the_flag_no_adapter_records_anything(monkeypatch):
     REPORTS.clear()
     scan("polyglot_shop")
     assert not REPORTS
+
+
+# ---------- stage 5: link policies (decision 6) ----------
+
+def test_the_target_rule_reads_the_port_a_spring_service_serves():
+    spring = Target("orders", {"orders"}, framework="spring", config_ports={8080})   # server.port, no Compose port
+    node = Target("users", {"users"}, framework="node")
+    calls = [_call("shop", [Literal("http://orders/x")]), _call("shop", [Literal("http://orders:8080/x")], line=2),
+             _call("shop", [Literal("http://users/x")], line=3)]
+    assert [link.service for link in link_calls(calls, [spring, node], [], lambda _: {})] == [None, "orders", "users"]
+
+
+def test_a_spring_target_is_matched_by_the_full_request_path_and_answers_with_its_own_path():
+    apis = [{"service": {"name": "member"}, "method": "GET", "path": "/api/members/{id}",
+             "full_path": ["/member/api/members/{id}"], "code": {}}]
+    target = Target("member", {"member"}, {8081}, framework="spring")
+    full, bare = link_calls([_call("shop", [Literal("http://member:8081/member/api/members/7")]),
+                             _call("shop", [Literal("http://member:8081/api/members/7")], line=2)],
+                            [target], apis, lambda _: {})
+    assert full.target_api == {"method": "GET", "path": "/api/members/{id}"} and bare.target_api is None
+
+
+def test_the_caller_rule_links_an_openfeign_name_without_an_api_and_a_property_key_only_through_one():
+    def spring(url, hint=None, suffix=""):
+        return Call(f"shop:{url}", "shop", "spring", HERE, "GET", url, suffix=suffix, service_hint=hint)
+    apis = [{"service": {"name": "member-service"}, "method": "GET", "path": "/api/members/{id}", "code": {}}]
+    target = Target("member-service", {"member-service"}, {8081}, framework="spring", compose="member")
+    feign, by_key, no_api = link_calls(
+        [spring([ConfigRef("feign.url")], hint="member-service"),
+         spring([ConfigRef("member.url")], suffix="/api/members/1"),
+         spring([ConfigRef("member.url")], suffix="/nowhere")], [target], apis, lambda _: {})
+    assert (feign.service, feign.basis, feign.target_api) == ("member-service", "service_name", None)
+    assert (by_key.service, by_key.basis, by_key.target_api) == \
+        ("member-service", "api_match", {"method": "GET", "path": "/api/members/{id}"})
+    assert no_api.service is None
+
+
+def test_the_two_common_rules_part_only_where_compose_networks_decide(monkeypatch):
+    monkeypatch.setenv("SADE_IR_SHADOW", "all")
+    REPORTS.clear()
+    scan("link_rules_shop")
+    report, = REPORTS
+    differ = {row["call"]: (row["spring"], row["node"]) for row in report["stage5"]["rules_differ"]}
+    member = "members members/src/main/java/rules/members/MemberController.java"
+    assert differ == {
+        f"{member} 18 GET": ([("service", "order-svc", "/orders/{id}")], [("host", "order-api", None)]),   # alias
+        f"{member} 23 GET": ([("host", "order-svc", None)], [("service", "order-svc", "/orders/{id}")]),   # OTel name
+        "catalog catalog/src/app.js 9 GET": ([("ambiguous", "shop-api", None)], [("host", "shop-api", None)]),
+        "reports reports/src/app.js 7 GET": ([("host", "orders", None)], [("service", "order-svc", "/orders/{id}")]),
+        "batch batch/src/app.js 7 GET": ([("host", "members", None)], [("service", "members", "/members/{id}")]),
+    }
+
+
+def test_stage5_links_a_call_the_existing_path_drops(monkeypatch):
+    monkeypatch.setenv("SADE_IR_SHADOW", "all")
+    REPORTS.clear()
+    scan("polyglot_shop")
+    report, = REPORTS
+    for common in policy.COMMON_RULES:
+        assert report["stage5"]["links"][common] == [{
+            "call": "member-service member-service/src/main/java/poly/member/MemberController.java 17 GET",
+            "existing": [], "new": [("service", "bff", "/api/carts/{id}")]}]
+
+
+# ---------- stage 5: privacy sink post-processing ----------
+
+def test_a_sink_is_filled_only_from_the_one_call_fact_on_its_line():
+    def call(line, start, url):
+        return Call(f"c{start}", "shop", "node", Location("a.js", line, start), "GET", [Literal(url)])
+    targets = [Target("orders", {"orders"}), Target("one", {"api"}), Target("two", {"api"})]
+    links = link_calls([call(1, 10, "http://orders/p"), call(2, 20, "http://orders/p"), call(2, 30, "http://orders/q"),
+                        call(3, 40, "http://api/p")], targets, [], lambda _: {})
+    sink = lambda line: {"sink": {"kind": "http", "file": "a.js", "line": line, "target": "orders-host",
+                                  "method": "GET", "path": "/p"}}
+    report = post_process([sink(1), sink(1), sink(2), sink(3), sink(4)], links)
+    assert report.filled == [{"sink": "http a.js:1", "before": {"target": "orders-host", "method": "GET", "path": "/p"},
+                              "after": {"target": "orders", "method": "GET", "path": "/p"}}]
+    assert report.not_filled == [{"sink": "http a.js:3", "before": {"target": "orders-host", "method": "GET",
+                                                                    "path": "/p"},
+                                  "reason": "several services match the address"}]
+    assert (report.kept_several_calls, report.kept_no_call, report.unchanged) == (1, 1, 0)
+
+
+def test_a_node_sink_to_a_php_service_takes_the_linked_service_name(monkeypatch):
+    # the PHP service is named by OTEL_SERVICE_NAME, the Node.js code calls its Compose key: the existing sink keeps the
+    # host, the edge and the post-processed sink name the service
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import scan_snapshot
+    found = files("polyglot_shop")
+    found["docker-compose.yml"] = found["docker-compose.yml"].replace(
+        "  billing:\n    build: ./billing\n",
+        "  billing:\n    build: ./billing\n    environment:\n      OTEL_SERVICE_NAME: billing-api\n")
+    monkeypatch.setenv("SADE_IR_SHADOW", "all")
+    REPORTS.clear()
+    scan_snapshot(SourceSnapshot("fixture/poly", "https://github.com/fixture/poly", "f" * 40, None, found,
+                                 php_paths=frozenset(p for p in found if p.endswith((".php", "composer.json")))), "x")
+    report, = REPORTS
+    for common in policy.COMMON_RULES:
+        assert report["stage5"]["sinks"][common]["filled"] == [{
+            "sink": "http bff/src/app.js:15", "before": {"target": "billing", "method": "POST", "path": "/api/invoices"},
+            "after": {"target": "billing-api", "method": "POST", "path": "/api/invoices"}}]
+

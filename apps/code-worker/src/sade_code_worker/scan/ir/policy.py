@@ -55,6 +55,41 @@ def wording(apis: list[dict], service_name: str) -> Wording:
     return Wording(GENERIC_NOUN)
 
 
+
+# ---------- link policies (decision 6): whose circumstances a link step follows ----------
+
+@dataclass(frozen=True)
+class CallerRule:
+    """What the calling framework's own declaration says about the target when the URL has no host."""
+    service_name: bool = False        # a name the client's load balancer resolves (OpenFeign name=): a candidate, no API
+    property_key: bool = False        # the configuration key the address is read from names the service
+
+
+@dataclass(frozen=True)
+class TargetRule:
+    """How the target service's framework is reached."""
+    default_port: bool = False        # a URL without a port reaches 80 / 443
+    port_key: str | None = None       # the setting read when Compose declares no container port
+    ports_required: bool = False      # no known port: the address cannot be checked, so nothing links by it
+    full_path: bool = False           # APIs are matched by the full request path (context-path included)
+
+
+CALLER_RULES = {"spring": CallerRule(service_name=True, property_key=True)}
+TARGET_RULES = {"spring": TargetRule(default_port=True, port_key="server.port", ports_required=True, full_path=True)}
+NO_CALLER_RULE, NO_TARGET_RULE = CallerRule(), TargetRule()
+
+# the common rule, one for every framework once decided: which services a host names, and the call to its own service
+COMMON_RULES = {
+    "spring": "a host is a Compose service key or network alias in the caller's networks; a caller outside Compose "
+              "reaches nothing; a call to its own service is kept",
+    "node": "a host is a service name or Compose key anywhere in the scan; a call to its own service is dropped when "
+            "another candidate remains",
+}
+# property-key words too general to name a service (the Spring linker's list)
+GENERIC_KEY_PARTS = frozenset({"url", "uri", "base", "host", "endpoint", "address", "api", "client", "clients",
+                               "service", "services"})
+
+
 # ---------- path syntax ----------
 
 def _join(base, tail):

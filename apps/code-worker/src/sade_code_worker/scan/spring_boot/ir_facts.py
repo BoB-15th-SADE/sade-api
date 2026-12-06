@@ -12,7 +12,7 @@ from contextvars import ContextVar
 
 from sade_code_worker.scan.ir import enabled
 from sade_code_worker.scan.ir.facts import (PARTIAL, UNRESOLVED, Call, ConfigRef, Ledger, Literal, Location, Mount,
-                                            Route, Status, Unknown)
+                                            Param, Route, Status, Unknown)
 from sade_code_worker.scan.ir.paths import chain_key
 
 _PLACEHOLDER = re.compile(r"\$\{([^{}]+)\}")
@@ -59,6 +59,7 @@ class SpringRecorder:
         self.ledger = ledger
         self.by_index: dict[int, Route] = {}          # API index -> Route, for the finished auth judgement
         self.services: set[str] = set()
+        self.edge_calls: dict[int, str] = {}           # id(edge) -> the Call recorded for it
         ledger.frameworks.add("spring")
 
     # ---------- services ----------
@@ -146,6 +147,16 @@ class SpringRecorder:
                                         Location(code["file"], code["line"]), syntax="spring"))
         self.by_index[index] = route
 
+    def sites(self, sink_calls: dict, edges: list[dict]) -> None:
+        """The call start byte of each Call, from the analyzer's (file, call start byte) -> edge table: the key the
+        privacy sinks are found by (stage 5)."""
+        import dataclasses
+        for (file, start), index in sink_calls.items():
+            call = self.ledger.calls.get(self.edge_calls.get(id(edges[index])) or "")
+            if call is not None and call.location.file == file and call.location.start_byte is None:
+                self.ledger.calls[call.id] = dataclasses.replace(
+                    call, location=Location(file, call.location.line, start))
+
     def finish(self, apis) -> Ledger:
         """The finished auth judgement of every API (gateway rules applied), carried through unchanged."""
         from sade_code_worker.scan.ir.paths import compute
@@ -191,7 +202,7 @@ class SpringRecorder:
                     "spring",
                     Location(where["file"], where["line"]), fact.method, url, fact.library, base, status,
                     path_known=fact.path_known, suffix=fact.suffix or "", service_hint=edge.get("_service_name_hint"))
-        self.ledger.call(call)
+        self.edge_calls[id(edge)] = self.ledger.call(call).id
 
     def _resolve_feign(self, service_name, module, key, fact, config, compose, profiles) -> None:
         if key in self.ledger.settings(service_name):
@@ -222,7 +233,12 @@ def _java_fragments(node, owner, method, classes) -> list:
         return _java_fragments(node.child_by_field_name("left"), owner, method, classes) + \
             _java_fragments(node.child_by_field_name("right"), owner, method, classes)
     key = _property_key(node, owner, method, classes) if method is not None else None
-    return [ConfigRef(key)] if key else [Unknown(_text(node, owner.source)[:80] + " is not statically known")]
+    if key:
+        return [ConfigRef(key)]
+    text = _text(node, owner.source)
+    if node.type == "identifier" and method is not None and text in {name for name, _, _ in method.params}:
+        return [Param(text)]                       # a handler parameter: known only when the request comes
+    return [Unknown(text[:80] + " is not statically known")]
 
 
 def rest_template_call(found, target_type, method_name, call, owner, method, classes, module, service_name, config,

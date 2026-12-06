@@ -38,14 +38,56 @@ def test_polyglot_spring_call_to_the_node_bff_is_kept():
 
 ORDER_REASON = "Spring output (API, issue, call-graph and privacy-flow order, node evidence) follows the input file order " \
                "(bug candidate 10)"
+CONTENT_REASON = "a Spring service node's evidence names the first controller read (bug candidate 10, content)"
 
 
-@pytest.mark.parametrize("name", [
-    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=ORDER_REASON)) if name == "spring_shop" else name
-    for name in NAMES])
-def test_the_same_files_in_another_order_give_the_same_output(name):
+def _both_orders(name):
     import dataclasses
     from sade_code_worker.scan import scan_snapshot
     original = snapshot(name)
     reordered = dataclasses.replace(original, files=dict(reversed(list(original.files.items()))))
-    assert scan_snapshot(reordered, f"ir-{name}") == scan_snapshot(original, f"ir-{name}")
+    return scan_snapshot(original, f"ir-{name}"), scan_snapshot(reordered, f"ir-{name}")
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=ORDER_REASON))
+    if name in ("spring_shop", "link_rules_shop") else name for name in NAMES])
+def test_the_same_files_in_another_order_give_the_same_output(name):
+    original, reordered = _both_orders(name)
+    assert reordered == original
+
+
+def _content(output: dict) -> str:
+    """The output with list order taken out: positional references (issue `at` /apis/N, call-graph function ids)
+    are replaced by what they point at, then every list is sorted."""
+    import json
+    import re
+    output = json.loads(json.dumps(output))
+    inventory, flow = output["code_inventory.json"], output["code_flow.json"]
+    keys = [f"{api['service']['name']} {api['method']} {api['path']}" for api in inventory.get("apis") or []]
+    for issue in (inventory.get("scan") or {}).get("issues") or []:
+        if isinstance(issue.get("at"), str):
+            issue["at"] = re.sub(r"^/apis/(\d+)", lambda m: f"/apis/<{keys[int(m.group(1))]}>", issue["at"])
+    graph = flow.get("call_graph") or {}
+    functions = {f["id"]: json.dumps({k: v for k, v in f.items() if k != "id"}, sort_keys=True)
+                 for f in graph.get("functions") or []}
+    for function in graph.get("functions") or []:
+        function["id"] = None
+    for edge in graph.get("edges") or []:
+        edge["from"], edge["to"] = functions.get(edge["from"]), functions.get(edge["to"])
+
+    def ordered(value):
+        if isinstance(value, dict):
+            return {key: ordered(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return sorted((ordered(item) for item in value), key=lambda item: json.dumps(item, sort_keys=True))
+        return value
+    return json.dumps(ordered(output), sort_keys=True, ensure_ascii=False, indent=1)
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(strict=True, reason=CONTENT_REASON)) if name == "spring_shop" else name
+    for name in NAMES])
+def test_the_same_files_in_another_order_give_the_same_content(name):
+    original, reordered = _both_orders(name)
+    assert _content(reordered) == _content(original)

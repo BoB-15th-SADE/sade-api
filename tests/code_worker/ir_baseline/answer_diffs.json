@@ -4,6 +4,20 @@
   "route auth: users-api GET /health answer=anonymous scanner=none_declared",
   "route auth: users-api POST /api/users answer=anonymous scanner=none_declared"
  ],
+ "link_rules_shop": [
+  "call target: reports/src/app.js:7 GET answer=orders scanner=order-svc (resolved)",
+  "route auth: batch POST /jobs/members/{id} answer=anonymous scanner=none_declared",
+  "route auth: catalog GET /featured answer=anonymous scanner=none_declared",
+  "route auth: catalog GET /items answer=anonymous scanner=none_declared",
+  "route auth: members GET /error answer=anonymous scanner=none_declared",
+  "route auth: members GET /members/{id} answer=anonymous scanner=none_declared",
+  "route auth: members GET /members/{id}/latest-order answer=anonymous scanner=none_declared",
+  "route auth: members GET /members/{id}/orders answer=anonymous scanner=none_declared",
+  "route auth: order-svc GET /error answer=anonymous scanner=none_declared",
+  "route auth: order-svc GET /orders/{id} answer=anonymous scanner=none_declared",
+  "route auth: reports GET /reports/orders/{id} answer=anonymous scanner=none_declared",
+  "route auth: storefront GET /items answer=anonymous scanner=none_declared"
+ ],
  "name_clash_shop": [
   "route auth: bff GET /api/orders/{id} answer=anonymous scanner=none_declared",
   "route auth: cart-api GET /carts/{id} answer=anonymous scanner=none_declared",

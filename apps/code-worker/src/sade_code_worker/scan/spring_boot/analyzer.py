@@ -2681,5 +2681,6 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
                             api_history_eligible, routing, graph.output(), privacy.output(), code_declarations,
                             inactive_apis=inactive_apis, active_profiles=profile_summary, classes=classes)
     if ir is not None:
+        ir.sites(sink_calls, edges)
         result.ir_ledger = ir.finish(apis)      # not a dataclass field: the analysis and its digest stay the same
     return result

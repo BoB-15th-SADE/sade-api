@@ -5,6 +5,8 @@ disagree):
   routes  (service, method, path) of every adapter in the ledger, with location and code.access carried through
   calls   per HTTP call site: the request path, the service it reaches and target_api
 Services the ledger does not describe yet (another language) are read from the merged analysis, as linking.py does.
+Stage 5 (report["stage5"], never in report["diffs"]): every Call linked by the policy-split link calculator under each
+common rule, what changes against the existing edges, and the privacy HTTP sinks post-processed from those links.
 """
 
 import json
@@ -14,8 +16,11 @@ from collections import deque
 
 from sade_code_worker.scan.api_matching import match_target_api
 
+import dataclasses
+
 from . import paths, policy
 from .links import Target, call_url, link_calls, request_path, targets_from
+from .sinks import post_process
 
 LOG = logging.getLogger(__name__)
 REPORTS: deque = deque(maxlen=20)
@@ -52,15 +57,21 @@ def computed_apis(ledger) -> list[dict]:
 
 def _other_targets(analysis, compose, covered: set[str]) -> list[Target]:
     found: dict[str, Target] = {}
+    frameworks: dict[str, set] = {}
+    for api in analysis.apis:
+        frameworks.setdefault(api["service"]["name"], set()).add(policy.framework_of(api))
     for node_id, node in analysis.nodes.items():
         if node["kind"] == "service" and node["name"] not in covered:
-            found[node_id] = Target(node["name"], {str(node["name"]).lower()})
+            named = frameworks.get(node["name"], set())
+            found[node_id] = Target(node["name"], {str(node["name"]).lower()},
+                                    framework=next(iter(named)) if len(named) == 1 else None)
     for key, service in (compose.services.items() if compose is not None else ()):
         if service.build_context is None or service.profiles:
             continue
         matches = [node_id for node_id in found if node_id.startswith("service_" + _slug(service.build_context + "_"))]
         if len(matches) == 1:
             found[matches[0]].hosts.add(key.lower())
+            found[matches[0]].compose = found[matches[0]].compose or key
             if service.ports and not found[matches[0]].ports:
                 found[matches[0]].ports = {internal for _, internal in service.ports}
     return list(found.values())
@@ -101,6 +112,8 @@ def _node_calls(ledger, analysis, compose, frameworks, ir_apis) -> tuple[list[st
     covered = {item.service for item in ledger.configs if item.key == "language" and item.value == "node"}
     calls = sorted((call for call in ledger.calls.values() if call.framework == "node"), key=lambda call: call.id)
     targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
+    # stage 4 replays linking.py, which knows no target policy
+    targets = [dataclasses.replace(target, framework=None) for target in targets]
     apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
     links = link_calls(calls, targets, apis, ledger.settings)
     nodes = analysis.nodes
@@ -164,6 +177,57 @@ def _spring_calls(ledger, analysis, ir_apis) -> tuple[list[str], int]:
         ["call extra: " + item for item in sorted(new - old)], len(new)
 
 
+def _legacy_rows(analysis) -> dict[tuple, set]:
+    """(caller, file, line, method) -> {(target, target_api path)} of the existing HTTP call edges."""
+    nodes, found = analysis.nodes, {}
+    for edge in analysis.edges:
+        if edge.get("kind") != "http_call" or not edge.get("evidence"):
+            continue
+        site, target = edge["evidence"][0], nodes.get(edge.get("to")) or {}
+        if target.get("kind") == "service":
+            reached = ("service", target.get("name"))
+        else:
+            reached = ("host", target.get("host")) if target.get("host") else ("none", None)
+        found.setdefault(((nodes.get(edge.get("from")) or {}).get("name"), site.get("file"), site.get("line"),
+                          edge["http_call"].get("method")), set()).add(
+            (*reached, (edge.get("target_api") or {}).get("path")))
+    return found
+
+
+def _link_rows(links) -> dict[tuple, set]:
+    found: dict[tuple, set] = {}
+    for link in links:
+        where = link.call.location
+        reached = ("service", link.service) if link.service else ("ambiguous", link.host) if link.ambiguous else             ("host", link.host) if link.host else ("none", None)
+        found.setdefault((link.call.service, where.file, where.line, link.call.method), set()).add(
+            (*reached, (link.target_api or {}).get("path")))
+    return found
+
+
+def stage5(ledger, analysis, compose, frameworks, ir_apis) -> dict:
+    """Stage 5, shadow: links under each common rule against the existing edges, and the privacy sinks from them."""
+    calls = sorted(ledger.calls.values(), key=lambda call: call.id)
+    targets = targets_from(ledger) + _other_targets(analysis, compose, {item.service for item in ledger.configs})
+    apis = [api for api in analysis.apis if policy.framework_of(api) not in frameworks] + ir_apis
+    legacy = _legacy_rows(analysis)
+    flows = (getattr(analysis, "privacy_flows", None) or {}).get("flows") or []
+    result, rows = {"calls": len(calls), "links": {}, "sinks": {}}, {}
+    for common in policy.COMMON_RULES:
+        links = link_calls(calls, targets, apis, ledger.settings, common=common, compose=compose)
+        rows[common] = _link_rows(links)
+        result["links"][common] = [
+            {"call": " ".join(map(str, key)), "existing": sorted(legacy.get(key, set()), key=str),
+             "new": sorted(rows[common][key], key=str)}
+            for key in sorted(rows[common], key=str) if rows[common][key] != legacy.get(key, set())]
+        result["sinks"][common] = post_process(flows, links).as_json()
+    result["rules_differ"] = [
+        {"call": " ".join(map(str, key)), **{common: sorted(rows[common].get(key, set()), key=str)
+                                              for common in policy.COMMON_RULES}}
+        for key in sorted(set().union(*rows.values()), key=str)
+        if len({repr(sorted(rows[common].get(key, set()), key=str)) for common in policy.COMMON_RULES}) > 1]
+    return result
+
+
 def compare(ledger, analysis, compose=None) -> dict:
     frameworks = sorted(ledger.frameworks)
     ir_apis = computed_apis(ledger)
@@ -177,6 +241,10 @@ def compare(ledger, analysis, compose=None) -> dict:
                                                            for item in ledger.calls.values()
                                                            if item.id.endswith(":dropped")),
               "diffs": diffs}
+    try:
+        report["stage5"] = stage5(ledger, analysis, compose, frameworks, ir_apis)
+    except Exception:                                   # noqa: BLE001 - stage 5 must never cost the stage 4 report
+        LOG.exception("shared-IR stage 5 shadow failed")
     REPORTS.append(report)
     if diffs:
         LOG.warning("shared-IR shadow differs from the existing output: %s", json.dumps(report, ensure_ascii=False))
