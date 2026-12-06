@@ -126,7 +126,8 @@ def test_mapper_reads_same_scan_and_tracks_reanalysis(database):
         backend_run = Run(run, datetime.now(timezone.utc), row[0])
         assert not judgments_stale(conn, backend_run)
         payload = conn.execute("SELECT payload FROM result.inventory WHERE run_id=%s", (run,)).fetchone()[0]
-        assert payload["sade.sensitive_analysis"]["code"]["status"] == loaded.inputs.code_analysis["status"]
+        # Per API: the scan is partial (document-level issues), but its one API was read and classified in full.
+        assert payload["sade.sensitive_analysis"]["code"]["status"] == "completed"
         assert originals(conn) == before
     analyze_staged(parent, rules={}, analysis_at="2026-11-08T01:00:00Z", database_url=url)
     with db.connect(url, autocommit=True) as conn:
@@ -253,7 +254,7 @@ def test_result_api_keeps_partial_and_detects_same_id_reanalysis(database):
         run, _ = map_staged(conn, parent, digest(rules))
         payload = conn.execute("SELECT payload FROM result.inventory WHERE run_id=%s", (run,)).fetchone()[0]
         api = ApiDetail.model_validate({**payload, "api_ref": "test"})
-        assert api.sensitive_analysis["code"].status == "partial"
+        assert api.sensitive_analysis["code"].status == "completed"  # per API, see above
         assert api.sensitive_state == "analyzed"
     with psycopg.connect(url, autocommit=True, row_factory=dict_row) as api_conn:
         assert not _status(api_conn, Response(), None).results_stale

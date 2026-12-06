@@ -449,10 +449,14 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
   const t = useT(), detail = useManagement<ScanDetail>(`/sources/code/scans/${scan.scan_id}`,undefined,true,true);
   const job = useJob(scan.job_id), status = job.data?.status;
   const artifactWarnings = new Map<string, ScanDetail['issues'][number]>();
+  const routeDetails = new Set<string>();
   const otherIssues: ScanDetail['issues'] = [];
   for (const issue of detail.data?.issues ?? []) {
     if (issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' || issue.code === 'DEPLOY_ARTIFACT_UNAVAILABLE') {
       artifactWarnings.set(`${issue.code}:${issue.detail}`, issue);
+    } else if (issue.artifact === 'code_inventory' &&
+        ['API_MAPPING_UNRESOLVED', 'PATH_PREFIX_UNRESOLVED', 'FRAMEWORK_UNSUPPORTED'].includes(issue.code)) {
+      routeDetails.add(issue.detail);
     } else {
       otherIssues.push(issue);
     }
@@ -466,6 +470,12 @@ function ScanResults({ scan, info, hasRoutes, onClose }: { scan: ScanRef; info?:
     {info && <div className="mb-4"><ScanSource scan={info} /></div>}
     {detail.data && <div className="grid gap-4">
       <dl className="grid grid-cols-[max-content_1fr] gap-x-5 gap-y-2 text-sm"><dt className="text-muted-foreground">{t('Repository')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{scan.repo}</dd><dt className="text-muted-foreground">{t('Commit')}</dt><dd className="font-mono [overflow-wrap:anywhere]">{detail.data.repo.commit ?? t('Not resolved')}</dd>{config && <><dt className="text-muted-foreground">{t('Configuration source')}</dt><dd className="font-mono [overflow-wrap:anywhere]"><ConfigLine config={config} /></dd></>}<dt className="text-muted-foreground">{t('Scan status')}</dt><dd>{t(detail.data.scan_status ?? (job.data?.status === 'failed' ? 'failed' : 'Pending'))}</dd></dl>
+      {routeDetails.size > 0 ? <Note>
+        <strong className="block">{t('Some API routes need review')}</strong>
+        <ul className="mt-1 list-disc space-y-1 pl-5">{[...routeDetails].map(reason =>
+          <li key={reason} className="[overflow-wrap:anywhere]">{reason}</li>)}</ul>
+      </Note> : info?.api_count === 0 && info.status === 'done' && detail.data.artifacts.some(a => a.name === 'code_inventory' && a.scan_status !== 'failed') &&
+        <Note>{t('No APIs found')}</Note>}
       {[...artifactWarnings].map(([key, issue]) => <Note key={key} error>
         <strong className="block">{t(issue.code === 'BUILD_ARTIFACT_UNAVAILABLE' ? 'CI build evidence unavailable' : 'Deployment evidence unavailable')}</strong>
         <span>{issue.detail.split(/(?<=\.)\s+/).map(sentence => t(sentence)).join(' ')}</span>

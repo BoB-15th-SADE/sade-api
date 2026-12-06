@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import PurePosixPath
 import re
 
+from .classified import code_fields_classified
 from .exposure import code_way_in
 from .priority_v4 import comparable_sort_usage, evaluate_priority_v4, static_relations, type_impacts
 from .priority_v5 import RULE_VERSION, evaluate_priority_v5
@@ -116,12 +117,45 @@ NOT_ACCESS_ISSUES = frozenset({
     "PLAIN_PHP_MAPPING"})
 
 
+# Scan-wide issues about which routes exist or under what prefix. With file-based routes (Next.js) who may call an API
+# is decided by its own route file and middleware, which the scanner reads per API (auth_evidence), so these do not
+# hide a guard of an API that was found.
+ROUTE_LIST_ISSUES = frozenset({"API_MAPPING_UNRESOLVED", "PATH_PREFIX_UNRESOLVED"})
+# Unread access declarations and security configuration: one wrapper or filter may guard many APIs and the scanner does
+# not always say which, so these count wherever they point.
+GUARD_ISSUES = frozenset({"ACCESS_DECLARATION_UNRESOLVED", "ACCESS_ARGUMENTS_UNRESOLVED", "SECURITY_UNRESOLVED"})
+# "(applies to 3 APIs: /apis/4, /apis/9, …)": a wrapper issue reported on its first API names the others.
+_SHARED = re.compile(r"\(applies to \d+ APIs: ([^)]*)\)")
+
+
 def access_unread(ref) -> bool:
-    """Whether the scan left something unread that may decide who calls its APIs: any issue outside NOT_ACCESS_ISSUES.
+    """Whether the scan left something unread that may decide who calls this API: an issue outside NOT_ACCESS_ISSUES
+    that names this API, that names no API at all, or that is about a guard (GUARD_ISSUES). Any other issue on another
+    API (and not shared with this one) says nothing about this one, so a gap elsewhere in the repository does not turn
+    this API's answer into "unknown".
 
     Only "anyone may call it" waits on this. Protection found on the API itself is used whatever else is unread."""
     issues = ((ref.inputs.code_inventory or {}).get("scan") or {}).get("issues") or []
-    return any(issue.get("code") not in NOT_ACCESS_ISSUES for issue in issues)
+    me = f"/apis/{ref.index}"
+    file_routed = (ref.api.get("code") or {}).get("next_route") is not None
+    for issue in issues:
+        code = issue.get("code")
+        if code in NOT_ACCESS_ISSUES:
+            continue
+        at = str(issue.get("at") or "")
+        if at.startswith("/apis/") and code not in GUARD_ISSUES:
+            named = {"/".join(at.split("/")[:3])}
+            if shared := _SHARED.search(str(issue.get("detail") or "")):
+                if "…" in shared.group(1):
+                    return True
+                named.update("/" + part.strip().lstrip("/") for part in shared.group(1).split(","))
+            if me in named:
+                return True
+            continue
+        if file_routed and code in ROUTE_LIST_ISSUES:
+            continue
+        return True
+    return False
 
 
 def code_anonymous(ref):
@@ -150,6 +184,10 @@ def code_anonymous(ref):
                 return True
             if mode == "optional" and any(check.get("kind") == "credential_read" for check in checks):
                 return True
+        # Next.js: the handler and every helper it calls were read on a path no middleware covers, and nothing in
+        # them reads or checks a credential (scan/node/engine/next_auth.py).
+        if open_ok and mode == "anonymous" and not checks and not evidence.get("conditions"):
+            return True
         return None
     data = code.get("access_declarations") or {}
     if data.get("schema_version") != "code-access-declarations-v1" or not data.get("items"):
@@ -333,12 +371,7 @@ def normalize_priority(entry, api, inputs, exposure, *, log_indices, api_edges, 
     classification_complete = []
     for ref in entry.codes:
         # Per API: its own fields were all read (comparable) and classified. Gaps elsewhere in the scan do not count.
-        analysis = ref.inputs.code_analysis or {}
-        classified = analysis.get("status") == "completed" or (
-            analysis.get("status") == "partial" and f"/apis/{ref.index}" in (analysis.get("classified_apis") or ()))
-        classification_complete.append(ref.inputs.code_sensitive is not None and classified
-            and ((ref.inputs.code_inventory or {}).get("scan") or {}).get("status") not in ("failed", "unsupported")
-            and flatten_fields(ref.inputs.code_inventory, api=ref.api).comparable)
+        classification_complete.append(code_fields_classified(ref))
     if entry.spec:
         classification_complete.append(entry.spec.upload.sensitive is not None and (entry.spec.upload.analysis or {}).get("status") == "completed"
             and flatten_fields(entry.spec.upload.document, path=entry.spec.path, method=entry.method).comparable)

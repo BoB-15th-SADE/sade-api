@@ -113,6 +113,7 @@ export function callsLook(usage: ApiListItem['usage']): Look {
   const hint =
     usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
     : usage.reason === 'not_called' ? 'This service has logs, but no call to this API.'
+    : usage.reason === 'undetermined' ? 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.'
     : undefined;
   return { text: usage.calls.toLocaleString('en-US'), tone: 'quiet', hint };
 }

@@ -5128,11 +5128,13 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called";
+      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Status Counts */
       status_counts: {
         [key: string]: number;
       };
+      /** Undetermined */
+      undetermined?: "same_name_repositories" | null;
     };
     /** UsageSummary */
     UsageSummary: {
@@ -5144,7 +5146,9 @@ export interface components {
        * Reason
        * @enum {string}
        */
-      reason: "ok" | "no_logs_for_service" | "not_called";
+      reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
+      /** Undetermined */
+      undetermined?: "same_name_repositories" | null;
     };
     /** ValidationError */
     ValidationError: {

@@ -55,12 +55,12 @@ transforms:
           ac_pick = if ac_public != null { ac_public } else { ac_first }
           ac_ip = string(ac_pick) ?? ""
         }
-        ac_status = to_int(."http.response.status_code") ?? null
-        ac_service = to_string(."service.name") ?? ""
-        ac_path = to_string(."url.path") ?? ""
+        ac_status = to_int((get(., ["http.response.status_code"]) ?? null)) ?? null
+        ac_service = to_string((get(., ["service.name"]) ?? null)) ?? ""
+        ac_path = to_string((get(., ["url.path"]) ?? null)) ?? ""
         if ac_env != "" && ac_ip != "" && ac_status != null && ac_path != "" {
           if ac_role == "app" && ac_service != "" {
-            ac_route = to_string(get(., ["http.route"]) ?? null) ?? ""
+            ac_route = to_string((get(., ["http.route"]) ?? null)) ?? ""
             if ac_route == "" { ac_route = ac_path }
             ac_matched = match(ac_route, r'^/[A-Za-z0-9._~/:{}-]{0,511}$$')
             ."sade.access_event" = {"environment": ac_env, "service": ac_service, "role": "app",
@@ -69,7 +69,7 @@ transforms:
             ac_target = to_string(access_context.target_service) ?? ""
             ac_up_col = to_string(access_context.upstream_status_column) ?? ""
             ac_up = to_int(get(row, [ac_up_col]) ?? null) ?? null
-            ac_dest = to_string(."destination.address") ?? ""
+            ac_dest = to_string((get(., ["destination.address"]) ?? null)) ?? ""
             if ac_target != "" && (ac_dest == ac_target || starts_with(ac_dest, ac_target + ":")) {
               ."sade.access_event" = {"environment": ac_env, "service": ac_target, "role": "gateway",
                 "target": true, "target_conflict": false, "no_upstream": false,

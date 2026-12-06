@@ -138,7 +138,8 @@ def build_results(inputs: MappingInputs, count_calls_by_path: CountCallsByPath |
     addresses = AddressBuilder(inputs, names, routes, settings_routes)
     flow = FlowBuilder(inputs, names, origin_address_sink=origin_address_sink)
     builder = InventoryBuilder(inputs, names, rewriter, count_calls_by_path, flow.db_node_id, exposure, addresses,
-                               external_targets=external)
+                               external_targets=external,
+                               scoped_names={item["name"]: [scope["service"] for scope in item["scopes"]] for item in collisions})
     log_indices = {id(row): i for i, row in enumerate((inputs.log_inventory or {}).get("sade.apis") or [])}
     inventory = builder.build()
     if collisions:

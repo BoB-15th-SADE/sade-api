@@ -272,7 +272,7 @@ function About({ api, runId }: { api: ApiDetail; runId: string | null }) {
             <div className="text-sm text-muted-foreground">{t('No personal data flow found in the checked scope.')}</div>
           )}
           {code.privacy_taint.status === 'not_analyzed' && (
-            <div className="text-sm text-muted-foreground">{t('No supported personal data input to trace.')}</div>
+            <div className="text-sm text-muted-foreground">{t('Not traced: no supported personal data input, or this framework is not traced yet. This is not a negative result.')}</div>
           )}
         </KeyValue>}
         {api.auth_evidence ? <KeyValue label={t('Authentication evidence')}><AuthEvidence evidence={api.auth_evidence} /></KeyValue>
