@@ -46,6 +46,8 @@ class Link:
     reasons: list[str] = field(default_factory=list)
     ambiguous: bool = False
     basis: str | None = None                              # configured_address | service_name | api_match
+    ambiguous_by: str | None = None                       # without an address: service_name | property_key
+    candidates: list[str] = field(default_factory=list)   # the services a property key names (ambiguous_by)
 
 
 def endpoint(url: str | None):
@@ -219,6 +221,8 @@ def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], matc
         if len(named) == 1:
             link.service, link.basis = hint, "service_name"
         link.ambiguous = len(named) > 1
+        if link.ambiguous:
+            link.ambiguous_by = "service_name"
         if named:
             return
     key = _property_key(call) if rule.property_key else None
@@ -226,7 +230,7 @@ def _caller_rule(link: Link, call, targets: list[Target], apis: list[dict], matc
         return
     found = _by_property(key, targets)
     if len(found) > 1:
-        link.ambiguous = True
+        link.ambiguous, link.ambiguous_by, link.candidates = True, "property_key", [target.name for target in found]
         return
     if found:
         target_api, reason = _choose_api(match, call.method, link.path, apis, found[0], bare=True)

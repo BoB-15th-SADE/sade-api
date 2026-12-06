@@ -8,7 +8,9 @@ line, method), the site's link (common rule, policy.COMMON_RULE) is written into
              resolution "resolved" for an address, "candidate" for an OpenFeign name or a property key (code_flow
              contract); a Spring call to a Spring service carries the target's Compose line in its evidence
   host       to the http_endpoint node of that address (the analyzer's, else made again), no target_api
-  ambiguous  like host, with SERVICE_TARGET_AMBIGUOUS
+  ambiguous  like host, with SERVICE_TARGET_AMBIGUOUS; without an address (an OpenFeign name or a property key two
+             services match) the edge stays unresolved with the old Spring linker's SERVICE_TARGET_AMBIGUOUS, and a
+             property key's services (caller in Compose) as target_candidates
 A site whose calls send several requests takes, per edge, the link of the same address and path. A call the analyzer
 drops (bug candidate 1, Call id ":dropped") gets a new edge from its caller's service node, with the entry API and
 internal path the analyzer saw; HTTP_CLIENT_UNRESOLVED when no destination is known. Any other site is left as the
@@ -18,6 +20,9 @@ What the output kept from the old linkers' order of work (linking.py named any s
 key, then the IR took that link back): an address the old rule names one service by (link_calls common "node",
 replay) keeps basis configured_address, and says why it is not linked with SERVICE_TARGET_UNVERIFIED when the link
 has reasons (decision 5). A Spring-only scan never ran that rule (replay=False).
+Issues go where the output had them before the old linkers were removed (_place): a site the old linker linked as the
+IR does at the old linker's place (the Spring analyzer's, among its route issues by edge, Ledger.linked_at; the old name
+rule's right after the analyzers, by edge), a site the IR linked otherwise or a dropped call after those, by site.
 Privacy HTTP sinks take the filled values (sinks.proposed), in privacy_flows and in the API rows' privacy_taint alike;
 sinks not filled keep the analyzer's. Routes are not touched.
 """
@@ -47,11 +52,16 @@ def _endpoint(nodes: dict, link, evidence, folder: str) -> str:
     return node_id
 
 
-def _write(analysis, index: int, edge: dict, link, context) -> bool:
-    nodes, issues = analysis.nodes, analysis.flow_issues
+def _write(analysis, index: int, edge: dict, link, context, issues: list) -> bool:
+    """Link one edge; its issues go to issues (placed later, _place)."""
+    nodes = analysis.nodes
     at = f"/edges/{index}"
     if link.service:
         named = [node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] == link.service]
+        if len(named) > 1 and link.basis == "service_name":     # an OpenFeign name two services carry
+            issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
+                           "detail": "Multiple services match the declared service name"})
+            return True
         if len(named) != 1:
             return False
         edge["to"] = named[0]
@@ -67,7 +77,7 @@ def _write(analysis, index: int, edge: dict, link, context) -> bool:
             issues.append({"code": "TARGET_API_UNRESOLVED", "at": at + "/target_api", "detail": link.reasons[-1]})
         return True
     if not link.host:
-        return False
+        return _ambiguous(nodes, at, edge, link, context, issues)
     current = nodes.get(edge.get("to")) or {}
     named = context.replay.get(link.call.id)
     if named or not (current.get("kind") == "http_endpoint" and current.get("host") == link.host
@@ -85,7 +95,26 @@ def _write(analysis, index: int, edge: dict, link, context) -> bool:
     return True
 
 
-def _add(analysis, link, context) -> bool:
+def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) -> bool:
+    """The old Spring linker's answer to a call without an address whose OpenFeign name or property key two services
+    match: the edge stays unresolved; a property key (read only for a caller in Compose) lists the services."""
+    if not link.ambiguous or link.ambiguous_by is None:
+        return False
+    if link.ambiguous_by == "service_name":
+        issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
+                       "detail": "Multiple services match the declared service name"})
+        return True
+    if context.compose_of.get(link.call.service) is None:
+        return False
+    issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
+                   "detail": "Multiple services match the declared HTTP address or property"})
+    # shortcut: sorted node ids, where the old linker followed a set of Compose keys (no stable order to keep)
+    edge["target_candidates"] = [{"to": node_id} for node_id in sorted(
+        node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] in link.candidates)]
+    return True
+
+
+def _add(analysis, link, context, issues: list) -> bool:
     """A new edge for a call the analyzer drops: from the caller's service node, as the analyzer would write it
     (entry_api and via when it knew them), then linked like any other edge."""
     from .facts import ConfigRef, EnvRef
@@ -102,14 +131,14 @@ def _add(analysis, link, context) -> bool:
         edge["entry_api"] = call.entry_api
     analysis.edges.append(edge)
     index = len(analysis.edges) - 1
-    if (link.service or link.host) and _write(analysis, index, edge, link, context):
+    if (link.service or link.host) and _write(analysis, index, edge, link, context, issues):
         if not link.service:
             configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
             edge["basis"] = "configured_address" if configured else "code_reference"
         return True
-    analysis.flow_issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{index}",
-                                 "detail": f"{call.library or 'HTTP'} request destination unresolved at {where.file}:"
-                                           f"{where.line}" + (f": {link.reasons[-1]}" if link.reasons else "")})
+    issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{index}",
+                   "detail": f"{call.library or 'HTTP'} request destination unresolved at {where.file}:"
+                             f"{where.line}" + (f": {link.reasons[-1]}" if link.reasons else "")})
     return True
 
 
@@ -150,6 +179,45 @@ def _same_request(edge: dict, found: list, nodes: dict):
     host, port = (target.get("host"), target.get("port")) if target.get("kind") == "http_endpoint" else (None, None)
     same = [link for link in found if (link.host, link.port, link.path) == (host, port, edge["http_call"].get("path"))]
     return same[0] if len(same) == 1 else None
+
+
+def _place(found: list, context) -> str:
+    """Where the output had a site's issues while the old linkers ran first and the IR rewrote only the sites it linked
+    otherwise: "spring" (the old Spring linker's place), "name_rule" (the old name rule's, linking.py), "after"."""
+    for link in found:
+        if link.ambiguous and link.host:
+            return "after"                       # the old linkers left an ambiguous address at that address
+        named = context.replay.get(link.call.id)
+        if link.call.service in context.other or link.service in context.other:
+            if named != link.service:
+                return "after"                   # the old name rule linked a Node.js / PHP call (or one to them) otherwise
+        elif named and not link.service:
+            return "after"                       # a Spring call the old name rule linked, the IR leaves at its address
+    link = found[0]
+    return "name_rule" if link.call.service in context.other or link.service in context.other else "spring"
+
+
+def _edge_of(issue: dict) -> int | None:
+    match = re.match(r"/edges/(\d+)", issue.get("at") or "")
+    return int(match.group(1)) if match else None
+
+
+def _put(issues: list, placed: dict, spring_at: tuple | None) -> None:
+    """Each site's issues at its place (_place): the old Spring linker's among the route issues it wrote in the same pass
+    over the edges, the old name rule's right after the analyzers' issues, both by edge; the rest after, by site."""
+    spring = sorted(placed["spring"], key=_edge_of)
+    if spring and spring_at is not None:
+        start, end = spring_at
+        merged, pending = [], deque(spring)
+        for issue in issues[start:end]:
+            at = _edge_of(issue)
+            while pending and at is not None and _edge_of(pending[0]) < at:
+                merged.append(pending.popleft())
+            merged.append(issue)
+        issues[start:end] = merged + list(pending)
+        spring = []
+    issues.extend(sorted(spring + placed["name_rule"], key=_edge_of))
+    issues.extend(placed["after"])
 
 
 def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
@@ -199,23 +267,30 @@ def apply(analysis, compose, *ledgers, replay: bool = True) -> dict | None:
             for node_id in {edge.get("to") for edge in analysis.edges if id(edge) in old} - used:
                 if (nodes.get(node_id) or {}).get("kind") == "http_endpoint":
                     del nodes[node_id]
+        placed: dict[str, list] = {"spring": [], "name_rule": [], "after": []}
         for key, found, paired in sites:
             label = " ".join(map(str, key))
+            issues: list = []
             if not paired:
-                if len(found) == 1 and found[0].call.id.endswith(":dropped") and _add(analysis, found[0], context):
+                if len(found) == 1 and found[0].call.id.endswith(":dropped") and _add(analysis, found[0], context,
+                                                                                      issues):
                     report["added"].append(label)
                 else:
                     report["not_applied"].append(f"{label} (edges 0, links {len(found)})")
+                placed["after"] += issues
                 continue
             written = 0
             for index, edge, link in paired:
-                written += bool(link is not None and _write(analysis, index, edge, link, context))
+                written += bool(link is not None and _write(analysis, index, edge, link, context, issues))
+            placed[_place(found, context)] += issues
             if written == len(paired):
                 report["rewritten"].append(label)
             elif any(link.service or link.host for link in found):
                 report["not_applied"].append(f"{label} (edges {len(paired)}, links {len(found)}, written {written})")
         if any(edge.get("to") is not None and edge["to"] not in nodes for edge in analysis.edges):
             raise ValueError("an edge lost its address node")        # the analyzers' output is kept
+        _put(analysis.flow_issues, placed,
+             next((ledger.linked_at for ledger in ledgers if getattr(ledger, "linked_at", None)), None))
         referenced = {edge.get("to") for edge in analysis.edges}
         for node_id in [key for key, node in nodes.items() if node["kind"] == "http_endpoint" and key not in referenced]:
             del nodes[node_id]

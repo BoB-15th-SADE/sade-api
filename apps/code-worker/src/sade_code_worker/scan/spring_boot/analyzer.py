@@ -2588,8 +2588,10 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
             seen_apis[identity] = index
     _gateway_edges(config, compose, nodes, edges, flow_issues)
     _zuul_edges(config, compose, nodes, edges, flow_issues)
+    linked_at = len(flow_issues)
     _link_route_services(classes, config, compose, apis, api_conditions, nodes, edges, flow_issues,
                          server_urls, server_issues)
+    linked_at = (linked_at, len(flow_issues))   # where the HTTP call link issues go, among the route ones (ir/output.py)
     for edge in edges:
         if edge["kind"] != "database_access" or not edge.get("to"):
             continue
@@ -2641,4 +2643,5 @@ def analyze(snapshot: SourceSnapshot, config: ConfigIndex, compose: ComposeIndex
     if ir is not None:
         ir.sites(sink_calls, edges)
         result.ir_ledger = ir.finish(apis)      # not a dataclass field: the analysis and its digest stay the same
+        result.ir_ledger.linked_at = linked_at
     return result

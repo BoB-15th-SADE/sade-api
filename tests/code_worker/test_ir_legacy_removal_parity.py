@@ -5,6 +5,8 @@ language switched, the old linkers still present), recorded by scanning these sa
 1. a Spring-only scan (the old name rule never ran): every way the old Spring linker linked a call
 2. an ambiguous name: a property key or an OpenFeign name two services match (target_candidates, the issue)
 3. TARGET_API_UNRESOLVED's place among the other issues of a mixed Spring and Node.js scan
+4. an ambiguous address: a host two services answer to, called from Spring, Node.js and PHP (with and without Compose)
+Every sample's whole scan output was also compared with PR 1's, byte for byte.
 """
 
 import pytest
@@ -19,8 +21,9 @@ def _spring(folder: str, name: str, java: str, yml: str = "") -> dict[str, str]:
 
 
 def _scan(name: str, files: dict[str, str]) -> dict:
-    return scan_snapshot(SourceSnapshot(f"acme/{name}", f"https://github.com/acme/{name}", "f" * 40, None, files),
-                         name)["code_flow.json"]
+    php = frozenset(path for path in files if path.endswith(".php") or path.endswith("composer.json"))
+    return scan_snapshot(SourceSnapshot(f"acme/{name}", f"https://github.com/acme/{name}", "f" * 40, None, files,
+                                        php_paths=php), name)["code_flow.json"]
 
 
 def _rows(flow: dict) -> tuple[list, list]:
@@ -161,3 +164,90 @@ def test_target_api_unresolved_keeps_its_place_among_the_issues():
                                                "orders/src/main/java/x/Orders.java:7: {to} comes before the URL path"),
         ("EDGE_UNRESOLVED", "/edges/1", "Destination could not be resolved at orders/src/main/java/x/Orders.java:5"),
     ]
+
+
+def _compose(*services: str, alias: str = "member") -> str:
+    """Compose services on port 8080; those named <alias>-... also answer to the network alias <alias>."""
+    lines = ["services:"]
+    for index, name in enumerate(services):
+        lines += [f"  {name}:", f"    build: ./{name}", f'    ports: ["80{index}0:8080"]']
+        if name.startswith(alias + "-"):
+            lines += ["    networks:", "      default:", f"        aliases: [{alias}]"]
+    return "\n".join(lines) + "\n"
+
+
+NODE_CALLER = {
+    "web/package.json": '{"name": "web", "dependencies": {"express": "^4.18.0", "axios": "^1.6.0"}}',
+    "web/index.js": "\n".join([
+        "const express = require('express');", "const axios = require('axios');", "const app = express();",
+        "app.get('/x', async (req, res) => { const r = await axios.get('http://member:8080/api/members/1'); "
+        "res.json(r.data); });", "app.listen(3000);", ""]),
+}
+PHP_CALLER = {
+    "billing/composer.json": '{"name": "acme/billing", "require": {"laravel/framework": "^11.0"}}',
+    "billing/bootstrap/app.php": "\n".join([
+        "<?php", "return Application::configure(basePath: dirname(__DIR__))",
+        "    ->withRouting(api: __DIR__.'/../routes/api.php')->create();", ""]),
+    "billing/routes/api.php": "\n".join([
+        "<?php", "use Illuminate\\Support\\Facades\\Route;", "use App\\Http\\Controllers\\BillController;", "",
+        "Route::get('/bills/{id}', [BillController::class, 'show']);", ""]),
+    "billing/app/Http/Controllers/BillController.php": "\n".join([
+        "<?php", "namespace App\\Http\\Controllers;", "", "use Illuminate\\Support\\Facades\\Http;", "",
+        "class BillController", "{", "    public function show($id)", "    {",
+        "        return Http::get('http://member:8080/api/members/1')->json();", "    }", "}", ""]),
+}
+SPRING_CALLER = _spring("orders", "order-service", '@RestController class Orders { private RestTemplate client; '
+                                                   '@GetMapping("/a") String a() { return client.getForObject('
+                                                   '"http://member:8080/api/members/1", String.class); } }')
+# the address host member names two Compose services (a network alias both carry), Spring targets
+AMBIGUOUS_HOST = {
+    **SPRING_CALLER, **NODE_CALLER, **PHP_CALLER,
+    **_spring("member-a", "member-a", MEMBER.format("MemberA")),
+    **_spring("member-b", "member-b", MEMBER.format("MemberB")),
+    "compose.yaml": _compose("orders", "web", "billing", "member-a", "member-b"),
+}
+
+
+def _node_target(folder: str, name: str) -> dict[str, str]:
+    return {f"{folder}/package.json": '{"name": "%s", "dependencies": {"express": "^4.18.0"}}' % name,
+            f"{folder}/index.js": "\n".join([
+                "const express = require('express');", "const app = express();",
+                "app.get('/api/members/:id', (req, res) => res.json({ id: req.params.id }));", "app.listen(8080);", ""])}
+
+
+# the same, Node.js and PHP callers only, Node.js targets
+AMBIGUOUS_HOST_NODE_PHP = {
+    **NODE_CALLER, **PHP_CALLER, **_node_target("member-a", "member-a"), **_node_target("member-b", "member-b"),
+    "compose.yaml": _compose("web", "billing", "member-a", "member-b"),
+}
+# no Compose: the host is the name of two Node.js services
+AMBIGUOUS_SERVICE_NAME = {
+    **NODE_CALLER, **PHP_CALLER, **_node_target("member-a", "member"), **_node_target("member-b", "member"),
+}
+
+HOST = "Multiple services match the HTTP address host member"
+UNVERIFIED = "the caller has no deployment information (not in Compose); services of that name: member"
+
+
+@pytest.mark.parametrize("files, edges, issues", [
+    # Spring, Node.js and PHP callers of one host two Spring services answer to
+    (AMBIGUOUS_HOST,
+     [("Orders.java:1", "member", "code_reference"), ("index.js:4", "member", "code_reference"),
+      ("BillController.php:10", "member", "code_reference")],
+     [("SERVICE_TARGET_AMBIGUOUS", "/edges/2", HOST), ("SERVICE_TARGET_AMBIGUOUS", "/edges/0", HOST),
+      ("SERVICE_TARGET_AMBIGUOUS", "/edges/1", HOST)]),
+    # Node.js and PHP callers, Node.js targets
+    (AMBIGUOUS_HOST_NODE_PHP,
+     [("index.js:4", "member", "code_reference"), ("BillController.php:10", "member", "code_reference")],
+     [("SERVICE_TARGET_AMBIGUOUS", "/edges/1", HOST), ("SERVICE_TARGET_AMBIGUOUS", "/edges/0", HOST)]),
+    # no Compose: two Node.js services of the host's name (the old name rule's link taken back)
+    (AMBIGUOUS_SERVICE_NAME,
+     [("index.js:4", "member", "configured_address"), ("BillController.php:10", "member", "configured_address")],
+     [("SERVICE_TARGET_UNVERIFIED", "/edges/1", UNVERIFIED), ("SERVICE_TARGET_UNVERIFIED", "/edges/0", UNVERIFIED)]),
+], ids=["spring-node-php", "node-php", "no-compose"])
+def test_a_host_two_services_answer_to_stays_at_its_address_in_every_language(files, edges, issues):
+    found, found_issues = _rows(_scan("ambiguous-host", files))
+    assert [(edge[0], edge[3], edge[5]) for edge in found] == edges
+    assert all(edge[1:3] == ("GET", "/api/members/1") and edge[4] == "resolved" and edge[6] is None
+               and edge[7] is None for edge in found)
+    assert found_issues == issues
