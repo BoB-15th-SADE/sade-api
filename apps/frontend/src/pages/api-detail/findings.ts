@@ -90,8 +90,10 @@ export function apiFindings(api: ApiDetail): Finding[] {
   const state = analysisState(api);
   if (api.sensitive_state !== 'analyzed') {
     out.push({ key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data not analyzed', detail: SENSITIVE_EMPTY[api.sensitive_state].hint! });
-  } else if (!api.sensitive_labels.length && (['partial', 'failed', 'running', 'pending'] as const).some(s => s === state)) {
-    out.push({ key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data analysis not finished', detail: ANALYSIS_LOOK[state].hint ?? ANALYSIS_LOOK[state].text });
+  } else if (!api.sensitive_labels.length && (['partial', 'failed', 'running', 'pending', 'not_analyzed'] as const).some(s => s === state)) {
+    out.push(state === 'not_analyzed'
+      ? { key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data not analyzed', detail: SENSITIVE_EMPTY.not_analyzed.hint! }
+      : { key: 'sensitive_unknown', tone: 'unknown', title: 'Sensitive data analysis not finished', detail: ANALYSIS_LOOK[state].hint ?? ANALYSIS_LOOK[state].text });
   }
   return out;
 }
