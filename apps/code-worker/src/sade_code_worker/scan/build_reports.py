@@ -222,18 +222,24 @@ def _revision_match(revision: str | None, commit: str | None) -> str:
 def _indexed_spring_service(analysis: Analysis, service: str, modules: set[str], scanned: set[str]) -> str | None:
     if not modules:
         return service
+    exact = service if service in scanned else None
     if len(modules) != 1:
-        return None
+        return exact
     module = next(iter(modules))
     if module not in analysis.active_profiles:
         return service if service not in scanned else None
     identity = analysis.spring_service_aliases.get(module)
     if identity is None:
-        return None
+        return exact
     name, aliases = identity
     if service == name or (service in aliases and service not in scanned):
         return name
     return None
+
+
+def _unresolved_service(path: str, service: str) -> dict:
+    return {"code": "BUILD_EVIDENCE_SERVICE_UNRESOLVED", "at": "/build_evidence",
+            "detail": f"{path} describes {service}, but the scanned service it belongs to could not be determined."}
 
 
 def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True,
@@ -287,6 +293,9 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                 indexed_spring_modules[report["service"]].add(module)
             if snapshot.scan_root:
                 scoped_service = _indexed_spring_service(analysis, report["service"], {module}, scanned)
+        if scoped_service is None:
+            analysis.inventory_issues.append(_unresolved_service(path, report["service"]))
+            continue
         if snapshot.scan_root and path.startswith(".sade-ci/") and scoped_service not in scanned:
             # a workflow artifact may carry every service of the repository; only this scan's services apply
             analysis.inventory_issues.append({
@@ -411,6 +420,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
             is_spring = report["schema_version"] != 3
             target_service = spring_service if is_spring else service
             if target_service is None:
+                analysis.inventory_issues.append(_unresolved_service(path, service))
                 continue
             captured_services.add(target_service)
             if is_spring:

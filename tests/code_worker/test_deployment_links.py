@@ -170,9 +170,10 @@ def test_a_scoped_scan_ignores_another_services_workflow_report(tmp_path):
 
 
 @pytest.mark.parametrize("case", ["declared_alias", "scoped_alias", "unrelated_name", "shared_module", "shared_build",
-                                  "wrong_jar", "unverified_module"])
+                                  "exact_shared_module", "exact_shared_build", "wrong_jar", "unverified_module"])
 def test_indexed_deployment_links_a_declared_alias_to_its_application(tmp_path, case):
-    evidence_name = "order-service" if case != "unrelated_name" else "warehouse"
+    evidence_name = ("warehouse" if case == "unrelated_name" else
+                     "orders-observed" if case.startswith("exact_") else "order-service")
     path, raw = deploy(tmp_path, "prod", 12, "/orders/{id}")
     cd = json.loads(raw)
     cd["service"] = evidence_name
@@ -183,10 +184,10 @@ def test_indexed_deployment_links_a_declared_alias_to_its_application(tmp_path, 
     files = {**{f"order/{name}": text for name, text in SOURCE.items()},
              "docker-compose.yml": "services:\n  orders:\n    build: ./order\n    environment:\n      OTEL_SERVICE_NAME: orders-observed\n",
              "deploy/prod/nginx.conf": nginx("orders:8080"), ci_path: json.dumps(ci), path: json.dumps(cd)}
-    if case == "shared_module":
+    if case.endswith("shared_module"):
         files["order/src/main/java/shop/Other.java"] = SOURCE["src/main/java/shop/App.java"].replace("class App", "class Other")
     modules = {} if case == "unverified_module" else {ci_path: "order"}
-    if case == "shared_build":
+    if case.endswith("shared_build"):
         duplicate_ci = ".sade-ci/modules/warehouse/sade-build-evidence.json"
         files[duplicate_ci] = files[ci_path]
         modules[duplicate_ci] = "warehouse"
@@ -199,7 +200,9 @@ def test_indexed_deployment_links_a_declared_alias_to_its_application(tmp_path, 
     evidence = next(row for row in inventory["build_evidence"] if row["file"] == path)
     assert evidence["service"] == evidence_name
     assert evidence["ci_build_match"] == ("different" if case == "wrong_jar" else "match")
-    registered = case in {"declared_alias", "scoped_alias"}
-    assert evidence.get("resolved_service") == ("orders-observed" if registered else None)
+    registered = case in {"declared_alias", "scoped_alias"} or case.startswith("exact_")
+    assert evidence.get("resolved_service") == ("orders-observed" if case.endswith("_alias") else None)
+    unresolved = "BUILD_EVIDENCE_SERVICE_UNRESOLVED" in {issue["code"] for issue in inventory["scan"]["issues"]}
+    assert unresolved is (case in {"shared_module", "shared_build", "unrelated_name"})
     assert (api["code"].get("environments", {}).get("prod") == "registered") is registered
     assert (api["exposure"]["urls"][0].get("route_status") == "deployed") is registered
