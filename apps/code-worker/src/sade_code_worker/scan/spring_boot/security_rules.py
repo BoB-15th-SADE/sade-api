@@ -975,8 +975,14 @@ class SecurityRules:
         if chain and chain.custom_authentication:
             return auth, None
         if mode == "anonymous":
-            # a filter or interceptor of the module's own may still check logins outside the chain
-            return auth, None if module in getattr(self.unread_auth, "hooked", ()) else {"mode": "anonymous"}
+            # a filter or interceptor the application reads (its own module or a shared one) may still check logins
+            # outside the chain
+            hooks = getattr(self.unread_auth, "hooked_classes", None)
+            if hooks is not None:
+                hooked = any(mine(clazz) for clazz in hooks)
+            else:
+                hooked = module in getattr(self.unread_auth, "hooked", ())
+            return auth, None if hooked else {"mode": "anonymous"}
         if mode != "required":
             return auth, None
         roles = {rule.role} if rule and rule.role else set()
