@@ -32,10 +32,14 @@ class Crate:
     notes: list[str] = field(default_factory=list)
 
 
-def _toml(text: str | None) -> dict:
+def _toml(text: str | None, path: str = "", notes: list | None = None) -> dict:
+    """The parsed file ({} when absent); a file that is not TOML adds a note naming it (never a silent {})."""
     try:
         return tomllib.loads(text) if text else {}
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError as error:
+        if notes is not None:
+            notes.append(f"{path} is not valid TOML ({safe_text(str(error).splitlines()[0][:120])}); what it declares "
+                         "for reqwest is not read")
         return {}
 
 
@@ -52,10 +56,14 @@ def _at(directory: str, name: str) -> str:
     return name if directory == "." else f"{directory}/{name}"
 
 
-def _workspace(files: dict[str, str], directory: str) -> dict:
+def _workspace(files: dict[str, str], directory: str, notes: list) -> dict:
     """[workspace.dependencies] of the nearest manifest at or above `directory` that declares a [workspace]."""
     for folder in _up(directory):
-        data = _toml(files.get(_at(folder, "Cargo.toml")))
+        path = _at(folder, "Cargo.toml")
+        before = len(notes)
+        data = _toml(files.get(path), path, notes if folder != directory else None)
+        if len(notes) > before:
+            return {}                                  # it may be the workspace root: nothing above it is taken
         if isinstance(data.get("workspace"), dict):
             dependencies = data["workspace"].get("dependencies")
             return dependencies if isinstance(dependencies, dict) else {}
@@ -74,17 +82,20 @@ def _tables(data: dict):
 def _locked(files: dict[str, str], directory: str, name: str | None) -> tuple[str | None, str | None]:
     """(version, note) of reqwest in the nearest Cargo.lock; with several versions, the one this crate's entry lists
     (R-RQ-06)."""
-    lock = next((files[path] for path in (_at(folder, "Cargo.lock") for folder in _up(directory)) if path in files),
-                None)
-    if lock is None:
+    path = next((path for path in (_at(folder, "Cargo.lock") for folder in _up(directory)) if path in files), None)
+    if path is None:
         return None, None
-    packages = [item for item in _toml(lock).get("package") or [] if isinstance(item, dict)]
+    notes: list = []
+    packages = [item for item in _toml(files[path], path, notes).get("package") or [] if isinstance(item, dict)]
+    if notes:
+        return None, notes[0]
     versions = sorted({item.get("version") for item in packages
                        if item.get("name") == "reqwest" and isinstance(item.get("version"), str)})
     if len(versions) <= 1:
         return (versions[0] if versions else None), None
-    own = next((item for item in packages if item.get("name") == name), {})
-    for dependency in own.get("dependencies") or []:
+    # the crate itself: a workspace member has no `source`; a registry crate of the same name has one
+    own = [item for item in packages if item.get("name") == name and "source" not in item]
+    for dependency in (own[0].get("dependencies") or [] if len(own) == 1 else []):
         parts = str(dependency).split()
         if parts and parts[0] == "reqwest" and len(parts) > 1 and parts[1] in versions:
             return parts[1], None
@@ -117,7 +128,8 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
         package = data.get("package") if isinstance(data.get("package"), dict) else None
         if package is None:
             continue                                   # a workspace root only shares versions
-        inherited_from = _workspace(files, directory)
+        workspace_notes: list = []
+        inherited_from = _workspace(files, directory, workspace_notes)
         found = []
         for table, target in _tables(data):
             for key, spec in (table.items() if isinstance(table, dict) else ()):
@@ -127,10 +139,13 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
                     (inherited.get("package") if isinstance(inherited, dict) else None) or key
                 if real == "reqwest":
                     found.append((key, spec, inherited, target))
-        if not found:
+        inherits = any(isinstance(spec, dict) and spec.get("workspace") is True
+                       for table, _ in _tables(data) for spec in (table.values() if isinstance(table, dict) else ()))
+        if not found and not (workspace_notes and inherits):
             continue                                   # only a dev- or build-dependency (R-RQ-05)
         name = package.get("name")
-        crate = Crate(directory, path, name if isinstance(name, str) and name.strip() else None)
+        crate = Crate(directory, path, name if isinstance(name, str) and name.strip() else None,
+                      notes=list(workspace_notes) if inherits else [])
         match = re.search(r"(?m)^\s*name\s*=", text)
         crate.name_line = text.count("\n", 0, match.start()) + 1 if match else 1
         requirement = None

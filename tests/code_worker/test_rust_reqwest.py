@@ -646,21 +646,23 @@ def test_trim_of_a_deployment_value_is_unknown():
                                        Literal("/x")]
 
 
-def test_a_method_defined_in_several_impls_is_an_issue():
-    # R-RQ-18: which `http` / `url` is called is not known: no request on a guessed client, an Unknown URL
-    code = {"main.rs": HEAD + '''struct A; struct B;
+def test_a_method_defined_in_several_impls_is_chosen_by_its_receiver_type():
+    # R-RQ-18: a: A calls A::http; a receiver of unknown type is an issue naming the method, not a guess
+    code = {"main.rs": HEAD + """struct A; struct B;
 impl A { fn http(&self) -> Client { Client::new() } fn url(&self) -> String { "http://a".into() } }
 impl B { fn http(&self) -> Client { Client::new() } fn url(&self) -> String { "http://b".into() } }
 async fn f(a: A, c: Client) {
     a.http().get("http://x/h").send().await;
     c.get(a.url()).send().await;
+    let u = make();
+    u.http().get("http://x/u").send().await;
 }
-'''}
+"""}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", None)]
+    assert _calls(analysis) == [("GET", "http://x/h"), ("GET", None)]
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
-        "a .send() at svc/src/main.rs:7 is not read as a reqwest request: http is defined 2 times in the crate; "
-        "which one is called at svc/src/main.rs:7 is not known"]
+        "a .send() at svc/src/main.rs:10 is not read as a reqwest request: http is a method of A, B; the type of its "
+        "receiver at svc/src/main.rs:10 is not known"]
 
 
 def test_a_member_naming_reqwest_through_a_renamed_workspace_entry(on):
@@ -774,3 +776,201 @@ def test_switch_off_reads_no_rust(monkeypatch):
     monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
     out = scan_snapshot(snapshot(FLOW), "scan-1")
     assert not [edge for edge in out["code_flow.json"]["edges"] if edge["kind"] == "http_call"]
+
+
+# ---------- independent review: no value without proof ----------
+
+def test_an_option_env_fallback_secret_never_reaches_the_output(on):
+    flow = {**FLOW, "agent/src/main.rs": '''use reqwest::Client;
+#[tokio::main]
+async fn main() -> Result<(), reqwest::Error> {
+    let c = Client::new();
+    c.get(format!("https://api.telegram.org/bot{}/send", option_env!("BOT_TOKEN").unwrap_or("123456:S3CR3T-abc")))
+        .send().await?;
+    c.get(match option_env!("API_KEY") { Some(v) => v, None => "S3CR3T-KEY" }).send().await?;
+    Ok(())
+}
+'''}
+    out = scan_snapshot(snapshot(flow), "scan-1")
+    assert "fixed at build time" in dump(out)
+    assert "S3CR3T" not in dump(out)
+
+
+def test_a_method_is_only_a_literal_written_there():
+    # R-RQ-13: a string near parse / from_bytes is not the method unless it is what is parsed
+    code = {"main.rs": "use reqwest::{Client, Method};\n" + '''async fn f(c: Client) {
+    let m: Method = std::env::var("VERB").unwrap().parse().unwrap();
+    c.request(m, "http://svc/x").send().await;
+    let n = Method::from_bytes(lookup("delete").as_bytes()).unwrap();
+    c.request(n, "http://svc/y").send().await;
+    c.request(Method::from_bytes(b"PURGE").unwrap(), "http://svc/z").send().await;
+    c.request("PATCH".parse::<Method>().unwrap(), "http://svc/w").send().await;
+}
+fn lookup(k: &str) -> String { std::env::var(k).unwrap() }
+'''}
+    assert [method for method, _ in _calls(_analyze(code))] == [None, None, "PURGE", "PATCH"]
+
+
+def test_url_rules_for_set_path_and_segments():
+    # R-RQ-36: set_path needs the whole address and keeps the query; path "/" has no segment; "." / ".." skipped
+    code = {"main.rs": "use reqwest::{Client, Url};\n" + '''async fn f(c: Client) -> Result<(), Box<dyn std::error::Error>> {
+    let mut u = Url::parse(&format!("http://{}", std::env::var("PEER_HOST")?))?;
+    u.set_path("/api/items");
+    c.get(u).send().await?;
+    let mut q = Url::parse("http://svc:1/old?x=1")?;
+    q.set_path("/new");
+    c.get(q).send().await?;
+    let mut h = Url::parse("http://svc:8080")?;
+    h.path_segments_mut().unwrap().push("api");
+    c.get(h).send().await?;
+    let mut d = Url::parse("http://svc:8080/a")?;
+    d.path_segments_mut().unwrap().push(".").push("..").push("b");
+    c.get(d).send().await?;
+    Ok(())
+}
+'''}
+    compose = "services:\n  svc:\n    build: ./svc\n    environment:\n      PEER_HOST: peer:9000\n  peer:\n    image: x\n"
+    analysis = _analyze(code, extra={"compose.yaml": compose})
+    assert _calls(analysis) == [("GET", None), ("GET", "http://svc:1/new?x=REDACTED"), ("GET", "http://svc:8080/api"),
+                                ("GET", "http://svc:8080/a/b")]
+    assert _facts(analysis)[0].url == [Unknown("set_path on a URL whose address is not known")]
+
+
+def test_format_specs_change_the_text():
+    # R-RQ-31: {:?} of a string quotes it, {:>8} pads it: Unknown; {:?} of an integer is the integer
+    code = {"main.rs": HEAD + '''const BASE: &str = "http://api";
+async fn f(c: Client, n: u32) {
+    let name = "bob";
+    c.get(format!("{}/users/{:?}", BASE, name)).send().await;
+    c.get(format!("{BASE}/users/{name:>8}")).send().await;
+    c.get(format!("{BASE}/n/{n:?}/{:?}", 7)).send().await;
+}
+fn g(c: &Client) { f(c.clone(), 5); }
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == [("GET", None), ("GET", None), ("GET", "http://api/n/5/7")]
+    assert _facts(analysis)[0].url[-1] == Unknown("format! spec {:?} changes how the value is written; it is not read")
+
+
+def test_call_sites_need_the_receiver_type():
+    # R-RQ-17: Api::fetch's call sites are calls on an Api; HashMap::get / another type's fetch / its own body are not
+    code = {"main.rs": "use reqwest::Client;\nuse std::collections::HashMap;\n" + '''pub struct Api { http: Client }
+impl Api {
+    pub async fn get(&self, path: &str) -> reqwest::Result<reqwest::Response> {
+        self.http.get(format!("http://peer:9000/{}", path)).send().await
+    }
+}
+async fn g(api: &Api, m: HashMap<&str, &str>, cache: &Cache) {
+    api.get("users").await;
+    let _ = m.get("content-type");
+    cache.get("admin");
+    Api::get(api, "orders").await;
+}
+'''}
+    analysis = _analyze(code)
+    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    unknown = {"main.rs": HEAD + '''pub struct Api { http: Client }
+impl Api {
+    pub async fn fetch(&self, path: &str) { self.http.get(format!("http://peer:9000{}", path)).send().await; }
+}
+async fn g(api: &Api) { api.fetch("/a").await; let x = make(); x.fetch("/b").await; }
+'''}
+    analysis = _analyze(unknown)
+    assert _calls(analysis) == [("GET", "http://peer:9000/a")]
+    assert any("fn fetch may also be called at svc/src/main.rs:7" in issue
+               for issue in _issues(analysis, "HTTP_CLIENT_UNRESOLVED"))
+
+
+def test_structs_are_keyed_by_module_and_an_unknown_owner_is_not_guessed():
+    # R-RQ-38: two Config structs; a field of a value whose type is not known is Unknown
+    code = {"main.rs": HEAD + '''mod a { pub struct Config { pub url: String } pub fn mk() -> Config { Config { url: "http://a:1/x".to_string() } } }
+mod b { #[derive(serde::Deserialize)] pub struct Config { pub url: String } }
+struct Local { base: String }
+fn mk() -> Local { Local { base: "http://local:1".into() } }
+async fn f(c: Client, cfg: b::Config, other: a::Config) {
+    c.get(&cfg.url).send().await;
+    c.get(&other.url).send().await;
+    let s = other_crate::settings();
+    c.get(&s.base).send().await;
+}
+'''}
+    analysis = _analyze(code)
+    assert [call.url for call in _facts(analysis)] == [[Unknown("config struct field: b::Config.url")],
+                                                      [Literal("http://a:1/x")],
+                                                      [Unknown("field base: owner type not known")]]
+
+
+def test_local_consts_and_use_aliases_resolve_like_rust():
+    # R-RQ-30: the innermost block's const; `use crate::other as cfg` wins over a root module named cfg
+    code = {"main.rs": HEAD + '''mod cfg { pub const URL: &str = "http://root-cfg/x"; }
+mod other { pub const URL: &str = "http://other/x"; }
+mod a { use crate::other as cfg; use reqwest::Client;
+  pub async fn f(c: Client) { c.get(cfg::URL).send().await; } }
+async fn g(c: Client, flag: bool) {
+    if flag { const U: &str = "http://a/1"; c.get(U).send().await; }
+    else { const U: &str = "http://b/2"; c.get(U).send().await; }
+}
+'''}
+    assert sorted(url for _, url in _calls(_analyze(code))) == ["http://a/1", "http://b/2", "http://other/x"]
+
+
+def test_functions_and_type_aliases_resolve_by_path():
+    # R-RQ-19 / 37: ext::base_url() is not the crate's base_url(); a type alias of another file is not this one's
+    code = {"main.rs": HEAD + '''mod a;
+mod b;
+fn base_url() -> String { "http://own:1".into() }
+async fn f(c: Client) {
+    c.get(ext::base_url()).send().await;
+    c.get(base_url()).send().await;
+}
+''', "a.rs": 'type Http = reqwest::Client;\npub async fn f(c: Http) { c.get("http://x/a").send().await; }\n',
+            "b.rs": 'use reqwest;\ntype Http = other::Thing;\npub async fn g(c: Http) { c.get("http://x/b").send().await; }\n'}
+    analysis = _analyze(code)
+    assert sorted(_calls(analysis), key=str) == sorted([("GET", None), ("GET", "http://own:1"),
+                                                        ("GET", "http://x/a")], key=str)
+    assert any("svc/src/b.rs:3" in issue for issue in _issues(analysis, "HTTP_CLIENT_UNRESOLVED"))
+
+
+def test_unproven_sends_and_executes_leave_an_issue():
+    # S1 / S2: a builder kept in a let, an execute on a client not proven reqwest's
+    code = {"main.rs": "use reqwest::{Client, Request};\n" + '''async fn f(r: Request) {
+    let c = common::http_client();
+    let rb = c.get("http://peer:9000/a");
+    rb.send().await;
+    c.execute(r).await;
+}
+'''}
+    analysis = _analyze(code)
+    assert _calls(analysis) == []
+    issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
+    assert any(issue.startswith("a .send() at svc/src/main.rs:5 is not read") for issue in issues)
+    assert any(issue.startswith("a .execute() at svc/src/main.rs:6 is not read") for issue in issues)
+
+
+def test_a_call_site_whose_argument_is_not_read_falls_back_to_the_declared_type():
+    # S3: call(&x.inner, ..) with x of another crate: the parameter's declared &Client is the proof
+    code = {"main.rs": HEAD + '''async fn call(c: &Client, path: &str) { c.get(format!("http://peer:9000{}", path)).send().await; }
+async fn g(x: &ext::Holder) { call(&x.inner, "/a").await; }
+async fn h(c: Client) { call(&c, "/b").await; }
+'''}
+    assert _calls(_analyze(code)) == [("GET", "http://peer:9000/a"), ("GET", "http://peer:9000/b")]
+
+
+def test_cargo_lock_and_workspace_root_that_are_not_toml_are_noted():
+    files = {"Cargo.toml": '[workspace\nmembers = ["m"]\n',
+             "m/Cargo.toml": '[package]\nname = "m"\n[dependencies]\nhttp = { workspace = true }\n',
+             "n/Cargo.toml": '[package]\nname = "n"\n[dependencies]\nreqwest = "0.12"\n',
+             "n/Cargo.lock": '[[package]\nname = "reqwest"\n'}
+    crates = {crate.name: crate for crate in reqwest_crates(files, None)}
+    assert any("Cargo.toml is not valid TOML" in note for note in crates["m"].notes)
+    assert any("n/Cargo.lock is not valid TOML" in note for note in crates["n"].notes)
+
+
+def test_cargo_lock_entry_of_the_crate_itself_not_a_registry_namesake():
+    # R-RQ-06: two lock entries named "svc"; the workspace member is the one without a source
+    lock = ('[[package]]\nname = "reqwest"\nversion = "0.11.27"\n\n[[package]]\nname = "reqwest"\nversion = "0.12.28"\n\n'
+            '[[package]]\nname = "svc"\nversion = "9.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            'dependencies = ["reqwest 0.11.27"]\n\n[[package]]\nname = "svc"\nversion = "0.1.0"\n'
+            'dependencies = ["reqwest 0.12.28"]\n')
+    crates = reqwest_crates({"svc/Cargo.toml": CARGO, "svc/Cargo.lock": lock}, None)
+    assert crates[0].version == "0.12.28"
