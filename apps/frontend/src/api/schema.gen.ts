@@ -1499,6 +1499,18 @@ export interface components {
       /** Service */
       service: string;
     };
+    /** BuiltinRuleOverride */
+    BuiltinRuleOverride: {
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Names */
+      names?: string[] | null;
+      /** Pattern */
+      pattern?: string | null;
+    };
     /** CategoryCounts */
     CategoryCounts: {
       /** Critical */
@@ -4018,12 +4030,23 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Group Key */
+      group_key?: string | null;
       /** Id */
       id: string;
       /** Job Id */
       job_id: string | null;
+      repo?: components["schemas"]["RepoView"] | null;
       /** Scan Id */
       scan_id: string;
+      /**
+       * Scan Status
+       * @default completed
+       * @enum {string}
+       */
+      scan_status?: "completed" | "partial" | "failed";
+      /** Scope Label */
+      scope_label?: string | null;
     };
     /** RoutingGatewayPreviewView */
     RoutingGatewayPreviewView: {
@@ -4081,6 +4104,8 @@ export interface components {
     };
     /** RuleTestIn */
     RuleTestIn: {
+      /** Builtin Rule Id */
+      builtin_rule_id?: string | null;
       /**
        * Mode
        * @enum {string}
@@ -4501,6 +4526,10 @@ export interface components {
     SensitiveRule: {
       /** Builtin */
       builtin: boolean;
+      /** Default Names */
+      default_names?: string[];
+      /** Default Pattern */
+      default_pattern?: string | null;
       /** Enabled */
       enabled: boolean;
       /** Id */
@@ -4510,10 +4539,17 @@ export interface components {
        * @enum {string}
        */
       mode: "field" | "value";
+      /**
+       * Modified
+       * @default false
+       */
+      modified?: boolean;
       /** Names */
       names: string[];
       /** Pattern */
       pattern: string | null;
+      /** Validator */
+      validator?: string | null;
     };
     /**
      * SensitiveRulesApplied
@@ -4533,6 +4569,13 @@ export interface components {
     SensitiveRulesPut: {
       /** Base Version */
       base_version: number;
+      /**
+       * Builtin Overrides
+       * @description Built-in rule replacements by rule id. Omitted keeps saved edits; {} restores all defaults.
+       */
+      builtin_overrides?: {
+        [key: string]: components["schemas"]["BuiltinRuleOverride"];
+      } | null;
       /** Custom Rules */
       custom_rules?: components["schemas"]["CustomRuleIn"][];
       /** Enabled Types */
@@ -5210,7 +5253,7 @@ export interface components {
         [key: string]: number;
       };
       /** Undetermined */
-      undetermined?: "same_name_repositories" | null;
+      undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };
     /** UsageSummary */
     UsageSummary: {
@@ -5224,7 +5267,7 @@ export interface components {
        */
       reason: "ok" | "no_logs_for_service" | "not_called" | "undetermined";
       /** Undetermined */
-      undetermined?: "same_name_repositories" | null;
+      undetermined?: ("same_name_repositories" | "language_analysis_failed") | null;
     };
     /** ValidationError */
     ValidationError: {

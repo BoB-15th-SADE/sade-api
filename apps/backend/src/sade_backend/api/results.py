@@ -442,7 +442,9 @@ def export_apis(
     in `sort` order, one row each with a check per source. The same filters make the same rows as the list."""
     with db.connection() as conn:
         run = _run_or_404(conn, run_id)
-        payloads = [results.with_priority(row["payload"]) for row in results.all_apis(conn, run.run_id, filters, sort, run.priority_rule_version)] if run else []
+        # with_history: the State column needs the history and the service's sources, as the list (12-06).
+        payloads = [results.with_history(row["payload"], row["history"], row["service_sources"])
+                    for row in results.all_apis(conn, run.run_id, filters, sort, run.priority_rule_version)] if run else []
         for payload in payloads:
             payload["sade.sources"] = read_sources(payload.get("sade.sources")).model_dump()
     name = (f"sade-inventory-{run.run_id}" if run else "sade-inventory") + f".{file_format}"

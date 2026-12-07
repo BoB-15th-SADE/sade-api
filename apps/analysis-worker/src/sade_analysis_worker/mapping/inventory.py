@@ -41,6 +41,17 @@ def served(status_counts: Mapping[str, int]) -> bool:
     return any(str(status).startswith("2") and count for status, count in status_counts.items())
 
 
+# The API documentation pages a framework serves on its own (FastAPI, springdoc, springfox): no team writes them as
+# an API, so a log-only call to one is not Shadow. Whole paths only, so `/projects/{id}/docs` stays a normal API.
+API_DOC_PATHS = frozenset({"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json", "/swagger.json",
+                           "/swagger-ui.html", "/v2/api-docs", "/v3/api-docs", "/v3/api-docs.yaml"})
+API_DOC_PREFIXES = ("/swagger-ui/", "/v3/api-docs/", "/swagger-resources")
+
+
+def api_doc_page(path: str) -> bool:
+    return path in API_DOC_PATHS or path.startswith(API_DOC_PREFIXES)
+
+
 @dataclass
 class CodeRef:
     index: int
@@ -214,6 +225,8 @@ class InventoryBuilder:
         # Declared APIs of several such repositories that one log API matched: called, but which one is unknown.
         self._ambiguous_logs: dict[int, list[Entry]] = {}
         self._undetermined: set[str] = set()
+        # groups whose code may be missing: a language analysis of their repository failed (set by build())
+        self._language_failed: set[str] | None = None
         self.rules = sensitive.effective(inputs.data_types)  # the rules log detection applies (log_detection)
         self.external_targets = external_targets  # groups of outside targets seen only in callers' logs (#154)
         self.exposure = exposure
@@ -756,8 +769,9 @@ class InventoryBuilder:
         has_code = self.names.has(entry.group, "code") or entry.group in self._scoped
         if sources["spec"]:
             return "documented"
-        if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined:
-            return "shadow" if served(entry.usage.status_counts) else "unknown"
+        if (has_code or has_spec) and sources["log"] and not sources["code"] and entry.key not in self._undetermined \
+                and not self._code_unknown(entry):
+            return "shadow" if served(entry.usage.status_counts) and not api_doc_page(entry.path_key) else "unknown"
         if has_spec and sources["code"]:
             return "not_in_spec"
         return "unknown"
@@ -1023,7 +1037,8 @@ class InventoryBuilder:
                 "last_seen": entry.usage.last_seen,
                 "status_counts": dict(sorted(entry.usage.status_counts.items())),
                 "reason": reason,
-                **({"undetermined": "same_name_repositories"} if reason == "undetermined" else {}),
+                **({"undetermined": "same_name_repositories"} if reason == "undetermined" else
+                   {"undetermined": "language_analysis_failed"} if self._code_unknown(entry) else {}),
                 **({"auth_observed": dict(sorted(entry.auth_observed.items()))} if entry.auth_observed else {}),
             },
             "sade.log_via": [{"service": service, "calls": calls, "matched_by": matched_by}
@@ -1034,11 +1049,32 @@ class InventoryBuilder:
                if self.inputs.log_inventory is not None else {}),
         }
 
+    def _language_failed_groups(self) -> set[str] | None:
+        """The groups whose APIs a failed language analysis (LANGUAGE_ANALYSIS_FAILED) may have left out of the code:
+        which services the failed analyzer had is not known, so every service of that repository's code, and (by
+        _code_unknown) every service no repository's code declares. None: no analysis failed."""
+        failed = None
+        for code in self.inputs.codes():
+            inventory = code.code_inventory or {}
+            if any(issue.get("code") == "LANGUAGE_ANALYSIS_FAILED"
+                   for issue in (inventory.get("scan") or {}).get("issues") or []):
+                failed = failed or set()
+                failed.update(self.names.group(api["service"]["name"]) for api in inventory.get("apis") or []
+                              if (api.get("service") or {}).get("name"))
+        return failed
+
+    def _code_unknown(self, entry: Entry) -> bool:
+        """A log-only API that the code of a failed language analysis may declare: not Shadow (status unknown); its
+        calls are counted as usual, usage.undetermined says why."""
+        return (self._language_failed is not None and not entry.codes and entry.usage.calls > 0
+                and (entry.group in self._language_failed or not self.names.has(entry.group, "code")))
+
     def build(self) -> Json:
         self.add_code()
         self.add_specs()
         self.add_logs()
         self.add_gateway_answered()
+        self._language_failed = self._language_failed_groups()
         for entry in self.entries.values():
             if entry.usage.calls == 0 and entry.forwarded:
                 # no own log calls: the busiest passing service stands for the request (ties: name order)

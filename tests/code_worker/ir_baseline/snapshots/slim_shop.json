@@ -356,8 +356,18 @@
     "issues": [
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1api~1items/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1items/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1ping/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",

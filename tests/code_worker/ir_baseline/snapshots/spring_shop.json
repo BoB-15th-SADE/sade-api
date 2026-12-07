@@ -1466,7 +1466,8 @@
       "200": {
        "description": ""
       }
-     }
+     },
+     "x-sade-authentication": "required"
     }
    },
    "/api/members/{id}": {
@@ -1485,7 +1486,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "x-sade-authentication": "required"
     }
    },
    "/api/members": {
@@ -1505,7 +1507,8 @@
        }
       },
       "required": true
-     }
+     },
+     "security": []
     }
    },
    "/logout": {
@@ -1523,7 +1526,8 @@
       "200": {
        "description": ""
       }
-     }
+     },
+     "x-sade-authentication": "required"
     }
    }
   },
@@ -1536,8 +1540,23 @@
     "issues": [
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1debug~1members/get",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1members~1{id}/get",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1logout/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1error/get",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
      }
     ]
    },
@@ -1607,7 +1626,8 @@
        }
       },
       "required": true
-     }
+     },
+     "security": []
     }
    },
    "/api/orders/{id}": {
@@ -1626,7 +1646,8 @@
        },
        "required": true
       }
-     ]
+     ],
+     "x-sade-authentication": "required"
     }
    },
    "/logout": {
@@ -1644,7 +1665,8 @@
       "200": {
        "description": ""
       }
-     }
+     },
+     "security": []
     }
    }
   },
@@ -1657,8 +1679,13 @@
     "issues": [
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1api~1orders~1{id}/get",
+      "detail": "The authentication scheme is not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1logout/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",

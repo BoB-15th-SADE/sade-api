@@ -103,10 +103,14 @@ describe('Inventory', () => {
     await waitFor(() => expect(pageRows()).toHaveLength(10));
     const pager = within(screen.getByRole('navigation', { name: 'Pages' }));
     expect(pager.getByText('1-10 of 120')).toBeInTheDocument();
+    fireEvent.click(pager.getByRole('button', { name: 'Next 5 pages' }));
+    await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/50'));
+    fireEvent.click(pager.getByRole('button', { name: 'Next 5 pages' }));
+    await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/100'));
     fireEvent.click(pager.getByRole('button', { name: 'Page 12' }));
     await waitFor(() => expect(pageRows()[0]).toHaveTextContent('/api/item/110'));
     expect(lastApis(requests()).searchParams.get('offset')).toBe('110');
-    expect(pager.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    expect(pager.getByRole('button', { name: 'Next 5 pages' })).toBeDisabled();
     // A new sort starts again from page 1.
     fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'Management Priority' }));
     await waitFor(() => expect(lastApis(requests()).searchParams.get('offset')).toBe('0'));
@@ -458,7 +462,7 @@ describe('API details', () => {
 
   it.each(['/payments/health', '/payments/{paymentId}/refund', '/admin/users'])('leaves the Spec Match section out for %s, which has nothing to compare or no difference', async path => {
     renderApp(`/apis/${API_DETAILS.find(a => a.path_template === path)!.api_ref}`);
-    await screen.findByRole('heading', { name: 'Basic Info' });
+    await screen.findByLabelText('Key Facts');
     expect(screen.queryByRole('heading', { name: 'Spec Match' })).toBeNull();
   });
 
@@ -575,9 +579,9 @@ describe('API details', () => {
     expect(await screen.findByText(/^@PreAuthorize/)).toHaveTextContent(/^@PreAuthorize\(—\)/);
   });
 
-  it('shows Base URLs and external paths in Basic Info and the Access Scope evidence in Key Facts', async () => {
+  it('shows Base URLs and external paths under More details and the Access Scope in Key Facts', async () => {
     renderApp(`/apis/${API_DETAILS.find(a => a.path_template === '/api/orders')!.api_ref}`);
-    const info = (await screen.findByRole('heading', { name: 'Basic Info' })).closest('section')!;
+    const info = (await screen.findByText('More details')).closest('details')!;
     const row = (label: string) => within(info).getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement;
     expect(row('Base URL')).toHaveTextContent('https://shop.acme.com');
     expect(row('Base URL')).toHaveTextContent('https://api.acme.com');
@@ -587,11 +591,11 @@ describe('API details', () => {
     expect(screen.queryByText(/^Spec: /)).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Declared Auth' })).toBeNull();
     const scope = screen.getByLabelText('Key Facts').querySelector('[data-fact="Access Scope"]')!;
-    expect(scope).toHaveTextContent('—');
+    expect(scope.querySelector('div')!.lastElementChild).toHaveTextContent('—');
   });
 
-  it('writes Status as one value, its reason only on hover (11-11), and the dash when not known', async () => {
-    const specStatus = () => screen.getAllByText('Spec Status', { selector: 'dt' })[0]!.nextElementSibling!.textContent;
+  it('writes State as one value, its reason only on hover (11-11), and the dash when not known', async () => {
+    const specStatus = () => screen.getByLabelText('Key Facts').querySelector('[data-fact="State"] > div')!.lastElementChild!.textContent;
     const shadow = API_DETAILS.find(a => a.status === 'shadow')!;
     const first = renderApp(`/apis/${shadow.api_ref}`);
     await screen.findByRole('tab', { name: /Fields/ });
@@ -609,8 +613,8 @@ describe('API details', () => {
     const normal = API_DETAILS.find(a => a.access.auth_summary === 'required' && a.status === 'documented')!;
     const { container } = renderApp(`/apis/${normal.api_ref}`);
     await screen.findByRole('tab', { name: /Fields/ });
-    // Access Rule Found was the Declared Auth value, hidden for now (11-11).
-    expect(screen.getAllByText('Documented').length).toBeGreaterThan(0);
+    // Each box names its value, the good ones too (12-06).
+    expect(screen.getAllByText('Auth required').length).toBeGreaterThan(0);
     expect(container.textContent).not.toContain('Not in Spec');
     const internal = API_DETAILS.find(a => a.access_scope === 'internal')!;
     renderApp(`/apis/${internal.api_ref}`);

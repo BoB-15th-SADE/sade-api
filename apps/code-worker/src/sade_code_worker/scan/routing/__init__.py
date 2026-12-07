@@ -32,6 +32,14 @@ def _slug(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]+", "_", text).strip("_")
 
 
+def flow_rewrite(change: dict | None) -> dict:
+    if not change:
+        return {"kind": "identity"}
+    if "path" in change:
+        return {"kind": "set_path", "path": change["path"]}
+    return {"kind": "replace_prefix", "from": change["replace_prefix"], "to": change["with"]}
+
+
 def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
     """One route-map rule as a code_flow route edge between a gateway service node and its target."""
     first = rule["evidence"][0]
@@ -63,14 +71,7 @@ def _route_edge(rule: dict, nodes: dict[str, dict], route_map: dict) -> dict:
             match_value["tail"] = True          # a template that also takes whatever follows it
         if first.get("host") or first.get("host_pattern"):
             match_value["host"] = first.get("host") or first.get("host_pattern")
-    change = rule.get("rewrite")
-    if not change:
-        rewrite = {"kind": "identity"}
-    elif "path" in change:
-        rewrite = {"kind": "set_path", "path": change["path"]}
-    else:
-        rewrite = {"kind": "replace_prefix", "from": change["replace_prefix"], "to": change["with"]}
-    route = {"match": match_value, "rewrite": rewrite, "payload_passthrough": rule.get("payload_passthrough"),
+    route = {"match": match_value, "rewrite": flow_rewrite(rule.get("rewrite")), "payload_passthrough": rule.get("payload_passthrough"),
              "gateway_kind": first["kind"], **{key: first[key] for key in ROUTE_KEYS if key in first},
              **({"conditions": rule["conditions"]} if rule.get("conditions") else {})}
     if match_value:

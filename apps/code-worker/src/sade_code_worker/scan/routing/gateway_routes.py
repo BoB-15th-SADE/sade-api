@@ -310,6 +310,33 @@ class Rewrite:
         return {'replace_prefix': self.old, 'with': self.new}
 
 
+def spring_optional_slash_rewrites(matcher, filters):
+    """Split `/shop/?(?<rest>.*)` into the bare path and paths starting with `/shop/`."""
+    prefix = matcher.get('segment_prefix')
+    # Response header filters do not alter the request path. Leave other filter chains unresolved.
+    filters = [(name, args) for name, args in filters if name not in {
+        'addresponseheader', 'deduperesponseheader', 'removeresponseheader', 'rewriteresponseheader', 'setresponseheader',
+    }]
+    if not prefix or len(filters) != 1:
+        return ()
+    name, args = filters[0]
+    if name != 'rewritepath' or len(args) != 2:
+        return ()
+    pattern, replacement = args
+    capture = re.fullmatch(r'\^?(/[A-Za-z0-9_~/-]+)/\?\(\?<([A-Za-z][A-Za-z0-9]*)>\.\*\)\$?', pattern)
+    if not capture or capture[1] != prefix:
+        return ()
+    group = '${' + capture[2] + '}'
+    replacement = replacement.replace('$\\{', '${')
+    target = re.fullmatch(r'(/(?:[A-Za-z0-9._~/-]*/)?)' + re.escape(group), replacement)
+    if not target:
+        return ()
+    root, descendants = Rewrite(), Rewrite()
+    root.fixed(target[1])
+    descendants.old, descendants.new = prefix + '/', target[1]
+    return ({'exact': prefix}, root), ({'prefix': prefix + '/'}, descendants)
+
+
 # ---------- targets ----------
 
 def upstream_of(host, port):
@@ -734,20 +761,24 @@ class Extractor:
             if not matcher:
                 self.skip(kind, rel, line, f'path {pattern!r}: {reason}', rid)
                 continue
-            rewrite = Rewrite()
-            for name, args in filters:
-                if name == 'stripprefix': rewrite.strip(args[0] if args else 1, match_base(matcher))
-                elif name == 'prefixpath': rewrite.prefix(args[0] if args else '')
-                elif name == 'rewritepath':
-                    if len(args) < 2: rewrite.fail('RewritePath needs a pattern and a replacement')
-                    else: rewrite.regex(args[0], args[1])
-                elif name == 'setpath': rewrite.fixed(args[0] if args else '')
-            if rewrite.problem:
-                self.skip(kind, rel, line, f'path {pattern!r}: {rewrite.problem}', rid)
-                continue
-            for host in hosts or [None]:
-                self.add(kind, gateway, rel, line, matcher, target, rewrite, methods, passthrough, rid,
-                         entry_of_host(host) if host else None, conditions=other)
+            variants = spring_optional_slash_rewrites(matcher, filters)
+            if not variants:
+                rewrite = Rewrite()
+                for name, args in filters:
+                    if name == 'stripprefix': rewrite.strip(args[0] if args else 1, match_base(matcher))
+                    elif name == 'prefixpath': rewrite.prefix(args[0] if args else '')
+                    elif name == 'rewritepath':
+                        if len(args) < 2: rewrite.fail('RewritePath needs a pattern and a replacement')
+                        else: rewrite.regex(args[0], args[1])
+                    elif name == 'setpath': rewrite.fixed(args[0] if args else '')
+                if rewrite.problem:
+                    self.skip(kind, rel, line, f'path {pattern!r}: {rewrite.problem}', rid)
+                    continue
+                variants = ((matcher, rewrite),)
+            for route_match, route_rewrite in variants:
+                for host in hosts or [None]:
+                    self.add(kind, gateway, rel, line, route_match, target, route_rewrite, methods, passthrough, rid,
+                             entry_of_host(host) if host else None, conditions=other)
 
     @staticmethod
     def scg_args(item):
@@ -759,7 +790,10 @@ class Extractor:
                 return 'rewritepath', [pattern.strip(), replacement.strip()]
             return norm(name), [a.strip() for a in rest.split(',') if a.strip()]
         if isinstance(item, dict):
+            name = norm(item.get('name', ''))
             args = item.get('args') or {}
+            if name == 'rewritepath' and isinstance(args, dict) and {'regexp', 'replacement'} <= args.keys():
+                return name, [str(args['regexp']).strip(), str(args['replacement']).strip()]
             values = []
             if isinstance(args, dict):
                 for v in args.values():
@@ -768,7 +802,7 @@ class Extractor:
                 values = [str(x) for x in args]
             elif args:
                 values = [str(args)]
-            return norm(item.get('name', '')), values
+            return name, values
         return '', []
 
     def zuul(self, rel, flat, gateway):

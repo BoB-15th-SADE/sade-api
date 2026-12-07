@@ -344,13 +344,32 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
                            "detail": "Security requirements are not confirmed by the scanned source"})
             continue
         operation = document["paths"][path][method]
+        mechanism = security.get("mechanism")
+        if mechanism:
+            operation["x-sade-authentication-mechanism"] = mechanism
         if security["mode"] == "anonymous":
             operation["security"] = []
             continue
-        scheme = security["scheme"]
+        if roles := security.get("roles"):
+            operation["x-sade-required-roles"] = roles
+        if security["mode"] == "denied":
+            operation["x-sade-authentication"] = "denied"
+            continue
+        if not (scheme := security.get("scheme")):
+            operation["x-sade-authentication"] = security["mode"]
+            issues.append({"code": "SECURITY_UNRESOLVED", "at": operation_at,
+                           "detail": ("OAuth2 login is configured; the session credential accepted by the API is unconfirmed"
+                                      if mechanism == "oauth2-login" else
+                                      "The authentication scheme is not confirmed by the scanned source")})
+            continue
         key = next((name for name, value in schemes.items() if value == scheme), None)
         if key is None:
-            key = "BearerAuth" if scheme["type"] == "http" else f"CookieAuth{len(schemes) + 1}"
+            if scheme["type"] == "http":
+                key = "BasicAuth" if scheme["scheme"] == "basic" else "BearerAuth"
+                if key in schemes:
+                    key += str(len(schemes) + 1)
+            else:
+                key = f"CookieAuth{len(schemes) + 1}"
             schemes[key] = scheme
         operation["security"] = ([{}, {key: []}] if security["mode"] == "optional" else [{key: []}])
     if schemes:
@@ -703,7 +722,6 @@ def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_
             doc["servers"] = [analysis.server_urls[service]]
         ambiguous_operations: set[tuple[str, str]] = set()
         operation_security = {}
-        has_fastify_security = False
         version_groups = {}
         for i, item in enumerate(analysis.apis):
             if item["service"]["name"] == service:
@@ -747,8 +765,11 @@ def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_
                 operation = _openapi_operation(api, template, openapi_path, meta, issues)
             doc["paths"].setdefault(openapi_path, {})[method.lower()] = operation
             operation_at = f"/paths/{openapi_path.replace('~', '~0').replace('/', '~1')}/{method.lower()}"
-            has_fastify_security |= "security" in meta
-            operation_security[operation_key] = (operation_at, meta.get("security"))
+            security = meta.get("security")
+            if versioned and any((analysis.openapi_meta[i].get("security") if i < len(analysis.openapi_meta) else None)
+                                 != security for i in siblings):
+                security = None
+            operation_security[operation_key] = (operation_at, security)
             for param_index, param in enumerate(operation.get("parameters", [])):
                 if "required" not in param:
                     issues.append({"code": "REQUIRED_UNRESOLVED",
@@ -758,11 +779,7 @@ def _assemble(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, build_
                 issues.append({"code": "REQUIRED_UNRESOLVED", "at": f"{operation_at}/requestBody",
                                "detail": "Request body requiredness is not declared in source"})
         if doc["paths"]:
-            if has_fastify_security:
-                _openapi_security(doc, operation_security, issues)
-            else:
-                issues.append({"code": "SECURITY_UNRESOLVED", "at": "",
-                               "detail": "Security requirements are not declared in source"})
+            _openapi_security(doc, operation_security, issues)
             if "servers" not in doc:
                 issues.append({"code": "SERVERS_UNRESOLVED", "at": "",
                                "detail": "Server origin is not declared in source"})

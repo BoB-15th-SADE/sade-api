@@ -212,6 +212,80 @@ def test_compose_host_and_container_port_link_to_unique_target_api():
     assert edge["target_api"] == {"method": "GET", "path": "/items/{id}"}
 
 
+@pytest.mark.parametrize(("base_url", "client"), [
+    ("http://target:8080", "builder.build()"),
+    ("${TARGET_URL}", "builder.build()"),
+    ("http://target:8080", 'RestClient.builder().baseUrl("http://target:8080").build()'),
+])
+def test_http_service_proxy_uses_its_interface_and_customized_rest_client(base_url, client):
+    files = _services(
+        '''@RestController class Target {
+            @GetMapping("/items/{id}") String item(@PathVariable String id) { return id; }
+            @PostMapping("/items") String create(@RequestBody String item) { return item; }
+        }''',
+        '''@RestController class Caller {
+            private final Items client;
+            Caller(Items client) { this.client = client; }
+            @GetMapping("/start/{id}") String start(@PathVariable String id) { return client.item(id); }
+            @PostMapping("/start") String start(@RequestBody String item) { return client.create(item); }
+        }''',
+        {
+            "caller/src/main/java/x/Items.java": '''package x;
+                import org.springframework.web.service.annotation.*;
+                @HttpExchange(url = "/items") interface Items {
+                    @GetExchange("/{id}") String item(@PathVariable String id);
+                    @PostExchange String create(@RequestBody String item);
+                }''',
+            "caller/src/main/java/x/Clients.java": '''package x;
+                import org.springframework.boot.context.properties.ConfigurationProperties;
+                import org.springframework.boot.restclient.RestClientCustomizer;
+                import org.springframework.context.annotation.Bean;
+                import org.springframework.context.annotation.Configuration;
+                import org.springframework.web.client.RestClient;
+                import org.springframework.web.client.support.RestClientAdapter;
+                import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+                @Configuration class Clients {
+                    private Settings settings;
+                    @Bean RestClientCustomizer customizer() {
+                        return b -> b.baseUrl(settings.itemsUrl()).requestFactory(requestFactory());
+                    }
+                    @Bean Items items(RestClient.Builder builder) {
+                        var client = builder.build();
+                        var adapter = RestClientAdapter.create(client);
+                        var factory = HttpServiceProxyFactory.builderFor(adapter).build();
+                        return factory.createClient(Items.class);
+                    }
+                }
+                @ConfigurationProperties(prefix = "shop") record Settings(String itemsUrl) {}''',
+        },
+    )
+    path = "caller/src/main/java/x/Clients.java"
+    files[path] = files[path].replace("var client = builder.build();", f"var client = {client};")
+    files["caller/src/main/java/x/Caller.java"] = "package x; " + files["caller/src/main/java/x/Caller.java"]
+    files["caller/src/main/resources/application.properties"] += f"shop.items-url={base_url}\n"
+    artifacts = _scan(files)
+    validate_artifacts(artifacts)
+    flow = artifacts["code_flow.json"]
+    edges = [edge for edge in flow["edges"] if edge["kind"] == "http_call"]
+    assert {(edge["http_call"]["method"], edge["http_call"]["path"]) for edge in edges} == {
+        ("GET", "/items/{id}"), ("POST", "/items"),
+    }
+    assert all(edge["http_call"]["library"] == "HttpServiceProxyFactory" for edge in edges)
+    for edge in edges:
+        sources = {item["file"] for item in edge["evidence"]}
+        assert {"caller/src/main/java/x/Caller.java", "caller/src/main/java/x/Items.java", path} <= sources
+        if client == "builder.build()":
+            assert "caller/src/main/resources/application.properties" in sources
+        if base_url.startswith("http"):
+            assert flow["nodes"][edge["to"]]["name"] == "target"
+            assert edge["target_api"] == {key: edge["http_call"][key] for key in ("method", "path")}
+        else:
+            assert edge["to"] is None and edge["resolution"] == "unresolved"
+    issues = flow["scan"]["issues"]
+    assert not any(issue["code"] == "CALL_TARGET_UNRESOLVED" for issue in issues)
+    assert sum(issue["code"] == "HTTP_CLIENT_UNRESOLVED" for issue in issues) == (0 if base_url.startswith("http") else 2)
+
+
 def test_ambiguous_target_handler_keeps_service_without_target_api():
     artifacts = _scan(_services(
         '@RestController class Target { '
@@ -344,6 +418,43 @@ def test_gateway_profile_routes_keep_their_own_targets_and_rewrite_rules():
     validate_artifacts(artifacts)
 
 
+def test_gateway_optional_slash_rewrite_is_reflected_in_flows():
+    artifacts = _scan({
+        "gateway/src/main/resources/application.yml": '''spring:
+  application.name: gateway
+  cloud.gateway.default-filters:
+    - DedupeResponseHeader=X-Origin RETAIN_FIRST
+''',
+        "gateway/src/main/resources/application-prod.yml": '''spring:
+  cloud.gateway.routes:
+    - id: catalog
+      uri: http://catalog-service:8081
+      predicates: [Path=/catalog/**, Method=GET, Host=bookstore.example]
+      filters:
+        - RewritePath=/catalog/?(?<segment>.*), /${segment}
+    - id: openapi
+      uri: http://docs-service:8080
+      predicates: [Path=/v3/api-docs/**]
+      filters:
+        - RewritePath=/v3/api-docs/?(?<segment>.*), /${segment}/v3/api-docs
+''',
+    })
+    flow = artifacts["code_flow.json"]
+    routes = [(i, edge["route"]) for i, edge in enumerate(flow["edges"]) if edge["kind"] == "route"]
+    catalog = [route for _, route in routes if route["route_id"] == "catalog"]
+    assert [(route["match"]["kind"], route["match"]["path"], route["rewrite"]) for route in catalog] == [
+        ("exact", "/catalog", {"kind": "set_path", "path": "/"}),
+        ("prefix", "/catalog/", {"kind": "replace_prefix", "from": "/catalog/", "to": "/"}),
+    ]
+    assert all(route["profile"] == "prod" and route["match"]["methods"] == ["GET"]
+               and route["match"]["host"] == "bookstore.example" for route in catalog)
+    openapi = next(i for i, route in routes if route["route_id"] == "openapi")
+    assert [issue["at"] for issue in flow["scan"]["issues"] if issue["code"] == "GATEWAY_REWRITE_UNRESOLVED"] == [
+        f"/edges/{openapi}/route/rewrite",
+    ]
+    validate_artifacts(artifacts)
+
+
 def test_gateway_service_name_from_compose_environment_is_used_for_route():
     files = _services(
         '@RestController class Target { @GetMapping("/items") String item() { return "ok"; } }',
@@ -384,6 +495,74 @@ def test_invalid_declared_http_address_keeps_call_unresolved(address):
     edge = next(edge for edge in flow["edges"] if edge["kind"] == "http_call")
     assert edge["to"] is None
     assert edge["resolution"] == "unresolved"
+
+
+@pytest.mark.parametrize(("selection", "configured_url", "expected_host"), [
+    ("unique", "http://target:8080/api", "target"),
+    ("qualified", "http://target:8080/api", "target"),
+    ("ambiguous", "http://target:8080/api", None),
+    ("active_profile", "http://target:8080/api", "target"),
+    ("unknown_profile", "http://target:8080/api", None),
+    ("primary", "http://target:8080/api", "target"),
+    ("unique", "${CATALOG_URL}", None),
+])
+def test_restclient_resolves_injected_bean_base_url(selection, configured_url, expected_host):
+    qualifier = '@Qualifier("items") ' if selection == "qualified" else ""
+    main_bean = "@Primary" if selection == "primary" else (
+        '@Profile("staging")' if selection.endswith("profile") else "")
+    other_bean = '@Profile("prod")' if selection.endswith("profile") else ""
+    competitors = f'''@Bean {other_bean} RestClient unrelated() {{
+        return RestClient.create("http://unrelated:8080");
+    }}''' if selection != "unique" else ""
+    files = _services(
+        '''package x;
+        @RestController class Target {
+            @GetMapping("/api/items/{id}") String item(@PathVariable String id) { return id; }
+        }''',
+        f'''package x;
+            import org.springframework.web.client.RestClient;
+            import org.springframework.beans.factory.annotation.Qualifier;
+            @RestController class Caller {{
+                private final RestClient client;
+                Caller({qualifier}RestClient injected) {{ this.client = injected; }}
+                @GetMapping("/start/{{id}}") String start(@PathVariable String id) {{
+                    return client.get().uri("/items/{{id}}", id).retrieve().body(String.class);
+                }}
+            }}''',
+        {
+            "caller/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+            "target/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+            "caller/src/main/java/x/Clients.java": f'''package x;
+                import org.springframework.context.annotation.*;
+                import org.springframework.web.client.RestClient;
+                import org.springframework.boot.context.properties.ConfigurationProperties;
+                @Configuration class Clients {{
+                    @Bean(name="items") {main_bean}
+                    RestClient catalogClient(RestClient.Builder builder, Settings settings) {{
+                        return builder.baseUrl(settings.itemsUrl()).requestFactory(requestFactory()).build();
+                    }}
+                    {competitors}
+                }}
+                @ConfigurationProperties(prefix="inventory") record Settings(String itemsUrl) {{}}''',
+        },
+    )
+    files["caller/src/main/resources/application.properties"] += f"inventory.items-url={configured_url}\n"
+    if selection == "active_profile":
+        files["caller/src/main/resources/application.properties"] += "spring.profiles.active=staging\n"
+    artifacts = _scan(files)
+    validate_artifacts(artifacts)
+    flow = artifacts["code_flow.json"]
+    edge, = (edge for edge in flow["edges"] if edge["kind"] == "http_call")
+    assert edge["http_call"] == {"method": "GET", "path": "/api/items/{id}" if expected_host else "/items/{id}",
+                                  "library": "RestClient"}
+    if expected_host:
+        assert flow["nodes"][edge["to"]]["name"] == expected_host
+        assert edge["target_api"] == {"method": "GET", "path": "/api/items/{id}"}
+        assert {row["file"] for row in edge["evidence"]} >= {
+            "caller/src/main/java/x/Clients.java", "caller/src/main/resources/application.properties"}
+    else:
+        assert edge["to"] is None and edge["resolution"] == "unresolved"
+    assert sum(i["code"] == "EDGE_UNRESOLVED" for i in flow["scan"]["issues"]) == (0 if expected_host else 1)
 
 
 def test_restclient_builder_base_url_joins_relative_uri():

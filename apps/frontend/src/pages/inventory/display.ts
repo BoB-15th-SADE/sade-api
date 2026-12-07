@@ -111,6 +111,7 @@ export function callsLook(usage: ApiListItem['usage']): Look {
     usage.reason === 'no_logs_for_service' ? 'No logs for this service, so calls cannot be counted.'
     : usage.reason === 'not_called' ? 'This service has logs, but no call to this API.'
     : usage.reason === 'undetermined' ? 'Several repositories declare this API under the service name the logs carry, so which one was called is unknown.'
+    : usage.undetermined === 'language_analysis_failed' ? 'A code analysis of this repository failed, so whether the code declares this API is unknown.'
     : undefined;
   return { text: usage.calls.toLocaleString('en-US'), tone: 'quiet', hint };
 }
@@ -140,6 +141,8 @@ export const toneClass: Record<Tone, string> = {
   note: 'text-[12px] text-[#B7791F] dark:text-[#e3b25a]',
   quiet: 'text-muted-foreground',
 };
+// A value that is good news (API details: authentication required): the same badge in green.
+export const okClass = `${badge} bg-ok-bg text-ok`;
 // A normal value (Internal, Documented, Access Rule Found): the same badge in grey.
 export const normalClass = `${badge} bg-[#EEF1F5] text-muted-foreground dark:bg-sunk`;
 // Source tags: the same badge, one calm colour per source, apart from the risk colours above.

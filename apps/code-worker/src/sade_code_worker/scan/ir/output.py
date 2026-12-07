@@ -72,6 +72,7 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         edge["basis"] = link.basis or "configured_address"
         edge["resolution"] = "resolved" if edge["basis"] == "configured_address" else "candidate"
         edge.pop("target_api", None)
+        edge.pop("target_candidates", None)
         source = context.compose_line(link)
         if source and source not in edge["evidence"]:
             edge["evidence"].append(source)
@@ -102,8 +103,11 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
         edge["to"] = _endpoint(nodes, link, (edge.get("evidence") or [None])[0], context.folders.get(link.call.service, ""))
     edge["resolution"] = "resolved"
     edge.pop("target_api", None)
+    edge.pop("target_candidates", None)
     if named:
         edge["basis"] = "configured_address"
+    elif edge.get("basis") in ("service_name", "api_match"):
+        edge["basis"] = _address_basis(link.call)   # an address only: a name or API match basis does not hold
     if link.ambiguous:
         issues.append({"code": "SERVICE_TARGET_AMBIGUOUS", "at": at,
                        "detail": "Multiple services match the HTTP address host " + str(link.host)})
@@ -157,10 +161,14 @@ def _port_said(link) -> str:
     return f" (port not given, default {443 if (link.url or '').startswith('https:') else 80})"
 
 
+def _address_basis(call) -> str:
+    from .facts import ConfigRef, EnvRef
+    return "configured_address" if any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url) else "code_reference"
+
+
 def _add(analysis, link, context, issues: list) -> bool:
     """A new edge for a call the analyzer drops: from the caller's service node, as the analyzer would write it
     (entry_api and via when it knew them), then linked like any other edge."""
-    from .facts import ConfigRef, EnvRef
     call, nodes = link.call, analysis.nodes
     callers = [node_id for node_id, node in nodes.items() if node["kind"] == "service" and node["name"] == call.service]
     if len(callers) != 1:
@@ -187,8 +195,7 @@ def _add(analysis, link, context, issues: list) -> bool:
                                "detail": "; ".join(link.reasons)
                                or f"no service of this scan answers at {link.host}" + _port_said(link)})
         elif not link.service:
-            configured = any(isinstance(part, (ConfigRef, EnvRef)) for part in call.url)
-            edge["basis"] = "configured_address" if configured else "code_reference"
+            edge["basis"] = _address_basis(call)
         return True
     issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": f"/edges/{index}",
                    "detail": f"{call.library or 'HTTP'} request destination unresolved at {where.file}:"
@@ -407,6 +414,8 @@ def _sinks(analysis, links) -> list[str]:
             continue                                    # not filled: the sink keeps its values
         before = {key: sink.get(key) for key in ("target", "method", "path")}
         sink.update(after)
+        if "path" not in after and after.get("target", before["target"]) != before["target"]:
+            sink.pop("path", None)                      # the old path named the old target's API: unknown now
         if before["target"] is None and "target" in sink:   # the analyzers write target right after path: keep that order
             sink.update({key: sink.pop(key) for key in list(sink) if key not in ("kind", "method", "path", "target")})
         if {key: sink.get(key) for key in ("target", "method", "path")} != before:

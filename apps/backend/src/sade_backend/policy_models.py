@@ -31,9 +31,13 @@ class SensitiveRule(Model):
     id: str
     mode: RuleMode
     names: list[str]
-    pattern: str | None  # value rules only; null for built-in value checks (date, Luhn, JWT shape)
+    pattern: str | None  # value rules expose their regex; validator holds additional built-in checks
     enabled: bool
     builtin: bool
+    modified: bool = False
+    default_names: list[str] = Field(default_factory=list)
+    default_pattern: str | None = None
+    validator: str | None = None
 
 
 class SensitiveType(Model):
@@ -106,6 +110,12 @@ class CustomRuleIn(Model):
     enabled: bool = True
 
 
+class BuiltinRuleOverride(Model):
+    names: list[Name] | None = Field(default=None, max_length=100)
+    pattern: Pattern | None = None
+    enabled: bool = True
+
+
 class SensitiveRulesPut(Model):
     base_version: int = Field(ge=1)
     enabled_types: list[str] = Field(max_length=100)
@@ -114,6 +124,8 @@ class SensitiveRulesPut(Model):
     # ({} resets every type to its default); left out (null), the stored impacts are kept.
     impacts: dict[str, Impact] | None = Field(
         default=None, description="Data impact per type id. Left out keeps the stored impacts; {} resets to defaults.")
+    builtin_overrides: dict[str, BuiltinRuleOverride] | None = Field(
+        default=None, max_length=100, description="Built-in rule replacements by rule id. Omitted keeps saved edits; {} restores all defaults.")
 
 
 class RuleTestIn(Model):
@@ -121,6 +133,7 @@ class RuleTestIn(Model):
     names: list[Name] | None = Field(default=None, max_length=100)
     pattern: Pattern | None = None
     sample: str = Field(max_length=MAX_SAMPLE)
+    builtin_rule_id: str | None = Field(default=None, max_length=120)
 
 
 class RuleTestOut(Model):

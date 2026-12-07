@@ -106,15 +106,15 @@ describe('Management dashboard', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     await screen.findByText('shop');
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Route maps/ }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'View gateway rules for BoB-15th-SADE/shop' }));
     expect(await screen.findByRole('link', { name: 'code_flow.json' })).toHaveAttribute('href', '/api/v1/sources/code/scans/scan-1/artifacts/code_flow');
-    expect(screen.getByText('BoB-15th-SADE/shop')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View gateway rules for BoB-15th-SADE/shop' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('link', { name: 'abcdef1' })).toHaveAttribute('href', 'https://github.com/BoB-15th-SADE/shop/commit/abcdef1234567');
-    expect(screen.queryByText('/api/**')).not.toBeInTheDocument();
-    const mainGroup = screen.getByRole('button', { name: /^gateway\s*1 rules$/ }), devGroup = screen.getByRole('button', { name: /^gateway\s*dev/ });
-    expect(devGroup).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(mainGroup);
-    expect(mainGroup).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('/api/**')).toBeInTheDocument();
+    const mainGroup = screen.getByRole('button', { name: 'gateway' }), devGroup = screen.getByRole('button', { name: /^gateway\s*dev/ });
+    expect(mainGroup).toHaveAttribute('aria-expanded', 'true');
+    expect(devGroup).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(devGroup);
     expect(screen.queryByText('/dev/**')).not.toBeInTheDocument();
     fireEvent.click(mainGroup);
     expect(screen.queryByText('/api/**')).not.toBeInTheDocument();
@@ -122,12 +122,12 @@ describe('Management dashboard', () => {
     expect(devGroup).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: 'Collapse all' })).toBeInTheDocument();
     const rule =screen.getByText('/api/**').closest('tr')!;
-    expect([...rule.cells].map(cell => cell.textContent)).toEqual(['—', 'ALL/api/**', '/api/', 'http://nginx', 'application.yaml:22']);
+    expect([...rule.cells].map(cell => cell.textContent)).toEqual(['ALL/api/**application.yaml:22', 'http://nginx', '/api/']);
     expect(screen.getAllByText('gateway')).toHaveLength(2);
-    expect(screen.getByText('dev').closest('tr')).toHaveTextContent('gatewaydev1 rules');
+    expect(screen.getByText('dev').closest('tr')).toHaveTextContent('gatewaydev');
     const devRule = screen.getByText('/dev/**').closest('tr')!;
-    expect(devRule.cells[0]).toHaveTextContent(/^api$/);
-    expect(screen.getByRole('columnheader', { name: 'Route ID' })).toBeInTheDocument();
+    expect(devRule.cells[0]).toHaveTextContent('api');
+    expect(screen.queryByRole('columnheader', { name: 'Route ID' })).not.toBeInTheDocument();
     expect(devRule).not.toHaveTextContent('RewritePath');
     expect(screen.queryByText('Target confirmed')).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Target' })).not.toBeInTheDocument();
@@ -149,12 +149,12 @@ describe('Management dashboard', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Code inventories/ }), { button: 0, ctrlKey: false });
     await screen.findByText('shop');
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Route maps/ }), { button: 0, ctrlKey: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Expand all' }));
-    const rulePaths = () => [...document.querySelectorAll<HTMLTableRowElement>('tr[data-rule]')].map(tr => tr.cells[1].textContent);
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search gateway rules' }), { target: { value: 'segment' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'View gateway rules for BoB-15th-SADE/shop' }));
+    const rulePaths = () => [...document.querySelectorAll<HTMLTableRowElement>('tr[data-rule]')].map(tr => tr.cells[0].querySelector('[data-path]')?.textContent);
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search gateway rules' }), { target: { value: 'segment' } });
     expect(rulePaths()).toEqual(['ALL/dev/**']);
     expect(screen.getByText('1 of 2 rules')).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search gateway rules' }), { target: { value: 'nothing' } });
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search gateway rules' }), { target: { value: 'nothing' } });
     expect(screen.getByText('No matching rules')).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]);
     expect(rulePaths()).toHaveLength(2);
@@ -500,6 +500,11 @@ describe('Management dashboard', () => {
       lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
       reason: 'No deployment evidence in this repository matched the scanned commit. Check that CD ran and uploaded the sade-deploy-evidence artifact.',
       expected: '이 저장소에서 스캔한 커밋에 해당하는 배포 근거를 찾지 못했습니다. CD가 실행되어 sade-deploy-evidence 아티팩트를 업로드했는지 확인하세요.',
+    },
+    {
+      lang: 'ko', code: 'DEPLOY_ARTIFACT_UNAVAILABLE', kind: 'deployment', title: '배포 근거를 읽을 수 없습니다',
+      reason: 'Deployment evidence did not match the indexed CI build for orders.v2.',
+      expected: 'orders.v2 서비스의 배포 근거가 인덱스의 CI 빌드와 일치하지 않습니다.',
     },
   ] as const)('shows one artifact warning in $lang ($reason) and keeps the source result available', async ({ lang, code, kind, title, reason, expected }) => {
     const source = { source_id: 'current', provider: 'github', base_url: 'https://github.com/acme', connected: true, authenticated: true };

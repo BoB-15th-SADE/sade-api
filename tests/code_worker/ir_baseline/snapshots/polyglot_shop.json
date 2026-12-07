@@ -1091,8 +1091,13 @@
      },
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1api~1carts~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1checkout/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",
@@ -1178,8 +1183,13 @@
     "issues": [
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1api~1invoices~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1api~1invoices/post",
+      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",
@@ -1240,8 +1250,13 @@
     "issues": [
      {
       "code": "SECURITY_UNRESOLVED",
-      "at": "",
-      "detail": "Security requirements are not declared in source"
+      "at": "/paths/~1members~1{id}/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
+     },
+     {
+      "code": "SECURITY_UNRESOLVED",
+      "at": "/paths/~1error/get",
+      "detail": "Security requirements are not confirmed by the scanned source"
      },
      {
       "code": "SERVERS_UNRESOLVED",

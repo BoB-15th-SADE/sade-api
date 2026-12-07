@@ -35,7 +35,7 @@ const AUTH_CONDITION = new Map([
   ['credential_presence_only', 'Only the presence of a credential is enforced; its validity is unverified'],
   ['token_verification', 'The token is verified in code'],
 ]);
-const MODE: Record<string, string> = {
+export const AUTH_MODE: Record<string, string> = {
   optional: 'Optional authentication', required: 'Authentication required',
   anonymous: 'Anonymous access declared', unknown: 'Unverified',
   credential_read: 'Credential read', credential_check: 'Credential check',
@@ -85,7 +85,7 @@ function Finding({ value }: { value: AuthFinding }) {
   const t = useT();
   const location = evidenceLocation('source' in value ? value.source : value);
   return <li className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-3 py-1.5">
-    <span className="min-w-0">{'kind' in value ? t(MODE[value.kind] ?? value.kind) : <>
+    <span className="min-w-0">{'kind' in value ? t(AUTH_MODE[value.kind] ?? value.kind) : <>
     {value.name}{value.values.length > 0 && <> <code>{value.values.join(', ')}</code></>}
     </>}</span>
     {location && <span className="inline-flex min-w-0 max-w-full items-baseline gap-1.5 text-muted-foreground">
@@ -104,7 +104,7 @@ export function AuthEvidence({ evidence }: { evidence: NonNullable<ApiDetail['au
   return <div className="grid max-w-2xl gap-3 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2">
       <span className="inline-flex items-center gap-1.5 font-semibold">
-        <Fingerprint aria-hidden="true" className="size-4 shrink-0 text-primary-text" />{t(MODE[evidence.mode] ?? evidence.mode)}
+        <Fingerprint aria-hidden="true" className="size-4 shrink-0 text-primary-text" />{t(AUTH_MODE[evidence.mode] ?? evidence.mode)}
       </span>
       {conditions.length > 0 && <p className="min-w-0 text-sm"><span className="mr-1.5 text-muted-foreground">{t('Conditions')}</span>{conditions.join(', ')}</p>}
     </div>

@@ -590,10 +590,10 @@ describe('Flows summary', () => {
     fireEvent.click(row('Sensitive APIs'));
     await waitFor(() => expect(nodes.some(n => nodeDimmed(n.id))).toBe(false));
 
-    // External Access APIs light only their corresponding visible services, not graph exposure flags.
-    const ends = new Set(API_DETAILS.filter(a => a.access_scope === 'public' || a.access_scope === 'partner').map(a => 'svc:' + a.service));
+    // External Access APIs light their actual ingress too, without following other APIs of the service.
+    const ends = new Set([CLIENTS, GATEWAY, ORDER, PAYMENT]);
     fireEvent.click(row('External Access APIs'));
-    await waitFor(() => expect(nodeDimmed(CLIENTS)).toBe(true));
+    await waitFor(() => expect(nodeDimmed(CATALOG)).toBe(true));
     for (const n of nodes) expect(nodeDimmed(n.id)).toBe(!ends.has(n.id));
     fireEvent.click(document.querySelector('.react-flow__pane')!);
     await waitFor(() => expect(nodes.some(n => nodeDimmed(n.id))).toBe(false));
@@ -698,7 +698,7 @@ describe('Flows panels', () => {
     expect(side.getByRole('heading', { level: 3 })).toHaveTextContent('order-service');
     expect(side.getByText('Sensitive').className).toContain('rounded-sm');
     expect(side.getByText('Public')).toBeInTheDocument();
-    const explore = side.getByRole('button', { name: /Explore Connections/ });
+    const explore = side.getByRole('button', { name: /Explore nearby connections/ });
     const inventory = side.getByRole('link', { name: 'View in Inventory' });
     expect(inventory).toHaveAttribute('href', '/inventory?service=order-service&run_id=run-20261106-0900');
     expect(explore.parentElement).toBe(inventory.parentElement);
@@ -707,9 +707,11 @@ describe('Flows panels', () => {
     expect(side.queryByRole('list', { name: 'API' })).toBeNull();
     expect(side.queryByText('Server', { selector: 'dt' })).toBeNull();
     const inbound = within(side.getByRole('list', { name: 'Incoming' }));
-    expect(inbound.getByRole('button', { name: 'payment-service' }).closest('li')).toHaveTextContent(/payment-service38 calls.*ADDRESSNAME/);
+    expect(inbound.getByRole('button', { name: 'payment-service' }).closest('li')).toHaveTextContent(/payment-service38 calls/);
+    expect(inbound.queryByText('ADDRESS')).toBeNull();
+    expect(inbound.queryByText('NAME')).toBeNull();
     const outbound = within(side.getByRole('list', { name: 'Outgoing' }));
-    expect(outbound.getByRole('button', { name: 'store' }).closest('li')).toHaveTextContent(/store2,100 calls/);
+    expect(outbound.getByRole('button', { name: 'store' }).closest('li')).toHaveTextContent(/store.*2,100 calls/);
     await openApi('/api/orders');
     const button = await side.findByRole('button', { name: 'View relations for POST /api/orders' });
     const row = button.closest('li')!;
@@ -725,13 +727,13 @@ describe('Flows panels', () => {
     fireEvent.click(nodeEl(ORDERS_DB));
     const side = await waitFor(() => panel());
     // The same frame: one button (no Inventory for a database), facts, tables, Inbound.
-    expect(side.getByRole('button', { name: /Explore Connections/ })).toBeInTheDocument();
+    expect(side.getByRole('button', { name: /Explore nearby connections/ })).toBeInTheDocument();
     expect(side.queryByRole('link', { name: 'View in Inventory' })).toBeNull();
     expect(side.getByText('System', { selector: 'dt' }).nextElementSibling).toHaveTextContent('postgresql');
 
     const inbound = within(side.getByRole('list', { name: 'Incoming' }));
     expect(inbound.getByRole('button', { name: 'order-service' })).toBeInTheDocument();
-    expect(inbound.getByText('Estimated')).toBeInTheDocument();
+    expect(inbound.queryByText('Estimated')).toBeNull();
     pressTab(side.getByRole('tab', { name: 'Tables' }));
     expect(side.getByText('public.orders')).toBeInTheDocument();
     expect(side.getByText('Read and Write')).toBeInTheDocument();

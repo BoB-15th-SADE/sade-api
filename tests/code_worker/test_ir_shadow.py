@@ -273,6 +273,110 @@ def test_the_common_rule_reaches_only_names_of_the_callers_compose_networks():
 
 # ---------- stage 5: privacy sink post-processing ----------
 
+_BEAN_CLIENTS = '''package x;
+    import org.springframework.context.annotation.*;
+    import org.springframework.web.client.RestClient;
+    import org.springframework.boot.context.properties.ConfigurationProperties;
+    @Configuration class Clients {
+        @Bean RestClient catalogClient(RestClient.Builder builder, Settings settings) {
+            return builder.baseUrl(settings.itemsUrl()).build();
+        }
+    }
+    @ConfigurationProperties(prefix="target") record Settings(String itemsUrl) {}'''
+_BEAN_CALLER = '''package x;
+    import org.springframework.web.client.RestClient;
+    @RestController class Caller {
+        private final RestClient client;
+        Caller(RestClient injected) { this.client = injected; }
+        @GetMapping("/start/{id}") String start(@PathVariable String id) {
+            return client.get().uri("/items/{id}", id).retrieve().body(String.class);
+        }
+    }'''
+_PROXY_CLIENTS = '''package x;
+    import org.springframework.context.annotation.*;
+    import org.springframework.beans.factory.annotation.Value;
+    import org.springframework.web.client.RestClient;
+    import org.springframework.web.client.support.RestClientAdapter;
+    import org.springframework.web.service.invoker.HttpServiceProxyFactory;
+    @Configuration class Clients {
+        @Bean Items items(@Value("${target.items-url}") String url) {
+            RestClient client = RestClient.builder().baseUrl(url).build();
+            var factory = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(client)).build();
+            return factory.createClient(Items.class);
+        }
+    }'''
+_PROXY_CALLER = '''package x;
+    import org.springframework.web.service.annotation.GetExchange;
+    import org.springframework.web.bind.annotation.PathVariable;
+    interface Items { @GetExchange("/items/{id}") String item(@PathVariable String id); }'''
+_PROXY_USE = '''package x;
+    @RestController class Use {
+        private final Items items;
+        Use(Items items) { this.items = items; }
+        @GetMapping("/start/{id}") String start(@PathVariable String id) { return items.item(id); }
+    }'''
+
+
+@pytest.mark.parametrize("caller, extra, issue", [
+    (_BEAN_CALLER, {"caller/src/main/java/x/Clients.java": _BEAN_CLIENTS}, "EDGE_UNRESOLVED"),
+    (_PROXY_CALLER, {"caller/src/main/java/x/Clients.java": _PROXY_CLIENTS, "caller/src/main/java/x/Use.java": _PROXY_USE},
+     "HTTP_CLIENT_UNRESOLVED"),
+], ids=["restclient-bean", "http-service-proxy"])
+def test_an_unresolved_base_of_a_client_bean_does_not_name_the_service_by_its_property_key(caller, extra, issue):
+    """main (#142): a RestClient bean's or an HTTP service proxy's base read from a property (target.items-url) whose
+    value is not known links to no service, though a word of the key (target) is a Compose service's name."""
+    from .test_flow_target_matching import _scan, _services
+
+    target = '''package x;
+    @RestController class Target { @GetMapping("/items/{id}") String item(@PathVariable String id) { return id; } }'''
+    files = _services(target, caller, {"caller/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+                                       "target/src/main/java/x/App.java": "package x; @SpringBootApplication class App {}",
+                                       **extra})
+    files["caller/src/main/resources/application.properties"] += "target.items-url=${CATALOG_URL}\n"
+    flow = _scan(files)["code_flow.json"]
+    edge, = (edge for edge in flow["edges"] if edge["kind"] == "http_call")
+    assert (edge["to"], edge["resolution"], edge.get("target_api")) == (None, "unresolved", None)
+    assert [item["code"] for item in flow["scan"]["issues"]] == [issue]
+
+
+def test_an_edge_the_ir_writes_keeps_nothing_of_its_old_link():
+    """Review of #133: an address the IR writes drops the old target_candidates, a name or API match basis (code_flow:
+    those are candidates) and the issues of the edge's old state, the analyzer's "destination unresolved" included.
+    Here (no old linker) the edge's issues are written anew: only the IR's own reason is left."""
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.links import Link
+    from sade_code_worker.scan.ir.output import _Context, _write
+
+    call = Call("c1", "shop", "node", Location("a.js", 3, 10), "GET", [ConfigRef("ORDERS_URL")])
+    edge = {"from": "service_shop", "to": "service_orders", "kind": "http_call", "resolution": "candidate",
+            "basis": "service_name", "target_candidates": [{"to": "service_orders"}, {"to": "service_billing"}],
+            "target_api": {"method": "GET", "path": "/x"}, "evidence": [{"file": "a.js", "line": 3}],
+            "http_call": {"method": "GET", "path": "/orders/1"}}
+    issues: list = []
+    analysis = SimpleNamespace(nodes={"service_orders": {"kind": "service", "name": "orders"}}, flow_issues=[])
+    link = Link(call, "http://orders:8080/orders/1", "orders", 8080, "/orders/1",
+                reasons=["the caller has no deployment information (not in Compose)"])
+    context = _Context(folders={}, replay={"c1": "orders"}, other=set(), compose_of={}, compose=None)
+    assert _write(analysis, 0, edge, link, context, issues)
+    assert "target_candidates" not in edge and "target_api" not in edge
+    assert (edge["resolution"], edge["basis"]) == ("resolved", "configured_address")
+    assert [issue["code"] for issue in issues] == ["SERVICE_TARGET_UNVERIFIED"]
+
+
+def test_a_sink_whose_target_the_ir_changes_does_not_keep_the_old_path():
+    """Review of #133: a filled sink with no path of its own does not keep the old target's path."""
+    from types import SimpleNamespace
+    from sade_code_worker.scan.ir.links import Link
+    from sade_code_worker.scan.ir.output import _sinks
+
+    # the service is known, the request path is not (a path the analyzer could not read)
+    call = Call("c1", "shop", "spring", Location("a.js", 1, 10), "POST", [ConfigRef("billing.url")])
+    links = [Link(call, None, None, None, None, service="billing", basis="api_match")]
+    sink = {"kind": "http", "file": "a.js", "line": 1, "target": "billing-host", "method": "POST", "path": "/old"}
+    _sinks(SimpleNamespace(privacy_flows={"flows": [{"sink": sink}]}, apis=[]), links)
+    assert sink["target"] == "billing" and "path" not in sink
+
+
 def test_a_sink_is_filled_only_from_the_one_call_fact_on_its_line():
     from types import SimpleNamespace
     from sade_code_worker.scan.ir.output import _sinks

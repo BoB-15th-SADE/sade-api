@@ -1,7 +1,7 @@
 """The Inventory as a CSV file for a spreadsheet: one API per row, a check per source (issue #119).
 
 Everything the Inventory shows goes in: first the list's columns in the list's order (API, service, sources,
-Base URL, Access Scope, Spec Status, Calls), then what the API panel adds (evidence, times, status codes,
+Base URL, Access Scope, State, Calls), then what the API panel adds (evidence, times, status codes,
 sensitive labels, gateway, external paths, servers, code). Pure: rows come in as the inventory payloads GET /apis
 reads, text comes out. Never log values. The words follow the screen's (frontend `pages/inventory/words.ts`),
 in English or Korean.
@@ -12,7 +12,7 @@ import io
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
-from sade_backend.models import read_priority
+from sade_backend.models import api_history, api_state, read_priority, read_sources
 
 Lang = Literal["en", "ko"]
 
@@ -27,7 +27,7 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("Base URL", "Base URL"),
     ("Access Scope", "접근 범위"),
     ("Access Scope Evidence", "접근 범위 근거"),
-    ("Spec Status", "Spec 등록"),
+    ("State", "상태"),
     ("Spec Differences", "Spec 차이"),
     ("Calls", "호출 수"),
     ("First Seen", "최초 확인"),
@@ -60,12 +60,16 @@ def _words(**pairs: tuple[str, str]) -> dict[str, dict[str, str]]:
     return {"en": {k: v[0] for k, v in pairs.items()}, "ko": {k: v[1] for k, v in pairs.items()}}
 
 
-STATUS_WORDS = _words(
-    documented=("Documented", "등록됨"),
-    not_in_spec=("Undocumented", "Spec 누락"),
-    shadow=("Shadow", "Shadow"),
-    unknown=("No Spec", "Spec 없음"),
-)
+# State (12-06): Shadow or Zombie as on the Inventory screen (models.api_state), the dash for neither.
+STATE_WORDS = _words(shadow=("Shadow", "Shadow"), zombie=("Zombie", "Zombie"))
+
+
+def state_word(payload: Mapping[str, Any], lang: Lang) -> str:
+    """The State cell. The payload carries `history` and `sade.service_sources` (results.with_history), as the list does."""
+    usage = payload.get("sade.usage") or {}
+    value = api_state(payload.get("sade.status") or "unknown", read_sources(payload.get("sade.sources")).model_dump(), usage,
+                      api_history(usage, payload.get("history")), payload.get("sade.service_sources"))["value"]
+    return STATE_WORDS[lang].get(value, DASH) if value else DASH
 ACCESS_SCOPE_WORDS = _words(public=("Public", "공개"), partner=("Partner", "파트너"), internal=("Internal", "내부"))
 GATEWAY_WORDS = _words(via=("Via Gateway", "경유"), bypass=("Bypasses Gateway", "우회"))
 BASE_URL_FROM = _words(
@@ -184,7 +188,7 @@ def values(payload: Mapping[str, Any], lang: Lang = "en", utc_offset: int = 0) -
         _base_urls(payload, lang),
         ACCESS_SCOPE_WORDS[lang].get(payload.get("sade.access_scope"), DASH),
         _evidence(payload, lang),
-        STATUS_WORDS[lang].get(payload.get("sade.status") or "unknown", ""),
+        state_word(payload, lang),
         _differences(payload),
         # The screen writes 0 when no call was seen, also when the service sent no logs.
         usage.get("calls") or 0,
