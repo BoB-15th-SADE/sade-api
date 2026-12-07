@@ -290,11 +290,12 @@ def test_export_has_the_rows_of_the_list_with_a_check_per_source(client, runs, q
         assert urls == [u["url"] for u in a["base_urls"]]
         assert row["Server"] == "; ".join(a["hosts"])
         assert row["Gateway"] in {"Via Gateway", "Bypasses Gateway", "—"}
+        assert row["State"] == {"shadow": "Shadow", "zombie": "Zombie"}.get(a["state"]["value"], "—")
 
 
 def test_export_in_korean_uses_the_screen_words(client, runs):
     rows = export_rows(client, runs["main"], lang="ko", status="not_in_spec")
-    assert rows and {r["Spec 등록"] for r in rows} == {"Spec 누락"}
+    assert rows and {r["상태"] for r in rows} <= {"Shadow", "Zombie", "—"}
     assert {r["코드"] for r in rows} == {"✓"}
 
 
