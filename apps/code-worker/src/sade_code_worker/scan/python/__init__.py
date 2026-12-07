@@ -30,7 +30,7 @@ from sade_code_worker.scan.ir.sanitize import safe_env, safe_text
 from sade_code_worker.scan.model import Analysis
 from sade_code_worker.scan.node.detect import NodePackage
 from sade_code_worker.scan.node.settings import _parse_env, resolve_services
-from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, call_name, module_names,
+from sade_code_worker.scan.python.source import (PATH_CONVERTER, Module, Values, arguments, module_names,
                                                  parameters, parse, string_value, walk)
 
 HTTP_METHODS = ("get", "post", "put", "patch", "delete", "options", "head", "trace")
@@ -130,15 +130,23 @@ def _server_commands(project: Project, settings, files: dict[str, str]) -> list[
 
 
 def _server_port(project: Project, settings, files: dict[str, str]) -> tuple[int | None, bool, dict | None]:
-    """(port, evidence?, source) the server listens on: --port / --bind of the Compose command or the Dockerfile CMD,
-    else uvicorn.run(port=) in code; (8000, False, None) when only the server's default is known."""
-    for text, source in _server_commands(project, settings, files):
+    """(port, evidence?, source) the server listens on: --port / --bind of the Compose command or the Dockerfile CMD;
+    a server command without one listens on the server's default (8000, False, None) whatever the code says; only
+    with no server command, uvicorn.run(port=) in code (imported from uvicorn, also by an import inside the
+    `if __name__ == "__main__":` block; a project name `run` / `uvicorn` is not it)."""
+    commands = _server_commands(project, settings, files)
+    for text, source in commands:
         match = SERVER_PORT.search(text)
         if match:
             return int(match.group(1) or match.group(2)), True, source
-    for module in project.modules.values():
+    if any(SERVER.search(text) for text, _ in commands):
+        return DEFAULT_PORT, False, None
+    values = Values(project.modules)
+    for module in sorted(set(project.modules.values()), key=lambda item: item.path):
         for node in walk(module.root):
-            if node.type == "call" and call_name(module, node) in ("uvicorn.run", "run"):
+            callee = node.child_by_field_name("function") if node.type == "call" else None
+            if callee is not None and (values.external(module, callee) == "uvicorn.run" or module.text(callee) ==
+                                       "uvicorn.run" and values.resolve_name(module, "uvicorn") is None):
                 _, keywords = arguments(node)
                 port = keywords.get("port")
                 if port is not None and port.type == "integer":
@@ -225,7 +233,8 @@ def analyze_fastapi(files: dict[str, str], compose, *, scan_root: str | None = N
             api["code"]["privacy_taint"] = privacy.run(api, project, services[project.directory], module, function,
                                                        Values(project.modules),
                                                        [(owner, call) for owner, call, _ in dependencies],
-                                                       fields.route_call(project, route, function))
+                                                       fields.route_call(project, route, function),
+                                                       applied_middleware(project, computed))
         except Exception:                              # noqa: BLE001 - a reader bug: this API is partial
             api["code"]["privacy_taint"] = {"status": "partial", "findings": [],
                                             "unresolved": ["handler_body_unresolved"]}
@@ -329,10 +338,10 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is None or left.type != "identifier" or right is None or right.type != "call":
                 continue
-            kind = APP_CLASSES.get(values.external(module, right.child_by_field_name("function")) or "")
+            kind, overridden = _app_class(values, module, right.child_by_field_name("function"))
             if kind is None:
                 continue
-            key = f"{module.name}:{module.text(left)}"
+            key = f"{module.path}:{module.text(left)}"     # the file path: unique across projects
             _, keywords = arguments(right)
             prefix = [Literal("")]
             if "prefix" in keywords:
@@ -342,18 +351,40 @@ def _objects(project: Project, values: Values) -> dict[str, _Obj]:
             if kind == "app" and "root_path" in keywords:
                 text = string_value(module, keywords["root_path"])
                 root_path = [Literal(text)] if text is not None else values.fragments(module, keywords["root_path"])
+            if overridden:                 # a project subclass with its own __init__: what it passes on is not read
+                prefix = [Unknown(f"{overridden} overrides __init__; the prefix it gives is not read")]
             found.setdefault(key, _Obj(key, kind, module, right, prefix, root_path, keywords.get("dependencies")))
     return found
+
+
+def _app_class(values: Values, module: Module, callee, depth: int = 0) -> tuple[str | None, str | None]:
+    """(app | router, a project class on the way that defines __init__) for FastAPI() / APIRouter() / Starlette()
+    or a project subclass of one (any depth); (None, None) otherwise."""
+    kind = APP_CLASSES.get(values.external(module, callee) or "") if callee is not None else None
+    if kind is not None or callee is None or callee.type not in ("identifier", "attribute") or depth > 6:
+        return kind, None
+    found = values.resolve(module, callee)
+    if not (found and found[0] == "class"):
+        return None, None
+    owner, cls = found[1], found[2]
+    bases = cls.child_by_field_name("superclasses")
+    for base in bases.named_children if bases is not None else ():
+        kind, overridden = _app_class(values, owner, base, depth + 1)
+        if kind is not None:
+            own = any(item.type == "function_definition" and owner.text(item.child_by_field_name("name")) == "__init__"
+                      for item in (cls.child_by_field_name("body") or cls).named_children)
+            return kind, overridden or (owner.text(cls.child_by_field_name("name")) if own else None)
+    return None, None
 
 
 def _object_of(project: Project, values: Values, objects: dict, module: Module, node) -> _Obj | None:
     if node is None:
         return None
-    if node.type == "identifier" and f"{module.name}:{module.text(node)}" in objects:
-        return objects[f"{module.name}:{module.text(node)}"]
+    if node.type == "identifier" and f"{module.path}:{module.text(node)}" in objects:
+        return objects[f"{module.path}:{module.text(node)}"]
     found = values.resolve(module, node)
     if found and found[0] == "assign":
-        return objects.get(f"{found[1].name}:{found[1].text(found[2].parent.child_by_field_name('left'))}") \
+        return objects.get(f"{found[1].path}:{found[1].text(found[2].parent.child_by_field_name('left'))}") \
             if found[2].parent is not None and found[2].parent.type == "assignment" else None
     return None
 
@@ -436,7 +467,8 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 if item.type == "call" and \
                         values.external(obj.module, item.child_by_field_name("function")) in MIDDLEWARE_WRAPPERS:
                     wrapped, options = arguments(item)
-                    _middleware(project, values, obj.module, item, wrapped[0] if wrapped else None, options)
+                    _middleware(project, values, obj.module, item, wrapped[0] if wrapped else None, options,
+                                [obj.key])
         if obj.kind == "app" and keywords.get("routes") is not None and keywords["routes"].type == "list":
             for item in keywords["routes"].named_children:
                 _starlette(project, values, objects, obj.module, item, obj.key, service, ledger, pending, mounted,
@@ -447,7 +479,7 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
                 _registration(project, values, objects, module, node, service, ledger, pending, includes, mounted,
                               issues)
             if node.type == "decorated_definition":
-                _decorated(project, values, objects, module, node, pending)
+                _decorated(project, values, objects, module, node, pending, issues)
     for obj in objects.values():
         if obj.kind == "app" and obj.key not in mounted:
             ledger.mount(Mount("root:" + obj.key, service, None, obj.key, [], Location(obj.module.path,
@@ -528,7 +560,7 @@ def _empty_path(route: Route, owner: _Obj | None, includes: list) -> bool:
 def _record(project, module, call, owner: _Obj, methods, raw, function, location, pending) -> None:
     text = string_value(module, raw)
     path = [*owner.prefix, Literal(PATH_CONVERTER.sub(r"{\1}", text))] if text is not None else \
-        [Unknown(f"route path {module.text(raw)[:80]} is not static")]
+        [Unknown(f"route path {safe_text(module.text(raw))[:80]} is not static")]
     for method in methods:
         route = Route(f"{module.path}:{module.line(call)}:{method}:{text}@{owner.key}", "fastapi", owner.key, method,
                       path, location, syntax="fastapi")
@@ -544,7 +576,7 @@ def _methods(module: Module, listed, default: list[str]) -> list[str]:
     return [None]
 
 
-def _decorated(project, values, objects, module, node, pending) -> None:
+def _decorated(project, values, objects, module, node, pending, issues) -> None:
     """@app.get(...) / @router.api_route(...) / @app.route(...) on a function, and @app.middleware("http")."""
     definition = node.child_by_field_name("definition")
     if definition is None or definition.type != "function_definition":
@@ -557,19 +589,28 @@ def _decorated(project, values, objects, module, node, pending) -> None:
         if function is None or function.type != "attribute":
             continue
         verb = module.text(function.child_by_field_name("attribute"))
-        if verb == "middleware":                       # @app.middleware("http"): reads every request
-            project.middleware.append(("function", module, definition, module.site(decorator)))
+        receiver = function.child_by_field_name("object")
+        if verb == "middleware":                       # @app.middleware("http"): reads every request of that app
+            for app in _apps(project, values, objects, module, receiver):
+                project.middleware.append(("function", module, definition, module.site(decorator), app))
         if verb not in HTTP_METHODS and verb not in ("api_route", "route"):
             continue
-        owner = _object_of(project, values, objects, module, function.child_by_field_name("object"))
-        if owner is None:
+        owners = _objects_of(project, values, objects, module, receiver)
+        if not owners:
+            if not values.external(module, receiver):
+                issues.append({"code": "API_MAPPING_UNRESOLVED", "at": "/apis",
+                               "detail": f"{module.path}:{module.line(decorator)}: the router "
+                                         f"{safe_text(module.text(receiver))[:80]} of this route is not a FastAPI() / "
+                                         "APIRouter() object the scan resolved (a factory's result, for one); the "
+                                         "route is not listed"})
             continue
         positional, keywords = arguments(call)
         raw = positional[0] if positional else keywords.get("path")
         methods = [verb.upper()] if verb in HTTP_METHODS else _methods(module, keywords.get("methods"), ["GET"])
         before = len(pending)
-        _record(project, module, call, owner, methods, raw, (module, definition),
-                Location(module.path, module.line(decorator), decorator.start_byte), pending)
+        for owner in owners:
+            _record(project, module, call, owner, methods, raw, (module, definition),
+                    Location(module.path, module.line(decorator), decorator.start_byte), pending)
         for route, *_ in pending[before:]:
             if verb == "route":
                 project.starlette.add(route.id)
@@ -630,7 +671,8 @@ def _registration(project, values, objects, module, node, service, ledger, pendi
                 _starlette(project, values, objects, module, item, owner.key, service, ledger, pending, mounted,
                            issues, 0)
     elif verb == "add_middleware":
-        _middleware(project, values, module, node, positional[0] if positional else None, keywords)
+        _middleware(project, values, module, node, positional[0] if positional else None, keywords,
+                    _apps(project, values, objects, module, receiver))
     elif verb in ("websocket", "websocket_route", "add_api_websocket_route", "add_websocket_route"):
         if _object_of(project, values, objects, module, receiver) is not None:
             issues.append({"code": "FRAMEWORK_UNSUPPORTED", "at": "/apis",
@@ -685,7 +727,7 @@ def _starlette(project, values, objects, module, node, owner, service, ledger, p
         path = [Literal(text)] if text is not None else values.fragments(module, raw)
         inner = keywords.get("routes")
         if inner is not None and inner.type == "list":
-            key = f"{module.name}:Mount@{node.start_byte}"
+            key = f"{module.path}:Mount@{node.start_byte}"
             ledger.mount(Mount(f"{owner}>{key}", service, owner, key, path,
                                Location(module.path, module.line(node), node.start_byte), syntax="fastapi"))
             for item in inner.named_children:
@@ -715,9 +757,20 @@ def _row(project, service, route, computed, module, function, index, schemas) ->
     values = Values(project.modules)
     reader = fields.Reader(values, schemas)
     middleware = []
-    for kind, owner, node, site in project.middleware:
+    applied, unplaced = applied_middleware(project, computed)
+    for kind, owner, node, site in unplaced:
+        issues.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters",
+                       "detail": f"Middleware at {site['file']}:{site['line']} is added to an app the scan did not "
+                                 "resolve; whether it runs on this API and the headers it reads are not known"})
+    for kind, owner, node, site in applied:
         found = project_function(values, kind, owner, node)
         if found is None:
+            target = node.child_by_field_name("function") if kind == "backend" and node is not None and \
+                node.type == "call" else node
+            if target is None or not values.external(owner, target):       # a project middleware not read
+                issues.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters",
+                               "detail": f"Middleware at {site['file']}:{site['line']} is not read (no dispatch / "
+                                         "__call__ found); the headers it reads are not listed"})
             continue
         names = [name for name, _, _ in parameters(*found) if name != "self"]
         if found[1].child_by_field_name("name") is not None and \
@@ -757,14 +810,30 @@ PLAIN_MIDDLEWARE = {"CORSMiddleware", "GZipMiddleware", "TrustedHostMiddleware",
 MIDDLEWARE_WRAPPERS = {"starlette.middleware.Middleware", "fastapi.middleware.Middleware"}
 
 
-def _middleware(project, values, module, node, cls, keywords) -> None:
+def _middleware(project, values, module, node, cls, keywords, apps) -> None:
     """app.add_middleware(Cls, ...) / Middleware(Cls, ...) in FastAPI(middleware=[...]): the middleware, and the
-    project backend of an AuthenticationMiddleware(backend=...) (fastapi.md F-REQ-13 E-4)."""
+    project backend of an AuthenticationMiddleware(backend=...) (fastapi.md F-REQ-13 E-4), for each app it is added
+    to (None: the app is not known)."""
     name = (values.external(module, cls) if cls is not None else None) or ""
-    if name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
-        project.middleware.append(("class", module, cls, module.site(node)))
-    if name.rsplit(".", 1)[-1] == "AuthenticationMiddleware" and keywords.get("backend") is not None:
-        project.middleware.append(("backend", module, keywords["backend"], module.site(node)))
+    for app in apps:
+        if name.rsplit(".", 1)[-1] not in PLAIN_MIDDLEWARE:
+            project.middleware.append(("class", module, cls, module.site(node), app))
+        if name.rsplit(".", 1)[-1] == "AuthenticationMiddleware" and keywords.get("backend") is not None:
+            project.middleware.append(("backend", module, keywords["backend"], module.site(node), app))
+
+
+def _apps(project, values, objects, module, receiver) -> list:
+    """Keys of the app objects a middleware is registered on; [None] when none is resolved."""
+    return [obj.key for obj in _objects_of(project, values, objects, module, receiver)] or [None]
+
+
+def applied_middleware(project, computed) -> tuple[list, list]:
+    """(kind, module, node, site) of the project middleware that run on a route: those registered on an app of its
+    router chain (fastapi.md E-4: the app's routes; a parent app's middleware also wraps a mounted sub-app); and
+    those whose app is not known, which the caller reports instead of applying."""
+    chain = set(computed.routers)
+    return ([item[:4] for item in project.middleware if item[4] in chain],
+            [item[:4] for item in project.middleware if item[4] is None])
 
 
 def _registration_notes(project, route, computed, api, index, issues) -> None:
@@ -797,7 +866,10 @@ def _access(project, route, computed, module, function, index):
     access.handler_checks(values, module, function, found)
     if route.id not in project.starlette:
         found.unread += _includes(project, list(computed.routers))[1]
-    middleware = [access.middleware(values, *item) for item in project.middleware]
+    applied, unplaced = applied_middleware(project, computed)
+    middleware = [access.middleware(values, *item) for item in applied] + \
+        [access.Middleware(site, "?", unknown=f"middleware at {site['file']}:{site['line']} is added to an app the "
+                                             "scan did not resolve") for _, _, _, site in unplaced]
     return access.judgement(found, middleware, computed.raw, f"{module.path}:{module.line(function)}", index)
 
 

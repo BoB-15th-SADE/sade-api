@@ -20,6 +20,14 @@ SQL_METHODS = {"fetch", "fetchrow", "fetchval", "fetchmany", "execute", "execute
 DB_SCHEMES = {"postgresql": "postgresql", "postgres": "postgresql", "mysql": "mysql", "mariadb": "mariadb",
               "sqlite": "sqlite"}
 SQL_START = re.compile(r"\s*(select|insert|update|delete|with|merge|upsert|copy|truncate|table|values)\b", re.I)
+_LEADING_COMMENTS = re.compile(r"^(?:\s*(?:--[^\n]*(?:\n|$)|/\*.*?\*/))*\s*", re.S)
+
+
+def uncommented(sql: str) -> str:
+    """The statement without its leading SQL comments (`/* audit */ INSERT ...`, `-- note`)."""
+    return _LEADING_COMMENTS.sub("", sql, count=1)
+
+
 COPY = re.compile(r"(?is)^\s*copy\s+(\(.*\)|[\w.\"]+)(?:\s*\([^)]*\))?\s+(from|to)\b")
 
 # D-RD-10. read_write: the command reads and changes the data (getdel, lpop ...). Other commands (ping, eval) and

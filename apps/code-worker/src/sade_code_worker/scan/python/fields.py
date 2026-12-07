@@ -13,6 +13,7 @@ up to three definitions (request, response by alias, response by field name); id
 import re
 from dataclasses import dataclass
 
+from sade_code_worker.scan.ir.sanitize import safe_text
 from sade_code_worker.scan.python import access
 from sade_code_worker.scan.python.source import Module, Values, arguments, parameters, string_value, walk
 
@@ -239,6 +240,7 @@ class Reader:
         self.typed: dict[str, object] = {}          # handler parameter -> annotation, for returned literals
         self.bindings: list[dict] = []              # type variable -> (module, argument) of generic models read
         self.notes: list[str] = []                  # types left unresolved inside a schema (TYPE_UNRESOLVED)
+        self.skipped: list[str] = []                # dependencies whose parameters are not read (PARAMETERS_PARTIAL)
 
     # ---------- types ----------
 
@@ -691,35 +693,58 @@ class Reader:
             isinstance(kind, list) and not {"object", "array"} & set(kind)
 
     def _depends(self, module, call, annotated, variables, depth) -> None:
-        """The request parameters of a Depends() target (F-REQ-12) and of a security scheme (F-REQ-13)."""
-        if depth > DEPENDS_DEPTH:
-            return
+        """The request parameters of a Depends() target (F-REQ-12) and of a security scheme (F-REQ-13): a function's
+        parameters, a class's __init__ (or a model's fields), an object's __call__ (Depends(Pager()), check =
+        Checker()). A dependency not read is said (skipped: PARAMETERS_PARTIAL)."""
         positional, keywords = arguments(call)
         target = positional[0] if positional else keywords.get("dependency")
         if target is None and annotated is not None:            # Depends() takes the annotated class
             module, target = annotated
         target = _bare(target)
-        if target is None or self._scheme(module, target):
+        where = f"{module.path}:{module.line(call)}"
+        if depth > DEPENDS_DEPTH:
+            self.skipped.append(f"{where}: dependencies nested deeper than {DEPENDS_DEPTH} are not read")
             return
-        found = self.values.resolve(module, target) if target.type in ("identifier", "attribute") else None
-        if not found or found[0] not in ("assign", "function", "class"):
-            return                                   # outside the project, or a factory's result: not read
+        if target is None:
+            self.skipped.append(f"{where}: Depends() names no dependency the scan read")
+            return
+        if self._scheme(module, target):
+            return
+        called = target.type == "call"                          # an object FastAPI calls
+        callee = target.child_by_field_name("function") if called else target
+        found = self.values.resolve(module, callee) if callee is not None and \
+            callee.type in ("identifier", "attribute") else None
+        if found and found[0] == "assign" and not called:
+            if self._scheme(found[1], found[2]):
+                return
+            value = found[2]
+            function = value.child_by_field_name("function") if value.type == "call" else None
+            made = self.values.resolve(found[1], function) if function is not None and \
+                function.type in ("identifier", "attribute") else None
+            if made and made[0] == "class":                     # check = Checker(): its __call__ runs
+                found, called = made, True
+        if not found or found[0] not in ("function", "class") or called and found[0] != "class":
+            self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} is not read (a factory's "
+                                "result, an object or outside the project); the parameters it reads are not listed")
+            return
         owner, node = found[1], found[2]
-        if found[0] == "assign":
-            self._scheme(owner, node)
+        if (owner.path, node.start_byte, called) in self.seen:
             return
-        if (owner.path, node.start_byte) in self.seen:
-            return
-        self.seen.add((owner.path, node.start_byte))
+        self.seen.add((owner.path, node.start_byte, called))
         if found[0] == "class":
-            init = next((item for item in (node.child_by_field_name("body") or node).named_children
-                         if item.type == "function_definition"
-                         and owner.text(item.child_by_field_name("name")) == "__init__"), None)
-            if init is None and self._kind(owner, node) == "model":   # a dataclass / model: its fields
+            entry = "__call__" if called else "__init__"
+            method = next((item for item in (node.child_by_field_name("body") or node).named_children
+                           if item.type == "function_definition"
+                           and owner.text(item.child_by_field_name("name")) == entry), None)
+            if method is None and not called and self._kind(owner, node) == "model":   # a dataclass / model
                 for item in self.fields(owner, node)[0].values():
                     self._param(item.module, item.name, item.annotation, item.value, variables, depth)
                 return
-            node = init
+            if method is None and (called or node.child_by_field_name("superclasses") is not None):
+                self.skipped.append(f"{where}: dependency {safe_text(module.text(target))[:80]} has no {entry} the "
+                                    "scan read; the parameters it reads are not listed")
+                return
+            node = method
         for name, annotation, default in parameters(owner, node) if node is not None else []:
             self._param(owner, name, annotation, default, variables, depth)
 
@@ -1014,6 +1039,9 @@ def issues(reader: Reader, index: int, where: str, body: dict, responses: list |
             found.append({"code": "RESPONSES_UNRESOLVED", "at": f"/apis/{index}/fields/responses/{position}/body",
                           "detail": f"Response body of {where} is not known: "
                                     + reader.reasons.get(id(response["body"]), "the body was not read")})
+    for reason in dict.fromkeys(reader.skipped):
+        found.append({"code": "PARAMETERS_PARTIAL", "at": f"/apis/{index}/fields/request/parameters",
+                      "detail": reason})
     for note in dict.fromkeys(reader.notes):
         found.append({"code": "TYPE_UNRESOLVED", "at": f"/apis/{index}/fields", "detail": f"{where}: {note}"})
     return found

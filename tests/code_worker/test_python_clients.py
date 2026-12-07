@@ -800,3 +800,253 @@ def test_calls_run_without_await_are_recorded_and_dropped_coroutines_are_not(on)
     assert ("DELETE", "http://never.example/n") not in found
     later = next(call for call in analysis.ir_ledger.calls.values() if call.method == "PUT")
     assert later.after_response
+
+
+def test_a_source_default_of_a_secret_variable_is_not_kept(on):
+    # os.getenv / os.environ.get / BaseSettings / Field defaults are cleaned as a deployment value of that name is
+    files = {"svc/requirements.txt": "fastapi\nhttpx\npydantic-settings\n", "svc/main.py": '''import os
+import httpx
+from fastapi import FastAPI
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    hook_secret: str = "S3CR3T-SETTINGS-DEFAULT"
+    api_token: str = Field(default="S3CR3T-FIELD-DEFAULT")
+
+settings = Settings()
+app = FastAPI()
+
+@app.get("/a")
+async def a():
+    async with httpx.AsyncClient() as c:
+        await c.get(f"https://hooks.example.com/bot{os.getenv('BOT_TOKEN', 'S3CR3T-GETENV-DEFAULT')}/send")
+        await c.get("https://hooks.example.com/h/" + settings.hook_secret)
+        await c.get("https://hooks.example.com/t/" + settings.api_token)
+        await c.get("https://hooks.example.com/p/" + os.environ.get("DB_PASSWORD", "S3CR3T-ENVIRON-GET"))
+'''}
+    out = scan_snapshot(snapshot(files), "scan-1")
+    validate_artifacts(out)
+    assert len(out["code_flow.json"]["edges"]) == 4
+    assert "S3CR3T" not in dump(out)
+
+
+def test_a_secret_joined_into_a_literal_is_cleaned_in_the_call_fact():
+    analysis = _analyze({"main.py": "import httpx\n" + APP + '''
+API_KEY = "S3CR3T-QUERY-CONST"
+PW = "S3CR3T-USERINFO-CONST"
+
+@app.get("/a")
+async def a():
+    async with httpx.AsyncClient() as c:
+        await c.get(f"https://api.example.com/v1/items?api_key={API_KEY}")
+        await c.get("https://bob:" + PW + "@api2.example.com/v1/items")
+        await c.get("https://api3.example.com/v1/items?token={}".format(API_KEY))
+'''}, "fastapi\nhttpx\n")
+    assert sorted(repr(call.url) for call in analysis.ir_ledger.calls.values()) == [
+        "[Literal(text='https://api.example.com/v1/items?api_key=REDACTED')]",
+        "[Literal(text='https://api2.example.com/v1/items')]",
+        "[Literal(text='https://api3.example.com/v1/items?token=REDACTED')]"]
+    assert "S3CR3T" not in repr(analysis.ir_ledger)
+
+
+def test_sql_on_an_object_not_shown_to_be_a_database_client_is_said_not_recorded():
+    analysis = _analyze({"main.py": '''import sqlite3
+import asyncpg
+from fastapi import FastAPI
+from sqlalchemy import create_engine
+
+engine = create_engine("postgresql://db:5432/orders")
+local = sqlite3.connect("cache.db")
+app = FastAPI()
+
+@app.get("/a")
+def a():
+    local.execute("SELECT * FROM users")
+    return 1
+
+@app.get("/b")
+async def b(conn: asyncpg.Connection):
+    await conn.fetch("SELECT * FROM orders")
+'''}, "fastapi\nsqlalchemy\nasyncpg\n")
+    # /a: not a database access; /b: a PostgreSQL connection whose creation is not known is not the only engine
+    assert _accesses(analysis) == [("fetch", "read", ["orders"], None, None, "/b")]
+    said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "DATABASE_UNRESOLVED"]
+    assert any("statement on local, which is not shown to be a database client" in item for item in said)
+    assert any("the project's only engine (svc/main.py:6) is not shown to be the one it uses" in item for item in said)
+
+
+def test_settings_env_names_follow_the_prefix_and_the_alias():
+    # H-PY-66: env_prefix on the field name; alias / validation_alias / v1 env= replace it without the prefix
+    compose = {"compose.yaml": "services:\n  svc:\n    build: ./svc\n    environment:\n"
+                               "      SHOP_PAY_URL: http://pay:8000\n      LEDGER_ENDPOINT: http://ledger:8000\n"
+                               "      OLD_URL: http://old:8000\n"}
+    analysis = _analyze({"main.py": "import httpx\n" + '''from fastapi import FastAPI
+import pydantic
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SHOP_")
+    pay_url: str = "http://stub:8000"
+    ledger_url: str = Field("http://stub:8000", alias="LEDGER_ENDPOINT")
+    any_url: str = Field("http://stub:8000", validation_alias=AliasChoices("A_URL", "B_URL"))
+
+class Old(pydantic.BaseSettings):
+    legacy: str = Field("http://stub:8000", env="OLD_URL")
+    class Config:
+        env_prefix = "LEG_"
+
+settings = Settings()
+old = Old()
+app = FastAPI()
+
+@app.get("/x")
+async def x():
+    async with httpx.AsyncClient() as c:
+        await c.post(settings.pay_url + "/charge")
+        await c.post(settings.ledger_url + "/entries")
+        await c.post(settings.any_url + "/any")
+        await c.post(old.legacy + "/legacy")
+'''}, "fastapi\nhttpx\npydantic-settings\n", compose)
+    assert _calls(analysis) == {("POST", "http://pay:8000/charge", "/x"), ("POST", "http://ledger:8000/entries", "/x"),
+                                ("POST", None, "/x"), ("POST", "http://old:8000/legacy", "/x")}
+    unknown = [call.status.reason for call in analysis.ir_ledger.calls.values() if call.status.state == "unresolved"]
+    assert unknown == ["the environment variable of any_url is not static: validation_alias=AliasChoices(\"A_URL\", "
+                       "\"B_URL\")"]
+
+
+def test_a_value_reassigned_is_not_known():
+    analysis = _analyze({"main.py": "import httpx\n" + '''from fastapi import FastAPI
+
+BASE = "http://other:8000"
+BASE = "http://other:8000/v2"
+SAME = "http://same:8000"
+SAME = "http://same:8000"
+app = FastAPI()
+
+def f(path):
+    return "/v2" + path
+
+@app.get("/a")
+async def a():
+    url = "http://other:8000/orders"
+    url += "/all"
+    async with httpx.AsyncClient() as c:
+        await c.get(url)
+        await c.get(BASE + "/orders")
+        await c.get(SAME + "/same")
+    async with httpx.AsyncClient(base_url="http://other:8000") as d:
+        await d.get(f("/orders"))
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", None, "/a"), ("GET", "http://same:8000/same", "/a")}
+    reasons = sorted(call.status.reason for call in analysis.ir_ledger.calls.values()
+                     if call.status.state == "unresolved")
+    assert reasons == ["BASE is assigned more than once in svc/main.py", "url is reassigned",
+                       "value of a call to f is not static"]
+
+
+STARTUP = '''import httpx
+from fastapi import APIRouter
+router = APIRouter()
+client = None
+
+async def startup():
+    global client
+    client = httpx.AsyncClient(base_url="http://{host}:8000")
+
+@router.get("/{host}")
+async def h():
+    return (await client.get("/items")).json()
+'''
+
+
+def test_startup_globals_are_per_module_and_read_through_a_module_attribute():
+    analysis = _analyze({"app/__init__.py": "", "app/a.py": STARTUP.format(host="orders"),
+                         "app/b.py": STARTUP.format(host="billing"), "app/main.py": '''from fastapi import FastAPI
+from app import a, b
+app = FastAPI(on_startup=[a.startup, b.startup])
+app.include_router(a.router)
+app.include_router(b.router)
+
+@app.get("/c")
+async def c():
+    return (await b.client.get("/items")).json()
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", "http://orders:8000/items", "/orders"),
+                                ("GET", "http://billing:8000/items", "/billing"),
+                                ("GET", "http://billing:8000/items", "/c")}
+
+
+def test_a_provider_returning_different_clients_is_not_guessed():
+    analysis = _analyze({"main.py": "import httpx\n" + '''from fastapi import Depends, FastAPI
+app = FastAPI()
+
+def regional(region: str):
+    if region == "eu":
+        return httpx.AsyncClient(base_url="http://eu:8000")
+    return httpx.AsyncClient(base_url="http://us:8000")
+
+def nested():
+    def inner():
+        return httpx.AsyncClient(base_url="http://inner:8000")
+    return httpx.AsyncClient(base_url="http://one:8000")
+
+@app.get("/a")
+async def a(client: httpx.AsyncClient = Depends(regional), one: httpx.AsyncClient = Depends(nested)):
+    await client.get("/items")
+    await one.get("/items")
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", "http://one:8000/items", "/a")}
+    said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "CALL_TARGET_UNRESOLVED"]
+    assert said == ["regional at svc/main.py:5 returns different clients (lines 7, 8); calls through it are not "
+                    "listed"]
+
+
+def test_statements_after_a_comment_and_statements_not_read_are_kept():
+    analysis = _analyze({"main.py": '''import asyncpg
+from fastapi import FastAPI
+app = FastAPI()
+
+@app.post("/a")
+async def a():
+    conn = await asyncpg.connect("postgresql://db:5432/orders")
+    await conn.execute("/* audit */ INSERT INTO audit_log(kind) VALUES ('a')")
+    await conn.execute("""-- note
+        UPDATE plain SET kind = 'b'""")
+    await conn.execute("CALL archive_orders()")
+'''}, "fastapi\nasyncpg\n")
+    assert _accesses(analysis) == [("execute", "write", ["audit_log"], None, "db", "/a"),
+                                   ("execute", "write", ["plain"], None, "db", "/a"),
+                                   ("execute", None, None, None, "db", "/a")]
+    said = [issue["detail"] for issue in analysis.flow_issues if issue["code"] == "QUERY_UNRESOLVED"]
+    assert said == ["svc/main.py:11: statement CALL is not read; its operation and tables are not known"]
+
+
+def test_params_as_pairs_are_read_and_params_not_read_are_said():
+    analysis = _analyze({"main.py": "import httpx\n" + APP + '''
+@app.get("/a")
+def a(extra: dict):
+    httpx.get("https://api.example.com/x", params=[("page", 1), ("q", "all")])
+    httpx.get("https://api.example.com/y", params=extra)
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("GET", "https://api.example.com/x?page=1&q=all", "/a"),
+                                ("GET", "https://api.example.com/y", "/a")}
+    partial = [call.status.reason for call in analysis.ir_ledger.calls.values() if call.status.state == "partial"]
+    assert partial == ["params= at svc/main.py:9 is not a literal dict or list of pairs; its query keys are not "
+                       "listed"]
+
+
+def test_a_bare_depends_runs_the_annotated_class_init():
+    analysis = _analyze({"main.py": "import httpx\n" + '''from fastapi import Depends, FastAPI
+app = FastAPI()
+
+class Audit:
+    def __init__(self):
+        httpx.post("http://audit.example/log")
+
+@app.get("/a")
+def a(audit: Audit = Depends()):
+    return 1
+'''}, "fastapi\nhttpx\n")
+    assert _calls(analysis) == {("POST", "http://audit.example/log", "/a")}

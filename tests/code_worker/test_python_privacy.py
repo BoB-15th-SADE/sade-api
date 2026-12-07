@@ -557,3 +557,65 @@ def health():
     assert {(item["source"]["field"], item["source"]["in"], item["sink"]["line"]) for item in taint["findings"]} == {
         ("session_email", "cookie", 11), ("access_token", "cookie", 20)}
     assert taint["unresolved"] == []
+
+
+def test_a_nested_function_or_lambda_over_request_values_leaves_the_api_partial(on):
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import FastAPI, BackgroundTasks
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+
+@app.post("/nested")
+def nested(email: str):
+    def audit():
+        log.info("signup %s", email)
+    audit()
+    return {"ok": True}
+
+@app.post("/lambda")
+def lam(email: str, tasks: BackgroundTasks):
+    tasks.add_task(lambda: log.info("signup %s", email))
+    return {"ok": True}
+
+@app.post("/direct")
+def direct(email: str):
+    log.info("signup %s", email)
+    return {"ok": True}
+'''}
+    out = _scan(files)
+    for path in ("/nested", "/lambda"):
+        assert _taint(out, "POST", path) == {"status": "partial", "findings": [],
+                                             "unresolved": ["call_target_unresolved"]}
+    assert _taint(out, "POST", "/direct")["status"] == "complete"
+
+
+def test_dependencies_nested_too_deep_and_recursion_with_request_values_say_the_limit(on):
+    chain = "".join(f"def d{n}(x=Depends(d{n + 1})):\n    return x\n\n" for n in range(6, 0, -1))
+    files = {"svc/requirements.txt": "fastapi\n", "svc/main.py": '''import logging
+from fastapi import Depends, FastAPI
+
+log = logging.getLogger(__name__)
+app = FastAPI()
+
+def d7(email: str):
+    log.info(email)
+    return email
+
+''' + chain + '''def walk(email, n):
+    if n:
+        return walk(email, n - 1)
+    return email
+
+@app.get("/deep")
+def deep(x=Depends(d1)):
+    return {}
+
+@app.post("/rec")
+def rec(email: str):
+    log.info(walk(email, 3))
+    return {}
+'''}
+    out = _scan(files)
+    assert "analysis_limit" in _taint(out, "GET", "/deep")["unresolved"]
+    assert "analysis_limit" in _taint(out, "POST", "/rec")["unresolved"]
