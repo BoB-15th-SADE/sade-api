@@ -1,30 +1,23 @@
-// The Fields and Sensitive Data tabs of API details.
-// Fields: request and response apart, each grouped by where the field sits (path, query, header,
-// cookie, body), responses also by status code, so a reviewer sees what goes in and what comes out.
-// Sensitive Data: each sensitive field with how it was detected (name or value match, which source).
+// The Fields tab of API details (12-07). Request first, then one table per response status code, every table
+// with the same columns at the same widths, whatever the values. Sensitive data sits in its field's row, with
+// the Inventory category icons; where it was found shows on hover. A missing value is the dash, why on hover.
 import type { ApiDetail, ApiField } from '../../api/types';
 import { Section, SectionBody } from '../../components/section';
-import { Empty } from '../../components/states';
-import { NoValue, SensitiveEmpty, Text } from '../../components/values';
+import { Hint } from '../../components/values';
 import { cn } from '@/lib/utils';
 import { SourceBadges } from '../inventory/look';
 import { useInventoryT } from '../inventory/words';
-import { CENTERED_TABLE, LEFT_CELL, SENSITIVE_EMPTY } from '../inventory/display';
-import { LabelTag } from '../inventory/look';
+import { SENSITIVE_EMPTY, sensitiveLook } from '../inventory/display';
+import { groupLabels, useLabelCategories } from '../inventory/state';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { fieldName } from './findings';
-import { analysisState } from '../../api/analysis';
 import { evidenceLocation } from './evidence';
+import { CATEGORY_ROW, Dash, NamedLeaf, Tree } from './summary';
 
 const mono = 'font-mono';
 const PART_ORDER: ApiField['part'][] = ['path', 'query', 'header', 'cookie', 'body'];
-const PART_LABEL: Record<ApiField['part'], string> = {
-  path: 'Path Parameters',
-  query: 'Query Parameters',
-  header: 'Headers',
-  cookie: 'Cookies',
-  body: 'Body',
-};
+const PART_WORD: Record<ApiField['part'], string> = { path: 'Path', query: 'Query', header: 'Header', cookie: 'Cookie', body: 'Body' };
+const SOURCE_WORD = { code: 'Code', spec: 'Spec', log: 'Log' } as const;
 
 interface Group {
   key: string;
@@ -48,228 +41,207 @@ export function fieldGroups(fields: readonly ApiField[]): Group[] {
     .map(g => ({ ...g, fields: [...g.fields].sort((a, b) => fieldName(a).localeCompare(fieldName(b))) }));
 }
 
-// One table per request, and per response status code (11-11): the part is a column, the status code goes in
-// the title and the content type beside it, since neither is always there. A 형식 column only when one table
-// mixes content types.
-function FieldTable({ direction, status, fields, state }: { direction: 'request' | 'response'; status: string | null; fields: ApiField[]; state: ApiDetail['sensitive_state'] }) {
-  const t = useInventoryT();
-  const name = t(direction === 'request' ? 'Request' : 'Response');
-  const mimes = [...new Set(fields.map(f => f.mime_type).filter((m): m is string => !!m))];
-  const rows = fieldGroups(fields).flatMap(g => g.fields);
-  return (
-    <Section
-      title={
-        <span className="flex items-baseline gap-2">
-          {name}
-          {status && <span className="font-mono text-[15px]">{status}</span>}
-        </span>
-      }
-      aside={mimes.length === 1 ? <span className="font-mono text-[13.5px] text-muted-foreground">{mimes[0]}</span> : undefined}
-    >
-      <Table aria-label={status ? `${name} ${status}` : name} className={CENTERED_TABLE}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t('Location')}</TableHead>
-            <TableHead>{t('Field')}</TableHead>
-            <TableHead>{t('Type')}</TableHead>
-            {mimes.length > 1 && <TableHead>{t('Format')}</TableHead>}
-            <TableHead>{t('Found In')}</TableHead>
-            <TableHead>{t('Sensitive Data')}</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map(f => (
-            <TableRow key={`${f.part}|${f.mime_type ?? ''}|${fieldName(f)}`} data-part={f.part}>
-              <TableCell className="text-[14px] whitespace-nowrap text-muted-foreground">{t(PART_LABEL[f.part])}</TableCell>
-              <TableCell className={cn(mono, LEFT_CELL)}>
-                {fieldName(f)}
-                {f.in.log && !f.in.code && !f.in.spec && (
-                  <span className="ml-2 rounded bg-muted px-1.5 py-0.5 font-sans text-xs text-muted-foreground">{t('Only in logs')}</span>
-                )}
-              </TableCell>
-              <TableCell className={mono}>{f.type === 'unknown' ? <NoValue why="Type could not be resolved" /> : f.type}</TableCell>
-              {mimes.length > 1 && (
-                <TableCell className="font-mono text-[13.5px]">
-                  <Text value={f.mime_type} why="Not tied to a format" />
-                </TableCell>
-              )}
-              <TableCell className={LEFT_CELL}>
-                <SourceBadges sources={f.in} />
-              </TableCell>
-              <TableCell>
-                {f.sensitive.labels.length ? (
-                  <span className="inline-flex flex-wrap gap-1">
-                    {f.sensitive.labels.map(l => (
-                      <LabelTag key={l}>{l}</LabelTag>
-                    ))}
-                  </span>
-                ) : (
-                  <SensitiveEmpty state={state} />
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Section>
-  );
-}
-
-function DirectionTables({ direction, fields, state }: { direction: 'request' | 'response'; fields: ApiField[]; state: ApiDetail['sensitive_state'] }) {
-  const t = useInventoryT();
-  if (!fields.length) {
-    return (
-      <Section title={t(direction === 'request' ? 'Request' : 'Response')}>
-        <SectionBody className="text-muted-foreground">{t(direction === 'request' ? 'No request fields.' : 'No response fields.')}</SectionBody>
-      </Section>
-    );
-  }
-  const statuses = [...new Set(fields.map(f => f.status_code))].sort((a, b) => (a ?? '').localeCompare(b ?? ''));
-  return statuses.map(status => (
-    <FieldTable key={status ?? ''} direction={direction} status={status} fields={fields.filter(f => f.status_code === status)} state={state} />
-  ));
-}
-
-function ResponseEvidence({ entries }: { entries: NonNullable<ApiDetail['response_evidence']> }) {
-  const t = useInventoryT();
-  const labels = { declared: 'Declared response', conditional: 'Conditional response', handler: 'Response found in handler' };
-  return <Section title={t('Response evidence')}>
-    <SectionBody>
-      <ul className="m-0 grid list-none gap-2 p-0">
-        {entries.map((entry, index) => {
-          const statusCodes = [...new Set(entry.responses.flatMap(response => response.status_code == null ? [] : [response.status_code]))];
-          const formats = new Map<string | null, Set<string>>();
-          for (const response of entry.responses) {
-            const content: unknown = response.body?.content;
-            if (!Array.isArray(content)) continue;
-            for (const item of content) {
-              if (typeof item?.media_type !== 'string' || !item.media_type) continue;
-              const types = formats.get(response.status_code) ?? new Set<string>();
-              types.add(item.media_type);
-              formats.set(response.status_code, types);
-            }
-          }
-          const source = evidenceLocation(entry.source);
-          return <li key={index} className="border-b border-line pb-2 last:border-0 last:pb-0">
-            <span className="font-medium">{t(labels[entry.basis])}</span>
-            {statusCodes.length > 0 && <code className="ml-2">{statusCodes.join(', ')}</code>}
-            {source && <code className="ml-2 text-[13px] text-muted-foreground">{source}</code>}
-            {[...formats].map(([status, types]) => (
-              <div key={status ?? ''} className="text-[13px] text-muted-foreground">
-                <span>{t('Format')}{status && statusCodes.length > 1 ? ` (${status})` : ''}</span>{' '}
-                <code>{[...types].join(', ')}</code>
-              </div>
-            ))}
-            {!!entry.conditions?.length && <div className="text-[13px] text-muted-foreground">{t('Conditions')}: <code>{entry.conditions.join(', ')}</code></div>}
-          </li>;
-        })}
-      </ul>
-    </SectionBody>
-  </Section>;
-}
-
-export function FieldsTab({ api }: { api: ApiDetail }) {
-  // An empty field is "none found" only when classification finished.
-  const fieldState = analysisState(api) === 'completed' ? api.sensitive_state : 'not_analyzed';
-  const evidence = api.response_evidence;
-  if (!api.fields.length && !evidence?.length) {
-    return api.sources.code || api.sources.spec ? (
-      <Empty title="No Fields" text="Code and spec declare no parameters or body fields for this API." />
-    ) : (
-      <Empty title="No Field List Yet" text="No query parameter names were found in logs for this API." />
-    );
-  }
-  return (
-    <div className="flex flex-col gap-4">
-      <DirectionTables direction="request" fields={api.fields.filter(f => f.direction === 'request')} state={fieldState} />
-      <DirectionTables direction="response" fields={api.fields.filter(f => f.direction === 'response')} state={fieldState} />
-      {!!evidence?.length && <ResponseEvidence entries={evidence} />}
-    </div>
-  );
-}
-
-// Where a field sits, for the evidence table: "Response 200 body", "Request header".
-function Place({ f }: { f: ApiField }) {
-  const t = useInventoryT();
-  return (
-    <span className="whitespace-nowrap">
-      {[t(f.direction === 'request' ? 'Request' : 'Response'), f.status_code, t(PART_LABEL[f.part])].filter(Boolean).join(' ')}
-    </span>
-  );
-}
-
-export function sensitiveFields(api: Pick<ApiDetail, 'fields'>) {
-  return api.fields.filter(f => f.sensitive.labels.length);
-}
-
 // Labels the API has that no field has: logs record labels per API, not per field.
 export function logOnlyLabels(api: Pick<ApiDetail, 'fields' | 'sensitive_labels'>) {
   const onFields = new Set(api.fields.flatMap(f => f.sensitive.labels));
   return api.sensitive_labels.filter(l => !onFields.has(l));
 }
 
-export function SensitiveTab({ api }: { api: ApiDetail }) {
+// The same widths in every table: place, type and sources fixed; field and sensitive data share the rest.
+// The narrow Inventory panel keeps three columns and puts type and sources under the field name.
+function Columns({ narrow }: { narrow?: boolean }) {
+  return (
+    <colgroup>
+      <col className="w-[84px]" />
+      <col />
+      {!narrow && <col className="w-[104px]" />}
+      {!narrow && <col className="w-[148px]" />}
+      <col />
+    </colgroup>
+  );
+}
+
+function Head({ narrow }: { narrow?: boolean }) {
   const t = useInventoryT();
-  const fields = sensitiveFields(api);
+  return (
+    <TableHeader>
+      <TableRow>
+        <TableHead>{t('Location')}</TableHead>
+        <TableHead>{t('Field')}</TableHead>
+        {!narrow && <TableHead>{t('Type')}</TableHead>}
+        {!narrow && <TableHead>{t('Sources')}</TableHead>}
+        <TableHead>{t('Sensitive Data')}</TableHead>
+      </TableRow>
+    </TableHeader>
+  );
+}
+
+// Labels in their Inventory categories, each category behind its icon; where they were found on hover.
+function LabelCell({ f, empty }: { f: ApiField; empty: string }) {
+  const t = useInventoryT();
+  const groups = groupLabels(f.sensitive.labels, useLabelCategories());
+  if (!groups.length) return <Dash why={f.in.code || f.in.spec ? empty : SENSITIVE_EMPTY.value_unavailable.hint} />;
+  const from = (['code', 'spec', 'log'] as const).filter(s => f.sensitive_from[s]).map(s => t(SOURCE_WORD[s]));
+  const tags = (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {groups.map(g => {
+        const Glyph = CATEGORY_ROW[g.key].icon;
+        return (
+          <span key={g.key} className="inline-flex flex-wrap items-center gap-1" data-category={g.key}>
+            <span className="grid size-5 place-items-center rounded-sm bg-danger-bg text-danger" aria-label={t(CATEGORY_ROW[g.key].name)}>
+              <Glyph aria-hidden="true" className="size-3" strokeWidth={2} />
+            </span>
+            {g.labels.map(l => <span key={l} className="rounded-sm bg-danger-bg px-1.5 py-px font-mono text-[12px] text-danger">{l}</span>)}
+          </span>
+        );
+      })}
+    </span>
+  );
+  return from.length ? <Hint hint={t('Found in {sources}', { sources: from.join(', ') })}>{tags}</Hint> : tags;
+}
+
+function FieldRow({ f, narrow, mixed, empty }: { f: ApiField; narrow?: boolean; mixed: boolean; empty: string }) {
+  const t = useInventoryT();
+  const sensitive = f.sensitive.labels.length > 0;
+  const type = f.type === 'unknown' ? <Dash why="Type could not be resolved" /> : <span className={mono}>{f.type}</span>;
+  return (
+    <TableRow data-part={f.part} data-sensitive-field={sensitive ? fieldName(f) : undefined}>
+      {/* A red mark on the left of every row that carries sensitive data. */}
+      <TableCell className={cn('relative whitespace-nowrap text-[13.5px] text-muted-foreground', sensitive && 'before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-danger')}>
+        {t(PART_WORD[f.part])}
+      </TableCell>
+      <TableCell className="min-w-0">
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={cn('truncate', mono)} title={fieldName(f)}>{fieldName(f)}</span>
+          {f.in.log && !f.in.code && !f.in.spec && (
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">{t('Only in logs')}</span>
+          )}
+        </span>
+        {mixed && f.mime_type && <span className="block truncate font-mono text-[12px] text-muted-foreground">{f.mime_type}</span>}
+        {narrow && <span className="mt-1 flex items-center gap-2 text-[12px] text-muted-foreground">{type}<SourceBadges sources={f.in} /></span>}
+      </TableCell>
+      {!narrow && <TableCell className="truncate">{type}</TableCell>}
+      {!narrow && <TableCell><SourceBadges sources={f.in} /></TableCell>}
+      <TableCell><LabelCell f={f} empty={empty} /></TableCell>
+    </TableRow>
+  );
+}
+
+// One table: the status code goes in the title, the content type beside it, or under each field when mixed.
+function FieldTable({ direction, status, fields, narrow, empty, none }: {
+  direction: 'request' | 'response'; status: string | null; fields: ApiField[]; narrow?: boolean; empty: string; none: string;
+}) {
+  const t = useInventoryT();
+  const name = t(direction === 'request' ? 'Request' : 'Response');
+  const mimes = [...new Set(fields.map(f => f.mime_type).filter((m): m is string => !!m))];
+  const rows = fieldGroups(fields).flatMap(g => g.fields);
+  return (
+    <Section
+      title={<span className="flex items-baseline gap-2">{name}{status && <span className="font-mono text-[15px]">{status}</span>}</span>}
+      aside={mimes.length === 1 ? <span className="font-mono text-[13.5px] text-muted-foreground">{mimes[0]}</span> : undefined}
+    >
+      <Table aria-label={status ? `${name} ${status}` : name} className="table-fixed">
+        <Columns narrow={narrow} />
+        <Head narrow={narrow} />
+        <TableBody>
+          {rows.length ? rows.map(f => (
+            <FieldRow key={`${f.part}|${f.mime_type ?? ''}|${fieldName(f)}`} f={f} narrow={narrow} mixed={mimes.length > 1} empty={empty} />
+          )) : (
+            // No field: the same columns, one row of dashes, why on hover.
+            <TableRow data-empty="">
+              <TableCell />
+              <TableCell><Dash why={none} /></TableCell>
+              {!narrow && <TableCell />}
+              {!narrow && <TableCell />}
+              <TableCell />
+            </TableRow>
+          )}
+        </TableBody>
+      </Table>
+    </Section>
+  );
+}
+
+const EVIDENCE_LABEL = { declared: 'Declared response', conditional: 'Conditional response', handler: 'Response found in handler' } as const;
+
+// Responses found in code without fields: what kind, its status codes, then place, format and conditions as a tree.
+function ResponseEvidence({ entries }: { entries: NonNullable<ApiDetail['response_evidence']> }) {
+  const t = useInventoryT();
+  return (
+    <Section title={t('Response evidence')}>
+      <SectionBody>
+        <ul className="m-0 flex list-none flex-col gap-3 p-0 text-[13px]">
+          {entries.map((entry, index) => {
+            const statusCodes = [...new Set(entry.responses.flatMap(r => (r.status_code == null ? [] : [r.status_code])))];
+            const formats = new Map<string | null, Set<string>>();
+            for (const response of entry.responses) {
+              const content: unknown = response.body?.content;
+              if (!Array.isArray(content)) continue;
+              for (const item of content) {
+                if (typeof item?.media_type !== 'string' || !item.media_type) continue;
+                formats.set(response.status_code, (formats.get(response.status_code) ?? new Set<string>()).add(item.media_type));
+              }
+            }
+            const format = [...formats].map(([status, types]) => `${status && statusCodes.length > 1 ? `${status} ` : ''}${[...types].join(', ')}`).join(' / ');
+            const source = evidenceLocation(entry.source);
+            return (
+              <li key={index} className="border-b border-line pb-3 last:border-0 last:pb-0">
+                <span className="flex items-baseline gap-2">
+                  <span className="font-medium">{t(EVIDENCE_LABEL[entry.basis])}</span>
+                  {statusCodes.length > 0 && <span className={mono}>{statusCodes.join(', ')}</span>}
+                </span>
+                {(source || format || !!entry.conditions?.length) && (
+                  <Tree>
+                    {source && <NamedLeaf name="Code place">{source}</NamedLeaf>}
+                    {format && <NamedLeaf name="Format">{format}</NamedLeaf>}
+                    {!!entry.conditions?.length && <NamedLeaf name="Conditions">{entry.conditions.join(', ')}</NamedLeaf>}
+                  </Tree>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </SectionBody>
+    </Section>
+  );
+}
+
+// Labels logs saw for the whole API but for no field.
+function LogOnly({ labels }: { labels: string[] }) {
+  const t = useInventoryT();
+  return (
+    <Section title={t('Sensitive data only in logs')}>
+      <SectionBody>
+        <Hint hint={t('Logs record these labels for the whole API, not for a field, so which field carried them is not known.')}>
+          <span className="inline-flex flex-wrap gap-1">
+            {labels.map(l => <span key={l} className="rounded-sm bg-danger-bg px-1.5 py-px font-mono text-[12px] text-danger">{l}</span>)}
+          </span>
+        </Hint>
+      </SectionBody>
+    </Section>
+  );
+}
+
+export function FieldsTab({ api, narrow }: { api: ApiDetail; narrow?: boolean }) {
+  // Why a field has no label: the same reason the Summary gives when the API has none.
+  const look = sensitiveLook({ ...api, sensitive_labels: [] });
+  const empty = 'empty' in look ? look.empty.hint ?? look.empty.text : SENSITIVE_EMPTY.analyzed.hint!;
+  const declared = api.sources.code || api.sources.spec;
+  const request = api.fields.filter(f => f.direction === 'request');
+  const response = api.fields.filter(f => f.direction === 'response');
+  const statuses = [...new Set(response.map(f => f.status_code))].sort((a, b) => (a ?? '').localeCompare(b ?? ''));
   const fromLogs = logOnlyLabels(api);
-  if (!fields.length && !fromLogs.length) {
-    const empty = SENSITIVE_EMPTY[api.sensitive_state];
-    return api.sensitive_state === 'analyzed' ? (
-      <Empty title="No Sensitive Fields" text={empty.hint} />
-    ) : (
-      <Empty title="Not Analyzed" text={empty.hint} />
-    );
-  }
+  const evidence = api.response_evidence;
   return (
     <div className="flex flex-col gap-4">
-      {fields.length > 0 && (
-        <Section title={t('Sensitive Fields')}>
-          <Table aria-label={t('Sensitive Fields')} className={CENTERED_TABLE}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('Location')}</TableHead>
-                <TableHead>{t('Field')}</TableHead>
-                <TableHead>{t('Source')}</TableHead>
-                <TableHead>{t('Sensitive Data')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {fields.map(f => (
-                <TableRow key={`${f.direction}|${f.status_code ?? ''}|${f.part}|${f.mime_type ?? ''}|${fieldName(f)}`} data-sensitive-field={fieldName(f)}>
-                  <TableCell>
-                    <Place f={f} />
-                  </TableCell>
-                  <TableCell className={cn(mono, LEFT_CELL)}>{fieldName(f)}</TableCell>
-                  <TableCell className={LEFT_CELL}>
-                    <SourceBadges sources={f.sensitive_from} />
-                  </TableCell>
-                  <TableCell>
-                    <span className="inline-flex flex-wrap gap-1">
-                      {f.sensitive.labels.map(l => (
-                        <LabelTag key={l}>{l}</LabelTag>
-                      ))}
-                    </span>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </Section>
-      )}
-      {fromLogs.length > 0 && (
-        <Section title={t('Found in Logs')}>
-          <SectionBody className="gap-2">
-            <span className="inline-flex flex-wrap gap-1">
-              {fromLogs.map(l => (
-                <LabelTag key={l}>{l}</LabelTag>
-              ))}
-            </span>
-            <p className="m-0 text-[13.5px] text-muted-foreground">
-              {t('Logs record these labels for the whole API, not for a field, so which field carried them is not known.')}
-            </p>
-          </SectionBody>
-        </Section>
-      )}
+      <FieldTable direction="request" status={null} fields={request} narrow={narrow} empty={empty}
+        none={declared ? 'The code and spec declare no request fields.' : 'Logs recorded no query names for this API.'} />
+      {(statuses.length ? statuses : [null]).map(status => (
+        <FieldTable key={status ?? ''} direction="response" status={status} fields={response.filter(f => f.status_code === status)} narrow={narrow} empty={empty}
+          none={declared ? 'The code and spec declare no response fields.' : 'Logs do not record response fields.'} />
+      ))}
+      {fromLogs.length > 0 && <LogOnly labels={fromLogs} />}
+      {!!evidence?.length && <ResponseEvidence entries={evidence} />}
     </div>
   );
 }

@@ -35,7 +35,7 @@ function Body({ api, runId }: { api: ApiDetail; runId: string }) {
           <DetailManage api={api} runId={runId} />
         </TabsContent>
         <TabsContent value="fields">
-          <DetailFields api={api} />
+          <DetailFields api={api} narrow />
         </TabsContent>
       </div>
     </Tabs>

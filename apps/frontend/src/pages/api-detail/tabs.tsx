@@ -5,7 +5,7 @@ import { KeyValue, KeyValueList } from '../../components/section';
 import { Hint, InfoHint, NoValue } from '../../components/values';
 import { useLang } from '../../i18n/i18n';
 import { cn } from '@/lib/utils';
-import { FieldsTab, SensitiveTab, sensitiveFields } from './fields';
+import { FieldsTab } from './fields';
 import { useInventoryT } from '../inventory/words';
 import { SpecMatch } from './parts';
 import { Dash, Leaf, Summary, Tree } from './summary';
@@ -245,14 +245,9 @@ export function DetailOverview({ api, narrow, runId = null }: { api: ApiDetail; 
   );
 }
 
-// Fields with how each sensitive one was found, on one tab.
-export function DetailFields({ api }: { api: ApiDetail }) {
-  return (
-    <div className="grid grid-cols-1 gap-4">
-      <FieldsTab api={api} />
-      {sensitiveFields(api).length > 0 && <SensitiveTab api={api} />}
-    </div>
-  );
+// Request and response fields, sensitive data in each field's row.
+export function DetailFields({ api, narrow }: { api: ApiDetail; narrow?: boolean }) {
+  return <FieldsTab api={api} narrow={narrow} />;
 }
 
 export function DetailManage({ api, runId = null }: { api: ApiDetail; runId?: string | null }) {

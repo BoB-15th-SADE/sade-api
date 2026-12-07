@@ -150,7 +150,7 @@ function AuthCard({ api }: { api: ApiDetail }) {
 }
 
 // The three categories the Inventory icons show, always in this order; Other only when a label falls there.
-const CATEGORY_ROW: Record<Category, { name: string; icon: LucideIcon }> = {
+export const CATEGORY_ROW: Record<Category, { name: string; icon: LucideIcon }> = {
   personal: { name: 'Personal info', icon: UserRound },
   credential: { name: 'Auth info', icon: KeyRound },
   financial: { name: 'Financial info', icon: CreditCard },
