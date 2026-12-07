@@ -134,8 +134,8 @@ def _port_ok(target: Target, scheme: str | None, port: int | None) -> bool:
     if port is None and rule.default_port:
         port = 443 if scheme == "https" else 80
     declared = target.ports or (target.config_ports if rule.port_key else set())
-    if not declared and rule.assumed_port:
-        return port == rule.assumed_port
+    if not declared and rule.assumed_port:     # E-8 (다): no port evidence, any port is a candidate (link_calls: weak)
+        return True
     if rule.ports_required:
         return port in declared
     return port is None or not declared or port in declared
@@ -236,7 +236,7 @@ def link_calls(calls, targets: list[Target], apis: list[dict], settings_of, matc
         if rule.assumed_port and not (target.ports or target.config_ports):
             link.weak = True
             link.reasons.append(f"no port of {target.name} is declared (Compose ports or the server command); "
-                                f"{rule.assumed_port} is only the server default")
+                                f"the server default {rule.assumed_port} is no evidence")
         link.target_api, reason = _choose_api(match, call.method, path if value.text is not None else None, apis,
                                               target)
         if reason:

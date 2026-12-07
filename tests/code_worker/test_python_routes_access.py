@@ -565,3 +565,50 @@ def b():
     return 1
 ''')
     assert "S3CR3T" not in repr(issues) and "S3CR3T" not in repr(rows)
+
+
+def test_a_middleware_list_the_scan_cannot_read_is_no_proof_of_anonymous_access():
+    # A8 / A11: middleware=[...] kept in a variable is read; one built by a call is not, so access is unknown
+    backend = '''from starlette.middleware import Middleware
+from starlette.authentication import AuthenticationBackend
+from starlette.middleware.authentication import AuthenticationMiddleware
+class FooBackend(AuthenticationBackend):
+    async def authenticate(self, conn):
+        return conn.headers.get("x-foo-key")
+'''
+    for middleware, reason in (("middleware = [Middleware(AuthenticationMiddleware, backend=FooBackend())]\n",
+                                "AuthenticationMiddleware at main.py:8 fills request.user and rejects nothing"),
+                               ("def middleware():\n    return []\n", "middleware at main.py:10 is not read")):
+        call = "middleware" if middleware.startswith("middleware =") else "middleware()"
+        rows, issues = _scan(backend + middleware + f'''app = FastAPI(middleware={call})
+@app.get("/items")
+def get_all():
+    return {{}}
+''')
+        assert _mode(rows, ("GET", "/items")) != "anonymous"
+        assert any(reason in detail for detail in _codes(issues, "ACCESS_DECLARATION_UNRESOLVED"))
+    rows, _ = _scan('''app = FastAPI(middleware=[])
+@app.get("/items")
+def get_all():
+    return {}
+''')
+    assert _mode(rows, ("GET", "/items")) == "anonymous"        # an empty list read in full: A8 still holds
+    # a list changed after it is assigned (append, +=) is not the list FastAPI gets: access unknown
+    for change in ("middleware.append(Middleware(AuthenticationMiddleware, backend=FooBackend()))\n",
+                   "middleware += [Middleware(AuthenticationMiddleware, backend=FooBackend())]\n"):
+        rows, _ = _scan(backend + "from starlette.middleware.cors import CORSMiddleware\n"
+                        "middleware = [Middleware(CORSMiddleware)]\n" + change + '''app = FastAPI(middleware=middleware)
+@app.get("/items")
+def get_all():
+    return {}
+''')
+        assert _mode(rows, ("GET", "/items")) != "anonymous"
+    # a comment inside the list and a tuple are read like a plain list
+    for listed in ("[Middleware(CORSMiddleware),  # cors\n]", "(Middleware(CORSMiddleware),)"):
+        rows, _ = _scan("from starlette.middleware import Middleware\n"
+                        "from starlette.middleware.cors import CORSMiddleware\n" + f'''app = FastAPI(middleware={listed})
+@app.get("/items")
+def get_all():
+    return {{}}
+''')
+        assert _mode(rows, ("GET", "/items")) == "anonymous"

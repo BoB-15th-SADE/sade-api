@@ -557,7 +557,8 @@ def u() -> Union[Image, Address]:
     assert excluded["response_evidence"][0]["basis"] == "conditional"
     included = _response(rows[("GET", "/j")])[1][1]
     assert included["type"] == "array" and set(included["items"]["properties"]) == {"name", "price"}
-    assert _response(rows[("GET", "/u")])[1][1] == {"anyOf": [{"$ref": "#/$defs/Image"}, {"$ref": "#/$defs/Address"}]}
+    assert _response(rows[("GET", "/u")])[1][1] == {"type": "object",
+                                                    "anyOf": [{"$ref": "#/$defs/Image"}, {"$ref": "#/$defs/Address"}]}
 
 
 def test_direct_responses_streams_raises_and_declared_responses():
@@ -742,3 +743,41 @@ def a():
     assert len(partial) == 2
     assert any("is not read (no dispatch / __call__ found)" in item for item in partial)
     assert any("is added to an app the scan did not resolve" in item for item in partial)
+
+
+def test_a_generic_response_model_with_an_any_union_is_a_valid_scan(on):
+    # dict | Any is open, a model union carries its type: the whole scan is kept, not lost to validation
+    out = scan_snapshot(snapshot({"requirements.txt": "fastapi==0.110.0\n", "app/main.py": '''
+from typing import Any, Generic, Sequence, TypeVar
+from fastapi import FastAPI
+from pydantic import BaseModel, RootModel
+T = TypeVar("T")
+class Free(RootModel[Any]):
+    pass
+class Cat(BaseModel):
+    meow: str
+class Dog(BaseModel):
+    bark: int
+class Base(BaseModel, Generic[T]):
+    meta: dict | Any | None = {}
+    data: T | None = None
+    pet: Cat | Dog | None = None
+    free: Free | int = 0
+class GetResponse(Base[T], Generic[T]):
+    message: str | None = "ok"
+app = FastAPI()
+@app.get("/items")
+async def items() -> GetResponse[Sequence[Cat]]:
+    return {}
+@app.get("/raw", response_model=GetResponse)
+async def raw():
+    return {}
+'''}), "scan-1")
+    validate_artifacts(out)
+    inventory = out["code_inventory.json"]
+    assert not [issue for issue in inventory["scan"]["issues"] if issue["code"].endswith("_INVALID")]
+    assert inventory["$defs"]["GetResponse"]["properties"]["meta"] == {"state": "open"}
+    assert inventory["$defs"]["GetResponse"]["properties"]["pet"] == {
+        "type": "object", "anyOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]}
+    # a root model of Any has no type, so a union with it has none either: unresolved, not "object"
+    assert inventory["$defs"]["GetResponse"]["properties"]["free"]["state"] == "unresolved"

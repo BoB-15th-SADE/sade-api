@@ -8,7 +8,9 @@ from openapi_spec_validator import validate as validate_openapi
 from openapi_spec_validator.validation.exceptions import OpenAPIValidationError
 
 from sade_code_worker.github_source_reader import SourceSnapshot
-from sade_code_worker.scan.contract_validation import validate_artifacts
+from sade_code_worker.languages_enabled import python_enabled, rust_enabled
+from sade_code_worker.scan.contract_validation import (check_api, check_edge, check_node, repair_type_node,
+                                                       validate_artifacts)
 from sade_code_worker.scan.request_versions import distinct_versions
 from sade_code_worker.scan.model import Analysis
 
@@ -353,9 +355,109 @@ def _openapi_security(document: dict, operation_security: dict, issues: list[dic
         document.setdefault("components", {})["securitySchemes"] = schemes
 
 
+def _repair_api_types(api, base: str, defs: dict, issues: list[dict]) -> None:
+    """Replace the invalid TypeNodes in one API's fields (the parts validate_inventory reads) by unresolved ones."""
+    fields = api.get("fields") if isinstance(api, dict) else None
+    if not isinstance(fields, dict):
+        return
+
+    def body(value, where):
+        for index, item in enumerate(value.get("content") or [] if isinstance(value, dict) else []):
+            if isinstance(item, dict) and "schema" in item:
+                item["schema"] = repair_type_node(item["schema"], f"{where}/content/{index}/schema", defs, issues)
+
+    request = fields.get("request") if isinstance(fields.get("request"), dict) else {}
+    for index, param in enumerate(request.get("parameters") or []):
+        if isinstance(param, dict) and "schema" in param:
+            param["schema"] = repair_type_node(param["schema"], f"{base}/fields/request/parameters/{index}/schema",
+                                               defs, issues)
+    body(request.get("body"), base + "/fields/request/body")
+    for r_index, response in enumerate(fields.get("responses") or []):
+        if not isinstance(response, dict):
+            continue
+        where = f"{base}/fields/responses/{r_index}"
+        for h_index, header in enumerate(response.get("headers") or []):
+            if isinstance(header, dict) and "schema" in header:
+                header["schema"] = repair_type_node(header["schema"], f"{where}/headers/{h_index}/schema", defs, issues)
+        body(response.get("body"), where + "/body")
+
+
+def _renumber(issues: list[dict], prefix: str, kept: list[int]) -> None:
+    """Point issues at /<prefix>/<old index> to the item's new index; issues of a dropped item point at /<prefix>."""
+    new = {old: position for position, old in enumerate(kept)}
+    pattern = re.compile(rf"^/{prefix}/(\d+)(?=/|$)")
+    for issue in issues:
+        found = pattern.match(issue.get("at") or "")
+        if found:
+            old = int(found.group(1))
+            issue["at"] = (f"/{prefix}/{new[old]}" + issue["at"][found.end():]) if old in new else f"/{prefix}"
+
+
+def _drop_invalid(analysis: Analysis) -> None:
+    """One part the contract rejects must not lose the whole scan (all languages share this step).
+
+    An invalid TypeNode becomes unresolved; an API, flow node or edge that still breaks the contract is left out;
+    an entry_api / target_api naming no Inventory API is removed. Each leaves an issue, so the scan is partial.
+    A valid analysis is not touched, so its output stays byte for byte the same."""
+    inv, flow = analysis.inventory_issues, analysis.flow_issues
+    defs = analysis.definitions or {}
+    for name in list(defs):
+        escaped = name.replace("~", "~0").replace("/", "~1")
+        defs[name] = repair_type_node(defs[name], f"/$defs/{escaped}", defs, inv)
+    kept = []
+    for index, api in enumerate(analysis.apis):
+        _repair_api_types(api, f"/apis/{index}", defs, inv)
+        try:
+            check_api(api, f"/apis/{index}", defs)
+            kept.append(index)
+        except ValueError as exc:
+            code = api.get("code") if isinstance(api, dict) and isinstance(api.get("code"), dict) else {}
+            inv.append({"code": "API_INVALID", "at": "/apis",
+                        "detail": f"An API at {code.get('file')}:{code.get('line')} was left out: {exc}"})
+    if len(kept) < len(analysis.apis):
+        _renumber(inv, "apis", kept)
+        analysis.apis[:] = [analysis.apis[index] for index in kept]
+        for parallel in (analysis.openapi_meta, analysis.api_history_eligible):   # lists kept index for index
+            parallel[:] = [parallel[index] for index in kept if index < len(parallel)]
+    nodes = analysis.nodes
+    for node_id in list(nodes):
+        try:
+            check_node(node_id, nodes[node_id])
+        except ValueError as exc:
+            del nodes[node_id]
+            flow.append({"code": "NODE_INVALID", "at": "/nodes", "detail": f"A flow node was left out: {exc}"})
+    api_keys = {(api["service"]["name"], api["method"], api["path"])
+                for api in analysis.apis if api["method"] is not None and api["path"] is not None}
+    kept = []
+    for index, edge in enumerate(analysis.edges):
+        try:
+            check_edge(f"/edges/{index}", edge, nodes)
+        except ValueError as exc:
+            evidence = (edge.get("evidence") or [{}])[0] if isinstance(edge, dict) else {}
+            where = f"{evidence.get('file')}:{evidence.get('line')}" if isinstance(evidence, dict) else "?"
+            flow.append({"code": "EDGE_INVALID", "at": "/edges",
+                         "detail": f"A flow edge at {where} was left out: {exc}"})
+            continue
+        kept.append(index)
+        for key, node_id in (("entry_api", edge["from"]), ("target_api", edge["to"])):
+            node = nodes.get(node_id)
+            if key in edge and not (node is not None and node["kind"] == "service" and
+                                    (node["name"], edge[key]["method"], edge[key]["path"]) in api_keys):
+                del edge[key]
+                flow.append({"code": "API_REFERENCE_INVALID", "at": f"/edges/{index}",
+                             "detail": f"The edge's {key} names no Inventory API; it was removed"})
+    if len(kept) < len(analysis.edges):
+        _renumber(flow, "edges", kept)
+        analysis.edges[:] = [analysis.edges[index] for index in kept]
+
+
 def build_artifacts(snapshot: SourceSnapshot, scan_id: str, analysis: Analysis, *,
                     build_evidence: list[dict] | None = None,
                     requested_profiles: dict[str, list[str]] | None = None) -> dict[str, dict]:
+    # switches off: a contract error still fails the scan as before, so Spring / Node.js / PHP results stay as they were;
+    # with a switch on, a dropped API leaves API_INVALID, which also makes code_evidence partial (code_declarations)
+    if python_enabled() or rust_enabled():
+        _drop_invalid(analysis)
     inv_issues = deepcopy(snapshot.issues) + deepcopy(analysis.inventory_issues)
     if not build_evidence:
         for issue in inv_issues:

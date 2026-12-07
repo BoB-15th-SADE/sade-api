@@ -77,6 +77,11 @@ def test_default_port_only_is_a_candidate(on):
     assert all(edge.get("target_api") for edge in agent)
     at = {f"/edges/{flow['edges'].index(edge)}" for edge in agent}
     assert {issue["at"] for issue in flow["scan"]["issues"] if issue["code"] == "SERVICE_TARGET_UNVERIFIED"} >= at
+    # E-8 (다): without port evidence the URL's port is not compared either: 5555 is a candidate too, never resolved
+    files["compose.yaml"] = files["compose.yaml"].replace("API_A_URL: http://api-a:8000", "API_A_URL: http://api-a:5555")
+    flow = scan_snapshot(snapshot(files), "scan-1")["code_flow.json"]
+    agent = [edge for edge in _edges(flow, "http_call") if flow["nodes"][edge["from"]]["name"] == "agent"]
+    assert agent and {(flow["nodes"][edge["to"]]["name"], edge["resolution"]) for edge in agent} == {("api-a", "candidate")}
 
 
 def test_path_matching_no_api_is_a_service_candidate_without_target_api(on):
@@ -289,14 +294,14 @@ def test_unsupported_dependencies_are_not_read_while_the_switches_are_off(monkey
                 for issue in out[artifact]["scan"]["issues"] if issue["code"] == "FRAMEWORK_UNSUPPORTED"]
 
 
-def _agent_links(files):
+def _agent_links(files, code="SERVICE_TARGET_UNVERIFIED"):
     out = scan_snapshot(snapshot(files), "scan-1")
     validate_artifacts(out)
     flow, nodes = out["code_flow.json"], out["code_flow.json"]["nodes"]
     links = {(edge["http_call"]["method"], edge["http_call"]["path"], nodes[edge["to"]]["name"], edge["resolution"],
               (edge.get("target_api") or {}).get("path"))
              for edge in _edges(flow, "http_call") if edge["http_call"]["library"] == "reqwest"}
-    issues = {issue["detail"] for issue in flow["scan"]["issues"] if issue["code"] == "SERVICE_TARGET_UNVERIFIED"}
+    issues = {issue["detail"] for issue in flow["scan"]["issues"] if issue["code"] == code}
     apis = {api["path"] for api in out["code_inventory.json"]["apis"] if api["service"]["name"] == "api-a"}
     return links, issues, apis
 
@@ -325,9 +330,11 @@ def test_a_root_path_of_the_server_command_needs_a_proxy_to_confirm(on):
     assert _agent_links(files)[0] == {("POST", "/orders", "api-a", "resolved", "/orders"),
                                       ("GET", "/orders/7", "api-a", "resolved", "/orders/{order_id}")}
     _root_path_call(files)
-    links, issues, apis = _agent_links(files)
-    assert links == {("POST", "/api/v1/orders", "api-a", "candidate", "/orders"),
-                     ("GET", "/api/v1/orders/7", "api-a", "candidate", "/orders/{order_id}")}
+    assert _agent_links(files)[1] == set()               # the service is reached by its port: only the API is not
+    # F-API-19: the prefixed path is no evidence for an API until a proxy that strips it is confirmed
+    links, issues, apis = _agent_links(files, "TARGET_API_UNRESOLVED")
+    assert links == {("POST", "/api/v1/orders", "api-a", "candidate", None),
+                     ("GET", "/api/v1/orders/7", "api-a", "candidate", None)}
     assert issues == {f"root_path /api/v1 is set by the server command (--root-path): api-a serves {path} itself, and "
                       f"/api/v1{path} only through a proxy that strips /api/v1, which no route of this scan confirms"
                       for path in ("/orders", "/orders/7")}

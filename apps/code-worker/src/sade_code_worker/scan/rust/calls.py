@@ -21,6 +21,7 @@ Every literal passes through ir/sanitize when recorded; headers, bodies and cred
 never read, a query value of a sensitive name is never kept.
 """
 
+import os
 import re
 from dataclasses import dataclass, field, replace
 from urllib.parse import quote, urljoin, urlsplit
@@ -374,9 +375,9 @@ def _peel(text: str | None) -> str:
     return text
 
 
-def _merge(kinds: list, label: str) -> Kind | None:
-    """Several possible builders / clients (branches, reassignments, several returns): what they share is kept, what
-    differs is unresolved with the reason (never one of them)."""
+def _merge(kinds: list, label: str, by: str = "branch") -> Kind | None:
+    """Several possible builders / clients (branches, reassignments, several returns, the call sites of the function
+    that sends: by): what they share is kept, what differs is unresolved with the reason (never one of them)."""
     real = [kind for kind in kinds if kind is not None]
     if not real or len({kind.what for kind in real}) != 1:
         return None
@@ -391,13 +392,35 @@ def _merge(kinds: list, label: str) -> Kind | None:
     methods = {req.method for req in reqs}
     method = methods.pop() if len(methods) == 1 else None
     if method is None and len(reqs) > 1 and len({req.method for req in reqs}) > 1:
-        reasons.append(f"{label}: the method differs by branch "
+        reasons.append(f"{label}: the method differs by {by} "
                        f"({', '.join(sorted(str(req.method) for req in reqs))})")
     first = reqs[0]
     if all((req.url, req.base, req.join) == (first.url, first.base, first.join) for req in reqs):
         return Kind(what, blocking, Req(method, first.url, first.base, first.join, blocking, reasons))
-    return Kind(what, blocking, Req(method, [_unknown(f"{label}: the URL differs by branch")], None, "append", blocking,
+    return Kind(what, blocking, Req(method, [_unknown(f"{label}: the URL differs by {by}")], None, "append", blocking,
                                     reasons))
+
+
+def _shared(reqs: list, label: str) -> list | None:
+    """The URL the call sites of the sending function all give, up to where they differ (a literal to its last "/"),
+    then Unknown: one send is one request (C-01) and keeps the address its call sites agree on. None: no such URL."""
+    first = reqs[0]
+    if any((req.base, req.join) != (first.base, first.join) for req in reqs):
+        return None
+    urls = [_joined(list(req.url)) for req in reqs]
+    if all(url == urls[0] for url in urls):
+        return None
+    shared = []
+    for parts in zip(*urls):
+        if all(part == parts[0] for part in parts):
+            shared.append(parts[0])
+            continue
+        if all(isinstance(part, Literal) for part in parts):
+            common = os.path.commonprefix([part.text for part in parts])
+            if "/" in common:
+                shared.append(Literal(common[:common.rfind("/") + 1]))
+        break
+    return shared + [_unknown(f"{label}: the URL differs by call site")]
 
 
 class Crate:
@@ -1959,12 +1982,15 @@ class Crate:
             if not scope.expand:
                 self._record(src, start, found.req, scope, service, ledger, issues)
                 continue
-            # the request reads parameters of the function that sends it: one request per call site
+            # the request reads parameters of the function that sends it: each call site's arguments are read, and the
+            # one send expression stays one request (C-01, R-RQ-13 / 17): what the call sites share is kept, what
+            # differs is unresolved with the reason
             sites, maybe = self.call_sites(function, src)
             name = src.text(function.child_by_field_name("name"))
             runs = [(None, replace(scope, expand=None, notes=[]))] if not sites else [
                 (site, replace(scope, args=self.bind(src, function, site[0], site[1], site[2]), expand=None, notes=[]))
                 for site in sites]
+            read = []
             for site, again in runs:
                 found, _ = self._send(node, again)
                 at = site[3] if site else None
@@ -1974,8 +2000,17 @@ class Crate:
                         " is not read as a reqwest request: " + ("; ".join(dict.fromkeys(again.notes)) or
                                                                  "its client is not proven to be a reqwest Client"))})
                     continue
-                self._record(src, start, found.req, again, service, ledger, issues,
-                             f"@{site[0].path}:{site[4]}" if site and len(sites) > 1 else "")
+                read.append((found.req, again))
+            if read:
+                merged = read[0][0]
+                if len(read) > 1:
+                    merged = _merge([Kind("builder", req.blocking, req) for req, _ in read], f"fn {name}",
+                                    "call site").req
+                    shared = _shared([req for req, _ in read], f"fn {name}")
+                    if shared is not None:
+                        merged = replace(merged, url=shared, base=read[0][0].base, join=read[0][0].join)
+                notes = list(dict.fromkeys(note for _, again in read for note in again.notes))
+                self._record(src, start, merged, replace(read[0][1], notes=notes), service, ledger, issues)
             for at in maybe if sites else []:
                 issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges", "detail": safe_text(
                     f"reqwest request at {where}: fn {name} may also be called at {at}, where this scan cannot tell "

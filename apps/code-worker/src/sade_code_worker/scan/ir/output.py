@@ -114,19 +114,21 @@ def _write(analysis, index: int, edge: dict, link, context, issues: list) -> boo
 
 def _strict(edge: dict, link, at: str, issues: list) -> None:
     """Decision G6-1: a link is resolved only when the service, its port and one API all match. An address that names
-    the service but no API (or only by its default port) is a candidate for the service, never for another API."""
-    if link.target_api:
+    the service but no API (or only by its default port) is a candidate for the service, never for another API.
+    A path that matches an API only with a --root-path prefix no proxy is shown to strip is no evidence for that API
+    (fastapi.md F-API-19): the edge is a candidate for the service, without target_api."""
+    root = next((reason for reason in link.reasons if reason.startswith(ROOT_PATH_UNCONFIRMED)), None)
+    if link.target_api and root is None:
         edge["target_api"] = link.target_api
     else:
         edge["resolution"] = "candidate"
         reasons = [reason for reason in link.reasons if not reason.startswith("no port of ")]
         issues.append({"code": "TARGET_API_UNRESOLVED", "at": at,
-                       "detail": reasons[-1] if reasons else "No API of the service matches the request"})
-    if link.weak:
+                       "detail": root or (reasons[-1] if reasons else "No API of the service matches the request")})
+    port = next((reason for reason in link.reasons if reason.startswith("no port of ")), None)
+    if port:
         edge["resolution"] = "candidate"
-        issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at,
-                       "detail": next(reason for reason in link.reasons
-                                      if reason.startswith(("no port of ", ROOT_PATH_UNCONFIRMED)))})
+        issues.append({"code": "SERVICE_TARGET_UNVERIFIED", "at": at, "detail": port})
 
 
 def _ambiguous(nodes: dict, at: str, edge: dict, link, context, issues: list) -> bool:

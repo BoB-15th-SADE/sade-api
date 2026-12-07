@@ -1,0 +1,121 @@
+"""One part the contract rejects leaves an issue and is left out; the rest of the scan stays (with SADE_LANG_PYTHON
+or SADE_LANG_RUST on)."""
+
+from sade_code_worker.scan.artifact_builder import _drop_invalid
+from sade_code_worker.scan.contract_validation import repair_type_node, validate_flow, validate_inventory
+from sade_code_worker.scan.model import Analysis
+
+
+def _api(path, schema, line):
+    return {"service": {"name": "svc"}, "method": "GET", "path": path,
+            "fields": {"request": {"parameters": [], "body": {"state": "absent"}},
+                       "responses": [{"status_code": "200", "headers": [],
+                                      "body": {"content": [{"media_type": "application/json", "schema": schema}]}}]},
+            "code": {"file": "app.py", "line": line, "handler": "h", "access": None}}
+
+
+def _edge(line, **extra):
+    return {"from": "svc", "to": "db", "kind": "database_access", "resolution": "resolved",
+            "evidence": [{"file": "app.py", "line": line}], "database": {"operation": "read"}, **extra}
+
+
+def test_a_valid_type_node_comes_back_unchanged():
+    node = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"$ref": "#/$defs/B"}}}
+    issues = []
+    assert repair_type_node(node, "/x", {"B": {}}, issues) is node and issues == []
+
+
+def test_only_the_invalid_node_becomes_unresolved():
+    node = {"type": "object", "properties": {"ok": {"type": "string"}, "bad": {"anyOf": [{"type": "string"}]},
+                                             "ref": {"$ref": "#/$defs/Missing"}}}
+    issues = []
+    fixed = repair_type_node(node, "/x", {}, issues)
+    assert fixed["properties"] == {"ok": {"type": "string"}, "bad": {"state": "unresolved"},
+                                   "ref": {"state": "unresolved"}}
+    assert [issue["at"] for issue in issues] == ["/x/properties/bad", "/x/properties/ref"]
+
+
+def test_a_bad_part_is_left_out_with_an_issue_and_the_rest_is_kept():
+    defs = {"Good": {"type": "object", "properties": {}}, "Bad": {"type": "dict"}}
+    apis = [_api("/a", {"$ref": "#/$defs/Bad"}, 1), {**_api("/b", {"type": "string"}, 2), "method": 7},
+            _api("/c", {"anyOf": [{"type": "string"}]}, 3)]
+    nodes = {"svc": {"kind": "service", "name": "svc", "evidence": [{"file": "app.py", "line": 1}]},
+             "db": {"kind": "database", "host": "db", "port": 5432, "system": "postgresql", "name": "x",
+                    "evidence": [{"file": "app.py", "line": 1}]},
+             "broken": {"kind": "database", "evidence": []}}
+    edges = [_edge(4, entry_api={"method": "GET", "path": "/b"}), _edge(5, resolution="maybe"),
+             _edge(6, entry_api={"method": "GET", "path": "/c"})]
+    inventory_issues = [{"code": "X", "at": "/apis/2/fields", "detail": ""},
+                        {"code": "Y", "at": "/apis/1", "detail": ""}]
+    flow_issues = [{"code": "Z", "at": "/edges/2", "detail": ""}]
+    analysis = Analysis(apis, defs, nodes, edges, inventory_issues, flow_issues, openapi_meta=[{1: 1}, {2: 2}, {3: 3}],
+                        api_history_eligible=[True, False, True])
+    _drop_invalid(analysis)
+
+    assert defs["Bad"] == {"state": "unresolved"} and defs["Good"] == {"type": "object", "properties": {}}
+    assert [api["path"] for api in analysis.apis] == ["/a", "/c"]          # /b has an invalid method
+    assert analysis.apis[1]["fields"]["responses"][0]["body"]["content"][0]["schema"] == {"state": "unresolved"}
+    assert analysis.openapi_meta == [{1: 1}, {3: 3}] and analysis.api_history_eligible == [True, True]
+    assert set(analysis.nodes) == {"svc", "db"}
+    # the edge whose resolution breaks the contract is gone; /b is no Inventory API any more
+    assert [edge["evidence"][0]["line"] for edge in analysis.edges] == [4, 6]
+    assert "entry_api" not in analysis.edges[0] and analysis.edges[1]["entry_api"]["path"] == "/c"
+    codes = [(issue["code"], issue["at"]) for issue in analysis.inventory_issues]
+    assert ("X", "/apis/1/fields") in codes and ("Y", "/apis") in codes and ("API_INVALID", "/apis") in codes
+    assert ("SCHEMA_INVALID", "/$defs/Bad") in codes
+    assert ("SCHEMA_INVALID", "/apis/1/fields/responses/0/body/content/0/schema") in codes   # renumbered
+    flow_codes = [(issue["code"], issue["at"]) for issue in analysis.flow_issues]
+    assert ("Z", "/edges/1") in flow_codes and ("EDGE_INVALID", "/edges") in flow_codes
+    assert ("NODE_INVALID", "/nodes") in flow_codes and ("API_REFERENCE_INVALID", "/edges/0") in flow_codes
+
+    common = {"schema_version": "1.0.0", "scan": {"id": "s", "status": "partial", "issues": []},
+              "repo": {"name": "r", "commit": None}}
+    validate_inventory({**common, "$defs": defs, "apis": analysis.apis})
+    validate_flow({**common, "nodes": analysis.nodes, "edges": analysis.edges})
+
+
+def test_a_valid_analysis_is_not_touched():
+    apis = [_api("/a", {"type": "string"}, 1)]
+    nodes = {"svc": {"kind": "service", "name": "svc", "evidence": [{"file": "app.py", "line": 1}]},
+             "db": {"kind": "database", "host": "db", "port": 5432, "system": None, "name": None,
+                    "evidence": [{"file": "app.py", "line": 1}]}}
+    analysis = Analysis(apis, {}, nodes, [_edge(4, entry_api={"method": "GET", "path": "/a"})], [], [])
+    before = repr(analysis)
+    _drop_invalid(analysis)
+    assert repr(analysis) == before
+
+
+def test_with_the_switches_off_nothing_is_dropped(monkeypatch):
+    # Spring / Node.js / PHP stay as they were: nothing is dropped unless SADE_LANG_PYTHON or SADE_LANG_RUST is on
+    import pytest
+    from sade_code_worker.scan import artifact_builder
+    monkeypatch.delenv("SADE_LANG_PYTHON", raising=False)
+    monkeypatch.delenv("SADE_LANG_RUST", raising=False)
+    monkeypatch.setattr(artifact_builder, "_drop_invalid", lambda analysis: pytest.fail("dropped with switches off"))
+    analysis = Analysis([{**_api("/b", {"type": "string"}, 2), "method": 7}], {}, {}, [], [], [])
+    with pytest.raises(Exception):         # snapshot None: build_artifacts stops later, after the check
+        artifact_builder.build_artifacts(None, "scan-1", analysis)
+
+
+def test_an_api_left_out_makes_the_code_evidence_partial(monkeypatch):
+    # a Spring API the contract rejects (a switch on) is no silent loss: Inventory issue and code_evidence partial
+    import textwrap
+    from sade_code_worker.github_source_reader import SourceSnapshot
+    from sade_code_worker.scan import artifact_builder, scan_snapshot
+    from .test_code_evidence import FILES
+    monkeypatch.setenv("SADE_LANG_PYTHON", "1")
+    real = artifact_builder.check_api
+
+    def reject_post(api, base, defs):
+        if api["method"] == "POST":
+            raise ValueError(f"{base}/method: rejected")
+        real(api, base, defs)
+    monkeypatch.setattr(artifact_builder, "check_api", reject_post)
+    snapshot = SourceSnapshot("acme/demo", "https://github.com/acme/demo", "a" * 40, None,
+                              {path: textwrap.dedent(text) for path, text in FILES.items()})
+    out = scan_snapshot(snapshot, "scan-1")
+    methods = [api["method"] for api in out["code_inventory.json"]["apis"]]
+    assert "POST" not in methods and "GET" in methods
+    assert "API_INVALID" in [issue["code"] for issue in out["code_inventory.json"]["scan"]["issues"]]
+    payload = out["code_evidence.json"]["payload"]
+    assert payload["status"] == "partial" and "source_partial" in payload["reasons"]

@@ -182,7 +182,8 @@ class FlowBuilder:
                 self.unresolved[(source, kind)] = self.unresolved.get((source, kind), 0) + 1
                 if kind == "database":
                     self._record_unresolved_db(source, edge)
-                elif kind == "http" and edge.get("entry_api"):
+                elif kind == "http" and (edge.get("entry_api") or new_language(edge)):
+                    # a FastAPI / Rust call outside any API (a Rust client, a startup call) keeps its file and line
                     self._record_unresolved_http(source, edge)
                 continue
             else:
@@ -232,7 +233,7 @@ class FlowBuilder:
         records[key]["count"] += 1
 
     def _record_unresolved_http(self, source: str, edge: Json) -> None:
-        entry, call = edge["entry_api"], edge.get("http_call") or {}
+        entry, call = edge.get("entry_api") or {}, edge.get("http_call") or {}
         site = next(iter(edge.get("evidence") or []), {})
         record = {
             "scan_id": (self.code_flow.get("scan") or {}).get("id"),

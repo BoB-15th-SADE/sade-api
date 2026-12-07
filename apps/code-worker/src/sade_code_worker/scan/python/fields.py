@@ -325,7 +325,30 @@ class Reader:
             schema = self.type(module, member, view, depth + 1, keep)
             if schema not in found:
                 found.append(schema)
-        return found[0] if len(found) == 1 else {"anyOf": found} if found else {"type": "null"}
+        if {"state": "open"} in found:               # X | Any accepts anything
+            return {"state": "open"}
+        if len(found) != 1 and any("type" not in item and "$ref" not in item for item in found):
+            return _unresolved()
+        if len(found) > 1:
+            kind = self._union_type(found)
+            return {"type": kind, "anyOf": found} if kind else _unresolved()
+        return found[0] if found else {"type": "null"}
+
+    def _union_type(self, found: list[dict]):
+        """The `type` the contract wants beside anyOf: every alternative's type; a model $ref is its definition's.
+        None: a definition without a type (open / unresolved root model), so the union's type is not known."""
+        kinds: list[str] = []
+        for item in found:
+            # shortcut: a $ref still being built (a model that names itself) is taken as an object; a RootModel that
+            # names itself would be wrong, upgrade if one is ever seen
+            kind = item.get("type") if "$ref" not in item else \
+                self.schemas.definitions.get(item["$ref"].removeprefix("#/$defs/"), {"type": "object"}).get("type")
+            if kind is None:
+                return None
+            for name in kind if isinstance(kind, list) else [kind]:
+                if name not in kinds:
+                    kinds.append(name)
+        return kinds[0] if len(kinds) == 1 else kinds
 
     def _generic_type(self, module, head, items, view, depth, keep) -> dict:
         name = self._final(module, head)

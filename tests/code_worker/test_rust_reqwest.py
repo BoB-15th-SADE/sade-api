@@ -41,6 +41,15 @@ def _facts(analysis) -> list:
     return sorted(analysis.ir_ledger.calls.values(), key=lambda item: (item.location.file, item.location.start_byte))
 
 
+def _without(code: dict, *sites: str) -> list:
+    """_calls of the code with the given call-site texts taken out: a send with one call site left is read in full."""
+    text = code["main.rs"]
+    for site in sites:
+        assert site in text
+        text = text.replace(site, "")
+    return _calls(_analyze({**code, "main.rs": text}))
+
+
 def _issues(analysis, code: str) -> list[str]:
     return [issue["detail"] for issue in analysis.flow_issues if issue["code"] == code]
 
@@ -619,17 +628,20 @@ async fn f(c: Client) {
                                                           [Unknown("value of HIDDEN is not known")]]
 
 
-def test_a_parameter_is_read_per_call_site():
-    # R-RQ-17: one request per call site; a parameter of a function called from nowhere is Unknown, not a template
+def test_one_send_read_from_several_call_sites_is_one_request():
+    # C-01, R-RQ-13 / 17: the send in send_to is one request; what its call sites share is kept, the rest is
+    # unresolved with the reason; a parameter of a function called from nowhere is Unknown, not a template
     code = {"main.rs": HEAD + '''async fn send_to(c: &Client, path: &str) { c.get(format!("http://x{path}")).send().await; }
 async fn lonely(c: &Client, path: &str) { c.get(path).send().await; }
 async fn f(c: Client) { send_to(&c, "/a").await; send_to(&c, "/b").await; }
 '''}
     analysis = _analyze(code)
-    assert _calls(analysis) == [("GET", "http://x/a"), ("GET", "http://x/b"), ("GET", None)]
+    assert _calls(analysis) == [("GET", None), ("GET", None)]
     facts = _facts(analysis)
-    assert len({call.id for call in facts}) == 3 and facts[0].location == facts[1].location
-    assert facts[2].url == [Unknown("path is a parameter of fn lonely, called from no place in this crate")]
+    assert [call.url for call in facts] == [
+        [Literal("http://x/"), Unknown("fn send_to: the URL differs by call site")],
+        [Unknown("path is a parameter of fn lonely, called from no place in this crate")]]
+    assert _without(code, 'send_to(&c, "/b").await;') == [("GET", "http://x/a"), ("GET", None)]
 
 
 def test_trim_of_a_deployment_value_is_unknown():
@@ -868,7 +880,9 @@ async fn g(api: &Api, m: HashMap<&str, &str>, cache: &Cache) {
 }
 '''}
     analysis = _analyze(code)
-    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
+    assert _without(code, 'Api::get(api, "orders").await;') == [("GET", "http://peer:9000/users")]
+    assert _without(code, 'api.get("users").await;') == [("GET", "http://peer:9000/orders")]
     unknown = {"main.rs": HEAD + '''pub struct Api { http: Client }
 impl Api {
     pub async fn fetch(&self, path: &str) { self.http.get(format!("http://peer:9000{}", path)).send().await; }
@@ -953,7 +967,8 @@ def test_a_call_site_whose_argument_is_not_read_falls_back_to_the_declared_type(
 async fn g(x: &ext::Holder) { call(&x.inner, "/a").await; }
 async fn h(c: Client) { call(&c, "/b").await; }
 '''}
-    assert _calls(_analyze(code)) == [("GET", "http://peer:9000/a"), ("GET", "http://peer:9000/b")]
+    assert [call.url for call in _facts(_analyze(code))] == [[Literal("http://peer:9000/"), Unknown("fn call: the URL differs by call site")]]
+    assert _without(code, 'call(&c, "/b").await;') == [("GET", "http://peer:9000/a")]
 
 
 def test_cargo_lock_and_workspace_root_that_are_not_toml_are_noted():
@@ -1001,7 +1016,8 @@ type Shared = std::sync::Arc<Api>;
 async fn g4(s: Shared) { s.fetch("/d").await; }
 """}
     analysis = _analyze(code)
-    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/a", "http://peer:9000/d"]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn fetch: the URL differs by call site")]]
+    assert _without(code, 'api.fetch("/a").await;') == [("GET", "http://peer:9000/d")]
     issues = _issues(analysis, "HTTP_CLIENT_UNRESOLVED")
     assert [line for line in (8, 9) if any(f"may also be called at svc/src/main.rs:{line}," in issue
                                            for issue in issues)] == [8, 9]
@@ -1025,7 +1041,8 @@ async fn g(api: &Api, m: HashMap<&str, &str>) {
 }
 """}
     analysis = _analyze(code)
-    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
+    assert _without(code, 'api.get("users").await;') == [("GET", "http://peer:9000/orders")]
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
 
 
@@ -1108,7 +1125,9 @@ async fn g(api: &Api, m: HashMap<String, Box<dyn Fn()>>) { api.get("users").awai
 async fn h(c: Client) -> Result<(), Box<dyn std::error::Error>> { let api = Api::new(c)?; api.get("orders").await; Ok(()) }
 """}
     analysis = _analyze(code)
-    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    assert [call.url for call in _facts(analysis)] == [[Literal("http://peer:9000/"), Unknown("fn get: the URL differs by call site")]]
+    assert _without(code, 'api.get("users").await; ') == [("GET", "http://peer:9000/orders")]
+    assert _without(code, 'api.get("orders").await; ') == [("GET", "http://peer:9000/users")]
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
 
 
@@ -1137,3 +1156,15 @@ async fn f(c: Client) { mk(&c, "http://peer:9000/x").send().await; }
     assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
         "a .send() at svc/src/main.rs:4 is not read as a reqwest request: mk(..) returns a reqwest request this scan "
         "does not read"]
+
+
+def test_the_mapper_keeps_where_an_unresolved_rust_call_is_made(on):
+    # P1-6: a Rust call outside any API whose address is unknown keeps its file and line in result_flow
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+    out = scan_snapshot(snapshot({"svc/Cargo.toml": CARGO, **{f"svc/src/{path}": text for path, text in _main(
+        '    let c = Client::new();\n    c.get(std::env::args().nth(1).unwrap()).send().await?;').items()}}), "s")
+    _, flow = build_results(MappingInputs("run", code_inventory=out["code_inventory.json"],
+                                          code_flow=out["code_flow.json"], code_analysis={"status": "completed"}))
+    rows = [row for row in flow["unresolved"] if row["kind"] == "http"]
+    assert [(item["file"], item["line"], item["method"], item["api_key"]) for row in rows
+            for item in row["http_evidence"]] == [("svc/src/main.rs", 5, None, None)]

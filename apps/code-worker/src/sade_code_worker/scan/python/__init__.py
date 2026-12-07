@@ -467,12 +467,19 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
             project.broken.add(obj.key)
         _, keywords = arguments(obj.node)
         if obj.kind == "app" and keywords.get("middleware") is not None:      # FastAPI(middleware=[Middleware(..)])
-            for item in walk(keywords["middleware"]):
+            module, listed = obj.module, keywords["middleware"]
+            found = values.resolve(module, listed) if listed.type == "identifier" else None
+            if found and found[0] == "assign" and not _changed(found[1], found[2]):   # m = [...]; FastAPI(middleware=m)
+                module, listed = found[1], found[2]
+            for item in (listed.named_children if listed.type in ("list", "tuple") else [listed]):
+                if item.type == "comment":
+                    continue
                 if item.type == "call" and \
-                        values.external(obj.module, item.child_by_field_name("function")) in MIDDLEWARE_WRAPPERS:
+                        values.external(module, item.child_by_field_name("function")) in MIDDLEWARE_WRAPPERS:
                     wrapped, options = arguments(item)
-                    _middleware(project, values, obj.module, item, wrapped[0] if wrapped else None, options,
-                                [obj.key])
+                    _middleware(project, values, module, item, wrapped[0] if wrapped else None, options, [obj.key])
+                else:      # A8: a middleware list not read is no proof that nothing guards the app (access unknown)
+                    project.middleware.append(("class", module, item, module.site(item), obj.key))
         if obj.kind == "app" and keywords.get("routes") is not None and keywords["routes"].type == "list":
             for item in keywords["routes"].named_children:
                 _starlette(project, values, objects, obj.module, item, obj.key, service, ledger, pending, mounted,
@@ -536,6 +543,21 @@ def _routes(project: Project, service: str, ledger: Ledger, issues: list[dict],
 
 def _dotted(version) -> str:
     return ".".join(map(str, version))
+
+
+def _changed(module: Module, value) -> bool:
+    """Whether the list assigned by `name = value` may hold other items when it is used: the name is reassigned
+    (also +=), or an attribute or item of it is used (append, extend, insert, m[0] = ..)."""
+    left = value.parent.child_by_field_name("left") if value.parent is not None else None
+    if left is None or left.type != "identifier":
+        return True
+    name = module.text(left)
+    # shortcut: only the module that assigns it is read; a change from a module that imports it is missed, upgrade
+    # when one is seen
+    return name in module.reassigned or any(
+        node.type in ("attribute", "subscript") and
+        module.text(node.child_by_field_name("object" if node.type == "attribute" else "value")) == name
+        for node in walk(module.root))
 
 
 def _bad_prefix(prefix: list) -> str | None:
