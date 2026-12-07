@@ -26,8 +26,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 public final class Plugin implements com.sun.source.util.Plugin {
@@ -75,6 +77,8 @@ public final class Plugin implements com.sun.source.util.Plugin {
 
     private record Source(String file, String sha256) {}
 
+    private record CallSite(String name, long offset) {}
+
     private static final class Collector implements TaskListener {
         private final JavacTask task;
         private final Trees trees;
@@ -84,6 +88,7 @@ public final class Plugin implements com.sun.source.util.Plugin {
         private final Path output;
         private final boolean scoped;
         private final TreeSet<String> records = new TreeSet<>();
+        private final Map<Source, Map<MethodInvocationTree, CallSite>> pendingCalls = new HashMap<>();
 
         Collector(JavacTask task, Map<Path, Source> approved, Map<Path, String> approvedJars, Path output,
                   boolean scoped) {
@@ -98,9 +103,14 @@ public final class Plugin implements com.sun.source.util.Plugin {
         @Override
         public void finished(TaskEvent event) {
             try {
-                if (event.getKind() == TaskEvent.Kind.ANALYZE) {
+                if (scoped && event.getKind() == TaskEvent.Kind.PARSE) {
+                    indexOriginalCalls(event.getCompilationUnit());
+                } else if (event.getKind() == TaskEvent.Kind.ANALYZE) {
                     analyze(event);
                 } else if (event.getKind() == TaskEvent.Kind.COMPILATION) {
+                    pendingCalls.forEach((source, calls) -> {
+                        if (!calls.isEmpty()) records.add("U\t" + source.file);
+                    });
                     String version = scoped ? "sade-javac-symbols-v2" : "sade-javac-symbols-v1";
                     Files.writeString(output, version + "\n" + String.join("\n", records) + "\n",
                             StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
@@ -110,67 +120,109 @@ public final class Plugin implements com.sun.source.util.Plugin {
             }
         }
 
-        private void analyze(TaskEvent event) throws IOException {
-            CompilationUnitTree unit = event.getCompilationUnit();
+        private Source approvedSource(CompilationUnitTree unit) throws IOException {
             var uri = unit.getSourceFile().toUri();
             if (!"file".equals(uri.getScheme())) {
-                return;
+                return null;
             }
             Path path = Path.of(uri).toAbsolutePath().normalize();
             Source source = approved.get(path);
             // Do not open or resolve a path outside the allowlist.
-            if (source == null || !path.toRealPath().equals(path)) {
-                return;
-            }
+            return source != null && path.toRealPath().equals(path) ? source : null;
+        }
+
+        private String approvedText(CompilationUnitTree unit, Source source) throws IOException {
             String text = unit.getSourceFile().getCharContent(false).toString();
-            if (!source.sha256.equals(hash(text.getBytes(StandardCharsets.UTF_8)))) {
+            return source.sha256.equals(hash(text.getBytes(StandardCharsets.UTF_8))) ? text : null;
+        }
+
+        private void indexOriginalCalls(CompilationUnitTree unit) throws IOException {
+            Source source = approvedSource(unit);
+            if (source == null || approvedText(unit, source) == null) {
                 return;
             }
+            // Annotation processors can copy source positions onto generated nodes. Keep the original tree identity.
+            Map<MethodInvocationTree, CallSite> calls = new IdentityHashMap<>();
+            pendingCalls.put(source, calls);
+            scanCalls(new TreePath(unit), (path, select) -> {
+                if (inTrackedMethod(unit, path)) {
+                    String name = select.getIdentifier().toString();
+                    long offset = trees.getSourcePositions().getEndPosition(unit, select) - name.length();
+                    calls.put((MethodInvocationTree) path.getLeaf(), new CallSite(name, offset));
+                }
+            });
+        }
+
+        private void analyze(TaskEvent event) throws IOException {
+            CompilationUnitTree unit = event.getCompilationUnit();
+            Source source = approvedSource(unit);
+            if (source == null) {
+                return;
+            }
+            String text = approvedText(unit, source);
             TreePath type = trees.getPath(event.getTypeElement());
-            if (type == null) {
+            if (text == null || type == null) {
                 return;
             }
             records.add("F\t" + source.file + "\t" + source.sha256);
-            var sourcePositions = trees.getSourcePositions();
+            if (!scoped) {
+                scanCalls(type, (path, select) -> {
+                    if (inTrackedMethod(unit, path)) {
+                        long offset = trees.getSourcePositions().getStartPosition(unit, path.getLeaf());
+                        recordCall(unit, text, source, path, select, offset);
+                    }
+                });
+                return;
+            }
+            Map<MethodInvocationTree, CallSite> calls = pendingCalls.get(source);
+            if (calls == null) {
+                records.add("U\t" + source.file);
+                return;
+            }
+            scanCalls(type, (path, select) -> {
+                var call = (MethodInvocationTree) path.getLeaf();
+                CallSite original = calls.get(call);
+                if (original != null && select.getIdentifier().contentEquals(original.name)
+                        && recordCall(unit, text, source, path, select, original.offset)) {
+                    calls.remove(call);
+                }
+            });
+        }
+
+        private void scanCalls(TreePath root, BiConsumer<TreePath, MemberSelectTree> visitor) {
             new TreePathScanner<Void, Void>() {
                 @Override
                 public Void visitMethodInvocation(MethodInvocationTree call, Void unused) {
-                    if (call.getMethodSelect() instanceof MemberSelectTree select && inTrackedMethod()) {
-                        recordCall(unit, text, source, getCurrentPath(), call, select);
+                    if (call.getMethodSelect() instanceof MemberSelectTree select) {
+                        visitor.accept(getCurrentPath(), select);
                     }
                     return super.visitMethodInvocation(call, unused);
                 }
-                private boolean inTrackedMethod() {
-                    for (TreePath p = getCurrentPath(); p != null; p = p.getParentPath()) {
-                        if (p.getLeaf() instanceof MethodTree method) {
-                            long start = sourcePositions.getStartPosition(unit, method);
-                            if (start < 0 || !scoped) {
-                                return start >= 0;
-                            }
-                            // Generated methods can reuse the annotation's position for both declaration and body.
-                            return method.getReturnType() != null && method.getBody() != null
-                                    && sourcePositions.getStartPosition(unit, method.getBody()) > start;
-                        }
-                    }
-                    return !scoped;
-                }
-            }.scan(type, null);
+            }.scan(root, null);
         }
 
-        private void recordCall(CompilationUnitTree unit, String text, Source source, TreePath path,
-                                MethodInvocationTree call, MemberSelectTree select) {
-            String name = select.getIdentifier().toString();
+        private boolean inTrackedMethod(CompilationUnitTree unit, TreePath path) {
             var positions = trees.getSourcePositions();
-            long start = scoped ? positions.getEndPosition(unit, select) - name.length()
-                    : positions.getStartPosition(unit, call);
+            for (TreePath parent = path; parent != null; parent = parent.getParentPath()) {
+                if (parent.getLeaf() instanceof MethodTree method) {
+                    long start = positions.getStartPosition(unit, method);
+                    return start >= 0 && (!scoped || method.getReturnType() != null && method.getBody() != null
+                            && positions.getStartPosition(unit, method.getBody()) > start);
+                }
+            }
+            return !scoped;
+        }
+
+        private boolean recordCall(CompilationUnitTree unit, String text, Source source, TreePath path,
+                                   MemberSelectTree select, long start) {
+            String name = select.getIdentifier().toString();
             if (start < 0 || start > text.length() || scoped && !text.startsWith(name, (int) start)) {
-                if (scoped) records.add("U\t" + source.file);
-                return;
+                return false;
             }
             long line = unit.getLineMap().getLineNumber(start);
             long beginning = unit.getLineMap().getStartPosition(line);
             if (beginning < 0 || beginning > start) {
-                return;
+                return false;
             }
             int column = text.substring((int) beginning, (int) start).getBytes(StandardCharsets.UTF_8).length + 1;
             String location = String.join("\t", source.file, Long.toString(line), Integer.toString(column), source.sha256);
@@ -179,8 +231,7 @@ public final class Plugin implements com.sun.source.util.Plugin {
             if (!(target instanceof ExecutableElement method) || method.getModifiers().contains(Modifier.STATIC)
                     || !(method.getEnclosingElement() instanceof TypeElement owner)
                     || receiver == null || receiver.getKind() == TypeKind.ERROR) {
-                if (scoped) records.add("O\t" + location + "\t" + name);
-                return;
+                return observeCall(location, name);
             }
             String signature = method.getSimpleName() + "(" + method.getParameters().stream()
                     .map(p -> task.getTypes().erasure(p.asType()).toString())
@@ -192,22 +243,29 @@ public final class Plugin implements com.sun.source.util.Plugin {
                 var uri = declaration.getCompilationUnit().getSourceFile().toUri();
                 if (!"file".equals(uri.getScheme())
                         || !approved.containsKey(Path.of(uri).toAbsolutePath().normalize())) {
-                    records.add(scoped ? "O\t" + location + "\t" + name : "U\t" + source.file);
-                    return;
+                    if (!scoped) records.add("U\t" + source.file);
+                    return observeCall(location, name);
                 }
                 origin = "module";
             } else {
                 var backingFile = task.getElements().getFileObjectOf(owner);
                 String digest = backingFile == null ? null : approvedJarDigest(backingFile.toUri());
                 if (digest == null) {
-                    records.add(scoped ? "O\t" + location + "\t" + name : "U\t" + source.file);
-                    return;
+                    if (!scoped) records.add("U\t" + source.file);
+                    return observeCall(location, name);
                 }
                 origin = "sha256:" + digest;
             }
-            if (!binaryName.isEmpty()) {
-                records.add(String.join("\t", "C", location, receiver.toString(), binaryName, signature, origin));
+            if (binaryName.isEmpty()) {
+                return observeCall(location, name);
             }
+            records.add(String.join("\t", "C", location, receiver.toString(), binaryName, signature, origin));
+            return true;
+        }
+
+        private boolean observeCall(String location, String name) {
+            if (scoped) records.add("O\t" + location + "\t" + name);
+            return scoped;
         }
 
         private String approvedJarDigest(URI uri) {

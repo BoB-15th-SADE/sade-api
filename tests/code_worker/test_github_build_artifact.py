@@ -187,7 +187,7 @@ def test_linked_deployment_repo_uses_its_credential_and_binds_the_report_to_the_
             return httpx.Response(200, content=payloads[int(path.rsplit('/', 1)[1])])
         if path == "/repos/team/shop/actions/artifacts":
             assert req.headers["authorization"] == "Bearer code-token"
-            assert req.url.params["name"] == "sade-code-evidence"
+            assert req.url.params["name"] in {"sade-code-evidence", "sade-code-evidence-index"}
             return httpx.Response(200, json={"artifacts": []})
         assert path.startswith("/repos/operations/deploy/actions/artifacts")
         assert req.headers["authorization"] == "Bearer deploy-token"

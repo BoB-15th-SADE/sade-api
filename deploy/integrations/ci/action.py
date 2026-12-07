@@ -59,8 +59,8 @@ def collect(env, directory):
     write_report(directory / REPORT, report)
 
 
-def stage(source, directory):
-    files = sorted(file for file in source.rglob("*") if file.is_file() and file.name in {REPORT, COMPILER})
+def stage(source, directory, names=(REPORT, COMPILER)):
+    files = sorted(file for file in source.rglob("*") if file.is_file() and file.name in names)
     size = sum(file.stat().st_size for file in files)
     if not any(file.name == REPORT for file in files) or len(files) > 35 or size > 20 * 1024**2:
         raise ValueError("Missing build reports or evidence exceeds the artifact reader limits")
@@ -111,6 +111,72 @@ def collect_deployment(env, directory):
                             "DEPLOYMENT_VERSION": env["SADE_VERSION"]})
     write_report(path, report)
     return name
+
+
+def deployment_reports(directory):
+    paths = sorted(directory.rglob(REPORT))
+    if paths == [directory / REPORT]:
+        return [(REPORT, read_json(paths[0]))]
+    reports = []
+    for path in paths:
+        report = read_json(path)
+        if (len(path.relative_to(directory).parts) != 2 or report["service"] != path.parent.name
+                or "environment" not in report.get("capture", {})):
+            raise ValueError("A deployment bundle requires one report under each service name")
+        reports.append((path.relative_to(directory).as_posix(), report))
+    if not reports:
+        raise ValueError("No deployment evidence reports were collected")
+    return reports
+
+
+def deploy_targets(env, directory):
+    failed = []
+    workspace = Path.cwd().resolve()
+    optional_capture_fields = (
+        "PROFILE", "CONTEXT_PATH", "TARGET_HOST", "TARGET_PORT", "NAMESPACE", "CONFIG_REVISION",
+        "CONTAINER", "CI_RELEASE", "CI_BUILD_ID", "RELEASE_IMAGE", "CONTAINER_JAR_PATH",
+        "MAPPINGS_PORT", "MAPPINGS_PATH", "GATEWAY_EXPORT", "IMAGE_DIGEST", "OBSERVED_AT", "GATEWAY_ROUTES",
+    )
+    for target in json.loads(env["DEPLOY_TARGETS"]):
+        service, module = target["service"], target["module"]
+        fingerprint = target["fingerprint"]
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", service)
+                or not re.fullmatch(r"[0-9a-f]{64}", fingerprint) or (directory / service).exists()):
+            raise ValueError("Invalid service or fingerprint in the deployment plan")
+        bundle = Path(env["RELEASE_DIRECTORY"]) / f"sade-index-deploy-jar-{fingerprint}"
+        report_dir = directory / service
+        try:
+            release({**env, "RELEASE_DIRECTORY": str(bundle), "MODULE": module}, restore=True)
+            script = Path(target["script"])
+            if not script.is_file() or script.is_symlink() or not script.resolve().is_relative_to(workspace):
+                raise ValueError("Deployment script must be a regular file inside the checkout")
+            with tempfile.TemporaryDirectory(prefix="sade-rollout-", dir=env["RUNNER_TEMP"]) as temporary:
+                outputs, exports = (Path(temporary) / name for name in ("outputs", "exports"))
+                outputs.touch()
+                exports.touch()
+                subprocess.run(["bash", "--", str(script)], check=True, env={
+                    **env, "SADE_MODULE": module, "SADE_SERVICE": service,
+                    "SADE_EVIDENCE_DIRECTORY": str(bundle / "evidence"),
+                    "GITHUB_OUTPUT": str(outputs), "GITHUB_ENV": str(exports),
+                })
+                values = dict(line.split("=", 1) for line in outputs.read_text().splitlines() if "=" in line)
+                auth = dict(line.split("=", 1) for line in exports.read_text().splitlines() if "=" in line)
+                if not values.get("jar") or not values.get("mappings-url"):
+                    raise ValueError("Deployment script must return jar and mappings-url")
+                report_dir.mkdir(parents=True)
+                collect_deployment({
+                    **env, **{f"SADE_{key}": "" for key in optional_capture_fields},
+                    "PHASE": "cd", "SADE_SERVICE": service, "SADE_JAR": values["jar"],
+                    "SADE_MAPPINGS_URL": values["mappings-url"],
+                    "SADE_MAPPINGS_AUTHORIZATION": auth.get("SADE_MAPPINGS_AUTHORIZATION", ""),
+                    "SADE_VERSION": env["GITHUB_SHA"],
+                }, report_dir)
+        except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
+            # Keep the other services' evidence and let the workflow report a partial rollout.
+            (report_dir / REPORT).unlink(missing_ok=True)
+            print(f"Deployment or evidence collection failed for {service} ({module})", file=sys.stderr)
+            failed.append(service)
+    return failed
 
 
 def client(env):
@@ -183,14 +249,18 @@ def scan(env, directory):
     if inventory["repo"]["commit"] != commit:
         raise ValueError("SADE scanned a different commit")
     if deployment:
-        expected = read_json(directory / REPORT)
-        if not any(row["service"] == expected["service"] and row["revision_match"] == "match"
-                   and row.get("ci_build_match") == "match"
-                   and all(row["build"].get(key) == value for key, value in expected["build"].items())
-                   and all(row.get(key) == expected[key] for key in ("capture", "registered_routes", "gateway_routes")
-                           if key in expected)
-                   for row in inventory.get("build_evidence", [])):
-            raise ValueError(f"SADE did not verify the deployment evidence for {expected['service']}")
+        unverified = []
+        for path, expected in deployment_reports(directory):
+            if not any(row["service"] == expected["service"] and row["revision_match"] == "match"
+                       and (path == REPORT or row.get("file") == f".sade-ci/deploy-{artifact_id}/{path}")
+                       and row.get("ci_build_match") == "match"
+                       and all(row["build"].get(key) == value for key, value in expected["build"].items())
+                       and all(row.get(key) == expected[key] for key in ("capture", "registered_routes", "gateway_routes")
+                               if key in expected)
+                       for row in inventory.get("build_evidence", [])):
+                unverified.append(expected["service"])
+        if unverified:
+            raise ValueError("SADE did not verify the deployment evidence for " + ", ".join(unverified))
         return scan_id
 
     if index_id:
@@ -281,13 +351,25 @@ def main():
     command = sys.argv[1]
     if command in {"pack-release", "restore-release"}:
         release(os.environ, restore=command == "restore-release")
+    elif command == "deploy-targets":
+        directory = Path(tempfile.mkdtemp(prefix="sade-cd-targets-", dir=os.environ["RUNNER_TEMP"]))
+        failed = deploy_targets(os.environ, directory)
+        output(directory=directory if any(directory.rglob(REPORT)) else "", failed=", ".join(failed))
     elif command == "collect":
         phase = os.environ.get("PHASE", "ci")
         if phase not in {"ci", "cd"}:
             raise ValueError("Set phase to ci or cd")
         directory = Path(tempfile.mkdtemp(prefix=f"sade-{phase}-", dir=os.environ["RUNNER_TEMP"]))
         if phase == "cd":
-            name = collect_deployment(os.environ, directory)
+            source = os.environ.get("DEPLOYMENT_EVIDENCE_DIRECTORY")
+            if source:
+                if not os.environ.get("CI_INDEX_ID"):
+                    raise ValueError("A deployment evidence bundle requires a CI index ID")
+                stage(Path(source).resolve(), directory, (REPORT,))
+                deployment_reports(directory)
+                name = "sade-deploy-evidence"
+            else:
+                name = collect_deployment(os.environ, directory)
             output(directory=directory, **{"artifact-name": name})
             return
         source, build_plan = (os.environ.get(key) for key in ("EVIDENCE_DIRECTORY", "BUILD_PLAN"))

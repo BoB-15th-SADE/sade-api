@@ -4,68 +4,25 @@ name: SADE CodeScan
     branches:
     - main
 permissions:
+  actions: read
   contents: read
   packages: read
 jobs:
   sade:
-    uses: BoB-15th-SADE/sade-api/.github/workflows/sade-ci.yml@1eaf946e2437bbaeaf4ccd93851fc2afb053620f
+    uses: BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@3cc792f826575655c0e3fb353416d1adf5f0fc77
     with:
       build-tool: maven
       server: ${{ vars.SADE_URL }}
       source-id: ${{ vars.SADE_SOURCE_ID }}
       ca-cert: ${{ vars.SADE_CA_CERT }}
-      scan-runner: ${{ vars.SADE_SCAN_RUNNER || 'ubuntu-latest' }}
+      scan-runner: ${{ vars.SADE_SCAN_RUNNER || vars.SADE_DEPLOY_RUNNER || 'ubuntu-latest'
+        }}
+      module: ${{ vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_CICD_MODULE || '.' }}
+      service: ${{ vars.SADE_DEPLOY_SCRIPT != '' && vars.SADE_SERVICE || '' }}
+      deploy-script: ${{ vars.SADE_DEPLOY_SCRIPT }}
+      deploy-runner: ${{ vars.SADE_DEPLOY_RUNNER }}
+      deployment-environment: ${{ vars.SADE_DEPLOY_ENVIRONMENT || 'staging' }}
+      maven-index-tool-ref: 3cc792f826575655c0e3fb353416d1adf5f0fc77
     secrets:
       SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
       SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN }}
-    if: vars.SADE_DEPLOY_SCRIPT == ''
-  cicd:
-    if: vars.SADE_DEPLOY_SCRIPT != ''
-    runs-on: ${{ vars.SADE_DEPLOY_RUNNER || vars.SADE_SCAN_RUNNER || 'ubuntu-latest'
-      }}
-    environment: ${{ vars.SADE_DEPLOY_ENVIRONMENT || 'staging' }}
-    steps:
-    - uses: actions/checkout@v4
-      with:
-        persist-credentials: false
-    - id: ci
-      uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
-      with:
-        module: ${{ vars.SADE_CICD_MODULE || '.' }}
-        build-tool: maven
-        request-scan: 'false'
-      env:
-        SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
-        SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
-    - name: Deploy the CI build
-      id: deploy
-      shell: bash
-      env:
-        DEPLOY_SCRIPT: ${{ vars.SADE_DEPLOY_SCRIPT }}
-        SADE_MODULE: ${{ vars.SADE_CICD_MODULE || '.' }}
-        SADE_EVIDENCE_DIRECTORY: ${{ steps.ci.outputs.evidence-directory }}
-        SADE_SERVICE: ${{ vars.SADE_SERVICE }}
-      run: 'set -euo pipefail
-
-        : "${SADE_SERVICE:?Set SADE_SERVICE to the CodeScan service name}"
-
-        git ls-files --error-unmatch -- "$DEPLOY_SCRIPT" >/dev/null
-
-        [[ -f "$DEPLOY_SCRIPT" && ! -L "$DEPLOY_SCRIPT" ]]
-
-        bash -- "$DEPLOY_SCRIPT"'
-    - name: Collect deployment evidence and verify CodeScan
-      uses: BoB-15th-SADE/sade-api/.github/actions/sade-action@58ec8dbe39312f1675b01a6873eb139eb0478285
-      with:
-        phase: cd
-        ci-artifact-id: ${{ steps.ci.outputs.artifact-id }}
-        jar: ${{ steps.deploy.outputs.jar }}
-        mappings-url: ${{ steps.deploy.outputs.mappings-url }}
-        service: ${{ vars.SADE_SERVICE }}
-        environment: ${{ vars.SADE_DEPLOY_ENVIRONMENT || 'staging' }}
-        deployment-version: ${{ github.sha }}
-        server: ${{ vars.SADE_URL }}
-        source-id: ${{ vars.SADE_SOURCE_ID }}
-        ca-cert: ${{ vars.SADE_CA_CERT }}
-      env:
-        SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}

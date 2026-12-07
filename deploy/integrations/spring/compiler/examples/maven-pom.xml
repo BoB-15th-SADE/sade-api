@@ -21,7 +21,7 @@
             <path>
               <groupId>io.github.bob15thsade</groupId>
               <artifactId>sade-javac-plugin</artifactId>
-              <version>1.0.0</version>
+              <version>1.0.1</version>
             </path>
           </annotationProcessorPaths>
         </configuration>

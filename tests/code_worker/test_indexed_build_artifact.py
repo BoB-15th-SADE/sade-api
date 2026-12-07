@@ -31,7 +31,7 @@ def zipped(files):
 @pytest.mark.parametrize("case", ["unchanged", "dependency_changed", "jar_mismatch", "module_forbidden",
                                   "older_with_higher_id", "newer_with_lower_id", "older_unknown_time",
                                   "index_unknown_time", "older_invalid_time", "older_offset_time",
-                                  "eligible_after_ineligible", "newest_index_by_time"])
+                                  "eligible_after_ineligible", "newest_index_by_time", "undeclared"])
 def test_current_and_previous_shards_with_one_changed_service(case):
     paths = {"cart": "1" * 40, "catalog": "2" * 40, "pom.xml": "3" * 40, "shared": "4" * 40}
     previous = {**paths, "cart": "5" * 40, "shared": ("6" if case == "dependency_changed" else "4") * 40}
@@ -114,8 +114,9 @@ def test_current_and_previous_shards_with_one_changed_service(case):
                 "type": "blob" if path == "pom.xml" else "tree"} for path, sha in objects.items()]})
         raise AssertionError(route)
 
-    snapshot = SourceSnapshot(REPO, f"https://github.com/{REPO}", CURRENT, None,
-                              {".github/sade-build-index.yml": "schema_version: 1\n"})
+    # undeclared: a generated workflow uploads only the index, and a rescan from the UI requests no artifact
+    declaration = {} if case == "undeclared" else {".github/sade-build-index.yml": "schema_version: 1\n"}
+    snapshot = SourceSnapshot(REPO, f"https://github.com/{REPO}", CURRENT, None, declaration)
     with httpx.Client(transport=httpx.MockTransport(request)) as client:
         snapshot = add_build_artifact(GitHubSourceReader("https://api.github.com", "token", client=client), snapshot,
                                       branch=BRANCH)
@@ -147,7 +148,8 @@ def test_current_and_previous_shards_with_one_changed_service(case):
 @pytest.mark.parametrize("case", ["fresh", "reused", "wrong_run", "wrong_branch", "wrong_index_commit",
                                   "wrong_index_id", "wrong_repo", "stale_pin", "late_pin", "altered_context",
                                   "stale_attempt", "same_second", "deploy_match", "deploy_mismatch",
-                                  "deploy_wrong_branch", "deploy_external_link"])
+                                  "deploy_wrong_branch", "deploy_external_link",
+                                  "deploy_bundle", "deploy_bundle_mismatch", "deploy_bundle_wrong_path"])
 def test_pinned_v2_index_uses_only_its_fresh_or_explicitly_reused_module(case):
     paths = {"cart": "1" * 40, "pom.xml": "3" * 40}
     context = {"tool_ref": "f" * 40, "java_version": "21", "service": "cart-api"}
@@ -179,8 +181,33 @@ def test_pinned_v2_index_uses_only_its_fresh_or_explicitly_reused_module(case):
             "created_at": created_at, "workflow_run": {"id": run, "head_sha": commit, "head_branch": branch,
                                                    "repository_id": 2, "head_repository_id": 2}})
 
-    add(32, "sade-code-evidence-index", {"sade-build-index.json": {"schema_version": 2, "modules": [
-        {**project, "fingerprint": fingerprint}]}}, commit=ORIGINAL if case == "wrong_index_commit" else CURRENT,
+    index_rows = [{**project, "fingerprint": fingerprint}]
+    deployments = {"sade-build-evidence.json": deployment}
+    if case.startswith("deploy_bundle"):
+        paths["product"] = "8" * 40
+        product_paths = {"product": paths["product"], "pom.xml": paths["pom.xml"]}
+        product_context = {**context, "service": "product"}
+        product_fingerprint = sha256(json.dumps(
+            {"module": "product", "inputs": product_paths, "context": product_context},
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        index_rows.append({"module": "product", "inputs": sorted(product_paths), "context": product_context,
+                           "fingerprint": product_fingerprint})
+        product_digest = sha256(b"product").hexdigest()
+        product_build = {**build, "module": "product", "artifact_sha256": product_digest}
+        product_report = {**report, "service": "product", "build": {**report["build"], "sha256": product_digest}}
+        product_ci = {**ci, "build": product_build, "ci": {"manifest": {"payload": {
+            "build": {"repository_id": f"github.com/{REPO}", **product_build}}}}}
+        add(95, f"sade-module-{product_fingerprint}", {
+            "sade-build-evidence.json": product_report, "sade-ci-input.json": product_ci})
+        product_deploy = {**product_report, "capture": deployment["capture"]}
+        if case == "deploy_bundle_mismatch":
+            product_deploy["build"] = {**product_report["build"], "sha256": "b" * 64}
+        folder = "other" if case == "deploy_bundle_wrong_path" else "product"
+        deployments = {"cart-api/sade-build-evidence.json": deployment,
+                       f"{folder}/sade-build-evidence.json": product_deploy}
+
+    add(32, "sade-code-evidence-index", {"sade-build-index.json": {"schema_version": 2, "modules": index_rows}},
+        commit=ORIGINAL if case == "wrong_index_commit" else CURRENT,
         branch="other" if case == "wrong_branch" else BRANCH, created_at="2026-12-02T07:51:16Z")
     created_at = "2026-12-02T07:52:00Z"
     if (origin == ORIGINAL and case != "late_pin") or case == "stale_attempt":
@@ -190,7 +217,7 @@ def test_pinned_v2_index_uses_only_its_fresh_or_explicitly_reused_module(case):
     add(93, module_name, {"sade-ci-input.json": ci, "sade-build-evidence.json": report}, commit=origin,
         run=23 if case == "wrong_run" else 22 if origin == CURRENT else 21,
         created_at=created_at)
-    add(94, "sade-deploy-evidence", {"sade-build-evidence.json": deployment},
+    add(94, "sade-deploy-evidence", deployments,
         branch="other" if case == "deploy_wrong_branch" else BRANCH)
     if case == "wrong_index_id":
         archives[32][1]["id"] = 33
@@ -225,6 +252,17 @@ def test_pinned_v2_index_uses_only_its_fresh_or_explicitly_reused_module(case):
     with httpx.Client(transport=httpx.MockTransport(request)) as client:
         snapshot = add_build_artifact(GitHubSourceReader("https://api.github.com", "token", client=client), snapshot,
                                       workflow_artifacts=pins, branch=BRANCH, deployment_repo=linked_repo)
+    if case.startswith("deploy_bundle"):
+        rows = import_build_reports(snapshot, Analysis([], {}, {}, [], [], []))
+        deployed = {row["service"]: row.get("ci_build_match") for row in rows if "/deploy-94/" in row["file"]}
+        assert deployed == ({"cart-api": "match", "product": "match"} if case == "deploy_bundle" else {"cart-api": "match"})
+        assert set(snapshot.verified_build_modules.values()) == {"cart", "product"}
+        if case == "deploy_bundle":
+            assert not snapshot.issues
+        else:
+            affected = "other" if case == "deploy_bundle_wrong_path" else "product"
+            assert len(snapshot.issues) == 1 and f"for {affected}." in snapshot.issues[0]["detail"]
+        return
     if case in {"fresh", "same_second", "reused"} or case.startswith("deploy_"):
         assert snapshot.verified_build_modules == {".sade-ci/modules/cart/sade-build-evidence.json": "cart"}
         assert downloaded[:2] == [32, 93]

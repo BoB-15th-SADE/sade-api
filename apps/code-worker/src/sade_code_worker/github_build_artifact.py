@@ -316,6 +316,13 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
     else:
         build, build_problems = _read(reader, prefix, snapshot, ARTIFACT_NAME, 1, lambda item: (".sade-ci/",),
                                       expected=expected_build, artifact_id=requested.get("ci_id"))
+        if not build and not build_problems and not requested:
+            # the generated workflow uploads only a build index; a rescan from the UI names no artifact
+            from sade_code_worker.indexed_build_artifact import read_indexed_builds
+            indexed, found, found_origins, indexed_problems = read_indexed_builds(
+                reader, prefix, snapshot, pinned_build, branch=branch)
+            if found:
+                build, modules, origins, build_problems = indexed, found, found_origins, indexed_problems
     if requested and not requested.get("deploy_id"):
         deploy, deploy_problems = {}, set()
     elif index_id is not None or deployment_repo is None or same_repository:
@@ -341,8 +348,12 @@ def add_build_artifact(reader: "GitHubSourceReader", snapshot: SourceSnapshot, *
     if index_id is not None and deploy:
         from sade_code_worker.indexed_build_artifact import _matching_deployments
         matched = _matching_deployments(build, modules, deploy, snapshot.commit)
-        if deploy.keys() != matched.keys():
-            deploy_problems.add("A deployment report did not match a build selected by the requested index.")
+        for path in deploy.keys() - matched.keys():
+            parts = PurePosixPath(path).parts
+            if len(parts) == 4 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", parts[2]):
+                deploy_problems.add(f"Deployment evidence did not match the indexed CI build for {parts[2]}.")
+            else:
+                deploy_problems.add("A deployment report did not match a build selected by the requested index.")
         deploy = matched
     issues = []
     if build_problems:

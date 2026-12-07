@@ -1016,6 +1016,7 @@
   "Retry the scan if GitHub is temporarily unavailable.": "GitHub에 일시적으로 연결할 수 없다면 스캔을 다시 실행하세요.",
   "Check connectivity and retry the scan.": "네트워크 연결을 확인하고 스캔을 다시 실행하세요.",
   "A deployment report did not match the scanned repository and commit.": "배포 보고서가 스캔한 저장소와 커밋에 일치하지 않습니다.",
+  "Deployment evidence did not match the indexed CI build for {service}.": "{service} 서비스의 배포 근거가 인덱스의 CI 빌드와 일치하지 않습니다.",
   "No deployment evidence in this repository matched the scanned commit.": "이 저장소에서 스캔한 커밋에 해당하는 배포 근거를 찾지 못했습니다.",
   "Check that CD ran and uploaded the sade-deploy-evidence artifact.": "CD가 실행되어 sade-deploy-evidence 아티팩트를 업로드했는지 확인하세요.",
   "The linked deployment repository needs an authenticated GitHub.com connection.": "연결된 배포 저장소에 접근하려면 인증된 GitHub.com 연결이 필요합니다.",

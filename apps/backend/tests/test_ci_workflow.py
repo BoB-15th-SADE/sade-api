@@ -51,6 +51,8 @@ def request_workflow(monkeypatch, files, branch="release/1.2"):
 
 
 def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
+    monkeypatch.delenv("SADE_CI_TOOL_REF", raising=False)
+    monkeypatch.delenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", raising=False)
     response = request_workflow(monkeypatch, {"pom.xml": ROOT,
         "orders/pom.xml": SERVICE.replace("</project>", PROFILE.replace("io.github.bob15thsade", "com.example.sade") + "</project>"),
         "catalog/pom.xml": SERVICE.replace("</project>", PROFILE + "</project>"),
@@ -67,32 +69,78 @@ def test_generates_a_read_only_workflow_for_the_branch_reactor(monkeypatch):
     ]
     workflow = yaml.safe_load(plan["yaml"])
     assert workflow["on"] == {"push": {"branches": ["release/1.2"]}}
-    assert workflow["permissions"] == {"contents": "read", "packages": "read"}
+    assert workflow["permissions"] == {"actions": "read", "contents": "read", "packages": "read"}
     job = workflow["jobs"]["sade"]
-    assert job["uses"].startswith("BoB-15th-SADE/sade-api/.github/workflows/sade-ci.yml@")
-    assert len(job["uses"].split("@")[-1]) == 40
+    ref = "3cc792f826575655c0e3fb353416d1adf5f0fc77"
+    assert job["uses"] == f"BoB-15th-SADE/sade-api/.github/workflows/sade-cicd.yml@{ref}"
     assert job["with"]["build-tool"] == "maven"
+    assert job["with"]["maven-index-tool-ref"] == ref
     assert job["secrets"]["SADE_CODE_SCAN_API_TOKEN"] == "${{ secrets.SADE_CODE_SCAN_API_TOKEN }}"
-    assert "SADE_DEPLOY_SCRIPT == ''" in job["if"]
-    deployment = workflow["jobs"]["cicd"]
-    assert "SADE_DEPLOY_SCRIPT != ''" in deployment["if"]
-    _, ci, deploy, cd = deployment["steps"]
-    assert ci["id"] == "ci"
-    assert ci["with"]["request-scan"] == "false"
-    assert deploy["id"] == "deploy"
-    assert cd["uses"].endswith("@58ec8dbe39312f1675b01a6873eb139eb0478285")
-    assert cd["with"]["phase"] == "cd"
-    assert cd["with"]["ci-artifact-id"] == "${{ steps.ci.outputs.artifact-id }}"
-    assert cd["with"]["jar"] == "${{ steps.deploy.outputs.jar }}"
+    assert list(workflow["jobs"]) == ["sade"]
+    assert job["with"]["deploy-script"] == "${{ vars.SADE_DEPLOY_SCRIPT }}"
+    assert "deploy-targets" not in job["with"]
+    assert "SADE_CICD_MODULE" in job["with"]["module"]
+    assert "SADE_DEPLOY_SCRIPT" in job["with"]["module"]
+    assert "SADE_DEPLOY_RUNNER" in job["with"]["scan-runner"]
+    assert "SADE_SERVICE" in job["with"]["service"]
     step, = yaml.safe_load(plan["action_yaml"])
-    assert step["uses"].startswith("BoB-15th-SADE/sade-api/.github/actions/sade-action@")
+    assert step["uses"] == f"BoB-15th-SADE/sade-api/.github/actions/sade-action@{ref}"
     assert step["with"]["jar"] == "target/app.jar"
 
 
-def test_existing_index_is_reported_instead_of_generating_incompatible_artifacts(monkeypatch):
-    response = request_workflow(monkeypatch, {".github/sade-build-index.yml": "schema_version: 1"})
+def test_generates_indexed_workflow_for_an_existing_maven_index(monkeypatch):
+    ref = "a" * 40
+    monkeypatch.setenv("SADE_CI_TOOL_REF", ref)
+    monkeypatch.delenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", raising=False)
+    response = request_workflow(monkeypatch, {
+        ".github/sade-build-index.yml": "schema_version: 1", "pom.xml": ROOT,
+        "orders/pom.xml": SERVICE, "catalog/pom.xml": SERVICE,
+        "common/pom.xml": "<project><artifactId>common</artifactId></project>",
+        "orders/src/main/java/App.java": "", "catalog/src/main/java/App.java": "",
+    })
+    assert response.status_code == 200, response.text
+    data = response.json()
+    job = yaml.safe_load(data["yaml"])["jobs"]["sade"]
+    assert job["uses"].endswith(f"/sade-cicd.yml@{ref}")
+    assert job["with"]["maven-index-tool-ref"] == ref
+    assert yaml.safe_load(data["action_yaml"])[0]["uses"].endswith(f"/sade-action@{ref}")
+
+
+def test_generated_workflow_forwards_multi_deploy_targets_and_keeps_single_target_fallback(monkeypatch):
+    ref = "b" * 40
+    monkeypatch.setenv("SADE_CI_MULTI_DEPLOY_TOOL_REF", ref)
+    response = request_workflow(monkeypatch, {
+        "pom.xml": ROOT, "orders/pom.xml": SERVICE, "catalog/pom.xml": SERVICE,
+        "common/pom.xml": "<project><artifactId>common</artifactId></project>",
+        "orders/src/main/java/App.java": "", "catalog/src/main/java/App.java": "",
+    })
+    assert response.status_code == 200, response.text
+    job = yaml.safe_load(response.json()["yaml"])["jobs"]["sade"]
+    assert job["uses"].endswith(f"sade-cicd.yml@{ref}")
+    assert job["with"]["maven-index-tool-ref"] == ref
+    assert job["with"]["deploy-targets"] == "${{ vars.SADE_DEPLOY_TARGETS }}"
+    for key in ("module", "service", "deploy-script"):
+        assert "vars.SADE_DEPLOY_TARGETS == ''" in job["with"][key]
+
+
+def test_keeps_guard_for_legacy_index_without_supported_maven_modules(monkeypatch):
+    response = request_workflow(monkeypatch, {
+        ".github/sade-build-index.yml": "schema_version: 1",
+        "package.json": "{}", "package-lock.json": "{}",
+    })
     assert response.status_code == 409, response.text
     assert ".github/sade-build-index.yml" in response.text
+
+
+def test_root_maven_project_uses_regular_workflow(monkeypatch):
+    response = request_workflow(monkeypatch, {
+        "pom.xml": SERVICE, "src/main/java/App.java": "",
+    })
+    assert response.status_code == 200, response.text
+    job = yaml.safe_load(response.json()["yaml"])["jobs"]["sade"]
+    assert "/sade-cicd.yml@" in job["uses"]
+    assert job["with"]["build-tool"] == "maven"
+    assert "maven-index-tool-ref" not in job["with"]
 
 
 def test_node_npm_workflow_uses_the_same_public_interfaces(monkeypatch):
@@ -101,6 +149,9 @@ def test_node_npm_workflow_uses_the_same_public_interfaces(monkeypatch):
     plan = response.json()
     workflow = yaml.safe_load(plan["yaml"])
     assert workflow["jobs"]["sade"]["with"]["build-tool"] == "npm"
+    assert "/sade-cicd.yml@" in workflow["jobs"]["sade"]["uses"]
+    assert "maven-index-tool-ref" not in workflow["jobs"]["sade"]["with"]
+    assert "deploy-script" not in workflow["jobs"]["sade"]["with"]
     assert "cicd" not in workflow["jobs"]
     step, = yaml.safe_load(plan["action_yaml"])
     assert step["with"]["artifact-file"] == "dist/app.tgz"
