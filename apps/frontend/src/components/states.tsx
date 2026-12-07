@@ -29,15 +29,29 @@ export function Empty({ title, text, children }: { title: string; text?: string;
   );
 }
 
-function describe(error: unknown): { title: string; detail: string | null; status: number | null } {
+// Why it failed and what to do, in one plain line per kind of failure, so the person knows where to look.
+const HELP = {
+  network: 'The request did not reach SADE: the screen server or SADE is stopped, or the address or network changed. Check that SADE is running, then try again.',
+  gateway: 'The screen server answered, but the SADE backend did not. Check that the backend container is running, then try again.',
+  auth: 'The current sign-in is not allowed to see this. Sign in again or ask for access.',
+  notFound: 'What was asked for is not there: the analysis may have been removed or the address changed. Open it again from the latest analysis.',
+  server: 'SADE failed while handling the request. If it happens again, check the backend logs.',
+  invalid: 'SADE answered in a form this screen does not read. The screen and the backend may be different versions.',
+} as const;
+
+function describe(error: unknown): { title: string; detail: string | null; status: number | null; help: string | null } {
   if (error instanceof ApiError) {
-    if (error.kind === 'network') return { title: 'Cannot Reach the SADE API', detail: error.problem.detail ?? null, status: null };
+    const detail = error.problem.detail ?? null;
+    if (error.kind === 'network') return { title: 'Cannot Reach the SADE API', detail, status: null, help: HELP.network };
+    if (error.kind === 'invalid_response') return { title: error.problem.title, detail, status: error.status || null, help: HELP.invalid };
     if (error.status === 502 || error.status === 503 || error.status === 504) {
-      return { title: 'The SADE API Is Not Responding', detail: error.problem.detail ?? null, status: error.status };
+      return { title: 'The SADE API Is Not Responding', detail, status: error.status, help: HELP.gateway };
     }
-    return { title: error.problem.title, detail: error.problem.detail ?? null, status: error.status || null };
+    const help = error.status === 401 || error.status === 403 ? HELP.auth : error.status === 404 ? HELP.notFound
+      : error.status >= 500 ? HELP.server : null;
+    return { title: error.problem.title, detail, status: error.status || null, help };
   }
-  return { title: 'Something Went Wrong', detail: error instanceof Error ? error.message : null, status: null };
+  return { title: 'Something Went Wrong', detail: error instanceof Error ? error.message : null, status: null, help: null };
 }
 
 // Request failures render inside the screen that asked; the rest of the app keeps working.
@@ -59,6 +73,7 @@ export function ErrorState({ error, what, onRetry, flush = false, message, title
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <strong className="font-semibold">{title ? t(title) : t('Could not load {what}', { what: t(what) })}</strong>
         <p>{message ?? (reason ? t(reason) : <>{t(d.title)}{d.status ? <span className="font-mono"> (HTTP {d.status})</span> : null}</>)}</p>
+        {!message && d.help && <p className="text-[13.5px] text-foreground/80">{t(d.help)}</p>}
         {!message && !reason && d.detail && d.detail !== d.title && (
           <p className="font-mono text-[13.5px] [overflow-wrap:anywhere] text-error-detail">{t(d.detail)}</p>
         )}
