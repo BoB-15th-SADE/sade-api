@@ -6,6 +6,10 @@ language switched, the old linkers still present), recorded by scanning these sa
 2. an ambiguous name: a property key or an OpenFeign name two services match (target_candidates, the issue)
 3. TARGET_API_UNRESOLVED's place among the other issues of a mixed Spring and Node.js scan
 4. an ambiguous address: a host two services answer to, called from Spring, Node.js and PHP (with and without Compose)
+5. PHP without a framework calling another Compose service (review of PR 2): PR 1 linked these calls with the old linker
+   only, since its IR recorded the calls of Laravel, Symfony and Slim alone; the corpus had no such call, so the
+   comparisons of PR 1 with PR 2 could not see that PR 2 left them at their address. The expected values are main's
+   (2b5416a, the old linker), the same as PR 1's but for the TARGET_API_UNRESOLVED wording (decisions 4 and 7).
 Every sample's whole scan output was also compared with PR 1's, byte for byte.
 """
 
@@ -251,3 +255,39 @@ def test_a_host_two_services_answer_to_stays_at_its_address_in_every_language(fi
     assert all(edge[1:3] == ("GET", "/api/members/1") and edge[4] == "resolved" and edge[6] is None
                and edge[7] is None for edge in found)
     assert found_issues == issues
+
+
+PLAIN_PHP = {
+    # Compose builds the two folders only: the old linker found each by its build folder
+    "compose.yaml": 'services:\n  front:\n    build: ./front\n    ports: ["8000:80"]\n'
+                    '  back:\n    build: ./back\n    ports: ["8010:80"]\n',
+    "front/www/index.php": "\n".join([
+        "<?php",
+        "$a = file_get_contents('http://back/api.php');",
+        "$h = curl_init('http://back/missing.php');",
+        "$x = file_get_contents('https://example.com/feed');",
+        "$both = file_get_contents('https://example.com/one') . file_get_contents('http://back/api.php');",
+        "echo $a;", ""]),
+    "back/www/api.php": "<?php\necho json_encode(['ok' => true]);\n",
+}
+
+
+# Compose mounts the document roots into a PHP image (plain.py names the services front and back)
+PLAIN_PHP_MOUNTED = {**PLAIN_PHP, "compose.yaml": (
+    'services:\n  front:\n    image: php:8.3-apache\n    volumes: ["./front/www:/var/www/html"]\n'
+    '  back:\n    image: php:8.3-apache\n    volumes: ["./back/www:/var/www/html"]\n')}
+
+
+@pytest.mark.parametrize("files, name", [(PLAIN_PHP, "www"), (PLAIN_PHP_MOUNTED, "back")], ids=["built", "mounted"])
+def test_php_without_a_framework_links_its_calls_to_other_services_as_the_old_linker_did(files, name):
+    edges, issues = _rows(_scan("plain-php", files))
+    api = {"method": "GET", "path": "/api.php"}
+    assert edges == [
+        ("index.php:2", "GET", "/api.php", name, "resolved", "configured_address", api, None),
+        ("index.php:3", "GET", "/missing.php", name, "resolved", "configured_address", None, None),
+        ("index.php:4", "GET", "/feed", "example.com", "resolved", "code_reference", None, None),
+        # two calls on one line: each keeps its own target
+        ("index.php:5", "GET", "/one", "example.com", "resolved", "code_reference", None, None),
+        ("index.php:5", "GET", "/api.php", name, "resolved", "configured_address", api, None),
+    ]
+    assert issues == [("TARGET_API_UNRESOLVED", "/edges/1/target_api", "No API declaration matches the call")]
