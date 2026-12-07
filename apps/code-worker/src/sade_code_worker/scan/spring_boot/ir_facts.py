@@ -198,11 +198,14 @@ class SpringRecorder:
             status = Status(PARTIAL, "the request address is not known")
         else:
             status = Status()
+        key = fact.property_key or fact.base_property_key or None
+        if edge["to"] is None and (fact.base_from_bean or fact.library == "HttpServiceProxyFactory"):
+            key = None      # an unresolved base of a RestClient bean or an HTTP service proxy names no service (#142)
         call = Call(f"{service_name}:{where['file']}:{where['line']}:{fact.method}:{url!r}:{fact.suffix}", service_name,
                     "spring",
                     Location(where["file"], where["line"]), fact.method, url, fact.library, base, status,
                     path_known=fact.path_known, suffix=fact.suffix or "", service_hint=edge.get("_service_name_hint"),
-                    property_key=fact.property_key or fact.base_property_key or None)
+                    property_key=key)
         self.edge_calls[id(edge)] = self.ledger.call(call).id
 
     def _resolve_feign(self, service_name, module, key, fact, config, compose, profiles) -> None:
