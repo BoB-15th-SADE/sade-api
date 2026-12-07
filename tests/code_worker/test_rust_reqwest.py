@@ -1093,3 +1093,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert "S3CR3T" not in dump(out) and "access_token" not in dump(out)
     edges = [edge for edge in out["code_flow.json"]["edges"] if edge["kind"] == "http_call"]
     assert sorted(edge["http_call"]["path"] for edge in edges) == ["/cb/x", "/items/3"]
+
+
+# ---------- final review ----------
+
+def test_dyn_inside_a_generic_argument_keeps_the_owner():
+    # R1: only a type that is itself dyn / impl (after &, Box, Arc, Rc) hides its owner
+    code = {"main.rs": "use reqwest::Client;\nuse std::collections::HashMap;\n" + """pub struct Api { http: Client }
+impl Api {
+    pub fn new(http: Client) -> Result<Self, Box<dyn std::error::Error>> { Ok(Api { http }) }
+    pub async fn get(&self, path: &str) { self.http.get(format!("http://peer:9000/{}", path)).send().await; }
+}
+async fn g(api: &Api, m: HashMap<String, Box<dyn Fn()>>) { api.get("users").await; let _ = m.get("content-type"); }
+async fn h(c: Client) -> Result<(), Box<dyn std::error::Error>> { let api = Api::new(c)?; api.get("orders").await; Ok(()) }
+"""}
+    analysis = _analyze(code)
+    assert sorted(url for _, url in _calls(analysis)) == ["http://peer:9000/orders", "http://peer:9000/users"]
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == []
+
+
+def test_a_builder_helper_of_several_impls_on_an_unknown_receiver_is_an_issue():
+    # R2: x.req(..) may be A::req or B::req, both returning a RequestBuilder
+    code = {"main.rs": HEAD + """pub struct A { http: Client }
+pub struct B { http: Client }
+impl A { pub fn req(&self, p: &str) -> reqwest::RequestBuilder { self.http.get(format!("http://a:1{}", p)) } }
+impl B { pub fn req(&self, p: &str) -> reqwest::RequestBuilder { self.http.get(format!("http://b:1{}", p)) } }
+async fn f() { let x = ext::pick(); x.req("/x").send().await; }
+"""}
+    analysis = _analyze(code)
+    assert _calls(analysis) == []
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "a .send() at svc/src/main.rs:7 is not read as a reqwest request: req is a method of A, B; the type of its "
+        "receiver at svc/src/main.rs:7 is not known"]
+
+
+def test_a_helper_declared_to_return_a_request_builder_it_cannot_read_is_an_issue():
+    # R2b: the body goes through a wrapper this scan does not read; the declared type says it is reqwest's
+    code = {"main.rs": HEAD + """fn mk(c: &Client, u: &str) -> reqwest::RequestBuilder { middleware::wrap(c.get(u)) }
+async fn f(c: Client) { mk(&c, "http://peer:9000/x").send().await; }
+"""}
+    analysis = _analyze(code)
+    assert _calls(analysis) == []
+    assert _issues(analysis, "HTTP_CLIENT_UNRESOLVED") == [
+        "a .send() at svc/src/main.rs:4 is not read as a reqwest request: mk(..) returns a reqwest request this scan "
+        "does not read"]

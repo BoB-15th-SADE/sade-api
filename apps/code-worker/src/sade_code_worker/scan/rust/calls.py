@@ -1580,7 +1580,15 @@ class Crate:
 
     def _type_owner(self, where: Scope, type_text: str | None, depth: int = 0) -> str | None:
         """A declared type as _owner_type gives it: through &, Arc, Box, Option, Result and the crate's type aliases."""
-        if not type_text or re.search(r"\b(?:dyn|impl)\s", type_text):
+        head = re.sub(r"\s+", " ", type_text or "").strip()
+        for _ in range(8):                             # &, &mut, Box<>, Arc<>, Rc<> around the type itself
+            inner = re.sub(r"^&\s*(?:'\w+\s*)?(?:mut\s+)?", "", head)
+            boxed = re.fullmatch(r"(?:[\w:]*::)?(?:Box|Arc|Rc)\s*<(.*)>", inner)
+            inner = boxed[1].strip() if boxed else inner
+            if inner == head:
+                break
+            head = inner
+        if not type_text or re.match(r"(?:dyn|impl)\b", head):
             return None                                # a trait object: any type implementing it
         peeled = re.sub(r"<.*", "", _peel(type_text)).strip()
         if not peeled or peeled == "_":
@@ -1891,6 +1899,14 @@ class Crate:
         src = scope.src
         while current is not None and current.type == "call_expression":
             function = current.child_by_field_name("function")
+            # a crate function (or one of several candidates) declared to return a reqwest request
+            found = self._callee(scope, current)
+            name = re.split(r"::|\.", src.text(function))[-1].strip() if function is not None else ""
+            candidates = [found] if isinstance(found, tuple) else \
+                self.functions.get(name, []) if isinstance(found, str) else []
+            if any((self.type_kind(item_src, item_src.text(item.child_by_field_name("return_type"))) or ("",))[0]
+                   in ("builder", "request") for item_src, item in candidates):
+                return f"{src.text(function)[:60]}(..) returns a reqwest request this scan does not read"
             if function is None or function.type != "field_expression":
                 break
             method, args = src.text(function.child_by_field_name("field")), _args(current)
@@ -1924,7 +1940,7 @@ class Crate:
             where = f"{src.path}:{src.line(start)}"
             if found is None:
                 shape = self._shaped(node, scope) if candidate else None
-                if shape is not None:
+                if shape is not None or (candidate and scope.notes):   # notes: what reading reqwest's met
                     call = src.text(node.child_by_field_name("function").child_by_field_name("field"))
                     reasons = list(dict.fromkeys(scope.notes)) or [shape]
                     issues.append({"code": "HTTP_CLIENT_UNRESOLVED", "at": "/edges",
