@@ -92,14 +92,15 @@ def scan_with_node(snapshot: SourceSnapshot, packages: list[NodePackage], scan_i
     php = None
     if php_snapshot is not None:
         from sade_code_worker.scan.php import analyze_php
+        php_compose = analyze_compose(php_snapshot.files)
         php = isolated("PHP", lambda: analyze_php(
-            php_snapshot.files, analyze_compose(php_snapshot.files), scan_root=php_snapshot.scan_root,
+            php_snapshot.files, php_compose, scan_root=php_snapshot.scan_root,
             requested_profiles=None if profiles_framework == "spring" else profiles,
             sensitive_rules=sensitive_rules,
             taken_names=taken | ({settings.name for settings in node.services.values()} if node else set())))
         if php is not None and (spring is not None or node is not None):
-            # every analyzer starts its flow issues with the Compose issues: keep one copy
-            php.flow_issues = php.flow_issues[len(compose.issues):]
+            # every analyzer starts its flow issues with its own Compose issues: keep one copy (the other analyzers')
+            php.flow_issues = php.flow_issues[len(php_compose.issues):]
     if on_progress:
         on_progress(0.8)
     analysis = merge(merge(spring, node.analysis if node else None), php, "php")

@@ -14969,7 +14969,10 @@
           "undetermined": {
             "anyOf": [
               {
-                "const": "same_name_repositories",
+                "enum": [
+                  "same_name_repositories",
+                  "language_analysis_failed"
+                ],
                 "type": "string"
               },
               {
@@ -15020,7 +15023,10 @@
           "undetermined": {
             "anyOf": [
               {
-                "const": "same_name_repositories",
+                "enum": [
+                  "same_name_repositories",
+                  "language_analysis_failed"
+                ],
                 "type": "string"
               },
               {

@@ -69,3 +69,30 @@ def test_a_scan_whose_only_analyzer_fails_still_fails(monkeypatch):
     monkeypatch.setattr(languages, "analyze_node", _raise)
     with pytest.raises(RuntimeError, match="on purpose"):
         scan("express_shop")
+
+
+def test_a_log_only_api_after_a_language_failure_is_not_shadow_in_the_mapping(monkeypatch):
+    """Review of #133: the Mapper reads LANGUAGE_ANALYSIS_FAILED. With the PHP analysis failed on purpose, a logged API
+    the scanned code does not list is not Shadow: the failed analyzer's services are not known, so this holds for every
+    service of the repository (bff is Node.js) and for one no code declares (billing, the PHP service)."""
+    from sade_analysis_worker.mapping import MappingInputs, build_results
+
+    def logged(service, path, calls):
+        return {"sade.service": service, "http.request.method": "GET", "sade.path_template": path, "sade.calls": calls,
+                "sade.status_counts": {"200": calls}, "sade.first_seen": "2026-12-08T01:00:00Z",
+                "sade.last_seen": "2026-12-08T02:00:00Z"}
+    logs = {"sade.window": {"from": "2026-12-08T00:00:00Z", "to": "2026-12-09T00:00:00Z"},
+            "sade.apis": [logged("bff", "/api/hidden", 3), logged("billing", "/api/invoices/{id}", 2)]}
+
+    def statuses(artifacts):
+        inventory, _ = build_results(MappingInputs("run", code_inventory=artifacts["code_inventory.json"],
+                                                   code_flow=artifacts["code_flow.json"], log_inventory=logs))
+        return {api["sade.api_key"]: (api["sade.status"], api["sade.usage"]["calls"],
+                                      api["sade.usage"].get("undetermined"))
+                for api in inventory["sade.apis"] if api["sade.api_key"] in ("bff:GET:/api/hidden",
+                                                                             "billing:GET:/api/invoices/{}")}
+
+    assert statuses(scan("polyglot_shop"))["bff:GET:/api/hidden"] == ("shadow", 3, None)
+    monkeypatch.setattr(php, "analyze_php", _raise)
+    assert statuses(scan("polyglot_shop")) == {"bff:GET:/api/hidden": ("unknown", 3, "language_analysis_failed"),
+                                               "billing:GET:/api/invoices/{}": ("unknown", 2, "language_analysis_failed")}

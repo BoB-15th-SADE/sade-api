@@ -441,6 +441,31 @@ def test_3_param_only_path_does_not_take_a_plain_log_value():
     assert found["s:GET:/{}"]["sade.sources"]["log"] is False
 
 
+FAILED_LANGUAGE = {"code": "LANGUAGE_ANALYSIS_FAILED", "at": "/repo",
+                   "detail": "The PHP analysis failed and its APIs and calls are missing from this result: ValueError: x"}
+
+
+def test_a_log_only_api_of_a_repository_whose_language_analysis_failed_is_not_shadow():
+    # Spring code (orders) is listed; the PHP analysis of the same repository failed, so its services are unknown
+    inv, _ = run(
+        code_inventory=inventory(code_api("orders", "GET", "/orders"), status="partial", issues=[FAILED_LANGUAGE]),
+        log_inventory=logs(log_api("orders", "GET", "/orders"), log_api("orders", "GET", "/admin", calls=2),
+                           log_api("billing", "GET", "/bills", calls=4)),
+        spec_uploads=[SpecUpload("billing", spec({"/health": {"get": {"responses": {"200": {"description": "ok"}}}}}))],
+    )
+    found = apis(inv)
+    for key, calls in (("orders:GET:/admin", 2), ("billing:GET:/bills", 4)):
+        assert found[key]["sade.status"] == "unknown", key
+        assert found[key]["sade.usage"]["reason"] == "ok" and found[key]["sade.usage"]["calls"] == calls
+        assert found[key]["sade.usage"]["undetermined"] == "language_analysis_failed"
+    assert found["orders:GET:/orders"]["sade.usage"].get("undetermined") is None
+    # without the failure the same logs are Shadow, with no marker
+    inv, _ = run(code_inventory=inventory(code_api("orders", "GET", "/orders")),
+                 log_inventory=logs(log_api("orders", "GET", "/admin", calls=2)))
+    assert apis(inv)["orders:GET:/admin"]["sade.status"] == "shadow"
+    assert apis(inv)["orders:GET:/admin"]["sade.usage"].get("undetermined") is None
+
+
 def test_3_two_params_only_path_does_not_take_plain_log_values():
     inv, _ = run(code_inventory=inventory(code_api("s", "GET", "/{a}/{b}")), log_inventory=logs(log_api("s", "GET", "/x/y")))
     found = apis(inv)
