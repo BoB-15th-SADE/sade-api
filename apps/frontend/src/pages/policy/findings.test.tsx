@@ -101,9 +101,9 @@ describe('Score', { timeout: 20_000 }, () => {
     expect(rows()).toHaveLength(10);
     expect(within(pager()).getByRole('button', { name: 'Page 1' })).toHaveAttribute('aria-current', 'page');
     expect(within(pager()).getByRole('button', { name: 'Page 3' })).toBeInTheDocument();
-    expect(within(pager()).getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    expect(within(pager()).getByRole('button', { name: 'Previous 5 pages' })).toBeDisabled();
 
-    fireEvent.click(within(pager()).getByRole('button', { name: 'Next page' }));
+    fireEvent.click(within(pager()).getByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(within(pager()).getByText('11-20 of 26')).toBeInTheDocument());
     await waitFor(() => expect(column(7)).not.toEqual(first));
     const second = findingsCalls(requests()).at(-1)!.searchParams;
@@ -111,8 +111,8 @@ describe('Score', { timeout: 20_000 }, () => {
     expect(second.has('cursor')).toBe(false);
     fireEvent.click(within(pager()).getByRole('button', { name: 'Page 3' }));
     await waitFor(() => expect(rows()).toHaveLength(6));
-    expect(within(pager()).getByRole('button', { name: 'Next page' })).toBeDisabled();
-    fireEvent.click(within(pager()).getByRole('button', { name: 'Previous page' }));
+    expect(within(pager()).getByRole('button', { name: 'Next 5 pages' })).toBeDisabled();
+    fireEvent.click(within(pager()).getByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(within(pager()).getByText('11-20 of 26')).toBeInTheDocument());
     fireEvent.click(within(pager()).getByRole('button', { name: 'Page 1' }));
     await waitFor(() => expect(column(7)).toEqual(first));
@@ -120,7 +120,7 @@ describe('Score', { timeout: 20_000 }, () => {
     fireEvent.change(within(pager()).getByRole('combobox'), { target: { value: '20' } });
     await waitFor(() => expect(rows()).toHaveLength(20));
     expect(within(pager()).getByText('1-20 of 26')).toBeInTheDocument();
-    fireEvent.click(within(pager()).getByRole('button', { name: 'Next page' }));
+    fireEvent.click(within(pager()).getByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(within(pager()).getByText('21-26 of 26')).toBeInTheDocument());
 
     await toggleFilter('Module', 'Authentication & Access');
@@ -145,14 +145,14 @@ describe('Score', { timeout: 20_000 }, () => {
     await toggleFilter('Module', 'Sensitive Data Exposure');
     await waitFor(() => expect(within(pager()).getByText('1-10 of 12')).toBeInTheDocument());
     expect(bodyRows()).toBe(10);
-    fireEvent.click(within(pager()).getByRole('button', { name: 'Next page' }));
+    fireEvent.click(within(pager()).getByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(rows()).toHaveLength(2));
     expect(bodyRows()).toBe(10);
   });
 
   it('closes the detail panel on a page change', async () => {
     await openMembersMe();
-    fireEvent.click(within(pager()).getByRole('button', { name: 'Next page' }));
+    fireEvent.click(within(pager()).getByRole('button', { name: 'Page 2' }));
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Finding details' })).not.toBeInTheDocument());
   });
 

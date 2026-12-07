@@ -134,7 +134,7 @@ def test_list_shape_and_default_sort(client, runs, conn):
         "api_ref", "api_key", "service", "method", "path_template", "summary", "sources", "status", "hosts",
         "access", "sensitive_labels", "sensitive_state", "usage", "external", "exposure", "reachable",
         "gateway_bypass", "base_urls", "sensitive_analysis", "external_target", "gateway_probe", "history", "priority",
-        "access_scope", "access_scope_evidence", "external_access_unconfirmed", "auth_evidence",
+        "access_scope", "access_scope_evidence", "external_access_unconfirmed", "auth_evidence", "state",
     }
     assert item["external_target"] is False  # #154; rows written before read as false
     assert item["access_scope"] == "unknown" and item["access_scope_evidence"] == []
@@ -290,11 +290,12 @@ def test_export_has_the_rows_of_the_list_with_a_check_per_source(client, runs, q
         assert urls == [u["url"] for u in a["base_urls"]]
         assert row["Server"] == "; ".join(a["hosts"])
         assert row["Gateway"] in {"Via Gateway", "Bypasses Gateway", "—"}
+        assert row["State"] == {"shadow": "Shadow", "zombie": "Zombie"}.get(a["state"]["value"], "—")
 
 
 def test_export_in_korean_uses_the_screen_words(client, runs):
     rows = export_rows(client, runs["main"], lang="ko", status="not_in_spec")
-    assert rows and {r["Spec 등록"] for r in rows} == {"Spec 누락"}
+    assert rows and {r["상태"] for r in rows} <= {"Shadow", "Zombie", "—"}
     assert {r["코드"] for r in rows} == {"✓"}
 
 
@@ -523,7 +524,7 @@ _RANKS = {
     "external": ("public", "unknown", "none"),
     "access_scope": ("public", "partner", "internal", "unknown"),
     "auth": ("none", "mismatch", "unknown", "required"),
-    "status": ("shadow", "not_in_spec", "unknown", "documented"),
+    "status": ("shadow", "zombie", "none"),  # sorts by state.value (12-06)
 }
 
 
@@ -537,7 +538,9 @@ def _expected_order(items, sort):
             return a["priority"]["grade"] is None
     elif name in _RANKS:
         def value(a):
-            return _RANKS[name].index(a["access"]["auth_summary"] if name == "auth" else a[name])
+            field = (a["access"]["auth_summary"] if name == "auth" else (a["state"]["value"] or "none") if name == "status"
+                     else a[name])
+            return _RANKS[name].index(field)
         def missing(a):
             return name == "access_scope" and a[name] == "unknown"
     elif name == "sensitive":

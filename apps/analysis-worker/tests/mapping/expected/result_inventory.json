@@ -1969,7 +1969,7 @@
         "spec": false,
         "log": true
       },
-      "sade.status": "shadow",
+      "sade.status": "unknown",
       "sade.external_target": false,
       "sade.hosts": [
         "pc2"

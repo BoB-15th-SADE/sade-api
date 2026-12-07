@@ -54,6 +54,12 @@
       "first_called_at": null,
       "last_called_at": null,
       "last_call": "not_called"
+    },
+    "state": {
+      "value": "zombie",
+      "missing": [],
+      "days": null,
+      "basis": true
     }
   },
   {
@@ -546,6 +552,12 @@
       "first_called_at": "2026-11-01T01:00:00Z",
       "last_called_at": "2026-11-01T20:00:00Z",
       "last_call": "called"
+    },
+    "state": {
+      "value": null,
+      "missing": [],
+      "days": null,
+      "basis": true
     }
   },
   {
@@ -881,6 +893,12 @@
       "first_called_at": null,
       "last_called_at": null,
       "last_call": "not_called"
+    },
+    "state": {
+      "value": "zombie",
+      "missing": [],
+      "days": null,
+      "basis": true
     }
   },
   {
@@ -955,6 +973,12 @@
       "first_called_at": "2026-11-01T13:00:00Z",
       "last_called_at": "2026-11-01T14:00:00Z",
       "last_call": "called"
+    },
+    "state": {
+      "value": null,
+      "missing": [],
+      "days": null,
+      "basis": true
     }
   }
 ]

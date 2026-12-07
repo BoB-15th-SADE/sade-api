@@ -219,6 +219,29 @@ def _revision_match(revision: str | None, commit: str | None) -> str:
     return "match" if revision == commit.lower() else "different"
 
 
+def _indexed_spring_service(analysis: Analysis, service: str, modules: set[str], scanned: set[str]) -> str | None:
+    if not modules:
+        return service
+    exact = service if service in scanned else None
+    if len(modules) != 1:
+        return exact
+    module = next(iter(modules))
+    if module not in analysis.active_profiles:
+        return service if service not in scanned else None
+    identity = analysis.spring_service_aliases.get(module)
+    if identity is None:
+        return exact
+    name, aliases = identity
+    if service == name or (service in aliases and service not in scanned):
+        return name
+    return None
+
+
+def _unresolved_service(path: str, service: str) -> dict:
+    return {"code": "BUILD_EVIDENCE_SERVICE_UNRESOLVED", "at": "/build_evidence",
+            "detail": f"{path} describes {service}, but the scanned service it belongs to could not be determined."}
+
+
 def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, include_spring: bool = True,
                          node_services: frozenset[str] = frozenset()) -> list[dict]:
     modules = snapshot.verified_build_modules
@@ -234,6 +257,7 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
     report_digests = set()
     verified_builds = {}
     verified_paths = {}
+    indexed_spring_modules = defaultdict(set)
 
     def source_identity(report):
         return report["service"], report["build"].get("revision")
@@ -263,7 +287,16 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                 "detail": f"Invalid build evidence format in {path}.",
             })
             continue
-        if snapshot.scan_root and path.startswith(".sade-ci/") and report["service"] not in scanned:
+        scoped_service = report["service"]
+        if report["schema_version"] != 3 and module is not None:
+            if path in modules:
+                indexed_spring_modules[report["service"]].add(module)
+            if snapshot.scan_root:
+                scoped_service = _indexed_spring_service(analysis, report["service"], {module}, scanned)
+        if scoped_service is None:
+            analysis.inventory_issues.append(_unresolved_service(path, report["service"]))
+            continue
+        if snapshot.scan_root and path.startswith(".sade-ci/") and scoped_service not in scanned:
             # a workflow artifact may carry every service of the repository; only this scan's services apply
             analysis.inventory_issues.append({
                 "code": "BUILD_EVIDENCE_OUT_OF_SCOPE", "at": "/build_evidence",
@@ -333,6 +366,9 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                     if report.get("capture", {}).get("mappings_sha256") and report["capture"].get("environment")}
 
     evidence, deployments = [], []
+    captured_services = set()
+    spring_by_service = defaultdict(list)
+    spring_registrations = defaultdict(set)
     for service, reports in by_service.items():
         selected = selections[service]
         keys = [key(report) for _, report in selected]
@@ -345,6 +381,10 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
                 "detail": f"Conflicting build reports for the service {service}.",
             })
             selected = []
+        # The original name remains the CI/CD receipt key. Reconcile the selected Spring reports only after validation.
+        spring_modules = indexed_spring_modules.get(service, set())
+        spring_service = _indexed_spring_service(analysis, service, spring_modules, scanned)
+        selected_paths = {path for path, _ in selected}
         for path, report in reports:
             build = report["build"]
             match = _revision_match(build.get("revision"), snapshot.commit)
@@ -358,6 +398,8 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
             }
             if path in verified_paths:
                 item.update(module=verified_paths[path], build_inputs_match="match")
+            if spring_service and spring_service != service and path in selected_paths and report["schema_version"] != 3:
+                item["resolved_service"] = spring_service
             if path in comparisons:
                 item["ci_build_match"] = comparisons[path]
                 item.update({k: report[k] for k in ("route_collection", "node_build_paths") if k in report})
@@ -374,27 +416,41 @@ def import_build_reports(snapshot: SourceSnapshot, analysis: Analysis, *, includ
         if node_captures and service in node_services:
             from sade_code_worker.scan.node.deployments import apply_registrations
             apply_registrations(analysis, service, node_captures, selected)
-        for _, report in selected:
+        for path, report in selected:
+            is_spring = report["schema_version"] != 3
+            target_service = spring_service if is_spring else service
+            if target_service is None:
+                analysis.inventory_issues.append(_unresolved_service(path, service))
+                continue
+            captured_services.add(target_service)
+            if is_spring:
+                spring_by_service[target_service].append((path, report))
             capture = report.get("capture") or {}
             if capture.get("environment") and (capture.get("mappings_sha256") or "registered_routes" in report):
                 routes = report.get("registered_routes")
+                route_keys = None if routes is None else {(route["method"], make_path_key(route["path"], "declared"))
+                                                         for route in routes}
+                if is_spring and spring_modules and comparisons.get(path) == "match" and route_keys:
+                    for method, route in route_keys:
+                        spring_registrations[(target_service, method, route)].add(capture["environment"])
                 deployments.append({
-                    "service": service, "environment": capture["environment"],
+                    "service": target_service, "environment": capture["environment"],
                     "deployment_version": capture["deployment_version"], "build_sha256": report["build"]["sha256"],
                     "target": capture.get("target"),
                     "observed_at": capture.get("observed_at"),
                     "partial": report.get("route_collection") == "partial",
                     "gateway_routes": {(route["host"].lower(), route["method"], make_path_key(route["path"], "declared"))
                                        for route in report.get("gateway_routes", ())},
-                    "routes": None if routes is None else {(route["method"], make_path_key(route["path"], "declared"))
-                                                           for route in routes}})
-        spring_reports = [(path, report) for path, report in selected if report["schema_version"] != 3]
-        if spring_reports:
-            path, report = spring_reports[0]
-            apply_library_routes(analysis, spring_reports, environments=environments,
-                                 revision_match=("match" if path in verified_paths else
-                                                 _revision_match(report["build"].get("revision"), snapshot.commit)))
-    mark_unconfirmed_environments(analysis, {service for service, selected in selections.items() if selected},
-                                  environments)
+                    "routes": route_keys})
+    for service, spring_reports in spring_by_service.items():
+        path, report = spring_reports[0]
+        apply_library_routes(analysis, spring_reports, service=service, environments=environments,
+                             revision_match=("match" if path in verified_paths else
+                                             _revision_match(report["build"].get("revision"), snapshot.commit)))
+    for api in analysis.apis:
+        if api["method"] and api["path"] and (registered := spring_registrations.get((
+                api["service"]["name"], api["method"], make_path_key(api["path"], "declared")))):
+            api["code"].setdefault("environments", {}).update(dict.fromkeys(sorted(registered), "registered"))
+    mark_unconfirmed_environments(analysis, captured_services, environments)
     link_deployments(analysis, deployments, unverified_services=unverified_services)
     return evidence

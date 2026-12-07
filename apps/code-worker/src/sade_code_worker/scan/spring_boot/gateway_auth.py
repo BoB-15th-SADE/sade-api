@@ -30,9 +30,12 @@ class UnreadAuth:
 
     def __init__(self, files: dict[str, str], classes: dict[tuple[str, str], JavaClass]):
         self.files = files
-        self.hooked = {clazz.module for clazz in classes.values() if clazz.dependency is None and {
+        # The filter and interceptor classes themselves, so a check can follow the classes an application reads
+        # (a JWT filter in a shared module), not only the module that declares the API.
+        self.hooked_classes = [clazz for clazz in classes.values() if clazz.dependency is None and {
             name.split("<", 1)[0].rsplit(".", 1)[-1] for name in [clazz.extends or "", clazz.superclass or "",
-                                                                    *clazz.interfaces]} & AUTH_HOOKS}
+                                                                    *clazz.interfaces]} & AUTH_HOOKS]
+        self.hooked = {clazz.module for clazz in self.hooked_classes}
 
     def __call__(self, module: str) -> bool:
         if module in self.hooked:

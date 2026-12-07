@@ -27,7 +27,8 @@ export function PanelList<T>({ title, items, keyOf, searchText, children, empty 
   return (
     <section className="border-t border-line px-5 py-3.5">
       <h4 className="mb-2 flex flex-wrap justify-between gap-2 text-[13px] font-semibold text-muted-foreground">
-        <span>{t(title)}</span><span className="font-normal tabular-nums">{t('{shown} of {total}', { shown: shown.length, total: filtered.length })}</span>
+        <span>{t(title)} (<span className="tabular-nums">{items.length}</span>)</span>
+        {shown.length < filtered.length && <span className="font-normal tabular-nums">{t('{shown} of {total}', { shown: shown.length, total: filtered.length })}</span>}
       </h4>
       {items.length > PANEL_LIST_PAGE && <Input className="mb-2 text-[13px]" aria-label={t('Search {list}', { list: t(title) })} placeholder={t('Search {list}', { list: t(title) })}
         value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />}

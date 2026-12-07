@@ -1081,6 +1081,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1134,6 +1137,7 @@
           "usage",
           "gateway_probe",
           "history",
+          "state",
           "path_key",
           "exposure_from",
           "external_paths",
@@ -1363,17 +1367,6 @@
               }
             ],
             "title": "Service Last Called At"
-          },
-          "zombie": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Zombie"
           }
         },
         "required": [
@@ -1629,6 +1622,9 @@
           "sources": {
             "$ref": "#/components/schemas/Sources"
           },
+          "state": {
+            "$ref": "#/components/schemas/ApiState"
+          },
           "status": {
             "enum": [
               "documented",
@@ -1681,7 +1677,8 @@
           "gateway_bypass",
           "usage",
           "gateway_probe",
-          "history"
+          "history",
+          "state"
         ],
         "title": "ApiListItem",
         "type": "object"
@@ -2015,6 +2012,61 @@
           "body"
         ],
         "title": "ApiResponseShape",
+        "type": "object"
+      },
+      "ApiState": {
+        "description": "Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.",
+        "properties": {
+          "basis": {
+            "title": "Basis",
+            "type": "boolean"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          },
+          "missing": {
+            "items": {
+              "enum": [
+                "spec",
+                "code",
+                "log"
+              ],
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shadow",
+                  "zombie"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "missing",
+          "days",
+          "basis"
+        ],
+        "title": "ApiState",
         "type": "object"
       },
       "AppliedEngine": {
@@ -2717,6 +2769,48 @@
           "service"
         ],
         "title": "Body_upload_spec_file_api_v1_specs_files_post",
+        "type": "object"
+      },
+      "BuiltinRuleOverride": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "names": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Names"
+          },
+          "pattern": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pattern"
+          }
+        },
+        "title": "BuiltinRuleOverride",
         "type": "object"
       },
       "CategoryCounts": {
@@ -3929,6 +4023,9 @@
           "by_priority_status": {
             "$ref": "#/components/schemas/PriorityStatusCounts"
           },
+          "by_state": {
+            "$ref": "#/components/schemas/StateCounts"
+          },
           "by_status": {
             "$ref": "#/components/schemas/StatusCounts"
           },
@@ -3959,6 +4056,7 @@
           "exposed_apis",
           "bypass_apis",
           "by_status",
+          "by_state",
           "by_analysis",
           "by_priority",
           "by_priority_status",
@@ -6914,6 +7012,17 @@
                 "type": "null"
               }
             ]
+          },
+          "observation_unavailable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observation Unavailable"
           },
           "profile": {
             "anyOf": [
@@ -10766,6 +10875,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "group_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Key"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -10781,9 +10901,40 @@
             ],
             "title": "Job Id"
           },
+          "repo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RepoView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scan_id": {
             "title": "Scan Id",
             "type": "string"
+          },
+          "scan_status": {
+            "default": "completed",
+            "enum": [
+              "completed",
+              "partial",
+              "failed"
+            ],
+            "title": "Scan Status",
+            "type": "string"
+          },
+          "scope_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Label"
           }
         },
         "required": [
@@ -10996,6 +11147,18 @@
       "RuleTestIn": {
         "additionalProperties": false,
         "properties": {
+          "builtin_rule_id": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin Rule Id"
+          },
           "mode": {
             "enum": [
               "field",
@@ -12496,6 +12659,24 @@
             "title": "Builtin",
             "type": "boolean"
           },
+          "default_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Default Names",
+            "type": "array"
+          },
+          "default_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Pattern"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -12511,6 +12692,11 @@
             ],
             "title": "Mode",
             "type": "string"
+          },
+          "modified": {
+            "default": false,
+            "title": "Modified",
+            "type": "boolean"
           },
           "names": {
             "items": {
@@ -12529,6 +12715,17 @@
               }
             ],
             "title": "Pattern"
+          },
+          "validator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validator"
           }
         },
         "required": [
@@ -12585,6 +12782,22 @@
             "minimum": 1.0,
             "title": "Base Version",
             "type": "integer"
+          },
+          "builtin_overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/BuiltinRuleOverride"
+                },
+                "maxProperties": 100,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Built-in rule replacements by rule id. Omitted keeps saved edits; {} restores all defaults.",
+            "title": "Builtin Overrides"
           },
           "custom_rules": {
             "items": {
@@ -13722,6 +13935,30 @@
           "next_cursor"
         ],
         "title": "SpecificationsView",
+        "type": "object"
+      },
+      "StateCounts": {
+        "description": "APIs by state.value (models.api_state); none: neither Shadow nor Zombie.",
+        "properties": {
+          "none": {
+            "title": "None",
+            "type": "integer"
+          },
+          "shadow": {
+            "title": "Shadow",
+            "type": "integer"
+          },
+          "zombie": {
+            "title": "Zombie",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shadow",
+          "zombie",
+          "none"
+        ],
+        "title": "StateCounts",
         "type": "object"
       },
       "StatusCounts": {
@@ -16459,21 +16696,22 @@
             }
           },
           {
-            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
             "in": "query",
-            "name": "zombie",
+            "name": "state",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "boolean"
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
-              "title": "Zombie"
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
             }
           },
           {
@@ -17044,21 +17282,22 @@
             }
           },
           {
-            "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
+            "description": "state.value, comma separated: shadow, zombie, none (neither)",
             "in": "query",
-            "name": "zombie",
+            "name": "state",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "boolean"
+                  "pattern": "^(shadow|zombie|none)(,(shadow|zombie|none))*$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie)",
-              "title": "Zombie"
+              "description": "state.value, comma separated: shadow, zombie, none (neither)",
+              "title": "State"
             }
           },
           {

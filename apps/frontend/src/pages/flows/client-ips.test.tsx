@@ -91,7 +91,7 @@ describe('source IP snapshot server pages', () => {
     search('%_!'); await screen.findByText('No indexed IPs match this search.');
     expect(fact('Search matches')).toHaveTextContent('0');
     expect(fact('Snapshot IP total')).toHaveTextContent('5,001');
-    search('2001:db8::/129'); expect(await screen.findByRole('alert')).toHaveTextContent('HTTP 422');
+    search('2001:db8::/129'); expect(await screen.findByRole('alert')).toHaveTextContent('Invalid CIDR');
     expect(screen.queryByRole('list')).toBeNull();
   });
 

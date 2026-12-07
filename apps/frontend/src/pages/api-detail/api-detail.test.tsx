@@ -15,6 +15,9 @@ const api = (path: string, method?: string) => API_DETAILS.find(a => a.path_temp
 const valueOf = (section: HTMLElement, label: string) => within(section).getByText(label).nextElementSibling as HTMLElement;
 const keys = (a: ApiDetail) => apiFindings(a).map(f => f.key);
 const publicApi = (path: string, method?: string): ApiDetail => ({ ...api(path, method), access_scope: 'public' });
+// The fold of what only some APIs have, under the summary boxes.
+const moreDetails = async (name: string) => (await screen.findByText(name)).closest('details')!;
+const fact = (facts: HTMLElement, key: string) => facts.querySelector<HTMLElement>(`[data-fact="${key}"]`)!;
 
 describe('findings', () => {
   authIt('names each risk once, the worst first, then what could not be checked', () => {
@@ -29,7 +32,7 @@ describe('findings', () => {
 
   it('leaves declared auth out while it is hidden and shows the Public classification', () => {
     expect(SHOW_DECLARED_AUTH).toBe(false);
-    expect(keys(publicApi('/api/members/signup'))).toEqual(['sensitive', 'public']);
+    expect(keys(publicApi('/api/members/signup'))).toEqual(['sensitive', 'public', 'zombie']);
     expect(keys({ ...api('/internal/debug/cache'), access_scope: 'internal' })).toEqual(['shadow', 'sensitive_unknown']);
     expect(keys(api('/payments/{paymentId}/refund'))).toEqual(['scope_unknown']);
     expect(keys(publicApi('/admin/users'))).toEqual(['public', 'bypass', 'sensitive_unknown']);
@@ -86,7 +89,7 @@ describe('API details', () => {
     } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
-    const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
+    const info = await moreDetails('추가 정보');
     expect(valueOf(info, '라이브러리 API')).toHaveTextContent('BOOT-INF/lib/catalog-1.0.jar');
     expect(valueOf(info, '라이브러리 API')).toHaveTextContent('빌드와 스캔이 같은 커밋인지 확인이 필요해요.');
   });
@@ -114,8 +117,7 @@ describe('API details', () => {
     } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
-    const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
-    const evidence = valueOf(info, '개인정보 흐름');
+    const evidence = valueOf(await moreDetails('추가 정보'), '개인정보 흐름');
     const lines = within(evidence).getAllByRole('listitem').filter(li => li.parentElement?.parentElement === evidence);
     expect(lines).toHaveLength(2);
     // One line per place, no count after it: the first code line and how many more, the rest folded.
@@ -131,8 +133,9 @@ describe('API details', () => {
   });
 
   it.each([
-    ['complete', '확인 범위에서 개인정보 흐름 없음'],
-    ['not_analyzed', '추적하지 않음: 지원하는 개인정보 입력이 없거나 아직 이 프레임워크는 추적하지 않습니다. 없다는 판정이 아닙니다.'],
+    // Traced and none found reads none; not traced reads the dash, why on hover.
+    ['complete', '없음'],
+    ['not_analyzed', '—'],
   ] as const)('shows an empty privacy result as %s and identifies the matching deployment logs', async (status, text) => {
     const source = api('/api/orders', 'POST');
     const target = { ...source, code: { ...source.code!, privacy_taint: { status, findings: [], unresolved: [] },
@@ -141,7 +144,7 @@ describe('API details', () => {
           mappings_sha256: 'b'.repeat(64), observation: { log_entries: 2, first_seen: '2026-01-01T00:00:00Z', last_seen: '2026-01-01T00:05:00Z' } }] } } } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
-    const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
+    const info = await moreDetails('추가 정보');
     expect(valueOf(info, '개인정보 흐름')).toHaveTextContent(text);
     expect(valueOf(info, '라이브러리 API')).toHaveTextContent('test-profile, test, release-2');
     expect(valueOf(info, '라이브러리 API')).toHaveTextContent('배포 태그가 일치하는 로그 2');
@@ -174,29 +177,27 @@ describe('API details', () => {
     expect(container.textContent).not.toContain('Unauthenticated');
   });
 
-  it('opens on the key facts, then the points to check, in the order a reviewer decides', async () => {
+  it('opens on the key facts, each box one fixed value, in the order a reviewer decides', async () => {
     const signup = publicApi('/api/members/signup');
     server.use(http.get(`/api/v1/apis/${signup.api_ref}`, () => HttpResponse.json(signup)));
     renderApp(`/apis/${signup.api_ref}`);
-    const findings = await screen.findByRole('list', { name: 'Points to Check' });
-    const items = within(findings).getAllByRole('listitem');
-    expect(items.map(li => li.getAttribute('data-finding'))).toEqual(['sensitive', 'public']);
-    expect(items[0]).toHaveTextContent('Sensitive labels recorded: EMAIL, PHONE, NAME');
-    expect(items[1]).toHaveTextContent('Public access classification');
-    const facts = screen.getByLabelText('Key Facts');
-    expect([...facts.querySelectorAll('[data-fact]')].map(f => f.getAttribute('data-fact'))).toEqual(['Management Priority', 'Access Scope', 'Sensitive Data', 'Calls']);
-    // Declared Auth is hidden for now (11-11).
-    expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual([
-      'Points to Check',
-      'Basic Info',
-    ]);
+    const facts = await screen.findByLabelText('Key Facts');
+    expect([...facts.querySelectorAll('[data-fact]')].map(f => f.getAttribute('data-fact'))).toEqual(['Access Scope', 'Authentication', 'Sensitive Data', 'State']);
+    expect(fact(facts, 'Access Scope')).toHaveTextContent('Public');
+    // Every category row is there; the labels sit on theirs as chips.
+    expect([...fact(facts, 'Sensitive Data').querySelectorAll('[data-category]')].map(c => c.getAttribute('data-category')).slice(0, 3))
+      .toEqual(['personal', 'credential', 'financial']);
+    for (const label of ['EMAIL', 'PHONE', 'NAME']) expect(fact(facts, 'Sensitive Data')).toHaveTextContent(label);
+    expect(fact(facts, 'State')).toHaveTextContent('Zombie');
+    // No sentences around the boxes: no Points to Check or Basic Info section.
+    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([]);
     expect(screen.getAllByRole('tab').map(t => t.textContent?.replace(/\d+$/, ''))).toEqual(['Summary', 'Fields', 'Priority Evidence']);
   });
 
   it.each([
     ['not_called', 'not_called', '호출 없음'],
-    ['no_logs_for_service', 'no_logs_for_service', '서비스 로그 없음'],
-  ] as const)('shows when the API was first found in Basic Info and says why there is no call count: %s', async (_name, reason, shown) => {
+    ['no_logs_for_service', 'no_logs_for_service', '—'],
+  ] as const)('says why there is no call count, without a first-found date: %s', async (_name, reason, shown) => {
     const source = api('/api/cart');
     const target = {
       ...source,
@@ -205,11 +206,12 @@ describe('API details', () => {
     } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`, { lang: 'ko' });
-    const info = (await screen.findByRole('heading', { name: '기본 정보' })).closest('section')!;
-    expect(valueOf(info, 'SADE 최초 발견')).toHaveTextContent('2026-09-01');
-    expect(screen.getByLabelText('핵심 정보').querySelector('[data-fact="Calls"]')).toHaveTextContent(shown);
+    await screen.findByLabelText('핵심 정보');
+    expect(screen.getByLabelText('호출 수')).toHaveTextContent(shown);
+    // The analysis time read as the day the API appeared (12-06), so it is not shown.
+    expect(screen.queryByText('SADE 최초 발견')).toBeNull();
     // Never a fake 0 or 1970.
-    expect(info.textContent).not.toMatch(/1970/);
+    expect(screen.getByRole('main').textContent).not.toMatch(/1970/);
   });
 
   it('leaves out the First Found row when the API was found before the history was kept', async () => {
@@ -217,37 +219,33 @@ describe('API details', () => {
     const target = { ...source, history: { ...source.history, first_found_at: null, last_found_at: null } } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`);
-    const info = (await screen.findByRole('heading', { name: 'Basic Info' })).closest('section')!;
-    expect(within(info).queryByText('First found by SADE')).toBeNull();
+    await screen.findByLabelText('Key Facts');
+    expect(screen.queryByText('First found by SADE')).toBeNull();
   });
 
   it('keeps the absence of review signals distinct from safety', async () => {
     const quiet = { ...api('/api/cart'), external: 'none' };
     server.use(http.get(`/api/v1/apis/${quiet.api_ref}`, () => HttpResponse.json(quiet)));
     renderApp(`/apis/${quiet.api_ref}`);
-    expect(await screen.findByText('Nothing to check was found')).toBeInTheDocument();
+    // Neither Shadow nor Zombie: the dash, as in the Inventory list, not a word that reads as safe.
+    expect(fact(await screen.findByLabelText('Key Facts'), 'State').querySelector('div')!.lastElementChild).toHaveTextContent('—');
     expect(screen.queryByText('No risks found')).toBeNull();
     expect(screen.queryByText('No confirmed review signals')).toBeNull();
     expect(screen.queryByText('Review is limited to collected declarations, access scope and spec comparisons. Runtime behavior is not verified.')).toBeNull();
   });
 
-  it('folds what could not be checked under a count, next to the empty state', async () => {
+  it('shows the dash for what could not be found, why on hover', async () => {
     const unknown = { ...api('/api/cart'), access_scope: 'unknown', external: 'public' } satisfies ApiDetail;
     server.use(http.get(`/api/v1/apis/${unknown.api_ref}`, () => HttpResponse.json(unknown)));
     renderApp(`/apis/${unknown.api_ref}`);
-    await screen.findByText('Nothing to check was found');
-    const notChecked = screen.getByRole('list', { name: 'Not Checked' });
-    expect(notChecked).toHaveTextContent('Access scope is unconfirmed.');
-    const fold = notChecked.closest('details')!;
-    expect(fold).not.toHaveAttribute('open');
-    expect(within(fold).getByText(/^Could not check \d+$/)).toBeInTheDocument();
+    expect(fact(await screen.findByLabelText('Key Facts'), 'Access Scope').querySelector('div')!.lastElementChild).toHaveTextContent('—');
   });
 
-  it('localizes the points to check and shows the key facts and Fields tab in Korean', async () => {
+  it('shows the key facts and Fields tab in Korean', async () => {
     renderApp(`/apis/${api('/api/members/signup').api_ref}`, { lang: 'ko' });
-    expect(await screen.findByRole('heading', { level: 2, name: '확인할 점' })).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: '확인할 점' })).toHaveTextContent('기록된 민감정보 분류: EMAIL, PHONE, NAME');
-    expect(screen.getByLabelText('핵심 정보')).toBeInTheDocument();
+    const facts = await screen.findByLabelText('핵심 정보');
+    expect([...facts.querySelectorAll('[data-fact]')].map(s => s.getAttribute('aria-label'))).toEqual(['접근 범위', '인증', '민감정보', '상태']);
+    expect(fact(facts, 'Sensitive Data')).toHaveTextContent('개인정보');
     expect(screen.getAllByRole('tab')).toHaveLength(3);
   });
 
@@ -266,17 +264,18 @@ describe('API details', () => {
     expect(within(res).getAllByRole('row').length).toBe(1 + orders.fields.filter(f => f.direction === 'response').length);
   });
 
-  it('lists each sensitive field under the Fields tab with its place and labels, without match columns (11-11)', async () => {
+  it('marks each sensitive field in its own row with its place and labels, without match columns (12-07)', async () => {
     const signup = api('/api/members/signup');
     renderApp(`/apis/${signup.api_ref}?tab=fields`);
-    const table = await screen.findByRole('table', { name: 'Sensitive Fields' });
-    const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows.map(r => r.getAttribute('data-sensitive-field'))).toEqual(['email', 'phone', 'name']);
+    const table = await screen.findByRole('table', { name: 'Response 200' });
+    const rows = [...table.querySelectorAll('tbody tr[data-sensitive-field]')];
+    expect(rows.map(r => r.getAttribute('data-sensitive-field'))).toEqual(['email', 'name', 'phone']);
     for (const r of rows) {
-      expect(r).toHaveTextContent(/^Response 200 Body/);
+      expect(r.getAttribute('data-part')).toBe('body');
       expect(r.querySelector('[data-match]')).toBeNull();
     }
     expect(rows[0]).toHaveTextContent('EMAIL');
+    expect(screen.queryByRole('table', { name: 'Sensitive Fields' })).toBeNull();
     expect(within(table).queryByText('Name Match')).toBeNull();
     expect(within(table).queryByText('Value Match')).toBeNull();
   });
@@ -302,11 +301,11 @@ describe('Inventory side panel', () => {
     const columns = listHeads();
     fireEvent.click(row);
     const panel = await screen.findByRole('complementary', { name: 'API Details' });
-    expect(await within(panel).findByText('Public access classification')).toBeInTheDocument();
+    expect(fact(await within(panel).findByLabelText('Key Facts'), 'Access Scope')).toHaveTextContent('Public');
     expect(within(panel).getByRole('link', { name: 'Full Screen' })).toHaveAttribute('href', `/apis/${signup.api_ref}?run_id=run-20261106-0900`);
     // The same tabs and sections as API details (11-11).
     expect(within(panel).getAllByRole('tab').map(t => t.textContent?.replace(/\d+$/, ''))).toEqual(['Summary', 'Fields', 'Priority Evidence']);
-    expect(within(panel).getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Points to Check', 'Basic Info']);
+    expect(within(panel).queryAllByRole('heading', { level: 2 })).toEqual([]);
     expect(row).toHaveAttribute('aria-selected', 'true');
     // The panel lies over the list, which keeps every column.
     expect(listHeads()).toEqual(columns);
@@ -333,13 +332,15 @@ describe('Inventory side panel', () => {
       state: 'exact', file: 'src/v2.ts', line: 8, handler: 'Catalog.list' }];
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/apis/${target.api_ref}`);
-    const summary = (await screen.findByText('Conditional registration')).closest('summary')!;
-    fireEvent.click(summary);
+    fireEvent.click(await screen.findByText('More details'));
+    // The condition sits on its step of the registration tree.
     expect(screen.getByText('NODE_ENV=test')).toBeVisible();
+    expect(screen.getByText('NODE_ENV=test')).toHaveAttribute('title', 'Conditional registration');
+    expect(screen.getByText('NODE_ENV=test').closest('li')).toHaveTextContent('src/main.ts:14');
     expect(screen.getByText('X-Version: 2').closest('li')).toHaveTextContent('Catalog.list (src/v2.ts:8)');
   });
 
-  it('shows the confirmed owner, where it came from, and the last editor in Basic Info', async () => {
+  it('shows the confirmed owner, where it came from, and the last editor', async () => {
     const source = api('/api/orders', 'POST');
     const first = { author_login: 'alice', commit: 'a'.repeat(40), at: '2024-03-14T00:00:00Z' };
     const last = { author_login: 'bob', commit: 'b'.repeat(40), at: '2024-11-10T00:00:00Z' };
@@ -350,9 +351,10 @@ describe('Inventory side panel', () => {
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/inventory?api=${target.api_ref}`, { lang: 'ko' });
     const panel = await screen.findByRole('complementary', { name: 'API 상세' });
-    const info = (await within(panel).findByRole('heading', { name: '기본 정보' })).closest('section')!;
-    expect(valueOf(info, '담당자')).toHaveTextContent('@org/payment-team');
-    expect(valueOf(info, '담당자')).toHaveTextContent('CODEOWNERS에서 자동 지정');
+    const owner = await within(panel).findByLabelText('담당자');
+    expect(owner).toHaveTextContent('@org/payment-team');
+    expect(owner).toHaveTextContent('CODEOWNERS에서 자동 지정');
+    const info = (within(panel).getByText('추가 정보')).closest('details')!;
     expect(valueOf(info, '최근 수정자')).toHaveTextContent('@bob');
     expect(valueOf(info, '최근 수정자')).toHaveTextContent('2024. 11. 10.');
   });
@@ -381,16 +383,16 @@ describe('Inventory side panel', () => {
     server.use(http.get(`/api/v1/apis/${target.api_ref}`, () => HttpResponse.json(target)));
     renderApp(`/inventory?api=${target.api_ref}`, { lang: 'ko' });
     const panel = await screen.findByRole('complementary', { name: 'API 상세' });
-    await within(panel).findByRole('heading', { name: '기본 정보' });
-    expect(valueOf(panel, '담당자')).toHaveTextContent('@bob');
-    expect(valueOf(panel, '담당자')).toHaveTextContent('최근 수정자로 자동 지정');
+    const owner = await within(panel).findByLabelText('담당자');
+    expect(owner).toHaveTextContent('@bob');
+    expect(owner).toHaveTextContent('최근 수정자로 자동 지정');
   });
 
   it('saves a manual owner when CODEOWNERS found nobody', async () => {
     const target = api('/payments/{paymentId}', 'GET');
     renderApp(`/inventory?api=${target.api_ref}`, { lang: 'ko' });
     const panel = await screen.findByRole('complementary', { name: 'API 상세' });
-    expect(await within(panel).findByText('지정된 담당자 없음')).toBeInTheDocument();
+    expect(await within(panel).findByLabelText('담당자')).toHaveTextContent('지정된 담당자 없음');
     expect(panel).not.toHaveTextContent('CODEOWNERS에서 자동 지정');
     fireEvent.click(within(panel).getByRole('button', { name: '담당자 변경' }));
     fireEvent.change(within(panel).getByLabelText('담당자 계정 (쉼표로 구분)'), { target: { value: '@octocat' } });
@@ -403,24 +405,25 @@ describe('Inventory side panel', () => {
   it('filters the list by a count tile and keeps the whole-run counts', async () => {
     const requests = recordRequests();
     renderApp('/inventory');
-    const list = await screen.findByRole('list', { name: 'Run Priority Counts' });
+    const list = await screen.findByRole('list', { name: 'Run State Counts' });
     await waitFor(() => expect(list.querySelector('[data-tile="all"]')).toHaveTextContent('All APIs22'));
     const tile = (key: string) => list.querySelector<HTMLButtonElement>(`[data-tile="${key}"] button`)!;
+    expect([...list.querySelectorAll('[data-tile]')].map(li => li.getAttribute('data-tile'))).toEqual(['all', 'shadow', 'zombie']);
     expect(tile('all')).toHaveAttribute('aria-pressed', 'true');
     const asked = () => requests().filter(u => u.pathname === '/api/v1/apis').at(-1)!.searchParams;
 
-    fireEvent.click(tile('P2'));
-    await waitFor(() => expect(asked().get('priority_grade')).toBe('P2'));
-    expect(tile('P2')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(tile('shadow'));
+    await waitFor(() => expect(asked().get('state')).toBe('shadow'));
+    expect(tile('shadow')).toHaveAttribute('aria-pressed', 'true');
     expect(tile('all')).toHaveAttribute('aria-pressed', 'false');
     expect(list.querySelector('[data-tile="all"]')).toHaveTextContent('All APIs22');
 
-    fireEvent.click(tile('unassessed'));
-    await waitFor(() => expect(asked().get('priority_status')).toBe('unassessed'));
-    expect(asked().get('priority_grade')).toBeNull();
+    fireEvent.click(tile('zombie'));
+    await waitFor(() => expect(asked().get('state')).toBe('zombie'));
+    expect(tile('shadow')).toHaveAttribute('aria-pressed', 'false');
 
-    fireEvent.click(tile('unassessed'));
+    fireEvent.click(tile('zombie'));
     await waitFor(() => expect(tile('all')).toHaveAttribute('aria-pressed', 'true'));
-    expect(tile('unassessed')).toHaveAttribute('aria-pressed', 'false');
+    expect(tile('zombie')).toHaveAttribute('aria-pressed', 'false');
   });
 });

@@ -28,3 +28,5 @@ class Analysis:
     code_declarations: list[tuple] = field(default_factory=list)
     inactive_apis: list[dict] = field(default_factory=list)
     active_profiles: dict[str, dict] = field(default_factory=dict)
+    # Spring module -> (service name, other names it is deployed under): the indexed build evidence reads it
+    spring_service_aliases: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)

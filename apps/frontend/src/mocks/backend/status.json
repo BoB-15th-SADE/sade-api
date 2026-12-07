@@ -31,6 +31,11 @@
       "shadow": 2,
       "unknown": 5
     },
+    "by_state": {
+      "shadow": 2,
+      "zombie": 4,
+      "none": 11
+    },
     "by_analysis": {}
   }
 }

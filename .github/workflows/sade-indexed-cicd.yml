@@ -32,6 +32,8 @@ on:
         default: true
       deploy-script:
         type: string
+      deploy-targets:
+        type: string
       deploy-runner:
         type: string
       deployment-environment:
@@ -62,6 +64,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       deploy: ${{ steps.plan.outputs.deploy }}
+      targets: ${{ steps.plan.outputs.deploy-targets }}
       index-id: ${{ steps.index.outputs.artifact-id }}
       index-digest: ${{ steps.index.outputs.artifact-digest }}
     steps:
@@ -107,8 +110,14 @@ jobs:
           JAVA_VERSION: ${{ inputs.java-version }}
           SERVICE: ${{ inputs.service }}
           DEPLOY_SCRIPT: ${{ inputs.deploy-script }}
+          DEPLOY_TARGETS: ${{ inputs.deploy-targets }}
           INDEX_FILE: ${{ runner.temp }}/sade-build-index.json
         run: python3 .sade-tool/deploy/integrations/ci/indexed.py
+      - if: inputs.deploy-targets != '' && steps.plan.outputs.deploy-targets == ''
+        shell: bash
+        run: |
+          echo 'The configured SADE tooling commit must support deploy-targets.' >&2
+          exit 1
       - id: index
         uses: actions/upload-artifact@v4
         with:
@@ -149,7 +158,7 @@ jobs:
           SADE_MAVEN_USERNAME: ${{ vars.SADE_MAVEN_USERNAME || github.actor }}
           SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN || github.token }}
       - name: Package the JAR for the deployment runner
-        if: needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module
+        if: matrix.deploy || (needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module)
         shell: bash
         env:
           JAR: ${{ steps.evidence.outputs.jar }}
@@ -158,9 +167,9 @@ jobs:
           MODULE: ${{ matrix.module }}
         run: python3 .sade-tool/deploy/integrations/ci/action.py pack-release
       - uses: actions/upload-artifact@v4
-        if: needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module
+        if: matrix.deploy || (needs.plan.outputs.deploy == 'true' && matrix.module == inputs.module)
         with:
-          name: sade-index-deploy-jar
+          name: ${{ matrix.deploy && format('sade-index-deploy-jar-{0}', matrix.fingerprint) || 'sade-index-deploy-jar' }}
           path: ${{ runner.temp }}/sade-index-release
           if-no-files-found: error
           compression-level: 0
@@ -215,13 +224,14 @@ jobs:
     needs: [plan, build]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      needs.plan.outputs.deploy == 'true' && needs.build.result != 'cancelled'
+      (needs.plan.outputs.deploy == 'true' || (needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]')) &&
+      needs.build.result != 'cancelled'
     runs-on: ${{ inputs.deploy-runner || inputs.scan-runner }}
     environment: ${{ inputs.deployment-environment }}
     timeout-minutes: 60
     outputs:
-      artifact-id: ${{ steps.evidence.outputs.artifact-id }}
-      scan-id: ${{ steps.evidence.outputs.scan-id }}
+      artifact-id: ${{ steps.evidence.outputs.artifact-id || steps.batch-evidence.outputs.artifact-id }}
+      scan-id: ${{ steps.evidence.outputs.scan-id || steps.batch-evidence.outputs.scan-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -234,6 +244,7 @@ jobs:
           path: .sade-tool
           persist-credentials: false
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.deploy == 'true'
         with:
           name: sade-index-deploy-jar
           github-token: ${{ github.token }}
@@ -241,6 +252,7 @@ jobs:
           path: ${{ runner.temp }}/sade-index-release
       - name: Verify and deploy the CI JAR
         id: deployment
+        if: needs.plan.outputs.deploy == 'true'
         shell: bash
         env:
           MODULE: ${{ inputs.module }}
@@ -253,6 +265,7 @@ jobs:
           python3 .sade-tool/deploy/integrations/ci/action.py restore-release
           bash -- "$DEPLOY_SCRIPT"
       - id: evidence
+        if: needs.plan.outputs.deploy == 'true'
         uses: ./.sade-tool/.github/actions/sade-action
         with:
           phase: cd
@@ -268,3 +281,45 @@ jobs:
           request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
         env:
           SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]'
+        with:
+          pattern: sade-index-deploy-jar-*
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/sade-index-releases
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        if: needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]'
+        with:
+          version: '0.12.6'
+          enable-cache: false
+      - name: Deploy services and collect their reports
+        id: deployment-batch
+        if: needs.plan.outputs.targets != '' && needs.plan.outputs.targets != '[]'
+        shell: bash
+        env:
+          DEPLOY_TARGETS: ${{ needs.plan.outputs.targets }}
+          RELEASE_DIRECTORY: ${{ runner.temp }}/sade-index-releases
+          SADE_ENVIRONMENT: ${{ inputs.deployment-environment }}
+        run: python3 .sade-tool/deploy/integrations/ci/action.py deploy-targets
+      - id: batch-evidence
+        if: steps.deployment-batch.outputs.directory != ''
+        uses: ./.sade-tool/.github/actions/sade-action
+        with:
+          phase: cd
+          ci-index-id: ${{ needs.plan.outputs.index-id }}
+          deployment-evidence-directory: ${{ steps.deployment-batch.outputs.directory }}
+          server: ${{ inputs.server }}
+          source-id: ${{ inputs.source-id }}
+          ca-cert: ${{ inputs.ca-cert }}
+          request-scan: ${{ inputs.request-scan && 'true' || 'false' }}
+        env:
+          SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
+      - name: Report incomplete deployments
+        if: "!cancelled() && steps.deployment-batch.outputs.failed != ''"
+        shell: bash
+        env:
+          FAILED: ${{ steps.deployment-batch.outputs.failed }}
+        run: |
+          printf 'Deployment or evidence collection failed for: %s\n' "$FAILED" >&2
+          exit 1

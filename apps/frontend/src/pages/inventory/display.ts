@@ -49,7 +49,7 @@ export const STATUS: Record<ApiStatus, Look> = {
   documented: { text: 'Documented', tone: 'quiet', normal: true, hint: 'In the uploaded spec.' },
   not_in_spec: { text: 'Undocumented', tone: 'caution', hint: 'The service has a spec, but this API is only in code or logs.' },
   shadow: { text: 'Shadow', tone: 'danger', hint: 'Found only in collected logs, although this service has code or a spec. This comparison does not confirm a vulnerability.' },
-  unknown: { text: DASH, tone: 'quiet', hint: 'No code or spec for this service to compare with.' },
+  unknown: { text: DASH, tone: 'quiet', hint: 'Not compared: the service has no code or spec, or the API appears only in logs and no request got a 2xx response, so whether the service has it is unknown.' },
 };
 
 // Sensitive: two labels and +N. No labels: blank when analyzed, the dash when not analyzed or not
@@ -104,9 +104,6 @@ export const BASE_URL_FROM: Record<BaseUrl['from'], string> = {
   spec: 'Spec servers',
 };
 
-// Zombie (12-06): history.zombie, an API its service's logs show unused for 30 days.
-export const ZOMBIE_LOOK: Look = { text: 'Zombie', tone: 'caution', hint: "No call in the last 30 days of this service's logs (counted back from the service's last call)." };
-
 // Calls: the count, by the API (11-11): no call in the logs reads 0, also when the service sent no logs. The
 // hover still says which of the two it is.
 export function callsLook(usage: ApiListItem['usage']): Look {
@@ -143,6 +140,8 @@ export const toneClass: Record<Tone, string> = {
   note: 'text-[12px] text-[#B7791F] dark:text-[#e3b25a]',
   quiet: 'text-muted-foreground',
 };
+// A value that is good news (API details: authentication required): the same badge in green.
+export const okClass = `${badge} bg-ok-bg text-ok`;
 // A normal value (Internal, Documented, Access Rule Found): the same badge in grey.
 export const normalClass = `${badge} bg-[#EEF1F5] text-muted-foreground dark:bg-sunk`;
 // Source tags: the same badge, one calm colour per source, apart from the risk colours above.

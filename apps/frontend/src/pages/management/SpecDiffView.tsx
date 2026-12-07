@@ -10,6 +10,7 @@ import type { Json, Specification } from '../../api/management';
 import { usePolicyGet, type Settings } from '../../api/policy';
 import { useRun } from '../../api/run';
 import { Empty, ErrorState, Loading } from '../../components/states';
+import { Hint } from '../../components/values';
 import { useT } from '../../i18n/i18n';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -64,9 +65,11 @@ export function SpecComparison({ pairs, uploads, onOpenUpload }: { pairs: SpecPa
     .sort((a, b) => b.open - a.open || a.pair.service.localeCompare(b.pair.service));
   const openRow = open === null ? undefined : rows.find(r => r.pair.service === open);
   return <>
-    <Table className="min-w-[640px] table-fixed"><TableHeader><TableRow>
+    <Table className="min-w-[760px] table-fixed"><TableHeader><TableRow>
       <TableHead>{t('Service')}</TableHead>
       {['Matching', 'Different', 'Spec only', 'Code only'].map(s => <TableHead key={s} className="w-28 text-center">{t(s)}</TableHead>)}
+      {/* Different + Spec only + Code only: what to add to or fix in the spec (12-06 meeting). */}
+      <TableHead className="w-28 text-center"><Hint hint={t('Different + Spec only + Code only: operations to add to or fix in the spec')}><span>{t('Total gaps')}</span></Hint></TableHead>
       <TableHead className="w-12" />
     </TableRow></TableHeader>
       <TableBody>{rows.map(({ pair, diff, open: n }, i) => <motion.tr key={pair.service} className={cn('cursor-pointer border-b border-line transition-colors hover:bg-hover', !n && 'text-muted-foreground')} onClick={() => setOpen(pair.service)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18, delay: Math.min(i, 12) * 0.02 }}>
@@ -75,6 +78,7 @@ export function SpecComparison({ pairs, uploads, onOpenUpload }: { pairs: SpecPa
         <TableCell className="text-center"><Count n={diff.changed.length} tone="font-medium text-amber" /></TableCell>
         <TableCell className="text-center"><Count n={diff.specOnly.length} tone="font-medium text-danger" /></TableCell>
         <TableCell className="text-center"><Count n={diff.codeOnly.length} tone="font-medium text-primary-text" /></TableCell>
+        <TableCell className="text-center"><Count n={n} tone="font-semibold text-foreground" /></TableCell>
         <TableCell><ChevronRightIcon aria-hidden className="size-4 text-faint" /></TableCell>
       </motion.tr>)}</TableBody></Table>
     {openRow && <DiffPanel pair={openRow.pair} diff={openRow.diff} onClose={() => setOpen(null)} />}

@@ -872,7 +872,7 @@ def test_8_status_order_and_usage_reason():
     assert found["withspec:GET:/doc"]["sade.status"] == "documented"
     assert found["withspec:GET:/code-only"]["sade.status"] == "not_in_spec"
     assert found["withspec:GET:/log-only"]["sade.status"] == "shadow"  # shadow comes before not_in_spec
-    assert found["codeonly:GET:/shadow"]["sade.status"] == "shadow"
+    assert found["codeonly:GET:/shadow"]["sade.status"] == "unknown"  # a 401 alone does not show the path exists
     assert found["codeonly:GET:/missing"]["sade.status"] == "unknown"
     assert found["codeonly:GET:/c"]["sade.status"] == "unknown"
     assert found["logonly:GET:/x"]["sade.status"] == "unknown"

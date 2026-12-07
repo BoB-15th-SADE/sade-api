@@ -1,5 +1,7 @@
 """DB operation and physical table facts require source evidence."""
 
+import pytest
+
 from sade_code_worker.github_source_reader import SourceSnapshot
 from sade_code_worker.scan import scan_snapshot
 
@@ -166,3 +168,36 @@ def test_repository_jpql_join_maps_all_explicit_entities():
         "command": "SELECT", "tables_complete": True,
         "tables": [{"name": "items", "access": "read"}, {"name": "owners", "access": "read"}],
     }]
+
+
+@pytest.mark.parametrize(("annotation", "language", "statement"), [
+    ('''@Query("""
+        SELECT DISTINCT i
+        FROM Item i
+        WHERE i.name = 'private'
+        """)''', "jpql", "SELECT DISTINCT i\nFROM Item i\nWHERE i.name = :literal"),
+    ('''@Query(value = """
+        SELECT i FROM Item i WHERE i.name = 'value=nativeQuery=true'
+        """)''', "jpql", "SELECT i FROM Item i WHERE i.name = :literal"),
+    ('''@Query(nativeQuery = true, value = """
+        SELECT * FROM items WHERE name = 'private'
+        """)''', "sql", "SELECT * FROM items WHERE name = :literal"),
+])
+def test_repository_query_text_block_is_read_and_sanitized(annotation, language, statement):
+    [edge] = _edges('@Entity @Table(name="items") class Item {}',
+                    f"interface ItemRepository extends JpaRepository<Item, Long> {{ {annotation} Item lookup(); }}",
+                    "repository.lookup();")
+    assert edge["database"]["query"] == {"language": language, "statement": statement}
+    assert edge["database"]["operation"] == "read"
+    assert any(source["file"].endswith("ItemRepository.java") for source in edge["evidence"])
+
+
+def test_repository_query_concatenated_with_text_block_stays_unresolved():
+    [edge] = _edges('@Entity class Item {}',
+                    '''interface ItemRepository extends JpaRepository<Item, Long> {
+                        @Query(value = """
+                            SELECT i FROM Item i
+                            """ + FILTER) Item findByName();
+                    }''', "repository.findByName();")
+    assert "query" not in edge["database"]
+    assert edge["database"]["operation"] is None

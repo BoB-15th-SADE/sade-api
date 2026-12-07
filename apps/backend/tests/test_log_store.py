@@ -167,8 +167,8 @@ def test_clickhouse_down_leaves_the_counts_unknown(monkeypatch):
 def client(monkeypatch):
     monkeypatch.setenv("SADE_DATABASE_URL", "postgresql://unused@127.0.0.1:1/unused_test")
     conn = _Conn({"FROM ops.log_csv_upload ORDER BY": [
-        (5, "gw.csv", 10, 8, False, dt.datetime(2026, 11, 9, tzinfo=dt.timezone.utc), None, None, 1, 1, 0),
-        (4, "old.csv", 3, 3, True, dt.datetime(2026, 11, 8, tzinfo=dt.timezone.utc), None, None, None, None, None)],
+        (5, "gw.csv", 10, 8, False, dt.datetime(2026, 11, 9, tzinfo=dt.timezone.utc), None, None, 1, 1, 0, 0),
+        (4, "old.csv", 3, 3, True, dt.datetime(2026, 11, 8, tzinfo=dt.timezone.utc), None, None, None, None, None, None)],
         "FROM ops.log_csv_upload WHERE deleted_at IS NULL": [(2, 11)]})
     monkeypatch.setattr(logs.db, "connect", lambda *a, **k: conn)
     c = TestClient(app)
@@ -199,7 +199,7 @@ def test_upload_list_and_cancel(client, monkeypatch):
     res = client.get("/api/logs/csv/uploads").json()
     assert res["uploads"][0] == {"id": 5, "file_name": "gw.csv", "rows_in_file": 10, "rows_stored": 8, "time_mapped": False,
                                  "created_at": "2026-11-09T00:00:00+00:00", "deleted_at": None, "deleted_rows": None,
-                                 "rows_already_sent": 1, "rows_empty": 1, "older_than_retention": 0}
+                                 "rows_already_sent": 1, "rows_empty": 1, "older_than_retention": 0, "rows_unconfirmed": 0}
     # an upload stored before the counts were kept: unknown, not 0
     assert res["uploads"][1]["rows_already_sent"] is None and res["uploads"][1]["rows_empty"] is None
     assert res["summary"] == {"files": 2, "rows_stored": 11}

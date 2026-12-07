@@ -42,6 +42,23 @@ def test_the_stream_transform_names_the_rules_it_applies():
     assert log_detection.applied_version(log_mapping.stream_transform_yaml({}, "syslog")) == log_detection.BUILTIN.version
 
 
+def test_builtin_edits_reach_csv_and_both_stream_transforms():
+    from sade_backend.services import log_mapping
+    rules = log_detection.user_rules({"builtin_overrides": {
+        "builtin:birth_date:field": {"names": ["birth_record"]},
+        "builtin:email:value": {"pattern": r"MAIL-\d{4}"},
+    }})
+    assert "birth_date" not in log_detection.detect('{"dob":"x"}', rules)
+    assert log_detection.detect('{"birth_record":"x"}', rules) == {"birth_date"}
+    assert log_detection.detect("message MAIL-1234 received", rules) == {"email"}
+    for source in ("syslog", "kafka"):
+        text = log_mapping.stream_transform_yaml({}, source, rules=rules)
+        assert log_detection.applied_version(text) == rules.version
+        assert '"birthrecord": ["birth_date"]' in text
+        assert '"dob":' not in text
+        assert r"MAIL-\d{4}" in text
+
+
 @pytest.mark.parametrize("pattern", ["O'Brien", r"it\'s", r"^\d{4}$", r"a\$b"])
 def test_a_saved_pattern_is_written_as_one_vrl_literal(pattern):
     """' would end VRL's r'…' literal; $ would be read by vector as an environment variable."""
