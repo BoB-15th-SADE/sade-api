@@ -479,7 +479,8 @@ def clean_builtin_overrides(overrides: dict | None) -> dict[str, dict]:
                     re.compile("x(?:" + pattern + ")")
                 except re.error:
                     raise ValueError("Put flags on a group such as (?i:...), not at the start of the pattern.") from None
-                if compiled.match(""):
+                # A pattern whose shortest match is empty (a digit run with *, a word boundary) would mark every value.
+                if _parser.parse(pattern).getwidth()[0] == 0:
                     raise ValueError("The pattern must not match empty text.")
             required = {"card_luhn": {"c"}, "kr_birth_date": {"y", "m", "d", "g"}}.get(original.get("validator"), set())
             if not required.issubset(compiled.groupindex):
