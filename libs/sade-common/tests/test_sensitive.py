@@ -93,10 +93,27 @@ def test_builtin_value_override_preserves_its_validator():
     {"builtin:email:value": {"pattern": "(a+)+$"}},
     {"builtin:card_number:value": {"pattern": r"4\d{15}"}},
     {"builtin:card_number:value": {"pattern": r"(?P<c>4\d{15})|x"}},
+    {"builtin:email:value": {"pattern": r"(?i)[a-z]+@corp\.com"}},  # a global flag after the boundary is a re.error
+    {"builtin:phone:value": {"pattern": r"\d*"}},  # matches every text
 ])
 def test_invalid_builtin_overrides_are_rejected(overrides):
     with pytest.raises(ValueError):
         sensitive.clean_builtin_overrides(overrides)
+
+
+def test_builtin_value_override_alternatives_all_keep_the_boundary():
+    pattern = r"010-\d{4}-\d{4}|02-\d{3}-\d{4}"
+    rules = sensitive.effective({"builtin_overrides": {"builtin:phone:value": {"pattern": pattern}}})
+    rule = next(r for r in rules.value_rules if r.type_id == "phone")
+    for text, expect in [("call 02-123-4567 now", True), ("010-1234-5678", True),
+                         ("x1902-123-4567", False), ("010-1234-56789", False)]:
+        assert rule.hit(text) is expect, text
+        assert (re.search(rule.vrl_regex, text) is not None) is expect, text
+
+
+def test_builtin_value_override_accepts_a_scoped_flag():
+    rules = sensitive.effective({"builtin_overrides": {"builtin:email:value": {"pattern": r"(?i:[a-z]+)@corp\.com"}}})
+    assert "email" in rules.value_types("to ME@corp.com")
 
 
 def test_default_builtin_values_round_trip_without_creating_overrides():

@@ -270,25 +270,25 @@ transforms:
       : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
       \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
       \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
-      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \      for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
       \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
       \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
       \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
       , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
-      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
-      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
       \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
       \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
@@ -297,7 +297,7 @@ transforms:
       \ = d - 9 }\n              }\n              total = total + d\n            }\n\
       \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
       \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
-      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      \ r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\\
       w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n    }\n\
       \  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null) == true { det\
       \ = push(det, \"access_token\") }\nif (get(found, [\"account_number\"]) ?? null)\
@@ -416,25 +416,25 @@ transforms:
       \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
       \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
       \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
-      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \    for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
       \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
       \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
       \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
       \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
-      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
-      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
       \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
       \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
@@ -442,8 +442,8 @@ transforms:
       \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
       \            }\n            total = total + d\n          }\n          if mod(total,\
       \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
-      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
-      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\w-]|$$)') { found = set!(found, [\"\
       access_token\"], true) }\n    }\n    for_each(found) -> |id, _yes| {\n     \
       \ kind = if id == \"password\" { \"password\" } else if includes(pcredentials,\
       \ id) { \"unknown\" } else { \"not_credential\" }\n      present = if mode ==\
@@ -671,25 +671,25 @@ transforms:
       : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
       \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
       \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
-      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \      for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
       \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
       \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
       \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
       , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
-      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
-      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
       \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
       \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
@@ -698,7 +698,7 @@ transforms:
       \ = d - 9 }\n              }\n              total = total + d\n            }\n\
       \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
       \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
-      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      \ r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\\
       w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n    }\n\
       \  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null) == true { det\
       \ = push(det, \"access_token\") }\nif (get(found, [\"account_number\"]) ?? null)\
@@ -817,25 +817,25 @@ transforms:
       \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
       \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
       \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
-      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \    for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
       \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
       \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
       \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
       \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
-      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
-      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
       \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
       \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
@@ -843,8 +843,8 @@ transforms:
       \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
       \            }\n            total = total + d\n          }\n          if mod(total,\
       \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
-      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
-      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\w-]|$$)') { found = set!(found, [\"\
       access_token\"], true) }\n    }\n    for_each(found) -> |id, _yes| {\n     \
       \ kind = if id == \"password\" { \"password\" } else if includes(pcredentials,\
       \ id) { \"unknown\" } else { \"not_credential\" }\n      present = if mode ==\
@@ -1068,25 +1068,25 @@ transforms:
       : match(string!(t.n), r'^-?[0-9]+$$')})\n        }\n      }\n    } else {\n\
       \      leaves = [{\"v\": dtext, \"all\": true}]\n    }\n    for_each(leaves)\
       \ -> |_l, leaf| {\n      v = string!(leaf.v)\n      if leaf.all == true {\n\
-      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \        if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n        if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \     for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \      for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n          century =\
       \ if includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n\
       \          born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n          if born != null { found\
       \ = set!(found, [\"rrn\"], true) }\n        }\n        for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n          century = if includes([\"1\", \"2\", \"5\"\
       , \"6\"], m.g) { \"19\" } else { \"20\" }\n          born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n          if born != null { found = set!(found, [\"foreign_id\"],\
-      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\\
-      d(?:[ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
+      \ true) }\n        }\n        for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n          c = string!(m.c)\n\
       \          digits = replace(c, r'\\D', \"\")\n          if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n            total\
       \ = 0\n            n = length(digits)\n            for_each(chunks(digits, 1))\
@@ -1095,7 +1095,7 @@ transforms:
       \ = d - 9 }\n              }\n              total = total + d\n            }\n\
       \            if mod(total, 10) == 0 { found = set!(found, [\"card_number\"],\
       \ true) }\n          }\n        }\n        if contains(v, \"eyJ\") && match(v,\
-      \ r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\\
+      \ r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\\
       w-]|$$)') { found = set!(found, [\"access_token\"], true) }\n      }\n     \
       \ if match(v, r'^(?:DEMO-[0-9]{4})$$') { found = set!(found, [\"api_key\"],\
       \ true) }\n    }\n  }\n}\ndet = []\nif (get(found, [\"access_token\"]) ?? null)\
@@ -1215,25 +1215,25 @@ transforms:
       \      for_each(array(get(pnames, [replace(downcase(v), r'[\\W_]+', \"\")])\
       \ ?? []) ?? []) -> |_k, id| { found = set!(found, [string!(id)], true) }\n \
       \   }\n    if mode == \"value\" && unit.name == false && unit.all == true {\n\
-      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
-      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,}(?:[^\\w-]|$$)')\
+      \      if contains(v, \"@\") && match(v, r'(?:^|[^\\w.+-])(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\\
+      .[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\\.[A-Za-z]{2,})(?:[^\\w-]|$$)')\
       \ { found = set!(found, [\"email\"], true) }\n      if match(v, r'(?:^|[^\\\
-      d+])(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
+      d+])(?:(?:(?:\\+82[-.\\s]?|0)1[016789][-.\\s]?\\d{3,4}[-.\\s]?\\d{4}|(?:\\+82[-.\\\
       s]?|0)(?:2|[3-6][1-5]|70|50\\d|80\\d?)[-.\\s]\\d{3,4}[-.\\s]\\d{4}|1[5-9]\\\
-      d{2}-\\d{4})(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n   \
-      \   for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
-      d{2})-?(?P<g>[1-4])\\d{6}(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
+      d{2}-\\d{4}))(?:[^\\d]|$$)') { found = set!(found, [\"phone\"], true) }\n  \
+      \    for_each(parse_regex_all!(v, r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\\
+      d{2})-?(?P<g>[1-4])\\d{6})(?:[^\\d]|$$)')) -> |_i, m| {\n        century = if\
       \ includes([\"1\", \"2\", \"5\", \"6\"], m.g) { \"19\" } else { \"20\" }\n \
       \       born = parse_timestamp(century + string!(m.y) + string!(m.m) + string!(m.d)\
       \ + \"000000\", \"%Y%m%d%H%M%S\") ?? null\n        if born != null { found =\
       \ set!(found, [\"rrn\"], true) }\n      }\n      for_each(parse_regex_all!(v,\
-      \ r'(?:^|[^\\d])(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6}(?:[^\\\
+      \ r'(?:^|[^\\d])(?:(?P<y>\\d{2})(?P<m>\\d{2})(?P<d>\\d{2})-?(?P<g>[5-8])\\d{6})(?:[^\\\
       d]|$$)')) -> |_i, m| {\n        century = if includes([\"1\", \"2\", \"5\",\
       \ \"6\"], m.g) { \"19\" } else { \"20\" }\n        born = parse_timestamp(century\
       \ + string!(m.y) + string!(m.m) + string!(m.d) + \"000000\", \"%Y%m%d%H%M%S\"\
       ) ?? null\n        if born != null { found = set!(found, [\"foreign_id\"], true)\
-      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?P<c>\\d(?:[\
-      \ -]?\\d){12,18})(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
+      \ }\n      }\n      for_each(parse_regex_all!(v, r'(?:^|[^\\d-])(?:(?P<c>\\\
+      d(?:[ -]?\\d){12,18}))(?:[^\\d-]|$$)')) -> |_i, m| {\n        c = string!(m.c)\n\
       \        digits = replace(c, r'\\D', \"\")\n        if !match(c, r'^\\d{6}-?[1-8]\\\
       d{6}$$') && length(digits) >= 13 && length(digits) <= 19 {\n          total\
       \ = 0\n          n = length(digits)\n          for_each(chunks(digits, 1)) ->\
@@ -1241,8 +1241,8 @@ transforms:
       \ 2) == 1 {\n              d = d * 2\n              if d > 9 { d = d - 9 }\n\
       \            }\n            total = total + d\n          }\n          if mod(total,\
       \ 10) == 0 { found = set!(found, [\"card_number\"], true) }\n        }\n   \
-      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])eyJ[A-Za-z0-9_-]+\\\
-      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+(?:[^\\w-]|$$)') { found = set!(found, [\"\
+      \   }\n      if contains(v, \"eyJ\") && match(v, r'(?:^|[^\\w-])(?:eyJ[A-Za-z0-9_-]+\\\
+      .eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)(?:[^\\w-]|$$)') { found = set!(found, [\"\
       access_token\"], true) }\n    }\n    if mode == \"format\" && unit.name == false\
       \ {\n      if match(v, r'^(?:DEMO-[0-9]{4})$$') { found = set!(found, [\"api_key\"\
       ], true) }\n    }\n    for_each(found) -> |id, _yes| {\n      kind = if id ==\

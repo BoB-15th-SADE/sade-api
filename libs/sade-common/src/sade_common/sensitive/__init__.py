@@ -275,7 +275,7 @@ class ValueRule:
             return "^(?:" + self.pattern + ")$"
         before = "(?:^|" + _negate(self.not_before) + ")" if self.not_before else ""
         after = "(?:" + _negate(self.not_after) + "|$)" if self.not_after else ""
-        return before + self.pattern + after
+        return before + "(?:" + self.pattern + ")" + after
 
     def hit(self, text: str) -> bool:
         if self.contains and self.contains not in text:
@@ -295,7 +295,8 @@ def _python_regex(match: str, pattern: str, not_before: str | None, not_after: s
     before = "(?<!" + not_before + ")" if not_before else ""
     after = "(?!" + not_after + ")" if not_after else ""
     _builtin_pattern(pattern)
-    return re.compile(before + pattern + after)
+    # The group keeps the boundary on every top-level alternative.
+    return re.compile(before + "(?:" + pattern + ")" + after)
 
 
 @dataclass(frozen=True)
@@ -473,6 +474,13 @@ def clean_builtin_overrides(overrides: dict | None) -> dict[str, dict]:
             pattern = rule["pattern"]
             # Only bundled, reviewed patterns bypass the bounded grammar used for user input.
             compiled = _builtin_pattern(pattern) if pattern == original["pattern"] else compile_pattern(pattern)
+            if pattern != original["pattern"]:
+                try:  # detection puts a boundary in front, where Python refuses a global flag such as (?i)
+                    re.compile("x(?:" + pattern + ")")
+                except re.error:
+                    raise ValueError("Put flags on a group such as (?i:...), not at the start of the pattern.") from None
+                if compiled.match(""):
+                    raise ValueError("The pattern must not match empty text.")
             required = {"card_luhn": {"c"}, "kr_birth_date": {"y", "m", "d", "g"}}.get(original.get("validator"), set())
             if not required.issubset(compiled.groupindex):
                 raise ValueError("Keep the validator's named capture groups: " + ", ".join(sorted(required)))
