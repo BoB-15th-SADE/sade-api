@@ -667,3 +667,17 @@ def test_an_api_below_a_prefix_hole_reaches_the_mapper_with_its_db_access_and_no
     from sade_analysis_worker.mapping.paths import code_path_key
     assert code_path_key("/{?A}/x/", {"code": {"language": "python"}}) == "/{?A}/x"
     assert code_path_key("/{?A}/x", {"code": {"language": "java"}}) == "/{"   # other languages: the rule unchanged
+
+
+def test_a_snapshot_without_python_or_rust_manifests_does_not_load_the_analyzers(on, monkeypatch):
+    """Stage 7 cost: the presence check answers False without importing the FastAPI / Rust analyzers."""
+    import sys
+    from types import SimpleNamespace
+    from sade_code_worker.scan.languages import python_rust_present
+    for name in ("sade_code_worker.scan.python", "sade_code_worker.scan.rust"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    files = {"app.js": "require('express')", "pom.xml": "<project/>", "src/main.py": "import os"}
+    assert not python_rust_present(SimpleNamespace(files=files, scan_root=None))
+    assert "sade_code_worker.scan.python" not in sys.modules and "sade_code_worker.scan.rust" not in sys.modules
+    # with a manifest the check still reads it
+    assert python_rust_present(SimpleNamespace(files={**files, "requirements.txt": "fastapi\n"}, scan_root=None))
