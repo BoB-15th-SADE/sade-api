@@ -46,9 +46,8 @@ it('shows P5 from the selected ladder run, with its stored reason and the scope 
   fireEvent.click(link);
   await screen.findByLabelText('Key Facts');
   pressTab(screen.getByRole('tab', { name: 'Priority Evidence' }));
-  expect(await screen.findByText('Checks in this assessment')).toBeInTheDocument();
-  expect(screen.getByText('Applicable checks completed without a higher-grade reason')).toBeInTheDocument();
-  expect(screen.getAllByText('Outside assessment scope')).toHaveLength(2);
+  expect(await screen.findByText('Applicable checks completed without a higher-grade reason')).toBeInTheDocument();
+  expect(document.querySelector('[data-grade][data-current]')).toHaveAttribute('data-grade', 'P5');
   expect(screen.queryByText('Impact × reachability')).toBeNull();
   const order = API_DETAILS.find(a => a.path_template === '/api/products')!;
   const rows = [{ ...order, priority: mockPriorityV5(order.api_key) }];
@@ -62,8 +61,8 @@ it('renders the stored P4 follow-up and a missing P1 observation count without s
   p.grade = 'P4';
   p.matched_rules = p.assessment.applied_rules = ['P4_CHECK_REACHABILITY'];
   manage(p);
-  expect(screen.getByText('Follow-up checks')).toBeInTheDocument();
   expect(screen.getByText('Check external reachability')).toBeInTheDocument();
+  expect(document.querySelector('[data-grade][data-current]')).toHaveAttribute('data-grade', 'P4');
   cleanup();
   p.grade = 'P1';
   p.matched_rules = p.assessment.applied_rules = ['P1_URL_LONG_CREDENTIAL'];
