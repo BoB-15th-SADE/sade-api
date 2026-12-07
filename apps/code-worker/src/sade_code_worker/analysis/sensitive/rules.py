@@ -62,7 +62,7 @@ def validate_config(value):
     """A rule snapshot in this package's form. A Data Types payload as backend saves it (ops.sensitive_rules:
     {enabled_types, custom_rules}) is converted first (sade_common.sensitive.code_worker_config); its value rules are
     kept but never apply here (declarations have no values)."""
-    if isinstance(value, dict) and 'custom_rules' in value:
+    if isinstance(value, dict) and ('custom_rules' in value or 'builtin_overrides' in value):
         value, _ = code_worker_config(value)
     if not isinstance(value, dict) or set(value) - {'enabled_types', 'bindings', 'exceptions', 'aliases', 'custom_types', 'rules'}:
         raise ValueError('Invalid privacy configuration fields.')

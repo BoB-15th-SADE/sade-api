@@ -139,8 +139,8 @@ export function LogSourcesPage() {
                     <td className="w-48 px-5 py-3 font-medium">{t(x.name)}</td>
                     <td className="px-3 py-3 text-muted-foreground">{t(x.description)}</td>
                     <td className="px-5 py-3 text-right">
-                      <Button variant="outline" size="sm" asChild>
-                        <Link to={`/${x.key}`}>{t(x.key === 'csv' ? (rows.some(r => r.key === 'csv') ? 'Upload again' : 'Upload CSV') : streams[x.key] ? 'Open' : 'Connect now')}</Link>
+                      <Button variant="outline" size="sm" className="w-32 justify-center" asChild>
+                        <Link to={`/${x.key}`}>{t(x.key === 'csv' ? (rows.some(r => r.key === 'csv') ? 'Upload again' : 'Upload log files') : streams[x.key] ? 'Open' : 'Connect now')}</Link>
                       </Button>
                     </td>
                   </tr>

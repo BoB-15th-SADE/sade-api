@@ -53,6 +53,9 @@ on:
       deploy-script:
         description: Optional tracked Spring Boot deployment script that emits jar and mappings-url
         type: string
+      deploy-targets:
+        description: JSON list of module, service and script entries for indexed Maven deployments
+        type: string
       deploy-runner:
         description: Runner label for the build, deployment and CD scan
         type: string
@@ -80,6 +83,14 @@ permissions:
   packages: read
 
 jobs:
+  validate-deploy-targets:
+    if: inputs.deploy-targets != '' && inputs.maven-index-tool-ref == ''
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'Set maven-index-tool-ref when using deploy-targets.' >&2
+          exit 1
+
   indexed:
     if: inputs.maven-index-tool-ref != ''
     permissions:
@@ -100,6 +111,7 @@ jobs:
       scan-runner: ${{ inputs.scan-runner }}
       request-scan: ${{ inputs.request-scan }}
       deploy-script: ${{ inputs.deploy-script }}
+      deploy-targets: ${{ inputs.deploy-targets }}
       deploy-runner: ${{ inputs.deploy-runner }}
       deployment-environment: ${{ inputs.deployment-environment }}
     secrets:
@@ -107,7 +119,7 @@ jobs:
       SADE_MAVEN_TOKEN: ${{ secrets.SADE_MAVEN_TOKEN }}
 
   collect:
-    if: inputs.deploy-script == '' && inputs.maven-index-tool-ref == ''
+    if: inputs.deploy-script == '' && inputs.maven-index-tool-ref == '' && inputs.deploy-targets == ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
     outputs:
@@ -178,7 +190,7 @@ jobs:
           SADE_CODE_SCAN_API_TOKEN: ${{ secrets.SADE_CODE_SCAN_API_TOKEN }}
 
   cicd:
-    if: inputs.deploy-script != '' && inputs.maven-index-tool-ref == ''
+    if: inputs.deploy-script != '' && inputs.maven-index-tool-ref == '' && inputs.deploy-targets == ''
     runs-on: ${{ inputs.deploy-runner || inputs.scan-runner }}
     environment: ${{ inputs.deployment-environment }}
     timeout-minutes: 90

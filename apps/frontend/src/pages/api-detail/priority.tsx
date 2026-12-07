@@ -4,6 +4,7 @@
 import { MATRIX_PRIORITY_VERSION, LADDER_PRIORITY_VERSION, type ApiDetail, type ApiPriority } from '../../api/types';
 import { priorityReason, PriorityBadge, reasonOrder } from '../../components/priority';
 import { StoredPriorityDetails } from './priority-stored';
+import { LadderPriority } from './priority-ladder';
 import { KeyValue, KeyValueList, Section, SectionBody } from '../../components/section';
 import { useT } from '../../i18n/i18n';
 import { Tag } from '../../components/values';
@@ -239,8 +240,10 @@ function raisingKeys(p: ApiPriority): Set<string> {
 
 // Priority Evidence tab: the decision in one line, what was found, what could not be checked and where to add
 // that data. The grade ladder and the items that do not apply are folded, for whoever wants the full reasoning.
-export function PriorityManagement({ priority }: { priority?: ApiPriority | null; usage?: ApiDetail['usage'] | null; runId: string | null }) {
+export function PriorityManagement({ priority, narrow }: { priority?: ApiPriority | null; usage?: ApiDetail['usage'] | null; runId: string | null; narrow?: boolean }) {
   const t = useT();
+  const ladder = priority?.assessment && 'checks' in priority.assessment ? priority.assessment : null;
+  if (priority?.rule_version === LADDER_PRIORITY_VERSION && ladder) return <LadderPriority priority={priority} ladder={ladder} narrow={narrow} />;
   if (priority?.rule_version === MATRIX_PRIORITY_VERSION || priority?.rule_version === LADDER_PRIORITY_VERSION) return <StoredPriorityDetails priority={priority} />;
   if (!priority || priority.missing_inputs.includes('legacy_priority_missing'))
     return <Section title={t('Management Priority')}><SectionBody><p role="status" className="m-0">{t('This result has no priority assessment. Reanalysis is required.')}</p></SectionBody></Section>;

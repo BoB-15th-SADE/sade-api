@@ -442,10 +442,32 @@ function build(row: Row): ApiDetail {
       last_called_at: row.calls ? (row.lastSeen ?? null) : null,
       last_call: row.calls && row.lastSeen ? 'called' : row.reason === 'no_logs_for_service' ? 'unknown' : 'not_called',
     },
+    // models.api_state for the mock rows: every mock service has a spec, code and logs.
+    state: {
+      value: row.reason === 'not_called' ? 'zombie' : row.status === 'shadow' || (row.status === 'not_in_spec' && row.reason === 'ok') ? 'shadow' : null,
+      missing: [...(row.sources.includes('s') ? [] : ['spec' as const]), ...(row.sources.includes('c') ? [] : ['code' as const]),
+        ...(row.reason === 'no_logs_for_service' ? ['log' as const] : [])],
+      days: null,
+      basis: true,
+    },
   };
 }
 
-export const API_DETAILS: ApiDetail[] = ROWS.map(build);
+export function largeInventorySample(apis: readonly ApiDetail[]): ApiDetail[] {
+  if (!apis.length) return [];
+  return Array.from({ length: 1054 }, (_, i) => {
+    if (i < apis.length) return apis[i]!;
+    const original = apis[i % apis.length]!;
+    const path_template = `/pagination-demo/${String(i + 1).padStart(4, '0')}${original.path_template}`;
+    const api_key = `${original.service}:${original.method}:${pathKey(path_template)}`;
+    return { ...structuredClone(original), path_template, api_key, api_ref: encodeApiRef(api_key), summary: 'Pagination demo API' };
+  });
+}
+
+const sampleApis = ROWS.map(build);
+// Opt-in browser-only sample; the normal demo and real backend keep their existing inventories.
+export const API_DETAILS: ApiDetail[] = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('inventory') === 'large'
+  ? largeInventorySample(sampleApis) : sampleApis;
 
 // Rows the backend keeps but leaves out of the list and its counts unless ?kind= asks (mapping_rules.md 4장):
 // a request the gateway answered itself for an API nothing declares, and a call to a host outside our services.
@@ -488,6 +510,7 @@ export function toListItem(d: ApiDetail): ApiListItem {
     gateway_bypass: d.gateway_bypass,
     usage: { calls: d.usage.calls, last_seen: d.usage.last_seen, reason: d.usage.reason },
     history: d.history,
+    state: d.state,
   };
 }
 

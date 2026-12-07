@@ -13,7 +13,7 @@ const RUN = 'run-20261106-0900';
 function snapshot(run = RUN): AssetOverview {
   return { assessment_score: { score: null, evaluated: 0, satisfied: 0, excluded: 0, status: 'not_assessed' }, metric_history: [], state: 'ready', run: { run_id: run, finished_at: '2026-01-10T09:00:00Z', input_scope: null, priority_rule_version: 'api-priority-v1' },
     counts: { apis: 12, services: 3, sensitive_apis: 4, exposed_apis: 8, bypass_apis: 0,
-      by_status: { documented: 5, not_in_spec: 2, shadow: 1, unknown: 4 },
+      by_status: { documented: 5, not_in_spec: 2, shadow: 1, unknown: 4 }, by_state: { shadow: 0, zombie: 0, none: 0 },
       by_analysis: { pending: 1, running: 1, completed: 2, partial: 2, failed: 1, unknown: 4, not_analyzed: 1 },
       by_priority: { P1: 1, P2: 3, P3: 4, P4: 1, unassessed: 3 },
       by_priority_status: { evaluated: 4, provisional: 5, unassessed: 3 }, hidden: { gateway_probe: 0, external_target: 0 } },
@@ -191,7 +191,7 @@ it('rejects a response for the wrong run instead of silently mixing assets', asy
 it('shows a normal setup state with no completed run and never asks for Top5', async () => {
   const data = snapshot(); data.state = 'no_completed_run'; data.run = null;
   data.counts = { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
-    by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
+    by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_state: { shadow: 0, zombie: 0, none: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
     by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 }, hidden: { gateway_probe: 0, external_target: 0 } };
   data.source_counts = { code: 0, spec: 0, log: 0, unknown: 0 }; data.log_window = null;
   data.exposure_counts = data.access_scope_counts = { public: 0, partner: 0, internal: 0, unknown: 0 };
@@ -206,7 +206,7 @@ it('shows a normal setup state with no completed run and never asks for Top5', a
 it('keeps a completed zero-API run distinct from no completed analysis', async () => {
   const data = snapshot();
   data.counts = { apis: 0, services: 0, sensitive_apis: 0, exposed_apis: 0, bypass_apis: 0,
-    by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
+    by_status: { documented: 0, not_in_spec: 0, shadow: 0, unknown: 0 }, by_state: { shadow: 0, zombie: 0, none: 0 }, by_analysis: { ...EMPTY_ANALYSIS_COUNTS },
     by_priority: { P1: 0, P2: 0, P3: 0, P4: 0, unassessed: 0 }, by_priority_status: { evaluated: 0, provisional: 0, unassessed: 0 }, hidden: { gateway_probe: 0, external_target: 0 } };
   data.source_counts = { code: 0, spec: 0, log: 0, unknown: 0 }; data.exposure_counts = data.access_scope_counts = { public: 0, partner: 0, internal: 0, unknown: 0 }; data.log_window = null; answer(data);
   server.use(http.get('/api/v1/apis', () => HttpResponse.json({ items: [], total: 0, next_cursor: null })));

@@ -32,7 +32,8 @@ def last_param_takes_rest() -> bool:
 
 
 def declared_match(observed_key: str, declared_key: str, ignore_case: bool = False, tail: bool = False, *,
-                   next_catch_all: str | None = None, next_file_route: bool = False) -> tuple[int, ...] | None:
+                   next_catch_all: str | None = None, next_file_route: bool = False,
+                   counted: bool = False) -> tuple[int, ...] | None:
     """How a log key meets a declared key: None when it does not, else the positions where a declared `{}` took a
     plain log segment (`iphone-15` for `{slug}`). An empty tuple is the 11-06 rule alone: log `{}` meets declared
     `{}` or a value-looking fixed segment, anything else is equal. With `tail`, a last declared `{}` also takes
@@ -40,6 +41,10 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
 
     A declared key with no fixed segment (`/{}`, `/{}/{}`) never takes a plain segment: such a route would swallow
     probes like `/admin` or `/actuator`, which must stay log-only (Shadow).
+
+    `counted`: the log key has positions that became `{}` only by their number of values (log_analysis
+    learn_id_rules: `/admin/users`, `/admin/orders`, ... under one leading path). Such a `{}` may hide a declared
+    word (`/admin/users`), so it meets any fixed declared segment too; the calls are then split by exact path.
     """
     observed, declared = observed_key.split("/"), declared_key.split("/")
     if next_catch_all in ("optional", "required") and declared[-1] == PARAM:
@@ -54,7 +59,7 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
                 continue
             if pattern == PARAM and value:
                 taken.append(i)
-            elif value != PARAM or not is_value_segment(pattern):
+            elif value != PARAM or not (counted or is_value_segment(pattern)):
                 return None
         return tuple(taken + [len(prefix) + 1])
     if len(observed) != len(declared) and not (tail and len(observed) > len(declared) and declared[-1] == PARAM):
@@ -63,7 +68,7 @@ def declared_match(observed_key: str, declared_key: str, ignore_case: bool = Fal
     for i, (o, d) in enumerate(zip(observed, declared)):
         if o == d or (ignore_case and o.lower() == d.lower()):
             continue
-        if o == PARAM and is_value_segment(d):
+        if o == PARAM and (counted or is_value_segment(d)):
             continue
         if d == PARAM and o:
             taken.append(i)
@@ -405,11 +410,12 @@ def settings_gateway_routes(settings: Mapping[str, Any], group: Callable[[str], 
 
 
 def log_shaped_path(log_key: str, rewrite: Rewrite, declared_key: str, ignore_case: bool = False) -> str | None:
-    """The log-side path whose rewrite is the fixed declared path, or None if it cannot be told.
+    """The log-side path whose rewrite is the declared path, or None if it cannot be told.
 
     Each `{}` of the log key gets a marker, the rewrite runs on that, and the markers are read back
     from where they land in the declared key. Example: log `/api/users/{}`, rewrite `/api/users` ->
-    `/users`, declared `/users/0` gives `/api/users/0`.
+    `/users`, declared `/users/0` gives `/api/users/0`. A marker on a declared `{}` stays `{}` (any value):
+    log `/sites/{}/{}` and declared `/sites/{}/stats` give `/sites/{}/stats`.
     """
     segments = log_key.split("/")
     markers = {f"__sade_{i}__": i for i, segment in enumerate(segments) if segment == PARAM}
@@ -420,8 +426,6 @@ def log_shaped_path(log_key: str, rewrite: Rewrite, declared_key: str, ignore_ca
     values: dict[int, str] = {}
     for r, d in zip(rewritten, declared):
         if r in markers:
-            if d == PARAM:
-                return None
             values[markers[r]] = d
         elif r != d and not (ignore_case and r.lower() == d.lower()):
             return None
@@ -430,22 +434,19 @@ def log_shaped_path(log_key: str, rewrite: Rewrite, declared_key: str, ignore_ca
     return "/".join(values.get(i, segment) for i, segment in enumerate(segments))
 
 
-def split_candidates(observed_key: str, keys: Sequence[str]) -> tuple[list[str], str | None, list[str]]:
-    """Sort declared keys that one log key matched into (fixed, general, mixed).
+def split_candidates(observed_key: str, keys: Sequence[str]) -> tuple[list[str], str | None]:
+    """Sort declared keys that one log key matched into (fixed, general).
 
-    fixed: a fixed segment wherever the log has `{}` -> counted by exact path.
+    fixed: a fixed segment where the log has `{}` (`/reports/2024`, or `/sites/{}/stats` for log `/sites/{}/{}`)
+    -> counted by path, a declared `{}` taking any value (path_counts).
     general: `{}` wherever the log has `{}` -> takes the other calls. At most one, since it equals the log key.
-    mixed: some of each -> cannot be counted with exact paths, gets no calls.
     """
     positions = [i for i, segment in enumerate(observed_key.split("/")) if segment == PARAM]
-    fixed, general, mixed = [], None, []
+    fixed, general = [], None
     for key in keys:
         segments = key.split("/")
-        params = [i for i in positions if segments[i] == PARAM]
-        if not params:
-            fixed.append(key)
-        elif len(params) == len(positions) and general is None:
-            general = key
+        if all(segments[i] == PARAM for i in positions):
+            general = general or key
         else:
-            mixed.append(key)
-    return fixed, general, mixed
+            fixed.append(key)
+    return fixed, general

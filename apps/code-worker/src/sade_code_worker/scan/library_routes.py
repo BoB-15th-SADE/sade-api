@@ -176,11 +176,11 @@ def environment_status(registered: set[str], captured: set[str], expected) -> di
 
 
 def apply_library_routes(analysis: "Analysis", reports: list[tuple[str, dict]], *, revision_match: str,
-                         environments: set[str] = frozenset()) -> None:
+                         environments: set[str] = frozenset(), service: str | None = None) -> None:
     """Append uniquely registered routes without degrading source API evidence.
     environments: every environment some deployment capture in this scan names; an environment this service has
     no capture for is reported as unconfirmed."""
-    service = reports[0][1]["service"]
+    service = service or reports[0][1]["service"]
     captured = {env for _, report in reports if (env := _environment(report))}
     expected = set(environments) | captured
     source_keys = {

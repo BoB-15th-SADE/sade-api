@@ -275,7 +275,7 @@ class ValueRule:
             return "^(?:" + self.pattern + ")$"
         before = "(?:^|" + _negate(self.not_before) + ")" if self.not_before else ""
         after = "(?:" + _negate(self.not_after) + "|$)" if self.not_after else ""
-        return before + self.pattern + after
+        return before + "(?:" + self.pattern + ")" + after
 
     def hit(self, text: str) -> bool:
         if self.contains and self.contains not in text:
@@ -295,7 +295,8 @@ def _python_regex(match: str, pattern: str, not_before: str | None, not_after: s
     before = "(?<!" + not_before + ")" if not_before else ""
     after = "(?!" + not_after + ")" if not_after else ""
     _builtin_pattern(pattern)
-    return re.compile(before + pattern + after)
+    # The group keeps the boundary on every top-level alternative.
+    return re.compile(before + "(?:" + pattern + ")" + after)
 
 
 @dataclass(frozen=True)
@@ -418,10 +419,84 @@ def _hash(doc: Any) -> str:
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def builtin_rule_defaults() -> dict[str, dict]:
+    """Editable field/value rules, with stable ids and the value validators kept as metadata."""
+    rules = {}
+    for t in builtin()["types"]:
+        rules[f"builtin:{t['id']}:field"] = {"type_id": t["id"], "mode": "field", "names": list(t["fields"]),
+                                             "pattern": None, "enabled": True}
+        for i, value in enumerate(t["values"]):
+            rid = f"builtin:{t['id']}:value" + (f":{value['id']}" if i else "")
+            rules[rid] = {"type_id": t["id"], "mode": "value", "names": [], "pattern": value["pattern"],
+                          "enabled": True, "value_id": value["id"], "validator": value.get("validator")}
+    return rules
+
+
+def _mandatory_groups(nodes) -> set[int]:
+    groups = set()
+    for op, arg in nodes:
+        if op == _constants.SUBPATTERN:
+            if arg[0] is not None:
+                groups.add(arg[0])
+            groups.update(_mandatory_groups(arg[-1]))
+        elif op == _constants.BRANCH:
+            groups.update(set.intersection(*(_mandatory_groups(branch) for branch in arg[1])))
+        elif op in (_constants.MAX_REPEAT, _constants.MIN_REPEAT) and arg[0] > 0:
+            groups.update(_mandatory_groups(arg[2]))
+    return groups
+
+
+def clean_builtin_overrides(overrides: dict | None) -> dict[str, dict]:
+    """Validate replacements; sending the original content removes a saved override."""
+    if overrides is None:
+        return {}
+    if not isinstance(overrides, dict) or len(overrides) > 100:
+        raise ValueError("Use a map of at most 100 built-in rule overrides.")
+    defaults, result = builtin_rule_defaults(), {}
+    for rid, change in overrides.items():
+        if rid not in defaults or not isinstance(change, dict) or set(change) - {"names", "pattern", "enabled"}:
+            raise ValueError("Unknown built-in rule or unsupported override fields: " + str(rid))
+        original = defaults[rid]
+        rule = {k: change.get(k, original[k]) for k in ("names", "pattern", "enabled")}
+        if not isinstance(rule["enabled"], bool):
+            raise ValueError("The rule's enabled flag must be boolean.")
+        names = rule["names"]
+        if not isinstance(names, list) or len(names) > 100 or any(
+                not isinstance(n, str) or not name_key(n) or len(n) > 100 for n in names):
+            raise ValueError("Use up to 100 field names of 1–100 characters.")
+        rule["names"] = list(dict.fromkeys(n.strip() for n in names))
+        if original["mode"] == "field":
+            if not rule["names"] or rule["pattern"] is not None:
+                raise ValueError("A built-in field rule needs field names and no value pattern.")
+        else:
+            if rule["names"]:
+                raise ValueError("A built-in value rule cannot contain field names.")
+            pattern = rule["pattern"]
+            # Only bundled, reviewed patterns bypass the bounded grammar used for user input.
+            compiled = _builtin_pattern(pattern) if pattern == original["pattern"] else compile_pattern(pattern)
+            if pattern != original["pattern"]:
+                try:  # detection puts a boundary in front, where Python refuses a global flag such as (?i)
+                    re.compile("x(?:" + pattern + ")")
+                except re.error:
+                    raise ValueError("Put flags on a group such as (?i:...), not at the start of the pattern.") from None
+                # A pattern whose shortest match is empty (a digit run with *, a word boundary) would mark every value.
+                if _parser.parse(pattern).getwidth()[0] == 0:
+                    raise ValueError("The pattern must not match empty text.")
+            required = {"card_luhn": {"c"}, "kr_birth_date": {"y", "m", "d", "g"}}.get(original.get("validator"), set())
+            if not required.issubset(compiled.groupindex):
+                raise ValueError("Keep the validator's named capture groups: " + ", ".join(sorted(required)))
+            if required and not {compiled.groupindex[name] for name in required}.issubset(_mandatory_groups(_parser.parse(pattern, 0))):
+                raise ValueError("The validator's named capture groups must occur in every matching alternative.")
+        if rule != {k: original[k] for k in rule}:
+            result[rid] = rule
+    return result
+
+
 def effective(payload: dict | None = None) -> Ruleset:
     """The built-in types joined with a saved Data Types payload (ops.sensitive_rules), or built-in only for None.
 
     payload: {"enabled_types": [type id], "custom_rules": [{type_id, mode: field|value, names, pattern, enabled}],
+    "builtin_overrides": {rule id: {names, pattern, enabled}},
     "custom_types": [{id, label, category}] (optional, code-worker's custom_<name> types)}. Rules of unknown types,
     turned-off rules and patterns outside compile_pattern are left out and listed in `skipped`.
     """
@@ -439,6 +514,26 @@ def _effective(payload_text: str) -> Ruleset:
     skipped: list[dict] = []
     if isinstance(payload, dict):
         known = {t["id"] for t in types}
+        defaults = builtin_rule_defaults()
+        for rid, change in (payload.get("builtin_overrides") or {}).items():
+            try:
+                override = clean_builtin_overrides({rid: change}).get(rid)
+            except ValueError as e:
+                skipped.append({"rule": rid, "engines": ["code_scan", "csv_upload", "syslog", "kafka"], "reason": str(e)})
+                continue
+            if override is None:
+                continue
+            definition = defaults[rid]
+            target = next(t for t in types if t["id"] == definition["type_id"])
+            if definition["mode"] == "field":
+                target["fields"] = list(override["names"]) if override["enabled"] else []
+            else:
+                value = next(v for v in target["values"] if v["id"] == definition["value_id"])
+                if not override["enabled"]:
+                    target["values"].remove(value)
+                elif override["pattern"] != value["pattern"]:
+                    value["pattern"] = override["pattern"]
+                    value.pop("contains", None)  # the old literal shortcut may not occur in the replacement
         for item in payload.get("custom_types") or []:
             if (isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"] not in known
                     and re.fullmatch(r"custom_[a-z0-9_]{1,56}", item["id"]) and item.get("category") in CATEGORIES):
@@ -504,7 +599,7 @@ def _effective(payload_text: str) -> Ruleset:
 def code_worker_config(payload: dict | None) -> tuple[dict, list[dict]]:
     """A saved Data Types payload in the form code-worker reads (`-rules` file, settings.privacy, rules_snapshot).
 
-    The screen form is {enabled_types, custom_rules:[{type_id, mode, names, pattern, enabled}]}; code-worker's is
+    The screen form is {enabled_types, custom_rules:[{type_id, mode, names, pattern, enabled}], builtin_overrides}; code-worker's is
     {enabled_types, custom_types, rules:[{id, type, mode, names, path, pattern, api, location, enabled}], ...}.
     Returns (config, not carried): value rules are carried as value rules, but code-worker never applies them
     (field declarations have no values), so they are listed too.
@@ -527,6 +622,15 @@ def code_worker_config(payload: dict | None) -> tuple[dict, list[dict]]:
         if mode == "value":
             skipped.append({"rule": ref, "engines": ["code_scan"],
                             "reason": "code and spec scans see field declarations, not values"})
+    defaults = builtin_rule_defaults()
+    for rid, change in clean_builtin_overrides(payload.get("builtin_overrides")).items():
+        definition = defaults[rid]
+        if definition["mode"] == "field":
+            rules.append({"id": "builtin:" + definition["type_id"], "type": definition["type_id"], "mode": "builtin",
+                          "names": change["names"], "pattern": "", "path": "", "api": "*", "location": "any",
+                          "enabled": change["enabled"]})
+        else:
+            skipped.append({"rule": rid, "engines": ["code_scan"], "reason": "code and spec scans see field declarations, not values"})
     if rules:
         config["rules"] = rules
     return config, skipped

@@ -995,6 +995,7 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+      state: components["schemas"]["ApiState"];
       /**
        * Status
        * @enum {string}
@@ -1072,8 +1073,6 @@ export interface components {
       service_first_called_at?: string | null;
       /** Service Last Called At */
       service_last_called_at?: string | null;
-      /** Zombie */
-      zombie?: boolean | null;
     };
     /** ApiImpact */
     ApiImpact: {
@@ -1168,6 +1167,7 @@ export interface components {
       /** Service */
       service: string;
       sources: components["schemas"]["Sources"];
+      state: components["schemas"]["ApiState"];
       /**
        * Status
        * @enum {string}
@@ -1251,6 +1251,20 @@ export interface components {
       headers: components["schemas"]["ApiResponseHeader"][] | null;
       /** Status Code */
       status_code: string | null;
+    };
+    /**
+     * ApiState
+     * @description Shadow or Zombie from the spec, code and logs of the API and its service (models.api_state). value null: neither.
+     */
+    ApiState: {
+      /** Basis */
+      basis: boolean;
+      /** Days */
+      days: number | null;
+      /** Missing */
+      missing: ("spec" | "code" | "log")[];
+      /** Value */
+      value: ("shadow" | "zombie") | null;
     };
     /** AppliedEngine */
     AppliedEngine: {
@@ -1484,6 +1498,18 @@ export interface components {
       logical_spec_id?: string | null;
       /** Service */
       service: string;
+    };
+    /** BuiltinRuleOverride */
+    BuiltinRuleOverride: {
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled?: boolean;
+      /** Names */
+      names?: string[] | null;
+      /** Pattern */
+      pattern?: string | null;
     };
     /** CategoryCounts */
     CategoryCounts: {
@@ -1891,6 +1917,7 @@ export interface components {
       by_analysis: components["schemas"]["AnalysisCounts"];
       by_priority: components["schemas"]["PriorityGradeCounts"];
       by_priority_status: components["schemas"]["PriorityStatusCounts"];
+      by_state: components["schemas"]["StateCounts"];
       by_status: components["schemas"]["StatusCounts"];
       /** Bypass Apis */
       bypass_apis: number;
@@ -2796,6 +2823,8 @@ export interface components {
       /** Mappings Sha256 */
       mappings_sha256: string;
       observation?: components["schemas"]["LibraryMappingObservation"] | null;
+      /** Observation Unavailable */
+      observation_unavailable?: boolean | null;
       /** Profile */
       profile?: string | null;
     };
@@ -3958,12 +3987,23 @@ export interface components {
        * Format: date-time
        */
       created_at: string;
+      /** Group Key */
+      group_key?: string | null;
       /** Id */
       id: string;
       /** Job Id */
       job_id: string | null;
+      repo?: components["schemas"]["RepoView"] | null;
       /** Scan Id */
       scan_id: string;
+      /**
+       * Scan Status
+       * @default completed
+       * @enum {string}
+       */
+      scan_status?: "completed" | "partial" | "failed";
+      /** Scope Label */
+      scope_label?: string | null;
     };
     /** RoutingGatewayPreviewView */
     RoutingGatewayPreviewView: {
@@ -4021,6 +4061,8 @@ export interface components {
     };
     /** RuleTestIn */
     RuleTestIn: {
+      /** Builtin Rule Id */
+      builtin_rule_id?: string | null;
       /**
        * Mode
        * @enum {string}
@@ -4441,6 +4483,10 @@ export interface components {
     SensitiveRule: {
       /** Builtin */
       builtin: boolean;
+      /** Default Names */
+      default_names?: string[];
+      /** Default Pattern */
+      default_pattern?: string | null;
       /** Enabled */
       enabled: boolean;
       /** Id */
@@ -4450,10 +4496,17 @@ export interface components {
        * @enum {string}
        */
       mode: "field" | "value";
+      /**
+       * Modified
+       * @default false
+       */
+      modified?: boolean;
       /** Names */
       names: string[];
       /** Pattern */
       pattern: string | null;
+      /** Validator */
+      validator?: string | null;
     };
     /**
      * SensitiveRulesApplied
@@ -4473,6 +4526,13 @@ export interface components {
     SensitiveRulesPut: {
       /** Base Version */
       base_version: number;
+      /**
+       * Builtin Overrides
+       * @description Built-in rule replacements by rule id. Omitted keeps saved edits; {} restores all defaults.
+       */
+      builtin_overrides?: {
+        [key: string]: components["schemas"]["BuiltinRuleOverride"];
+      } | null;
       /** Custom Rules */
       custom_rules?: components["schemas"]["CustomRuleIn"][];
       /** Enabled Types */
@@ -4835,6 +4895,18 @@ export interface components {
       items: components["schemas"]["SpecificationView"][];
       /** Next Cursor */
       next_cursor: string | null;
+    };
+    /**
+     * StateCounts
+     * @description APIs by state.value (models.api_state); none: neither Shadow nor Zombie.
+     */
+    StateCounts: {
+      /** None */
+      none: number;
+      /** Shadow */
+      shadow: number;
+      /** Zombie */
+      zombie: number;
     };
     /** StatusCounts */
     StatusCounts: {
@@ -5914,8 +5986,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
-        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
-        zombie?: boolean | null;
+        /** @description state.value, comma separated: shadow, zombie, none (neither) */
+        state?: string | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */
@@ -6014,8 +6086,8 @@ export interface operations {
         reachable?: boolean | null;
         /** @description Only `true`: APIs that skip the gateway */
         gateway_bypass?: boolean | null;
-        /** @description Only `true`: APIs not called in the last 30 days of their service's logs (history.zombie) */
-        zombie?: boolean | null;
+        /** @description state.value, comma separated: shadow, zombie, none (neither) */
+        state?: string | null;
         /** @description access.auth_summary values, comma separated */
         auth?: string | null;
         /** @description usage.reason values, comma separated */

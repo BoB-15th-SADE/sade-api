@@ -2,6 +2,7 @@
 
 import json
 from functools import lru_cache
+from pathlib import PurePosixPath
 
 from sade_common.ci_build_index import fingerprint as build_fingerprint
 
@@ -249,6 +250,9 @@ def _matching_deployments(build_files, modules, deploy_files, commit):
     for path, text in deploy_files.items():
         try:
             report = json.loads(text)
+            parts = PurePosixPath(path).parts
+            if len(parts) > 3 and (len(parts) != 4 or parts[2] != report["service"]):
+                continue
             origin = selected.get((report["service"], report["build"]["sha256"]))
             if (origin is not None and report["build"]["revision"] in {commit, origin}
                     and "environment" in report["capture"]):

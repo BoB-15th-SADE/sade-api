@@ -22,6 +22,8 @@ inputs:
     description: The CI build index artifact ID for an indexed CI or deployment scan
   ci-index-digest:
     description: SHA-256 of the uploaded index for an indexed CI scan
+  deployment-evidence-directory:
+    description: Directory containing the collected per-service deployment reports for a CI index
   environment:
     description: Environment of the completed deployment
   deployment-version:
@@ -166,6 +168,8 @@ runs:
       shell: bash
       env:
         PHASE: cd
+        CI_INDEX_ID: ${{ inputs.ci-index-id }}
+        DEPLOYMENT_EVIDENCE_DIRECTORY: ${{ inputs.deployment-evidence-directory }}
         APP_REPO: ${{ inputs.app-repo }}
         APP_SHA: ${{ inputs.app-sha }}
         APP_BRANCH: ${{ inputs.app-branch }}
@@ -204,7 +208,7 @@ runs:
         name: ${{ steps.deployment.outputs.artifact-name || 'sade-code-evidence' }}
         path: ${{ steps.deployment.outputs.directory || steps.collect.outputs.directory }}
         if-no-files-found: error
-        overwrite: ${{ inputs.phase == 'ci' && 'true' || 'false' }}
+        overwrite: ${{ (inputs.phase == 'ci' || inputs.deployment-evidence-directory != '') && 'true' || 'false' }}
     - id: scan
       if: inputs.publish == 'true' && inputs.request-scan == 'true'
       shell: bash

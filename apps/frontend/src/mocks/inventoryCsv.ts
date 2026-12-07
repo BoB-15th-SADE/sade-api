@@ -5,14 +5,15 @@ export type Lang = 'en' | 'ko';
 export const COLUMNS: [string, string][] = [
   ['Method', '메서드'], ['API', 'API'], ['Service', '서비스'], ['Code', '코드'], ['Spec', 'Spec'], ['Log', '로그'],
   ['Base URL', 'Base URL'], ['Access Scope', '접근 범위'], ['Access Scope Evidence', '접근 범위 근거'],
-  ['Spec Status', 'Spec 등록'], ['Spec Differences', 'Spec 차이'], ['Calls', '호출 수'], ['First Seen', '최초 확인'],
+  ['State', '상태'], ['Spec Differences', 'Spec 차이'], ['Calls', '호출 수'], ['First Seen', '최초 확인'],
   ['Last Seen', '최근 확인'], ['Status Codes', '상태 코드'], ['Sensitive Data', '민감정보'], ['Gateway', '게이트웨이'],
   ['External Paths', '외부 경로'], ['Server', '서버'], ['Handler', '핸들러'], ['Code Location', '코드 위치'],
   ['Priority', '우선순위'], ['Priority Status', '우선순위 평가 상태'], ['Priority Reasons', '우선순위 근거'], ['Priority Rule Version', '우선순위 규칙 버전'],
 ];
 const DASH = '—';
 const words = <K extends string>(pairs: Record<K, [string, string]>) => (lang: Lang, key: K) => pairs[key]?.[lang === 'en' ? 0 : 1] ?? key;
-const STATUS = words({ documented: ['Documented', '등록됨'], not_in_spec: ['Undocumented', 'Spec 누락'], shadow: ['Shadow', 'Shadow'], unknown: ['No Spec', 'Spec 없음'] });
+// State (12-06): Shadow or Zombie as the list shows them (the backend's inventory_csv.state_word), the dash for neither.
+const STATE = (a: ApiDetail) => (a.state.value === 'shadow' ? 'Shadow' : a.state.value === 'zombie' ? 'Zombie' : '—');
 const ACCESS_SCOPE = words({ public: ['Public', '공개'], partner: ['Partner', '파트너'], internal: ['Internal', '내부'], unknown: [DASH, DASH] });
 const BASE_FROM = words({ settings: ['Settings', '설정'], log: ['Logs', '로그'], code_route: ['Gateway route', '게이트웨이 라우트'], spec: ['Spec servers', 'Spec 서버 주소'] });
 const EXPOSURE_FROM = words({
@@ -59,7 +60,7 @@ export function cells(a: ApiDetail, lang: Lang, offset: number): string[] {
   return [
     a.method, a.path_template, a.service,
     ...SOURCES.map(s => (a.sources[s] ? '✓' : '')),
-    baseUrls, ACCESS_SCOPE(lang, a.access_scope ?? 'unknown'), evidence, STATUS(lang, a.status), a.mismatch ? String(a.mismatch.length) : '',
+    baseUrls, ACCESS_SCOPE(lang, a.access_scope ?? 'unknown'), evidence, STATE(a), a.mismatch ? String(a.mismatch.length) : '',
     String(a.usage.calls ?? 0), time(a.usage.first_seen, offset), time(a.usage.last_seen, offset), codes,
     a.sensitive_labels.join(', '), gateway,
     a.external_paths.map(x => `${x.path} (${PATH_FROM(lang, x.from)})`).join('; '),

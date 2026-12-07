@@ -182,6 +182,7 @@ def stack(monkeypatch, tmp_path):
     sent: list[str] = []
     stored: set[str] = set()
     before: set[str] = set()
+    arrived: set[str] = set()
     monkeypatch.setenv("SADE_VECTOR_MAPPING_DIR", str(tmp_path))
     if not os.environ.get("SADE_DATABASE_URL"):
         monkeypatch.setenv("SADE_DATABASE_URL", "postgresql://unused@127.0.0.1:1/unused_test")
@@ -194,11 +195,15 @@ def stack(monkeypatch, tmp_path):
         for line in req.data.decode().split("\n"):
             sent.append(line)
             stored.add(line)
+            arrived.add(line)
         return _Response()
 
     def query(sql, params=None, **_):
         if sql == logs.NEW_LINES:
             return [{"n": len(stored - before)}]
+        if sql == logs.ARRIVED_LINES:
+            return [{"n": len(arrived)}]
+        arrived.clear()
         before.clear()
         before.update(stored)
         return [{"now": "2025-01-01 11:00:00.000"}]

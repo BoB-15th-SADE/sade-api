@@ -75,10 +75,10 @@ function Estimated() {
   );
 }
 
-function Labels({ labels }: { labels: readonly string[] }) {
+function Labels({ labels, className }: { labels: readonly string[]; className?: string }) {
   const shown = clip(labels, SENSITIVE_SHOWN);
   return (
-    <span className="inline-flex flex-wrap items-center gap-1">
+    <span className={cn('inline-flex flex-wrap items-center gap-1', className)}>
       {shown.shown.map(l => (
         <LabelTag key={l}>{l}</LabelTag>
       ))}
@@ -95,7 +95,7 @@ function Actions({ onExplore, service, runId }: { onExplore: () => void; service
     <div className="flex flex-wrap gap-2 px-5 pb-4">
       <Button size="sm" className="min-w-fit flex-1" onClick={onExplore}>
         <Icon name="graph" />
-        {t('Explore Connections')}
+        {t('Explore nearby connections')}
       </Button>
       {service && (
         <Button size="sm" variant="outline" className="min-w-fit flex-1" asChild>
@@ -170,10 +170,10 @@ export function ApiTable({ runId, service, total, onRelations }: { runId: string
                 <Link to={`/apis/${encodeApiRef(a.api_key)}?run_id=${encodeURIComponent(runId)}`} className="group flex min-w-0 flex-1 items-baseline gap-2" title={`${a.method} ${a.path_template}`}>
                   <Method method={a.method} /><span className="min-w-0 truncate font-mono text-[13.5px] group-hover:underline">{a.path_template}</span>
                 </Link>
+                {a.sensitive_labels.length > 0 && <span className="min-w-0 max-w-[45%] shrink-0" title={a.sensitive_labels.join(', ')}><Labels labels={a.sensitive_labels} className="max-w-full flex-nowrap [&>span]:min-w-0 [&>span]:truncate" /></span>}
                 <PriorityBadge priority={a.priority} />
                 <Hint hint={t('Relations show current graph evidence, not a recorded request trace.')}><button type="button" className="grid size-7 flex-none place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground" onClick={() => onRelations(a)} aria-label={t('View relations for {method} {path}', { method: a.method, path: a.path_template })}><Icon name="graph" className="size-3.5" /></button></Hint>
               </div>
-              {a.sensitive_labels.length > 0 && <span className="text-[13px]"><Labels labels={a.sensitive_labels} /></span>}
             </li>)}
           </ul>
         ) : <p className="text-[13px] text-muted-foreground">{t(search.trim() ? 'No APIs match this search.' : 'No additional APIs on this page.')}</p>}
@@ -188,17 +188,19 @@ export function ApiTable({ runId, service, total, onRelations }: { runId: string
   );
 }
 
-function PeerTable({ title, rows, labelOf, onPick, onConnection }: { title: string; rows: PeerRow[]; labelOf: (id: string) => string; onPick: (id: string) => void; onConnection: (id: string) => void }) {
+function PeerTable({ title, rows, nodes, labelOf, onPick, onConnection }: { title: string; rows: PeerRow[]; nodes: readonly FlowNode[]; labelOf: (id: string) => string; onPick: (id: string) => void; onConnection: (id: string) => void }) {
   const t = useT();
   if (!rows.length) return null;
   return <PanelList title={title} items={rows} keyOf={r => r.id} searchText={r => labelOf(r.id)}>{r => (
     <div className="flex flex-col gap-1 border-b border-line py-2 last:border-b-0">
-      <span className="flex items-center gap-3">
-        <button type="button" className="min-w-0 flex-1 text-left font-medium [overflow-wrap:anywhere] hover:underline" onClick={() => onPick(r.id)}>{labelOf(r.id)}</button>
-        <span className="flex-none text-[13px] tabular-nums text-muted-foreground" title={t('Service log aggregate')}>{r.calls === null ? <NoValue why="Not seen in logs, so calls are not counted." /> : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
-        <button type="button" className="flex-none text-[13px] text-primary-text hover:underline" onClick={() => onConnection(r.id)} aria-label={t('View {direction} connection with {name}', { direction: t(title), name: labelOf(r.id) })}>{t('View Connection')}</button>
-      </span>
-      {r.labels.length > 0 && <span className="flex flex-wrap items-center gap-1"><Labels labels={r.labels} />{r.estimated && <Estimated />}</span>}
+      <div className="grid grid-cols-[minmax(0,1fr)_5rem_4.25rem] items-start gap-2">
+        <div className="min-w-0">
+          <button type="button" className="text-left font-medium [overflow-wrap:anywhere] hover:underline" onClick={() => onPick(r.id)}>{labelOf(r.id)}</button>
+          {nodes.some(n => n.id === r.id && n.type === 'database') && <span className="ml-1.5 inline-block whitespace-nowrap rounded-sm bg-muted px-1 text-[12px] text-muted-foreground">{t('Data store')}</span>}
+        </div>
+        <span className="text-right text-[13px] whitespace-nowrap tabular-nums text-muted-foreground" title={t(r.calls === null ? 'Not seen in logs, so calls are not counted.' : 'Service log aggregate')}>{r.calls === null ? t('Calls unknown') : t(r.calls === 1 ? '1 call' : '{n} calls', { n: r.calls.toLocaleString('en-US') })}</span>
+        <button type="button" className="text-right text-[13px] whitespace-nowrap text-primary-text hover:underline" onClick={() => onConnection(r.id)} aria-label={t('View {direction} connection with {name}', { direction: t(title), name: labelOf(r.id) })}>{t('View Details')}</button>
+      </div>
     </div>
   )}</PanelList>;
 }
@@ -243,7 +245,8 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
   const hasSettings = node.type === 'clients' && node.client_origin?.scope === 'partner';
   const activePerspective = (perspective === 'apis' && !hasApis) || (perspective === 'requests' && !requests) || (perspective === 'related' && !hasRelated) || (perspective === 'hosts' && hosts.length === 0) || (perspective === 'settings' && !hasSettings) ? 'connections' : perspective;
   return (
-    <>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="shrink-0">
       {back}
       <PanelHead kicker={<Kicker v={view} />} title={nodeLabel(node, t)} marks={<><Marks v={view} /><SourceLine node={node} /></>} onClose={onClose} />
       <Actions onExplore={onExplore} service={hasApis ? service : null} runId={runId} />
@@ -257,8 +260,9 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
         </KeyValueList>
       </section>}
       {traceNotice}
-      <Tabs value={activePerspective} onValueChange={setPerspective} className="gap-0">
-        <TabsList aria-label={t('Node perspectives')} variant="line" className="mx-5 my-2 max-w-[calc(100%-40px)] justify-start overflow-x-auto">
+      </div>
+      <Tabs value={activePerspective} onValueChange={setPerspective} className="min-h-0 flex-1 gap-0">
+        <TabsList aria-label={t('Node perspectives')} variant="line" className="mx-5 my-2 w-auto shrink-0 flex-wrap justify-start gap-y-2 group-data-[orientation=horizontal]/tabs:h-auto [&>[role=tab]]:h-8 [&>[role=tab]]:flex-none [&>[role=tab]]:px-1.5 [&>[role=tab]]:text-[13px]">
           <TabsTrigger value="connections" aria-label={t('Connections')}>{t('Connections')}<span className="ml-1 tabular-nums text-muted-foreground">{inbound.length + outbound.length}</span></TabsTrigger>
           {hasApis && <TabsTrigger value="apis" aria-label={t('API')}>{t('API')}{apiTotal !== null && <span className="ml-1 tabular-nums text-muted-foreground">{apiTotal}</span>}</TabsTrigger>}
           {db && <TabsTrigger value="tables">{t('Tables')}</TabsTrigger>}
@@ -268,12 +272,13 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
           {hosts.length > 0 && <TabsTrigger value="hosts">{t('Hosts')}</TabsTrigger>}
           {requests && <TabsTrigger value="requests">{t('Requests')}</TabsTrigger>}
         </TabsList>
+        <div className="min-h-0 flex-1 overflow-y-auto">
         <TabsContent value="connections">
           {access?.direct && <p className="mx-5 my-2 text-[13px] text-muted-foreground">{t('Direct calls from Clients')}</p>}
           {(db || node.type === 'external') && labels.length > 0 && <Block title="Labels" aside={<Hint hint={t('Classification labels do not confirm transferred values.')}><span><Icon name="info" className="size-3.5" /></span></Hint>}><Labels labels={labels} />{estimated && <Estimated />}</Block>}
-          <PeerTable title="Incoming" rows={inbound} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />
-          {view.role === 'gateway' && <PeerTable title="Routed Services" rows={outbound.filter(r => routed.has(r.id))} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />}
-          <PeerTable title="Outgoing" rows={view.role === 'gateway' ? outbound.filter(r => !routed.has(r.id)) : outbound} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />
+          <PeerTable title="Incoming" rows={inbound} nodes={nodes} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />
+          {view.role === 'gateway' && <PeerTable title="Routed Services" rows={outbound.filter(r => routed.has(r.id))} nodes={nodes} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />}
+          <PeerTable title="Outgoing" rows={view.role === 'gateway' ? outbound.filter(r => !routed.has(r.id)) : outbound} nodes={nodes} labelOf={labelOf} onPick={onPick} onConnection={onConnection} />
           {!inbound.length && !outbound.length && <p className="mx-5 my-3 text-[13px] text-muted-foreground">{t('No connections in this view.')}</p>}
         </TabsContent>
         {hasApis && service && <TabsContent value="apis"><ApiTable key={`${runId}:${service}`} runId={runId} service={service} total={apiTotal} onRelations={onRelations} /></TabsContent>}
@@ -289,13 +294,19 @@ export function NodePanel({ view, nodes, edges, runId, apiTotal, labelOf, onPick
           <TableReachView runId={runId} nodeId={node.id} tableKey={tableKey} fallbackKeys={selectedTable?.byApi ?? tableApis} />
           <Hint hint={t('Table/API links are mapping evidence, not query traces.')}><span className="mx-5 my-2 block text-[12px] text-muted-foreground">{t('Mapping evidence')}</span></Hint>
         </TabsContent>}
-        {hosts.length > 0 && <TabsContent value="hosts"><PanelList title="Hosts" items={hosts} keyOf={host => host} searchText={host => host}>{host => <span className="font-mono [overflow-wrap:anywhere]">{host}</span>}</PanelList></TabsContent>}
+        {hosts.length > 0 && <TabsContent value="hosts"><PanelList title="Hosts" items={hosts} keyOf={host => host} searchText={host => host}>
+          {host => <div className="flex min-w-0 items-center gap-3 rounded-md border border-line bg-muted/40 px-3 py-2.5">
+            <Icon name="server" className="size-4 text-muted-foreground" />
+            <span className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{host}</span>
+          </div>}
+        </PanelList></TabsContent>}
         {node.type === 'external' && <TabsContent value="related"><PanelList title="Related APIs" items={apiPairs} keyOf={p => p.id} searchText={p => `${p.api.from_api ?? ''} ${p.api.to_api ?? ''}`}>
           {p => <span className="flex flex-col gap-1 border-b border-line py-2"><ApiKey runId={runId} apiKey={p.api.from_api} fallback={`${labelOf(p.source)} (${t('API unidentified')})`} /><span className="text-muted-foreground">→</span><ApiKey runId={runId} apiKey={p.api.to_api} fallback={`${labelOf(p.target)} (${t('API unidentified')})`} />{p.api.estimated && <Estimated />}</span>}
         </PanelList></TabsContent>}
         {requests && <TabsContent value="requests">{requests}</TabsContent>}
+        </div>
       </Tabs>
-    </>
+    </div>
   );
 }
 const SUMMARY_VIEW: Record<SummaryRow, { label: string; hint: string }> = {

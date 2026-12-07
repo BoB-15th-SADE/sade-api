@@ -114,6 +114,9 @@ export type SortKey = Exclude<ApiSort, `-${string}`>;
 export const ACCESS_SCOPES = ['public', 'partner', 'internal', 'unknown'] as const;
 same<(typeof ACCESS_SCOPES)[number], AccessScope>(true);
 export const API_STATUSES = ['documented', 'not_in_spec', 'shadow', 'unknown'] as const;
+// state.value of the list filter (GET /apis?state=); none: neither Shadow nor Zombie.
+export const API_STATES = ['shadow', 'zombie', 'none'] as const;
+export type ApiStateValue = (typeof API_STATES)[number];
 export const SOURCES = ['code', 'spec', 'log'] as const;
 export const SOURCE_FILTERS = [...SOURCES, 'unknown'] as const satisfies readonly SourceFilter[];
 export const AUTH_SUMMARIES = ['required', 'none', 'mismatch', 'unknown'] as const;
@@ -181,7 +184,7 @@ export interface ApiListQuery {
   usage?: UsageReason[];
   label?: string[];
   gateway_bypass?: true;
-  zombie?: true;
+  state?: ApiStateValue[];
   kind?: RowKind[];
   q?: string;
   sort?: ApiSort;

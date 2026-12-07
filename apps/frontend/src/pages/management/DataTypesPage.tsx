@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react';
+import { Pencil } from 'lucide-react';
 import { Link } from 'react-router';
 import { RulesAppliedSection } from '../policy/RulesApplied';
 import { usePolicyGet, usePolicyWrite, type DataImpact, type SensitiveRules, type SensitiveType } from '../../api/policy';
@@ -14,7 +15,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Note } from './shared';
 import type { EditTarget } from '../policy/DataTypeEditors';
-import { canEdit, enabledTypes, putBody, savedImpacts, userRules } from '../policy/rules';
+import { canEdit, enabledTypes, putBody, savedBuiltinOverrides, savedImpacts, userRules } from '../policy/rules';
 import { Check, Switch, WriteError } from '../policy/ui';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { priorityWords } from '../../components/priority-words';
@@ -38,7 +39,7 @@ const RuleEditor = lazy(() => import('../policy/DataTypeEditors').then(m => ({ d
 const categories = ['all', 'personal', 'financial', 'credential'];
 
 // Rule ids can be reissued on every save, so the key leaves them out.
-const detectionKey = (s: SensitiveRules) => JSON.stringify([[...enabledTypes(s)].sort(), userRules(s).map(({ id: _, ...r }) => r)]);
+const detectionKey = (s: SensitiveRules) => JSON.stringify([[...enabledTypes(s)].sort(), userRules(s).map(({ id: _, ...r }) => r), savedBuiltinOverrides(s)]);
 
 const has = (item: SensitiveType, mode: 'field' | 'value') => (item.rules ?? []).some(r => r.mode === mode && r.enabled);
 
@@ -113,7 +114,8 @@ export function DataTypesPage() {
             <Table className="table-fixed"><TableHeader><TableRow>{TYPE_HEADS.map(h => <TableHead key={h} className={TYPE_WIDTHS[h]}>{head(h)}</TableHead>)}</TableRow></TableHeader>
               <TableBody>{!rows.length ? <TableRow className="hover:bg-transparent"><TableCell colSpan={TYPE_HEADS.length} style={{ height: ROW_PX * typePages.size }} className="align-middle">
                 <Empty title="No matching data types" text="Try a different search or filter." /></TableCell></TableRow> : <>{typePages.rows.map(item => <TableRow key={item.id} className={ROW}>
-                <TableCell className="font-mono text-[14px] font-medium">{item.label}</TableCell>
+                <TableCell className="font-mono text-[14px] font-medium"><button type="button" disabled={!editable} className="hover:text-primary-text hover:underline disabled:no-underline"
+                  onClick={() => setEditing({ ruleId: item.rules?.find(r => r.builtin)?.id })}>{item.label}</button></TableCell>
                 <TableCell className="text-[14px]">{t(item.category)}</TableCell>
                 {editable ? <>
                   <TableCell><Check on={has(item, 'field')} label={t('Field rules') + ' ' + item.label} /></TableCell>
@@ -128,7 +130,8 @@ export function DataTypesPage() {
                 </Select></TableCell> : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
                 {editable ? <TableCell><Switch checked={item.enabled !== false} disabled={save.isPending} label={t('Detect {type}', { type: item.label })} onChange={on => toggleType(item.id, on)} /></TableCell>
                   : <TableCell title={pending} className="text-muted-foreground">—</TableCell>}
-                <TableCell><Button variant="ghost" size="icon" disabled={!editable} aria-label={t('Add rule') + ' ' + item.label} title={pending ?? t('Add rule')} onClick={() => setEditing({ typeId: item.id })}><Icon name="plus" /></Button></TableCell>
+                <TableCell><Button variant="ghost" size="icon" disabled={!editable} aria-label={t('Edit rules for {type}', { type: item.label })} title={pending ?? t('Edit built-in rules')}
+                  onClick={() => setEditing({ ruleId: item.rules?.find(r => r.builtin)?.id })}><Pencil className="size-4" /></Button></TableCell>
               </TableRow>)}
               <PadRows count={typePages.size - typePages.rows.length} cols={TYPE_HEADS.length} className={ROW} /></>}</TableBody>
             </Table>}

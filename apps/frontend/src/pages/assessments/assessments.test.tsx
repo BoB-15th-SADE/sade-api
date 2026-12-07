@@ -21,7 +21,7 @@ it('has no per-API AI review tab: an API shows its summary, fields and priority 
 
 it.each(['missing', ''])('does not silently substitute another target for invalid run %s', async run => {
   renderApp('/assessments?run_id=' + run);
-  expect(await screen.findByRole('alert')).toHaveTextContent(run ? '404' : '422');
+  expect(await screen.findByRole('alert')).toHaveTextContent(run ? 'Run is not available' : '422');
   expect(screen.queryByText('Framework checks')).toBeNull();
 });
 

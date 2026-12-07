@@ -338,6 +338,8 @@ def routes_ready() -> bool:
     return bool(int(query(ROUTE_COLUMNS_READY)[0]["ready"]))
 
 
+# The newest route observations kept. One more is read to tell that some were left out (sade.route_observations_truncated).
+ROUTE_OBSERVATIONS_MAX = 10000
 _ROUTE_BASE = _base_sql("""l.`service.name` AS reported_service, l.`http.route` AS route_template,
   l.`service.version` AS deployment_version, l.`deployment.environment.name` AS deployment_environment,""")
 ROUTE_OBSERVATIONS = f"""
@@ -353,7 +355,7 @@ WHERE observer = 1 AND reported_service != '' AND method IN ({HTTP_METHODS}, 'TR
   AND status NOT IN ('404', '405')
 GROUP BY reported_service, method, route_template, deployment_version, deployment_environment
 ORDER BY last_seen DESC, reported_service, method, route_template, deployment_version, deployment_environment
-LIMIT 10000
+LIMIT {ROUTE_OBSERVATIONS_MAX + 1}
 """
 
 
@@ -367,14 +369,25 @@ def _pairs_by(column: str) -> str:
 
 
 def pairs_sql(scope: str = "true") -> str:
+    """One row per service and prefix the pairs show ('' for pairs that show none), with the pair seen most as its
+    example and every pair counted: aggregate.gateway_prefixes reads the same prefix from that example and weighs it
+    against all of the service's pairs. Before, the 5000 most common raw pairs were read and the rest dropped, so a
+    service with many paths could lose its prefix."""
     return f"""
 WITH b AS (SELECT * FROM ({BASE}) WHERE {COMPLETE})
-SELECT service, gateway_path, own_path, count() AS n
-FROM ({_pairs_by('rid')} UNION ALL {_pairs_by('trace_id')})
-WHERE {scope}
-GROUP BY service, gateway_path, own_path
+SELECT service, pair.1 AS gateway_path, pair.2 AS own_path, n
+FROM (
+  SELECT service, prefix, argMax((gateway_path, own_path), c) AS pair, sum(c) AS n
+  FROM (
+    SELECT service, gateway_path, own_path, count() AS c,
+           if(startsWith(own_path, '/') AND length(gateway_path) > length(own_path) AND endsWith(gateway_path, own_path),
+              substring(gateway_path, 1, length(gateway_path) - length(own_path)), '') AS cut,
+           if(startsWith(cut, '/') AND NOT endsWith(cut, '/'), cut, '') AS prefix
+    FROM ({_pairs_by('rid')} UNION ALL {_pairs_by('trace_id')})
+    WHERE {scope}
+    GROUP BY service, gateway_path, own_path)
+  GROUP BY service, prefix)
 ORDER BY n DESC
-LIMIT 5000
 """
 
 
@@ -468,6 +481,10 @@ def run(conn) -> str | None:
     raw_rows, answered = aggregate.split_gateway_answered(query(inventory_sql(include_priority=True, routes=routes, access=access,
                                                                               auth=auth)))
     route_observations = query(ROUTE_OBSERVATIONS) if routes else []
+    observations_truncated = len(route_observations) > ROUTE_OBSERVATIONS_MAX
+    if observations_truncated:
+        log.warning("more than %d route observations; the oldest are left out", ROUTE_OBSERVATIONS_MAX)
+        route_observations = route_observations[:ROUTE_OBSERVATIONS_MAX]
     access_events = query(ACCESS_EVENTS) if access else []
     prefixes = aggregate.gateway_prefixes(query(PAIRS))
     inv_rows = aggregate.choose_rows(raw_rows, prefixes)
@@ -489,6 +506,8 @@ def run(conn) -> str | None:
                 {**row, "log_entries": int(row["log_entries"]), "first_seen": aggregate.iso_seconds(row["first_seen"]),
                  "last_seen": aggregate.iso_seconds(row["last_seen"])} for row in route_observations
             ]
+        if observations_truncated:
+            inventory["sade.route_observations_truncated"] = True
         priority_evidence.attach(inventory, raw_rows, prefixes, rules, ips)
         if access_events:
             access_observations.attach(inventory, access_events, rules)

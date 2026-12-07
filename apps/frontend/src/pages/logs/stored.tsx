@@ -358,6 +358,9 @@ export function CsvUploads() {
                         u.older_than_retention ? t('{n} too old', { n: num(u.older_than_retention) }) : ''].filter(Boolean).join(', ')}
                     </span>
                   )}
+                  {!!u.rows_unconfirmed && (
+                    <span className="block text-[13px] text-danger">{t('{n} unconfirmed', { n: num(u.rows_unconfirmed) })}</span>
+                  )}
                 </td>
                 <td className="py-2 text-right">
                   {u.deleted_at ? (

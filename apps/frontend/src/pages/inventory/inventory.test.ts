@@ -100,8 +100,8 @@ describe('Inventory address', () => {
 
   it('reads list filters, drops unknown values and keeps old tab links working', () => {
     const { filters, query } = readInventoryParams(new URLSearchParams('external=public,bogus&auth=none&sensitive=true&sort=-calls&tab=shadow'));
-    expect(filters).toMatchObject({ external: ['public'], auth: ['none'], sensitive: true, status: ['shadow'] });
-    expect(query).toMatchObject({ external: ['public'], auth: ['none'], sensitive: true, status: ['shadow'], sort: '-calls' });
+    expect(filters).toMatchObject({ external: ['public'], auth: ['none'], sensitive: true, state: ['shadow'], status: [] });
+    expect(query).toMatchObject({ external: ['public'], auth: ['none'], sensitive: true, state: ['shadow'], sort: '-calls' });
     expect(readInventoryParams(new URLSearchParams('tab=sensitive')).filters.sensitive).toBe(true);
     expect(readInventoryParams(new URLSearchParams('sort=nonsense')).sort).toBe('priority');
   });

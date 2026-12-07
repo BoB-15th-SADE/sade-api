@@ -12,7 +12,7 @@ const pick = (lang: Lang, pair: Pair) => pair[lang === 'en' ? 0 : 1];
 export const PRIORITY_COLUMNS: Pair[] = [
   ['Priority', '우선순위'], ['API', 'API'], ['Service', '서비스'], ['Why this grade', '이 등급인 이유'],
   ['Highest possible', '최대 가능 등급'], ['Missing data', '빠진 자료'], ['Found in', '수집원'],
-  ['Access Scope', '접근 범위'], ['Sensitive Data', '민감정보'], ['Spec Status', 'Spec 등록'],
+  ['Access Scope', '접근 범위'], ['Sensitive Data', '민감정보'], ['State', '상태'],
   ['Calls (not in grade)', '호출 수 (등급 미반영)'],
 ];
 export const PRIORITY_SHEET: Record<Lang, string> = { en: 'Priority', ko: '우선순위' };
@@ -23,7 +23,6 @@ const UNASSESSED: Pair = ['Unassessed', '미평가'];
 const REANALYSE: Pair = ['No assessment in this result. Reanalysis is required.', '이 결과에는 우선순위 평가가 없음. 다시 분석 필요'];
 const NOT_JUDGED: Pair = ['Not enough data to judge', '판정할 자료 부족'];
 const SOURCES: Record<string, Pair> = { code: ['Code', '코드'], spec: ['Spec', 'Spec'], log: ['Log', '로그'] };
-const STATUS: Record<string, Pair> = { documented: ['Documented', '등록됨'], not_in_spec: ['Undocumented', 'Spec 누락'], shadow: ['Shadow', 'Shadow'], unknown: ['No Spec', 'Spec 없음'] };
 export const ACCESS_SCOPE: Record<string, Pair> = { public: ['Public', '공개'], partner: ['Partner', '파트너'], internal: ['Internal', '내부'], unknown: [DASH, DASH] };
 const MEANING: Record<string, Pair> = {
   P1: ['Sensitive data or a credential seen leaving over an unsafe path', '민감정보나 자격증명이 위험한 경로로 전달되는 것이 관측됨'],
@@ -124,7 +123,7 @@ export function priorityCells(a: ApiDetail, lang: Lang): string[] {
     needs(p, lang).join(', ') || DASH,
     (['code', 'spec', 'log'] as const).filter(s => a.sources[s]).map(s => pick(lang, SOURCES[s]!)).join(', '),
     pick(lang, ACCESS_SCOPE[a.access_scope ?? 'unknown']!), a.sensitive_labels.join(', '),
-    STATUS[a.status ?? 'unknown'] ? pick(lang, STATUS[a.status ?? 'unknown']!) : '', String(a.usage.calls ?? 0),
+    a.state.value === 'shadow' ? 'Shadow' : a.state.value === 'zombie' ? 'Zombie' : '—', String(a.usage.calls ?? 0),
   ];
 }
 

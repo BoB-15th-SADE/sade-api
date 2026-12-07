@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { apiGet } from '../../api/client';
 import type { AssetOverview, StatusResponse } from '../../api/types';
 import { API_DETAILS } from '../../mocks/data';
+import { CLIENTS, FLOW_GRAPH, GATEWAY, ORDER, PAYMENT } from '../../mocks/flow';
 import { recordRequests, renderApp } from '../../test/render';
 import { server } from '../../test/setup';
 import './FlowsPage';
@@ -23,6 +24,39 @@ async function totals(partner = 2) {
 }
 
 describe('Flows aggregate counts and deferred service highlights', () => {
+  it.each(['partner', 'public'] as const)('highlights the %s entry, gateway and internal service with matching node and line colors', async scope => {
+    await totals();
+    const api = { ...API_DETAILS.find(a => a.api_key === 'order-service:POST:/api/orders')!, access_scope: scope };
+    server.use(
+      http.get('/api/v1/apis', () => HttpResponse.json({ items: [api], next_cursor: null })),
+      http.get('/api/v1/flow', () => HttpResponse.json({ ...FLOW_GRAPH, truncated: false,
+        nodes: FLOW_GRAPH.nodes.map(n => n.id === CLIENTS ? { ...n, client_origin: { ...n.client_origin!, scope } } : n) })),
+    );
+    renderApp('/flows');
+    const name = scope === 'partner' ? 'Partner Access APIs' : 'External Access APIs';
+    await waitFor(() => expect(metric(name)).toBeEnabled());
+    fireEvent.click(metric(name));
+    const litNodes = new Set([CLIENTS, GATEWAY, ORDER, PAYMENT]);
+    const litLines = new Set([`line:${CLIENTS}->${GATEWAY}`, `line:${GATEWAY}->${ORDER}`, `line:${ORDER}->${PAYMENT}`]);
+    await waitFor(() => {
+      expect(nodes().length).toBeGreaterThan(0);
+      for (const n of nodes()) {
+        expect(n.classList.contains('opacity-25')).toBe(!litNodes.has(n.getAttribute('data-node')!));
+        if (litNodes.has(n.getAttribute('data-node')!)) expect((n as HTMLElement).style.borderColor).toBe('var(--primary)');
+      }
+      const lines = [...document.querySelectorAll<SVGGElement>('.react-flow__edge')];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) {
+        const path = line.querySelector<SVGPathElement>('.react-flow__edge-path')!;
+        const lit = litLines.has(line.getAttribute('data-id')!);
+        expect(path.style.opacity).toBe(lit ? '0.9' : '0.12');
+        if (lit) expect(path.style.stroke).toBe('var(--primary)');
+      }
+    });
+    fireEvent.click(metric(name));
+    await waitFor(() => expect(undimmed()).toBe(true));
+  }, 20_000);
+
   it('uses aggregates without any initial API listing, including the Partner subset of External', async () => {
     await totals(2);
     const requests = recordRequests();

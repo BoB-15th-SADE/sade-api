@@ -23,6 +23,7 @@ import psycopg
 import yaml
 from psycopg import errors
 
+from sade_common import sensitive
 from sade_common.sensitive import compile_pattern, default_impacts, impact_overrides
 
 from sade_backend import api_ref as api_refs
@@ -106,7 +107,6 @@ def scope_test(settings: dict[str, Any], client_ip: str, forwarded_for: list[str
 
 TYPE_IDS = [type_id for type_id, *_ in log_detection.TYPE_DEFS]
 # Types log_detection.value_labels can find from a value alone (date, Luhn and JWT checks; no user-visible regex)
-VALUE_TYPES = {"email", "phone", "rrn", "foreign_id", "card_number", "access_token"}
 DEFAULT_RULES = {"enabled_types": TYPE_IDS, "custom_rules": []}
 # Where saved Data Types rules take effect. CSV uploads read them on each upload (log_detection), and syslog and
 # Kafka run them as the VRL backend writes into their mapping transforms when rules are saved.
@@ -116,7 +116,7 @@ RULES_NOT_APPLIED_TO: tuple[str, ...] = ()
 
 
 def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]],
-                impacts: dict[str, str] | None = None) -> dict[str, Any]:
+                impacts: dict[str, str] | None = None, builtin_overrides: dict[str, dict] | None = None) -> dict[str, Any]:
     """Validated payload for ops.sensitive_rules. Raises InputError (422).
 
     impacts keeps only the levels that differ from the default, so a type left out follows default_impacts().
@@ -158,6 +158,14 @@ def clean_rules(enabled_types: list[str], custom_rules: list[dict[str, Any]],
     payload = {"enabled_types": [t for t in TYPE_IDS if t in enabled_types], "custom_rules": rules}
     if changed:
         payload["impacts"] = {t: changed[t] for t in TYPE_IDS if t in changed}
+    overrides = {}
+    for rid, change in (builtin_overrides or {}).items():
+        try:
+            overrides.update(sensitive.clean_builtin_overrides({rid: change}))
+        except ValueError as e:
+            raise InputError(str(e), ["body", "builtin_overrides", rid]) from None
+    if overrides:
+        payload["builtin_overrides"] = overrides
     return payload
 
 
@@ -166,13 +174,20 @@ def catalog(version: int, payload: dict[str, Any]) -> dict[str, Any]:
     enabled = set(payload.get("enabled_types", TYPE_IDS))
     custom = payload.get("custom_rules", [])
     defaults, impacts = default_impacts(), impact_overrides(payload)
+    builtin = sensitive.builtin_rule_defaults()
+    overrides = {}
+    for rid, change in (payload.get("builtin_overrides") or {}).items():
+        try:
+            overrides.update(sensitive.clean_builtin_overrides({rid: change}))
+        except ValueError:
+            pass  # like detection (_effective): a saved edit builtin.json no longer has is not applied
     types = []
     for type_id, label, category, _sensitivity, names in log_detection.TYPE_DEFS:
-        rules = [{"id": f"builtin:{type_id}:field", "mode": "field", "names": names.split(), "pattern": None,
-                  "enabled": True, "builtin": True}]
-        if type_id in VALUE_TYPES:
-            rules.append({"id": f"builtin:{type_id}:value", "mode": "value", "names": [], "pattern": None,
-                          "enabled": True, "builtin": True})
+        rules = [{"id": rid, "mode": original["mode"],
+                  **{k: overrides.get(rid, original)[k] for k in ("names", "pattern", "enabled")},
+                  "builtin": True, "modified": rid in overrides, "default_names": original["names"],
+                  "default_pattern": original["pattern"], "validator": original.get("validator")}
+                 for rid, original in builtin.items() if original["type_id"] == type_id]
         rules += [{"id": f"rule_{i + 1}", "mode": r["mode"], "names": r["names"], "pattern": r["pattern"],
                    "enabled": r["enabled"], "builtin": False}
                   for i, r in enumerate(custom) if r["type_id"] == type_id]
@@ -226,7 +241,8 @@ def _leaves(sample: str) -> tuple[list[str], list[str]]:
     return names, values
 
 
-def rule_test(mode: str, names: list[str] | None, pattern: str | None, sample: str) -> dict[str, Any]:
+def rule_test(mode: str, names: list[str] | None, pattern: str | None, sample: str,
+              builtin_rule_id: str | None = None) -> dict[str, Any]:
     """Run one rule on a sample the user typed. Nothing is stored.
 
     field: names are compared like log detection (case, `-`, `_`, camelCase ignored).
@@ -235,6 +251,23 @@ def rule_test(mode: str, names: list[str] | None, pattern: str | None, sample: s
     is bounded by the sample length (at most 10,000 characters).
     """
     keys, values = _leaves(sample)
+    if builtin_rule_id is not None:
+        definition = sensitive.builtin_rule_defaults().get(builtin_rule_id)
+        if definition is None or definition["mode"] != mode:
+            raise InputError("Select a built-in rule with the same matching method.", ["body", "builtin_rule_id"])
+        draft = {"names": names or [], "pattern": pattern} if mode == "value" else {"names": names or []}
+        try:
+            overrides = sensitive.clean_builtin_overrides({builtin_rule_id: draft})
+        except ValueError as e:
+            raise InputError(str(e), ["body", "pattern" if mode == "value" else "names"]) from None
+        ruleset = sensitive.effective({"builtin_overrides": overrides})
+        if mode == "field":
+            found = [key for key in keys if definition["type_id"] in ruleset.field_types(key)]
+        else:
+            rule = next(r for r in ruleset.value_rules if r.type_id == definition["type_id"] and r.id == definition["value_id"])
+            found = [value for value in values if rule.hit(value)]
+        found = list(dict.fromkeys(found))[:50]
+        return {"matched": bool(found), "matches": found}
     if mode == "field":
         if not names:
             raise InputError("a field rule needs at least one field name", ["body", "names"])

@@ -163,6 +163,73 @@ def test_cd_pins_both_artifacts_and_requires_a_matching_deployment(tmp_path, act
     }
 
 
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_cd_bundle_scans_once_and_checks_each_service(tmp_path, action_env, monkeypatch, mismatch):
+    from deploy.integrations.ci import action
+
+    calls = []
+    reports = []
+    for service in ("cart", "product"):
+        path = tmp_path / service / action.REPORT
+        path.parent.mkdir()
+        report = {"service": service, "build": {"revision": action_env["GITHUB_SHA"], "sha256": "b" * 64},
+                  "capture": {"environment": "staging"}, "registered_routes": [{"path": f"/{service}"}]}
+        action.write_report(path, report)
+        reports.append({**report, "ci_build_match": "different" if service == "product" and mismatch else "match",
+                        "revision_match": "match", "file": f".sade-ci/deploy-43/{service}/{action.REPORT}"})
+
+    def request(path, body=None):
+        if body:
+            calls.append(body)
+            return {"job_id": "test-job", "scan_id": "test-scan"}
+        if path.endswith("/test-job"):
+            return {"status": "done"}
+        return {"repo": {"commit": action_env["GITHUB_SHA"]}, "build_evidence": reports}
+
+    env = {**action_env, "PHASE": "cd", "CI_INDEX_ID": "42", "ARTIFACT_ID": "43", "ARTIFACT_DIGEST": "c" * 64,
+           "SOURCE_ID": "12345678-1234-1234-1234-123456789abc"}
+    monkeypatch.setattr(action, "client", lambda env: request)
+    if mismatch:
+        with pytest.raises(ValueError, match="for product"):
+            action.scan(env, tmp_path)
+    else:
+        assert action.scan(env, tmp_path) == "test-scan"
+    assert len(calls) == 1
+    assert calls[0]["workflow_artifacts"] == {"ci_index_id": 42, "deploy_id": 43, "release_key": "c" * 64}
+
+
+def test_batch_deployment_keeps_good_reports_and_isolates_script_outputs(tmp_path, action_env, monkeypatch):
+    from deploy.integrations.ci import action
+
+    script = tmp_path / "deploy.sh"
+    script.write_text('test "$SADE_SERVICE" != product || exit 1\n'
+                      'printf "jar=%s.jar\\nmappings-url=http://localhost/mappings\\n" "$SADE_MODULE" >> "$GITHUB_OUTPUT"\n'
+                      'printf "SADE_MAPPINGS_AUTHORIZATION=Bearer test-only\\n" >> "$GITHUB_ENV"\n')
+    subprocess.run(["git", "add", "deploy.sh"], check=True)
+    released = []
+
+    def restore(env, *, restore):
+        assert restore
+        released.append((env["MODULE"], Path(env["RELEASE_DIRECTORY"]).name))
+
+    def capture(env, directory):
+        assert env["SADE_JAR"] == "cart.jar"
+        assert env["SADE_MAPPINGS_AUTHORIZATION"] == "Bearer test-only"
+        assert env["SADE_SERVICE"] == "cart"
+        action.write_report(directory / action.REPORT, {"service": env["SADE_SERVICE"]})
+
+    monkeypatch.setattr(action, "release", restore)
+    monkeypatch.setattr(action, "collect_deployment", capture)
+    targets = [{"module": service, "service": service, "script": "deploy.sh", "fingerprint": digest * 64}
+               for service, digest in (("product", "a"), ("cart", "b"))]
+    env = {**action_env, "DEPLOY_TARGETS": json.dumps(targets), "RUNNER_TEMP": str(tmp_path),
+           "RELEASE_DIRECTORY": str(tmp_path / "releases")}
+    directory = tmp_path / "bundle"
+    assert action.deploy_targets(env, directory) == ["product"]
+    assert released == [("product", "sade-index-deploy-jar-" + "a" * 64), ("cart", "sade-index-deploy-jar-" + "b" * 64)]
+    assert list(directory.rglob(action.REPORT)) == [directory / "cart" / action.REPORT]
+
+
 @pytest.mark.parametrize(("available", "allow_partial", "succeeds"), [
     (["cart", "product"], False, True), (["cart"], False, False),
     (["cart"], True, True), ([], True, False),
