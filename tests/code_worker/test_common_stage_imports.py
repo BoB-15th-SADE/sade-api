@@ -30,6 +30,8 @@ ALLOWED = {
     ("scan/php/plain.py", "jdbc_access"), ("scan/php/privacy.py", "privacy_flows"),
     # the FastAPI analyzer reads SQL text with the same statement reader
     ("scan/python/__init__.py", "sql_statements"),
+    # its privacy engine shares the person-type reader with PHP, and the SQL statement reader
+    ("scan/python/privacy.py", "privacy_flows"), ("scan/python/privacy.py", "sql_statements"),
     ("config_repository.py", "spring_config"),
 }
 
