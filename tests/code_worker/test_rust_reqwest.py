@@ -70,7 +70,7 @@ def test_cargo_forms_renames_workspace_and_dev_only():
     assert crates["d"].features == {"json", "blocking"}                 # R-RQ-04: features join
     assert crates["d"].version == "0.12.28"
     assert crates["b"].features == {"blocking"}
-    assert len(crates["f"].notes) == 2                                  # optional + target-only
+    assert crates["f"].notes == []          # optional + target-only: read, no note, no partial (decision 2026-12-07)
     # a renamed reqwest is not the unsupported http-client crate (R-RQ-50)
     assert unsupported_dependencies(files, None, "rust") == []
 
@@ -83,6 +83,13 @@ def test_cargo_lock_version_outside_the_spec_is_noted():
     assert [note for note in _issues(analysis, "REQWEST_NOTE") if "outside 0.12 spec" in note] == [
         "reqwest 0.11.27 of svc/Cargo.toml is outside 0.12 spec; its calls are read by the 0.12 rules"]
     assert _calls(analysis) == [("GET", "http://x/a")]
+
+
+def test_an_optional_target_only_reqwest_is_read_without_an_issue():
+    cargo = '[package]\nname = "svc"\n[target.\'cfg(unix)\'.dependencies]\nreqwest = { version = "0.12", optional = true }\n'
+    analysis = _analyze(_main('    Client::new().get("http://x/o").send().await?;'), cargo)
+    assert _calls(analysis) == [("GET", "http://x/o")]
+    assert analysis.flow_issues == []
 
 
 def test_blocking_without_the_feature_and_inside_async_is_noted():

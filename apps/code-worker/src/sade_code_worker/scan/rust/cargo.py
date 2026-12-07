@@ -4,8 +4,9 @@ names their code calls it by, its features and the version Cargo.lock pins.
 A dependency counts in [dependencies] and [target.'cfg(..)'.dependencies], under its own name or renamed
 (`http_client = { package = "reqwest" }`), written there or inherited from the workspace (`reqwest.workspace = true`:
 the package and features of [workspace.dependencies] join the member's). Only in [dev-dependencies] /
-[build-dependencies] it is no production dependency (R-RQ-05). Notes (version outside 0.12, optional, target-only, a
+[build-dependencies] it is no production dependency (R-RQ-05). Notes (version outside 0.12, several locked versions, a
 manifest that is not TOML) become REQWEST_NOTE issues: the calls are still read, the scan says what is not certain.
+An optional or target-only reqwest is read like any other and adds no note: nothing of it is left unread.
 """
 
 import posixpath
@@ -142,11 +143,8 @@ def reqwest_crates(files: dict[str, str], scan_root: str | None) -> list[Crate]:
                     crate.features |= {item for item in source.get("features") or [] if isinstance(item, str)}
                     if isinstance(source.get("version"), str):
                         requirement = requirement or source["version"]
-            if isinstance(spec, dict) and spec.get("optional") is True:
-                crate.notes.append(f"reqwest is an optional dependency of {path}; its calls run only when a feature "
-                                   "enabling it is on")
-            if target:
-                crate.notes.append(f"reqwest is a dependency of {path} for target {safe_text(target)[:80]} only")
+            # optional = true or a [target.'cfg(..)'] table: nothing is left unread, so no note and no partial
+            # (user decision 2026-12-07; clients_db.md D.1 correction)
         crate.version, note = _locked(files, directory, crate.name)
         crate.notes += [note] if note else []
         crate.version = crate.version or requirement
